@@ -226,7 +226,7 @@ export default class PointController {
   private async order(ctx: HttpContext) {
     const store = await this.store(ctx.params)
     const orderId = await uuidValidator.validate(ctx.params.orderId)
-    const order = await this.orders.find(store.id, orderId)
+    const order = await this.orders.findInStore(store.id, orderId)
     if (order.partnerId !== (await this.partnerOf(ctx, store))) {
       throw new AppException('Pedido não encontrado', 404)
     }

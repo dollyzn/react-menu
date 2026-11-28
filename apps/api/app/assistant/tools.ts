@@ -336,7 +336,7 @@ const ordersNow: ToolDefinition = {
   async run(_input, ctx): Promise<AssistantOrdersNow> {
     const orders = await app.container.make(OrderRepository)
     const now = DateTime.now()
-    const today = await orders.list(ctx.store.id, {
+    const today = await orders.listInStore(ctx.store.id, {
       statuses: [
         OrderStatus.PENDING_PAYMENT,
         OrderStatus.RECEIVED,
@@ -410,7 +410,7 @@ const findOrders: ToolDefinition = {
   async run(input: Infer<typeof findOrdersInput>, ctx): Promise<AssistantFoundOrders> {
     const range = period(input.from, input.to)
     const orders = await app.container.make(OrderRepository)
-    const page = await orders.listHistory(ctx.store.id, {
+    const page = await orders.listHistoryInStore(ctx.store.id, {
       createdAt: `${range.from}~${range.to}`,
       customerName: input.search || undefined,
       status: input.status?.length ? input.status : undefined,
@@ -443,7 +443,7 @@ const payLaterOpen: ToolDefinition = {
   roles: managers,
   async run(_input, ctx): Promise<AssistantPayLater> {
     const orders = await app.container.make(OrderRepository)
-    const summary = await orders.payLaterSummary(ctx.store.id)
+    const summary = await orders.payLaterSummaryInStore(ctx.store.id)
     return {
       count: summary.count,
       total: summary.total,

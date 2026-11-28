@@ -236,7 +236,7 @@ export default class OrderService {
         notifyStaff: result.order.status !== OrderStatus.PENDING_PAYMENT,
       })
     }
-    return await this.orders.find(storeId, result.order.id)
+    return await this.orders.findInStore(storeId, result.order.id)
   }
 
   /**
@@ -378,7 +378,7 @@ export default class OrderService {
     },
     actor: User
   ) {
-    const order = await this.orders.find(storeId, orderId)
+    const order = await this.orders.findInStore(storeId, orderId)
     assertNotPartnerOrder(order)
     const key = input.idempotencyKey || null
     const added = await db.transaction(async (trx) => {
@@ -429,7 +429,7 @@ export default class OrderService {
     })
 
     if (added) await this.events.afterChange(order)
-    return await this.orders.find(storeId, orderId)
+    return await this.orders.findInStore(storeId, orderId)
   }
 
   /** Priced lines become rows: names and prices are snapshots, like the whole order. */
@@ -590,7 +590,7 @@ export default class OrderService {
    * recorded with how it was paid ("Receber pagamento"), never assumed here.
    */
   async complete(storeId: string, orderId: string, actor?: User) {
-    const order = await this.orders.find(storeId, orderId)
+    const order = await this.orders.findInStore(storeId, orderId)
     // Idempotent: a retried "Entregar" after a lost response is a success.
     if (order.status === OrderStatus.COMPLETED) return order
     const changed = await db.transaction(async (trx) => {
@@ -645,7 +645,7 @@ export default class OrderService {
     } = {}
   ) {
     let answered: OrderCancelRequest[] = []
-    const order = await this.orders.find(storeId, orderId)
+    const order = await this.orders.findInStore(storeId, orderId)
     // Idempotent: cancelling twice (a double tap, the expiry job meanwhile)
     // must not reverse the stock twice.
     if (order.status === OrderStatus.CANCELLED) return order
@@ -713,7 +713,7 @@ export default class OrderService {
    * store handed it to them. Repeating it is a success.
    */
   async deliverToCustomer(storeId: string, partnerId: string, orderId: string, actor: User) {
-    const order = await this.orders.findForPartner(storeId, partnerId, orderId)
+    const order = await this.orders.findForPartnerInStore(storeId, partnerId, orderId)
     if (order.partnerDeliveredAt) return order
     const changed = await db.transaction(async (trx) => {
       await this.lock(order, trx)
@@ -773,7 +773,7 @@ export default class OrderService {
     input: { name?: string | null; phone?: string | null },
     actor?: User
   ) {
-    const order = await this.orders.find(storeId, orderId)
+    const order = await this.orders.findInStore(storeId, orderId)
     assertNotPartnerOrder(order)
     const given = input.phone ? normalizeBrazilianPhone(input.phone) : null
     if (input.phone && !given) {

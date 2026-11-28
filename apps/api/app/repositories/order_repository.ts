@@ -9,6 +9,7 @@ import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { containing } from '#helpers/like'
 import { money } from '#helpers/money'
 import Order from '#models/order'
+import { debtorOf } from '#orders/guards'
 import { ACTIVE_STATUSES } from '#orders/order_state'
 import type { orderListValidator } from '#validators/order'
 
@@ -27,7 +28,7 @@ const DEBTOR = `coalesce(customer_phone, 'name:' || customer_name)`
  * token). Writes and their rules live in `OrderService`.
  */
 export default class OrderRepository {
-  async find(storeId: string, orderId: string) {
+  async findInStore(storeId: string, orderId: string) {
     const order = await Order.query()
       .where({ id: orderId, storeId })
       .preload('items', (items) => items.preload('addons').orderBy('id'))
@@ -63,7 +64,7 @@ export default class OrderRepository {
   }
 
   /** One of a partner's orders (404 for anyone else's). */
-  async findForPartner(storeId: string, partnerId: string, orderId: string) {
+  async findForPartnerInStore(storeId: string, partnerId: string, orderId: string) {
     const order = await Order.query()
       .where({ id: orderId, storeId, partnerId })
       .preload('items', (items) => items.preload('addons').orderBy('id'))
@@ -79,7 +80,11 @@ export default class OrderRepository {
    * A partner's board (ADR 0024): what is still going on (any day), plus a
    * business day's orders (today by default).
    */
-  async listForPartner(storeId: string, partnerId: string, filters: { date?: DateTime } = {}) {
+  async listForPartnerInStore(
+    storeId: string,
+    partnerId: string,
+    filters: { date?: DateTime } = {}
+  ) {
     const date = (filters.date ?? DateTime.now().setZone(BUSINESS_TIMEZONE)).toISODate()!
     const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()!
     return await Order.query()
@@ -102,7 +107,7 @@ export default class OrderRepository {
   }
 
   /** The board: a business day's orders (today by default). */
-  async list(storeId: string, filters: { statuses?: OrderStatus[]; date?: DateTime } = {}) {
+  async listInStore(storeId: string, filters: { statuses?: OrderStatus[]; date?: DateTime } = {}) {
     const date = (filters.date ?? DateTime.now().setZone(BUSINESS_TIMEZONE)).toISODate()!
     return await Order.query()
       .where({ storeId })
@@ -117,7 +122,7 @@ export default class OrderRepository {
   }
 
   /** Paginated order history with filters (staff "Histórico"). */
-  async listHistory(storeId: string, filters: HistoryFilters) {
+  async listHistoryInStore(storeId: string, filters: HistoryFilters) {
     const [column, direction] = (filters.sort ?? 'createdAt:desc').split(':') as [
       'createdAt' | 'total',
       'asc' | 'desc',
@@ -133,7 +138,7 @@ export default class OrderRepository {
    * search, the period and the other filters apply, the filter's own choice
    * doesn't (so the rest of its options can still be picked).
    */
-  async historyFacets(storeId: string, filters: HistoryFilters) {
+  async historyFacetsInStore(storeId: string, filters: HistoryFilters) {
     const count = async (facet: HistoryFacet, column: string) => {
       const rows = await this.historyQuery(storeId, filters, facet)
         .select(column)
@@ -168,8 +173,8 @@ export default class OrderRepository {
       )
       .if(search, (query) =>
         query.where((match) => {
-          match.whereILike('customer_name', `%${search}%`)
-          // "#12" or "12": the order number; 8+ digits: part of the phone.
+          match.whereILike('customer_name', containing(search!))
+          // "#12" or "12": the order number; 4+ digits: part of the phone.
           if (/^#?\d{1,5}$/.test(search!)) match.orWhere('number', Number(digits))
           if (digits.length >= 4) match.orWhere('customer_phone', 'like', `%${digits}%`)
         })
@@ -180,7 +185,7 @@ export default class OrderRepository {
    * "Pagar depois" still open, any day: oldest first (the managers' list),
    * with who sent each one that way.
    */
-  async listPayLater(
+  async listPayLaterInStore(
     storeId: string,
     filters: {
       customerName?: string
@@ -221,7 +226,7 @@ export default class OrderRepository {
    * The tab's count and the list's summary: how many are open, how much,
    * and who owes the most (one customer per phone, or per name without one).
    */
-  async payLaterSummary(storeId: string) {
+  async payLaterSummaryInStore(storeId: string) {
     const rows = await this.openPayLater(storeId)
       .select(
         db.raw(`${DEBTOR} as debtor`),
@@ -268,7 +273,7 @@ export default class OrderRepository {
    * their open orders oldest first. The search finds a customer by name,
    * phone or an order's number.
    */
-  async listPayLaterCustomers(
+  async listPayLaterCustomersInStore(
     storeId: string,
     filters: { search?: string; sort?: PayLaterCustomerSort; page?: number; perPage?: number } = {}
   ) {
@@ -332,9 +337,7 @@ export default class OrderRepository {
         phone: row.phone,
         due: money(Number(row.due)),
         since: DateTime.fromJSDate(new Date(row.since)).toISO()!,
-        orders: orders.filter(
-          (open) => (open.customerPhone ?? `name:${open.customerName}`) === row.debtor
-        ),
+        orders: orders.filter((open) => debtorOf(open) === row.debtor),
       })),
       meta: {
         total: Number(total),

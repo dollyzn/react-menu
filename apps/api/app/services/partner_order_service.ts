@@ -128,12 +128,12 @@ export default class PartnerOrderService {
   }
 
   async list(storeId: string, partner: StorePartner, filters: { date?: DateTime } = {}) {
-    const orders = await this.orderRepo.listForPartner(storeId, partner.id, filters)
+    const orders = await this.orderRepo.listForPartnerInStore(storeId, partner.id, filters)
     return await this.present(partner, orders)
   }
 
   async show(storeId: string, partner: StorePartner, orderId: string) {
-    const order = await this.orderRepo.findForPartner(storeId, partner.id, orderId)
+    const order = await this.orderRepo.findForPartnerInStore(storeId, partner.id, orderId)
     const [presented] = await this.present(partner, [order])
     return presented
   }
@@ -144,7 +144,7 @@ export default class PartnerOrderService {
    */
   async cancel(storeId: string, partner: StorePartner, orderId: string, actor: User) {
     // 404 for anyone else's order.
-    await this.orderRepo.findForPartner(storeId, partner.id, orderId)
+    await this.orderRepo.findForPartnerInStore(storeId, partner.id, orderId)
     await this.cancellation.cancel(storeId, orderId, actor, {
       guard: async (order, trx) => {
         const option = partnerCancelOption(partner.cancelPolicy, order)
@@ -182,7 +182,7 @@ export default class PartnerOrderService {
     reason: string,
     actor: User
   ) {
-    const order = await this.orderRepo.findForPartner(storeId, partner.id, orderId)
+    const order = await this.orderRepo.findForPartnerInStore(storeId, partner.id, orderId)
     const created = await db.transaction(async (trx) => {
       await trx.from('orders').where('id', order.id).forUpdate().select('id').first()
       await order.useTransaction(trx).refresh()
