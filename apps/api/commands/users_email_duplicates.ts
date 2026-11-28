@@ -32,10 +32,13 @@ export default class UsersEmailDuplicates extends BaseCommand {
         this.logger.success('No accounts differ only by case.')
         return
       }
-      await db.rawQuery('drop index if exists users_email_lower_index')
-      await db.rawQuery(
-        'create unique index if not exists users_email_lower_unique on users (lower(email))'
-      )
+      // The unique one first, the old one only once it exists: never no index.
+      await db.transaction(async (trx) => {
+        await trx.rawQuery(
+          'create unique index if not exists users_email_lower_unique on users (lower(email))'
+        )
+        await trx.rawQuery('drop index if exists users_email_lower_index')
+      })
       this.logger.success('users_email_lower_unique created: one account per e-mail, any case.')
       return
     }
@@ -54,5 +57,9 @@ export default class UsersEmailDuplicates extends BaseCommand {
     this.logger.warning(
       'Merge each pair (or change one address), then run this again with --create-index.'
     )
+    if (this.createIndex) {
+      this.logger.error('users_email_lower_unique was not created: pairs are left.')
+      this.exitCode = 1
+    }
   }
 }

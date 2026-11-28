@@ -17,9 +17,11 @@ export default class extends BaseSchema {
         .groupByRaw('lower(email)')
         .havingRaw('count(*) > 1')
       if (pairs.length > 0) {
+        // Recorded as run either way: it won't try again by itself.
         console.warn(
-          `users: ${pairs.length} e-mail(s) with more than one account in different case; ` +
-            'run `node ace users:email-duplicates`, merge them, then `node ace users:email-duplicates --create-index`.'
+          `\n[WARNING] users_email_lower_unique NOT created: ${pairs.length} e-mail(s) have ` +
+            'accounts that differ only by case. Run `node ace users:email-duplicates`, merge ' +
+            'them, then `node ace users:email-duplicates --create-index`.\n'
         )
         return
       }

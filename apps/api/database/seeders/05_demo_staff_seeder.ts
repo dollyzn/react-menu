@@ -32,8 +32,9 @@ export default class DemoStaffSeeder extends BaseSeeder {
     if (!store) return
 
     for (const member of STAFF) {
+      const existing = await User.findByEmail(member.email)
       const user = await User.updateOrCreate(
-        { email: member.email },
+        { email: existing?.email ?? member.email },
         { name: member.name, email: member.email, password: DEMO_STAFF_PASSWORD }
       )
       await store.related('users').sync({ [user.id]: { role: member.role } }, false)

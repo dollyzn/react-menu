@@ -18,12 +18,13 @@ export async function POST(request: Request) {
         source: report["source-file"] ?? report.sourceFile,
       };
       console.warn("csp-report", JSON.stringify(violation));
-      // On the request's span too: the traces reach Grafana, the web's logs
-      // don't (Tempo: {name="POST /csp-report"}, attributes csp.*).
-      const span = trace.getActiveSpan();
+      // A span of its own: the traces reach Grafana, the web's logs don't
+      // (Tempo: {name="csp-violation"}, attributes csp.*).
+      const span = trace.getTracer("react-menu-web").startSpan("csp-violation");
       for (const [key, value] of Object.entries(violation)) {
-        if (value !== undefined && value !== null) span?.setAttribute(`csp.${key}`, String(value).slice(0, 500));
+        if (value !== undefined && value !== null) span.setAttribute(`csp.${key}`, String(value).slice(0, 500));
       }
+      span.end();
     }
   } catch {
     // Not JSON: ignore.

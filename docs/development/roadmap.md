@@ -64,8 +64,8 @@ picked from Product below, one PR at a time.
 - **Enforce the Content-Security-Policy.** The web sends it as
   `Content-Security-Policy-Report-Only` (`apps/web/lib/csp.ts`, nonce from
   `proxy.ts`); `/csp-report` logs each report and, since 2026-11-28, puts it
-  on its trace too, so they show in Grafana Cloud: Tempo,
-  `{resource.service.name="react-menu-web" && name="POST /csp-report"}`,
+  as a span too, so they show in Grafana Cloud: Tempo,
+  `{resource.service.name="react-menu-web" && name="csp-violation"}`,
   attributes `csp.directive`, `csp.blocked`, `csp.page`. The 41 reports of
   2026-11-14 to 28 came from the panel: Zod's `Function("")` probe, run by a
   schema built before `z.config({ jitless: true })` (fixed: the config is in

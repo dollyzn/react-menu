@@ -14,23 +14,31 @@ test.group('One account per e-mail, any case', (group) => {
     assert,
   }) => {
     const admin = await createUser({ superUser: true })
-    const ana = await createUser({ email: 'ana@example.com' })
+    // Saved with capitals before the validators compared any case (a seeded ADMIN_USER).
+    const ana = await createUser({ email: 'Ana@Example.com' })
 
     // The index (migration 1792531273432) holds even without the validator.
-    await assert.rejects(() =>
-      User.create({ ...ana.serialize(), id: undefined, email: 'ANA@example.com' } as any)
-    )
+    const error = await db
+      .table('users')
+      .insert({
+        ...(await db.from('users').where('id', ana.id).first()),
+        id: undefined,
+        email: 'ana@example.com',
+      })
+      .catch((caught: Error) => caught)
+    assert.include(String(error), 'users_email_lower_unique')
 
+    // The form saves addresses lowercased: the old exact check missed "Ana@Example.com".
     const store = await client
       .post('/api/v1/users')
-      .json({ name: 'Ana 2', email: 'Ana@Example.com', password: 'secret123' })
+      .json({ name: 'Ana 2', email: 'ana@example.com', password: 'secret123' })
       .loginAs(admin)
     store.assertStatus(422)
 
     const other = await createUser({ email: 'bia@example.com' })
     const update = await client
       .put(`/api/v1/users/${other.id}`)
-      .json({ name: 'Bia', email: 'ANA@example.com', storeIds: [] })
+      .json({ name: 'Bia', email: 'ana@example.com', storeIds: [] })
       .loginAs(admin)
     update.assertStatus(422)
     // Her own address in another case is still hers.
