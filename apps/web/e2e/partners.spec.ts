@@ -138,8 +138,12 @@ test("partners: managers follow the table, settle a sale and choose the menu", a
     await page.getByRole("searchbox").first().fill("");
     await row.click();
 
-    // The partner's page: breadcrumb with its name, the tabs.
-    await expect(page.getByRole("navigation", { name: "breadcrumb" }).getByText("Açaí da Praça")).toBeVisible();
+    // The partner's page: breadcrumb with its name, the tabs. Its first visit
+    // compiles the route on the dev server (slow on CI) before the name loads.
+    await expect(page).toHaveURL(/\/partners\/[0-9a-f-]{36}/, { timeout: 30_000 });
+    await expect(page.getByRole("navigation", { name: "breadcrumb" }).getByText("Açaí da Praça")).toBeVisible({
+      timeout: 15_000,
+    });
     await expect(page.getByRole("tab", { name: "Visão geral" })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator("[data-slot=card-title]", { hasText: "Vendas por dia" })).toBeVisible();
 
