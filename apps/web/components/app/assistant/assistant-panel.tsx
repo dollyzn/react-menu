@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, usePathname } from "next/navigation";
+import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { History, MessageSquareDashed, Settings2, Sparkles, SquarePen, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -111,7 +111,10 @@ export function AssistantPanel() {
           // Whole width on phones; the sheet's default 3/4 squeezed the input.
           className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
         >
-          {opened && <AssistantSheet key={`${userId}:${storeId}`} storeId={storeId} role={role} onClose={() => setOpen(false)} />}
+          {/* useSearchParams (the store page's tab) needs a Suspense boundary. */}
+          <Suspense>
+            {opened && <AssistantSheet key={`${userId}:${storeId}`} storeId={storeId} role={role} onClose={() => setOpen(false)} />}
+          </Suspense>
         </SheetContent>
       </Sheet>
     </>
@@ -129,7 +132,7 @@ function AssistantSheet({
   onClose: () => void;
 }) {
   const pathname = usePathname();
-  const page = pageOf(pathname);
+  const page = pageOf(pathname, useSearchParams().get("aba"));
   const storeName = useAppSelector((state) => state.auth.user?.stores.find((store) => store.id === storeId)?.name);
   // Per person and store: on a shared device, the next one to sign in never
   // gets the last one's conversation.

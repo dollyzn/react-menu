@@ -18,7 +18,7 @@ const TEMPLATE_STATUS: Record<string, { label: string; tone: string }> = {
 };
 
 /** Meta's review of a template, as a small pill. */
-export function TemplateStatus({ template }: { template: WhatsAppTemplate }) {
+export function TemplateStatus({ template }: { template: Pick<WhatsAppTemplate, "status"> }) {
   const status = TEMPLATE_STATUS[template.status] ?? { label: template.status, tone: "bg-muted text-muted-foreground" };
   return (
     <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap", status.tone)}>

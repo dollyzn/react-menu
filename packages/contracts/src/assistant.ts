@@ -9,6 +9,13 @@ import type {
   StockMovementType,
 } from './orders.ts';
 import type { DashboardToday } from './reports.ts';
+import type {
+  WhatsAppMessageKind,
+  WhatsAppMessageLog,
+  WhatsAppNoticeKind,
+  WhatsAppSettingsInput,
+  WhatsAppTemplateStatus,
+} from './whatsapp.ts';
 
 /**
  * Store assistant (`/stores/:id/assistant`). The chat itself streams the AI
@@ -255,6 +262,12 @@ export type AssistantTools = {
       categories: { name: string; items: { name: string; price: number; description?: string }[] }[];
     };
     output: { categories: number; items: number };
+  };
+  /** The store's WhatsApp (ADR 0025), managers only. */
+  whatsapp_status: { input: Record<string, never>; output: AssistantWhatsAppStatus };
+  update_whatsapp_settings: {
+    input: WhatsAppSettingsInput;
+    output: { notifyOrders: boolean; customerLogin: boolean; notices: Record<WhatsAppNoticeKind, boolean> };
   };
 };
 
@@ -589,4 +602,50 @@ export type AssistantApprovalPreview =
       kind: 'create_menu_items';
       toolCallId: string;
       categories: { name: string; isNew: boolean; items: { name: string; price: number; description: string | null }[] }[];
+    }
+  | {
+      kind: 'whatsapp_settings';
+      toolCallId: string;
+      /** Only what changes; `note` says when a notice turned on still won't go out. */
+      rows: {
+        key: 'notifyOrders' | 'customerLogin' | WhatsAppNoticeKind;
+        label: string;
+        before: boolean;
+        after: boolean;
+        note: string | null;
+      }[];
     };
+
+/** `whatsapp_status`: the store's WhatsApp as the tab shows it (never a customer's phone). */
+export interface AssistantWhatsAppStatus {
+  number: string;
+  name: string | null;
+  /** A WhatsApp Business app number also used on the phone. */
+  coexistence: boolean;
+  /** The token stopped working: connect again. */
+  broken: boolean;
+  lastError: string | null;
+  /** Meta refused a message for the payment method. */
+  paymentIssue: boolean;
+  notifyOrders: boolean;
+  customerLogin: boolean;
+  notices: {
+    kind: WhatsAppNoticeKind;
+    label: string;
+    when: string;
+    enabled: boolean;
+    template: WhatsAppTemplateStatus;
+    reason: string | null;
+  }[];
+  loginTemplate: { status: WhatsAppTemplateStatus; reason: string | null };
+  /** Today's messages per status. */
+  today: Record<WhatsAppMessageLog['status'], number>;
+  /** The last failed ones among the recent messages. */
+  failures: {
+    kind: WhatsAppMessageKind;
+    errorTitle: string | null;
+    orderNumber: number | null;
+    customerName: string | null;
+    at: string;
+  }[];
+}

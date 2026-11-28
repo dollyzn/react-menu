@@ -18,6 +18,7 @@ import type {
   AssistantStockForecast,
   AssistantStockStatus,
   AssistantToolName,
+  AssistantWhatsAppStatus,
 } from "@react-menu/contracts";
 import { Delta } from "@/components/app/stat-tile";
 import { IngredientBadge } from "@/components/app/ingredient-badge";
@@ -28,6 +29,8 @@ import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CHANNEL, PAYMENT, STATUS } from "@/app/app/(dashboard)/stores/[store]/orders/order-labels";
+import { TemplateStatus } from "@/app/app/(dashboard)/stores/[store]/components/whatsapp-notices";
+import { KIND as WHATSAPP_KIND } from "@/app/app/(dashboard)/stores/[store]/components/whatsapp-message-log";
 import { groupRule } from "@/lib/group-rule";
 import { formatDay, formatWeekday } from "@/lib/report-period";
 import { cn } from "@/lib/utils";
@@ -617,6 +620,75 @@ export function CancelRequestsCard({ data }: { data: AssistantCancelRequests }) 
   );
 }
 
+/** The store's WhatsApp: problems first, then the notices and how today's messages went. */
+export function WhatsAppCard({ data }: { data: AssistantWhatsAppStatus }) {
+  const sent = data.today.sent + data.today.delivered + data.today.read;
+  const problem = data.broken
+    ? "O token parou de funcionar: conecte o WhatsApp de novo."
+    : data.paymentIssue
+      ? "A Meta recusou mensagens pelo pagamento: cadastre um meio de pagamento no Gerenciador do WhatsApp."
+      : null;
+  return (
+    <ResultCard
+      title={`WhatsApp ${data.number}`}
+      description={[data.name, data.coexistence ? "também no app do WhatsApp Business" : null].filter(Boolean).join(" · ")}
+    >
+      {problem && (
+        <p role="status" className="rounded-lg bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
+          {problem}
+        </p>
+      )}
+      <div className="grid grid-cols-3 gap-2">
+        <Figure label="Enviadas hoje" value={String(sent)} />
+        <Figure label="Lidas" value={String(data.today.read)} />
+        <Figure label="Falharam" value={String(data.today.failed)} />
+      </div>
+      <ItemGroup className="gap-1">
+        {data.notices.map((notice) => (
+          <Item key={notice.kind} variant="muted" size="xs">
+            <ItemContent className="min-w-0">
+              <ItemTitle className="w-full">
+                <span className="truncate">{notice.label}</span>
+              </ItemTitle>
+              <ItemDescription className="line-clamp-1">{notice.when}</ItemDescription>
+            </ItemContent>
+            <span className="flex shrink-0 items-center gap-1.5">
+              {notice.enabled && <TemplateStatus template={{ status: notice.template }} />}
+              <Badge variant={notice.enabled && data.notifyOrders ? "outline" : "secondary"}>
+                {notice.enabled && data.notifyOrders ? "Ligado" : "Desligado"}
+              </Badge>
+            </span>
+          </Item>
+        ))}
+      </ItemGroup>
+      <div className="flex flex-wrap gap-1.5">
+        <Badge variant={data.notifyOrders ? "outline" : "secondary"}>
+          {data.notifyOrders ? "Avisos de pedido ligados" : "Avisos de pedido desligados"}
+        </Badge>
+        <Badge variant={data.customerLogin ? "outline" : "secondary"}>
+          {data.customerLogin ? "Histórico pelo WhatsApp ligado" : "Histórico pelo WhatsApp desligado"}
+        </Badge>
+      </div>
+      {data.failures.length > 0 && (
+        <ItemGroup className="gap-1">
+          {data.failures.map((failure, index) => (
+            <Item key={`${failure.at}-${index}`} variant="muted" size="xs">
+              <ItemContent className="min-w-0">
+                <ItemTitle className="w-full">
+                  {failure.orderNumber !== null && <span className="tabular-nums text-muted-foreground">#{failure.orderNumber}</span>}
+                  <span className="truncate">{WHATSAPP_KIND[failure.kind]}</span>
+                </ItemTitle>
+                <ItemDescription className="line-clamp-2 text-destructive">{failure.errorTitle ?? "Falhou"}</ItemDescription>
+              </ItemContent>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{time(failure.at)}</span>
+            </Item>
+          ))}
+        </ItemGroup>
+      )}
+    </ResultCard>
+  );
+}
+
 /** The card of a read tool's output (writes are shown by their approval card). */
 export function ToolResult({ name, output }: { name: AssistantToolName; output: unknown }) {
   switch (name) {
@@ -646,6 +718,8 @@ export function ToolResult({ name, output }: { name: AssistantToolName; output: 
       return <PartnersCard data={output as AssistantPartners} />;
     case "cancel_requests":
       return <CancelRequestsCard data={output as AssistantCancelRequests} />;
+    case "whatsapp_status":
+      return <WhatsAppCard data={output as AssistantWhatsAppStatus} />;
     default:
       return null;
   }

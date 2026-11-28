@@ -64,6 +64,12 @@ function nextQuestions(prompt: Message[]) {
     return ['Quanto preciso comprar?', 'Quais itens usam esse insumo?', 'Lança uma compra']
   if (transcript.includes('menu_items'))
     return ['Quais itens estão pausados?', 'Quais grupos cada item usa?', 'Aumenta R$ 1 nos doces']
+  if (transcript.includes('whatsapp_status'))
+    return [
+      'Liga o aviso de entregue',
+      'Por que uma mensagem falhou?',
+      'Tem pedido atrasado agora?',
+    ]
   if (transcript.includes('orders_now'))
     return ['Tem pedido atrasado?', 'Aumenta o tempo de retirada', 'Quem está com fiado?']
   return ['Como está o dia até agora?', 'O que pode acabar no sábado?', 'Quanto vendi ontem?']
@@ -74,6 +80,34 @@ function plan(q: string): StreamPart[] {
   const day = (date: DateTime) => date.toISODate()!
   const lastWeek = { from: day(today.minus({ days: 6 })), to: day(today) }
 
+  if (/whatsapp|zap|avisos?\b|mensage.* falh|falh.* mensage/.test(q)) {
+    // "Liga o aviso de entregue", "desliga os avisos": the settings; else how it is.
+    const on = /\bliga/.test(q) && !/desliga/.test(q)
+    if (/\b(liga|desliga)/.test(q)) {
+      const notice = /entreg/.test(q)
+        ? 'completed'
+        : /pront/.test(q)
+          ? 'ready'
+          : /prepar/.test(q)
+            ? 'preparing'
+            : /cancel/.test(q)
+              ? 'cancelled'
+              : null
+      const change = notice
+        ? { notices: { [notice]: on } }
+        : /histor|entrar|login/.test(q)
+          ? { customerLogin: on }
+          : { notifyOrders: on }
+      return [
+        ...say.text('Confira a mudança no WhatsApp:'),
+        ...say.tool('update_whatsapp_settings', change),
+      ]
+    }
+    return [
+      ...say.reasoning('Vejo a conexão e as mensagens de hoje.'),
+      ...say.tool('whatsapp_status', {}),
+    ]
+  }
   if (/(fecha|fechar|abre|abrir) a loja/.test(q)) {
     const status = /abr/.test(q.match(/(fecha|fechar|abre|abrir) a loja/)![1]) ? 'open' : 'closed'
     return [
@@ -260,6 +294,14 @@ function summarize(results: ToolResult[]) {
           return `Pronto: ${data.updated} item(ns) alterado(s).`
         case 'set_store_status':
           return data.isOpen ? 'Pronto: a loja está aberta.' : 'Pronto: a loja está fechada.'
+        case 'whatsapp_status': {
+          const sent = data.today.sent + data.today.delivered + data.today.read
+          return data.broken || data.paymentIssue
+            ? 'O WhatsApp precisa de atenção: veja o problema no cartão.'
+            : `WhatsApp **${data.number}**: ${sent} mensagens hoje, ${data.today.failed} falharam.`
+        }
+        case 'update_whatsapp_settings':
+          return 'Pronto: o WhatsApp foi atualizado.'
         default:
           return 'Pronto.'
       }

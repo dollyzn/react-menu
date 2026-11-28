@@ -103,6 +103,8 @@ export const panelTagsAfterWrite = (storeId: string) => [
   { type: "Partner" as const, id: `sales-${storeId}` },
   { type: "Partner" as const, id: `requests-${storeId}` },
   { type: "Kitchen" as const, id: storeId },
+  // WhatsApp (ADR 0025): the notices turned on or off, as the tab shows them.
+  { type: "WhatsApp" as const, id: storeId },
 ];
 
 export const {
