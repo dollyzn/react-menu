@@ -1,4 +1,5 @@
 import vine from '@vinejs/vine'
+import { sameText } from '#helpers/like'
 
 const name = vine.string().trim()
 const password = vine.string().minLength(6).maxLength(512)
@@ -18,7 +19,12 @@ const storeValidator = vine.create(
       .trim()
       .normalizeEmail()
       .unique(async (db, value) => {
-        const match = await db.from('users').select('id').where('email', value).first()
+        // Any case: "Ana@x" and "ana@x" are one address.
+        const match = await db
+          .from('users')
+          .select('id')
+          .whereRaw(...sameText('email', value))
+          .first()
         return !match
       }),
     password,
@@ -38,7 +44,7 @@ const updateValidator = vine.create(
         const match = await db
           .from('users')
           .select('id')
-          .where('email', value)
+          .whereRaw(...sameText('email', value))
           .andWhereNot('id', userId)
           .first()
 
