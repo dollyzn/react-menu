@@ -140,7 +140,7 @@ test("partners: managers follow the table, settle a sale and choose the menu", a
 
     // The partner's page: breadcrumb with its name, the tabs. Its first visit
     // compiles the route on the dev server (slow on CI) before the name loads.
-    await expect(page).toHaveURL(/\/partners\/[0-9a-f-]{36}/);
+    await expect(page).toHaveURL(/\/partners\/[0-9a-f-]{36}/, { timeout: 30_000 });
     await expect(page.getByRole("navigation", { name: "breadcrumb" }).getByText("Açaí da Praça")).toBeVisible({
       timeout: 15_000,
     });
