@@ -5,7 +5,7 @@ import { created, messageOnly, ok, updated } from '#helpers/api_response'
 import Store from '#models/store'
 import type Payment from '#models/payment'
 import type Order from '#models/order'
-import OrderService from '#services/order_service'
+import OrderRepository from '#repositories/order_repository'
 import PointService from '#services/point_service'
 import PartnerService from '#services/partner_service'
 import { isPartnerArea } from '#middleware/store_access_middleware'
@@ -56,7 +56,7 @@ function charge(
 export default class PointController {
   constructor(
     private point: PointService,
-    private orders: OrderService,
+    private orders: OrderRepository,
     private partners: PartnerService
   ) {}
 

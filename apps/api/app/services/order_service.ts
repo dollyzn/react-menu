@@ -1,74 +1,37 @@
-import { displayName } from '#orders/display_name'
-import type { Infer } from '@vinejs/vine/types'
-import type { orderListValidator } from '#validators/order'
 import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { DateTime } from 'luxon'
-import { containing } from '#helpers/like'
 import type { OrderLineInput } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
+import CancelRequestStatus from '#enums/cancel_request_status'
+import type CounterPaymentMethod from '#enums/counter_payment_method'
 import OrderChannel from '#enums/order_channel'
 import OrderStatus from '#enums/order_status'
 import PaymentMethod, { isOnlinePayment } from '#enums/payment_method'
 import PaymentStatus from '#enums/payment_status'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import { money } from '#helpers/money'
 import { normalizeBrazilianPhone } from '#helpers/phone'
-import WhatsAppMessageService from '#services/whatsapp_message_service'
-import {
-  broadcastOrderTracking,
-  broadcastPartnerEvent,
-  broadcastStoreEvent,
-} from '#helpers/realtime'
-import CancelRequestStatus from '#enums/cancel_request_status'
-import OrderCancelRequest from '#models/order_cancel_request'
-import PartnerService, { sellsItem } from '#services/partner_service'
-import { commissionFor } from '#partners/commission'
-import type Addon from '#models/addon'
 import Customer from '#models/customer'
 import Item from '#models/item'
 import Order from '#models/order'
-import OrderReceipt from '#models/order_receipt'
-import Payment from '#models/payment'
+import OrderCancelRequest from '#models/order_cancel_request'
 import OrderItem from '#models/order_item'
 import OrderItemAddon from '#models/order_item_addon'
-import { optionPrice, pickPrice, type default as OptionGroup } from '#models/option_group'
+import OrderReceipt from '#models/order_receipt'
 import OrderStatusHistory from '#models/order_status_history'
+import Payment from '#models/payment'
 import Store from '#models/store'
 import type User from '#models/user'
+import { assertExpected, assertInQueue, assertNotPartnerOrder, debtorOf } from '#orders/guards'
 import { ACTIVE_STATUSES, canTransition } from '#orders/order_state'
+import { linesTotal, priceLine, stockLines, type PricedLine } from '#orders/pricing'
+import { commissionFor } from '#partners/commission'
+import OrderRepository from '#repositories/order_repository'
 import InventoryService from '#services/inventory_service'
-import NotificationService from '#services/notification_service'
-import type CounterPaymentMethod from '#enums/counter_payment_method'
-import NotifyOrderReady from '#jobs/notify_order_ready'
-import PushService from '#services/push_service'
-import logger from '@adonisjs/core/services/logger'
-
-/** Business day boundaries follow the restaurant, not UTC. */
-export const BUSINESS_TIMEZONE = 'America/Sao_Paulo'
-
-const MAX_QUANTITY_PER_LINE = 50
-const money = (value: number) => Math.round(value * 100) / 100
-
-export type PayLaterSort = 'createdAt:asc' | 'createdAt:desc' | 'amountDue:desc' | 'amountDue:asc'
-export type PayLaterCustomerSort = 'due:desc' | 'since:asc' | 'name:asc'
-
-/**
- * A partner's order (ADR 0024) is paid only on the partner's machine, so
- * the money always reaches the store's account: no cash, no "pagar
- * depois", no items added at the counter.
- */
-function assertNotPartnerOrder(order: Order) {
-  if (order.partnerId) {
-    throw new AppException(
-      'Pedido de parceiro: ele é pago só na maquininha do parceiro.',
-      409,
-      'E_PARTNER_ORDER'
-    )
-  }
-}
-
-/** Who owes a "pagar depois" order: the phone, or the name when it has none. */
-const DEBTOR = `coalesce(customer_phone, 'name:' || customer_name)`
+import OrderEventsService from '#services/order_events_service'
+import PartnerService, { sellsItem } from '#services/partner_service'
 
 export type CreateOrderInput = {
   channel: OrderChannel
@@ -98,18 +61,13 @@ export type CreateOrderInput = {
   whatsappOptIn?: boolean
 }
 
-/** The order history's filters ("Histórico"): what the list endpoint validated. */
-export type HistoryFilters = Infer<typeof orderListValidator>
-type HistoryFacet = 'status' | 'channel' | 'paymentMethod'
-
 @inject()
 export default class OrderService {
   constructor(
+    private orders: OrderRepository,
+    private events: OrderEventsService,
     private inventory: InventoryService,
-    private notifications: NotificationService,
-    private push: PushService,
-    private partners: PartnerService,
-    private whatsapp: WhatsAppMessageService
+    private partners: PartnerService
   ) {}
 
   /**
@@ -149,8 +107,8 @@ export default class OrderService {
           )
         }
       }
-      await this.inventory.assertStock(store, this.stockLines(priced), trx)
-      const subtotal = money(priced.reduce((sum, line) => sum + line.total, 0))
+      await this.inventory.assertStock(store, stockLines(priced), trx)
+      const subtotal = linesTotal(priced)
 
       const phone = input.customer.phone ? normalizeBrazilianPhone(input.customer.phone) : null
       if (input.customer.phone && !phone) {
@@ -273,12 +231,12 @@ export default class OrderService {
 
     // A retry of an order that already exists: no new events or notifications.
     if (!result.replayed) {
-      await this.afterChange(result.order, {
+      await this.events.afterChange(result.order, {
         type: 'order.created',
         notifyStaff: result.order.status !== OrderStatus.PENDING_PAYMENT,
       })
     }
-    return await this.find(storeId, result.order.id)
+    return await this.orders.find(storeId, result.order.id)
   }
 
   /**
@@ -317,12 +275,12 @@ export default class OrderService {
       // Paid or cancelled while the cashier had it open: say so, never "received".
       if (meta.counterMethod) await this.assertReceivable(order, meta.counterMethod, trx)
       if (order.paymentStatus === PaymentStatus.PAID) return false
-      if (meta.counterMethod) this.assertExpected(order, meta.expected)
+      if (meta.counterMethod) assertExpected(order.amountDue, meta.expected)
       wasAwaitingPayment = order.status === OrderStatus.PENDING_PAYMENT
       return await this.receive(order, meta, trx, actor)
     })
 
-    if (changed) await this.afterChange(order, { notifyStaff: wasAwaitingPayment })
+    if (changed) await this.events.afterChange(order, { notifyStaff: wasAwaitingPayment })
     return order
   }
 
@@ -420,7 +378,7 @@ export default class OrderService {
     },
     actor: User
   ) {
-    const order = await this.find(storeId, orderId)
+    const order = await this.orders.find(storeId, orderId)
     assertNotPartnerOrder(order)
     const key = input.idempotencyKey || null
     const added = await db.transaction(async (trx) => {
@@ -434,7 +392,7 @@ export default class OrderService {
       ) {
         return false
       }
-      this.assertInQueue(order)
+      assertInQueue(order)
       // A charge waiting on the card machine was sent for the old total.
       const waiting = await Payment.waitingOnMachine(order.id, trx)
       if (waiting) {
@@ -447,16 +405,16 @@ export default class OrderService {
 
       const store = await Store.findOrFail(storeId, { client: trx })
       const priced = await this.priceLines(store, input.lines, trx)
-      const stockLines = this.stockLines(priced)
-      await this.inventory.assertStock(store, stockLines, trx)
+      const stock = stockLines(priced)
+      await this.inventory.assertStock(store, stock, trx)
       await this.createLines(order.id, priced, trx, {
         addedAt: DateTime.now(),
         addedById: actor.id,
         additionKey: key,
       })
-      await this.inventory.consumeForLines(order, store, stockLines, trx)
+      await this.inventory.consumeForLines(order, store, stock, trx)
 
-      const amount = money(priced.reduce((sum, line) => sum + line.total, 0))
+      const amount = linesTotal(priced)
       order.subtotal = money(order.subtotal + amount)
       order.total = money(order.total + amount)
       if (order.amountDue > 0 && order.paymentStatus === PaymentStatus.PAID) {
@@ -464,45 +422,20 @@ export default class OrderService {
       }
       await order.useTransaction(trx).save()
       if (input.counterMethod) {
-        this.assertExpected(order, input.amount)
+        assertExpected(order.amountDue, input.amount)
         await this.receive(order, { counterMethod: input.counterMethod }, trx, actor)
       }
       return true
     })
 
-    if (added) await this.afterChange(order)
-    return await this.find(storeId, orderId)
-  }
-
-  /**
-   * The amount the cashier confirmed must still be what is due: someone else
-   * may have added items or received part of it meanwhile. Nothing is
-   * recorded (the caller's transaction rolls back) and the screen shows the
-   * new amount.
-   */
-  private assertExpected(order: Order, expected: number | undefined) {
-    if (expected === undefined || Math.abs(expected - order.amountDue) < 0.005) return
-    throw new AppException(
-      `O valor a receber mudou para ${order.amountDue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}. Confira e confirme de novo.`,
-      409,
-      'E_AMOUNT_CHANGED',
-      { amountDue: order.amountDue }
-    )
-  }
-
-  private stockLines(priced: Awaited<ReturnType<OrderService['priceLines']>>) {
-    return priced.map((line) => ({
-      itemId: line.item.id,
-      addonIds: line.addons.map((addon) => addon.id),
-      quantity: line.quantity,
-      name: line.item.name,
-    }))
+    if (added) await this.events.afterChange(order)
+    return await this.orders.find(storeId, orderId)
   }
 
   /** Priced lines become rows: names and prices are snapshots, like the whole order. */
   private async createLines(
     orderId: string,
-    priced: Awaited<ReturnType<OrderService['priceLines']>>,
+    priced: PricedLine<Item>[],
     trx: TransactionClientContract,
     extra: { addedAt?: DateTime; addedById?: string; additionKey?: string | null } = {}
   ) {
@@ -536,28 +469,6 @@ export default class OrderService {
         { client: trx }
       )
     }
-  }
-
-  /** Items are added only while nothing of the order was made. */
-  private assertInQueue(order: Order) {
-    if (order.status === OrderStatus.RECEIVED) return
-    const [message, code] =
-      order.status === OrderStatus.PREPARING || order.status === OrderStatus.READY
-        ? [
-            'O pedido já entrou em preparo. Lance o que faltou como um pedido novo.',
-            'E_ORDER_STARTED',
-          ]
-        : order.status === OrderStatus.CANCELLED
-          ? ['Este pedido foi cancelado.', 'E_ORDER_CANCELLED']
-          : order.status === OrderStatus.COMPLETED
-            ? ['Este pedido já foi entregue.', 'E_ORDER_OVER']
-            : order.channel === OrderChannel.POS
-              ? [
-                  'Este pedido ainda espera o pagamento na maquininha. Receba-o antes de adicionar.',
-                  'E_ORDER_NOT_IN_QUEUE',
-                ]
-              : ['Este pedido ainda espera o pagamento online.', 'E_ORDER_NOT_IN_QUEUE']
-    throw new AppException(message, 409, code)
   }
 
   /**
@@ -603,7 +514,7 @@ export default class OrderService {
       await order.save()
       return true
     })
-    if (changed) await this.afterChange(order)
+    if (changed) await this.events.afterChange(order)
     return order
   }
 
@@ -617,7 +528,7 @@ export default class OrderService {
       await order.save()
       return true
     })
-    if (changed) await this.afterChange(order)
+    if (changed) await this.events.afterChange(order)
     return order
   }
 
@@ -671,7 +582,7 @@ export default class OrderService {
       return [...orders.values()]
     })
 
-    for (const order of changed) await this.afterChange(order)
+    for (const order of changed) await this.events.afterChange(order)
   }
 
   /**
@@ -679,7 +590,7 @@ export default class OrderService {
    * recorded with how it was paid ("Receber pagamento"), never assumed here.
    */
   async complete(storeId: string, orderId: string, actor?: User) {
-    const order = await this.find(storeId, orderId)
+    const order = await this.orders.find(storeId, orderId)
     // Idempotent: a retried "Entregar" after a lost response is a success.
     if (order.status === OrderStatus.COMPLETED) return order
     const changed = await db.transaction(async (trx) => {
@@ -705,7 +616,7 @@ export default class OrderService {
       await order.save()
       return true
     })
-    if (changed) await this.afterChange(order)
+    if (changed) await this.events.afterChange(order)
     return order
   }
 
@@ -734,7 +645,7 @@ export default class OrderService {
     } = {}
   ) {
     let answered: OrderCancelRequest[] = []
-    const order = await this.find(storeId, orderId)
+    const order = await this.orders.find(storeId, orderId)
     // Idempotent: cancelling twice (a double tap, the expiry job meanwhile)
     // must not reverse the stock twice.
     if (order.status === OrderStatus.CANCELLED) return order
@@ -791,32 +702,10 @@ export default class OrderService {
       return true
     })
     if (changed) {
-      await this.afterChange(order)
-      if (!requesterTold) await this.tellRequesters(order, answered, actor)
+      await this.events.afterChange(order)
+      if (!requesterTold) await this.events.tellRequesters(order, answered, actor)
     }
     return order
-  }
-
-  /** Cancelled another way (the board, the expiry): whoever asked to cancel is told it was. */
-  private async tellRequesters(order: Order, requests: OrderCancelRequest[], actor?: User) {
-    for (const request of requests) {
-      if (!request.requestedById) continue
-      try {
-        await this.notifications.notify(
-          'order.cancel_decided',
-          {
-            storeId: order.storeId,
-            orderNumber: order.number,
-            approved: true,
-            decidedBy: actor ? (actor.name ?? actor.email) : 'A loja',
-            note: null,
-          },
-          { userIds: [request.requestedById], storeId: order.storeId }
-        )
-      } catch (error) {
-        logger.warn({ err: error, orderId: order.id }, 'could not tell who asked to cancel')
-      }
-    }
   }
 
   /**
@@ -824,7 +713,7 @@ export default class OrderService {
    * store handed it to them. Repeating it is a success.
    */
   async deliverToCustomer(storeId: string, partnerId: string, orderId: string, actor: User) {
-    const order = await this.findForPartner(storeId, partnerId, orderId)
+    const order = await this.orders.findForPartner(storeId, partnerId, orderId)
     if (order.partnerDeliveredAt) return order
     const changed = await db.transaction(async (trx) => {
       await this.lock(order, trx)
@@ -843,54 +732,8 @@ export default class OrderService {
       await order.useTransaction(trx).save()
       return true
     })
-    if (changed) {
-      broadcastPartnerEvent({
-        type: 'partner.orders.changed',
-        storeId,
-        partnerId,
-        orderId: order.id,
-      })
-    }
+    if (changed) this.events.partnerOrdersChanged(order)
     return order
-  }
-
-  /** One of a partner's orders (404 for anyone else's). */
-  async findForPartner(storeId: string, partnerId: string, orderId: string) {
-    const order = await Order.query()
-      .where({ id: orderId, storeId, partnerId })
-      .preload('items', (items) => items.preload('addons').orderBy('id'))
-      .preload('cancelRequests', (requests) =>
-        requests.orderBy('id', 'desc').preload('requestedBy').preload('decidedBy')
-      )
-      .first()
-    if (!order) throw new AppException('Pedido não encontrado', 404)
-    return order
-  }
-
-  /**
-   * A partner's board (ADR 0024): what is still going on (any day), plus a
-   * business day's orders (today by default).
-   */
-  async listForPartner(storeId: string, partnerId: string, filters: { date?: DateTime } = {}) {
-    const date = (filters.date ?? DateTime.now().setZone(BUSINESS_TIMEZONE)).toISODate()!
-    const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()!
-    return await Order.query()
-      .where({ storeId, partnerId })
-      .where((scope) => {
-        scope.where('business_date', date)
-        if (date === today) {
-          scope
-            .orWhereIn('status', [...ACTIVE_STATUSES, OrderStatus.PENDING_PAYMENT])
-            .orWhere((open) =>
-              open.where('status', OrderStatus.COMPLETED).whereNull('partner_delivered_at')
-            )
-        }
-      })
-      .preload('items', (items) => items.preload('addons').orderBy('id'))
-      .preload('cancelRequests', (requests) =>
-        requests.orderBy('id', 'desc').preload('requestedBy').preload('decidedBy')
-      )
-      .orderBy('createdAt', 'desc')
   }
 
   private async pendingCancelRequest(order: Order, trx: TransactionClientContract) {
@@ -930,7 +773,7 @@ export default class OrderService {
     input: { name?: string | null; phone?: string | null },
     actor?: User
   ) {
-    const order = await this.find(storeId, orderId)
+    const order = await this.orders.find(storeId, orderId)
     assertNotPartnerOrder(order)
     const given = input.phone ? normalizeBrazilianPhone(input.phone) : null
     if (input.phone && !given) {
@@ -995,178 +838,8 @@ export default class OrderService {
       await order.useTransaction(trx).save()
       return true
     })
-    if (changed) await this.afterChange(order)
+    if (changed) await this.events.afterChange(order)
     return order
-  }
-
-  /**
-   * "Pagar depois" still open, any day: oldest first (the managers' list),
-   * with who sent each one that way.
-   */
-  async listPayLater(
-    storeId: string,
-    filters: {
-      customerName?: string
-      sort?: PayLaterSort
-      page?: number
-      perPage?: number
-    } = {}
-  ) {
-    const search = filters.customerName?.trim()
-    const digits = search?.replace(/\D/g, '') ?? ''
-    const [column, direction] = (filters.sort ?? 'createdAt:asc').split(':') as [
-      'createdAt' | 'amountDue',
-      'asc' | 'desc',
-    ]
-    return await this.openPayLater(storeId)
-      .if(search, (query) =>
-        query.where((match) => {
-          match.whereILike('customer_name', containing(search!))
-          // "#12" or "12": the order number; 4+ digits: part of the phone.
-          if (/^#?\d{1,5}$/.test(search!)) match.orWhere('number', Number(digits))
-          if (digits.length >= 4) match.orWhere('customer_phone', 'like', `%${digits}%`)
-        })
-      )
-      .preload('items', (items) => items.preload('addons').orderBy('id'))
-      .preload('payLaterBy')
-      // Allowlisted: what is still owed, or when it was placed.
-      .if(
-        column === 'amountDue',
-        (query) =>
-          query.orderByRaw(`(total - amount_paid) ${direction === 'desc' ? 'desc' : 'asc'}`),
-        (query) => query.orderBy('created_at', direction)
-      )
-      .orderBy('id')
-      .paginate(filters.page ?? 1, filters.perPage ?? 20)
-  }
-
-  /**
-   * The tab's count and the list's summary: how many are open, how much,
-   * and who owes the most (one customer per phone, or per name without one).
-   */
-  async payLaterSummary(storeId: string) {
-    const rows = await this.openPayLater(storeId)
-      .select(
-        db.raw(`${DEBTOR} as debtor`),
-        db.raw('(array_agg(customer_name order by created_at desc))[1] as name'),
-        db.raw('max(customer_phone) as phone'),
-        db.raw('count(*)::int as orders'),
-        db.raw('sum(total - amount_paid) as due'),
-        db.raw('min(created_at) as since')
-      )
-      .groupByRaw(DEBTOR)
-      .orderByRaw('due desc, name asc')
-      .pojo<{
-        debtor: string
-        name: string
-        phone: string | null
-        orders: number
-        due: string
-        since: Date
-      }>()
-    const debtors = rows.map((row) => ({
-      name: row.name,
-      phone: row.phone,
-      orders: Number(row.orders),
-      due: money(Number(row.due)),
-    }))
-    return {
-      count: debtors.reduce((sum, debtor) => sum + debtor.orders, 0),
-      total: money(debtors.reduce((sum, debtor) => sum + debtor.due, 0)),
-      customers: debtors.length,
-      /** When the oldest open one was placed. */
-      since: rows.length
-        ? DateTime.fromJSDate(
-            new Date(rows.reduce((min, row) => (row.since < min ? row.since : min), rows[0].since))
-          ).toISO()
-        : null,
-      // The ones the counter charges first.
-      debtors: debtors.slice(0, 12),
-    }
-  }
-
-  /**
-   * "Pagar depois" still open, by customer (one per phone, or per name
-   * without one, as in the summary): what each owes and since when, with
-   * their open orders oldest first. The search finds a customer by name,
-   * phone or an order's number.
-   */
-  async listPayLaterCustomers(
-    storeId: string,
-    filters: { search?: string; sort?: PayLaterCustomerSort; page?: number; perPage?: number } = {}
-  ) {
-    const search = filters.search?.trim()
-    const digits = search?.replace(/\D/g, '') ?? ''
-    const page = filters.page ?? 1
-    const perPage = filters.perPage ?? 20
-    // The search only finds the customers: what they owe counts all their open orders.
-    const hits = search
-      ? await this.openPayLater(storeId)
-          .where((match) => {
-            match.whereILike('customer_name', containing(search))
-            if (/^#?\d{1,5}$/.test(search)) match.orWhere('number', Number(digits))
-            if (digits.length >= 4) match.orWhere('customer_phone', 'like', `%${digits}%`)
-          })
-          .select(db.raw(`distinct ${DEBTOR} as debtor`))
-          .pojo<{ debtor: string }>()
-      : null
-    const found = hits?.map((row) => row.debtor) ?? null
-    const matching = () =>
-      this.openPayLater(storeId).if(found, (query) =>
-        query.whereRaw(`${DEBTOR} = any(?)`, [found!])
-      )
-    const grouped = matching()
-      .select(
-        db.raw(`${DEBTOR} as debtor`),
-        db.raw('(array_agg(customer_name order by created_at desc))[1] as name'),
-        db.raw('max(customer_phone) as phone'),
-        db.raw('sum(total - amount_paid) as due'),
-        db.raw('min(created_at) as since')
-      )
-      .groupByRaw(DEBTOR)
-    const order = {
-      // `debtor` last: a stable order for the pages (ties would repeat or skip customers).
-      'due:desc': 'due desc, since asc, debtor asc',
-      'since:asc': 'since asc, due desc, debtor asc',
-      'name:asc': 'lower((array_agg(customer_name order by created_at desc))[1]) asc, debtor asc',
-    }[filters.sort ?? 'due:desc']
-    const rows = await grouped
-      .orderByRaw(order)
-      .limit(perPage)
-      .offset((page - 1) * perPage)
-      .pojo<{ debtor: string; name: string; phone: string | null; due: string; since: Date }>()
-    const [{ total }] = await matching()
-      .select(db.raw(`count(distinct ${DEBTOR})::int as total`))
-      .pojo<{ total: number }>()
-    const keys = rows.map((row) => row.debtor)
-    const orders = keys.length
-      ? await this.openPayLater(storeId)
-          .whereRaw(`${DEBTOR} = any(?)`, [keys])
-          .preload('items', (items) => items.preload('addons').orderBy('id'))
-          .preload('payLaterBy')
-          .orderBy('created_at', 'asc')
-          .orderBy('id')
-      : []
-    const lastPage = Math.max(1, Math.ceil(Number(total) / perPage))
-    return {
-      data: rows.map((row) => ({
-        key: row.debtor,
-        name: row.name,
-        phone: row.phone,
-        due: money(Number(row.due)),
-        since: DateTime.fromJSDate(new Date(row.since)).toISO()!,
-        orders: orders.filter(
-          (open) => (open.customerPhone ?? `name:${open.customerName}`) === row.debtor
-        ),
-      })),
-      meta: {
-        total: Number(total),
-        perPage,
-        currentPage: page,
-        lastPage,
-        firstPage: 1,
-      },
-    }
   }
 
   /**
@@ -1195,16 +868,13 @@ export default class OrderService {
         'E_NOT_PAY_LATER'
       )
     }
-    if (
-      new Set(orders.map((order) => order.customerPhone ?? `name:${order.customerName}`)).size > 1
-    ) {
+    if (new Set(orders.map(debtorOf)).size > 1) {
       throw new AppException(
         'Escolha pedidos de um cliente só para receber juntos.',
         422,
         'E_MIXED_CUSTOMERS'
       )
     }
-    const debtorOf = (order: Order) => order.customerPhone ?? `name:${order.customerName}`
     let amount = 0
     const received = await db.transaction(async (trx) => {
       for (const order of orders) {
@@ -1223,14 +893,7 @@ export default class OrderService {
       const due = money(open.reduce((sum, order) => sum + order.amountDue, 0))
       // Everything already received this way: a repeat of a request that went through.
       if (open.length === 0) return []
-      if (Math.abs(due - input.amount) >= 0.005) {
-        throw new AppException(
-          `O valor a receber mudou para ${due.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}. Confira e confirme de novo.`,
-          409,
-          'E_AMOUNT_CHANGED',
-          { amountDue: due }
-        )
-      }
+      assertExpected(due, input.amount)
       const changed: Order[] = []
       for (const order of open) {
         const owed = order.amountDue
@@ -1241,126 +904,8 @@ export default class OrderService {
       }
       return changed
     })
-    for (const order of received) await this.afterChange(order)
+    for (const order of received) await this.events.afterChange(order)
     return { orders: received.length, amount }
-  }
-
-  /** "Pagar depois" still open: not paid, not cancelled. */
-  private openPayLater(storeId: string) {
-    return Order.query()
-      .where({ storeId })
-      .whereNotNull('payLaterAt')
-      .whereNot('paymentStatus', PaymentStatus.PAID)
-      .whereNot('status', OrderStatus.CANCELLED)
-  }
-
-  async list(storeId: string, filters: { statuses?: OrderStatus[]; date?: DateTime } = {}) {
-    const date = (filters.date ?? DateTime.now().setZone(BUSINESS_TIMEZONE)).toISODate()!
-    return await Order.query()
-      .where({ storeId })
-      .where('business_date', date)
-      .if(filters.statuses?.length, (query) => query.whereIn('status', filters.statuses!))
-      .preload('items', (items) => items.preload('addons').orderBy('id'))
-      .preload('partner')
-      .preload('cancelRequests', (requests) =>
-        requests.where('status', CancelRequestStatus.PENDING).preload('requestedBy')
-      )
-      .orderBy('createdAt', 'asc')
-  }
-
-  /** Paginated order history with filters (staff "Histórico"). */
-  async listHistory(storeId: string, filters: HistoryFilters) {
-    const [column, direction] = (filters.sort ?? 'createdAt:desc').split(':') as [
-      'createdAt' | 'total',
-      'asc' | 'desc',
-    ]
-    return await this.historyQuery(storeId, filters)
-      .preload('items', (items) => items.preload('addons').orderBy('id'))
-      .orderBy(column === 'total' ? 'total' : 'created_at', direction)
-      .paginate(filters.page ?? 1, filters.perPage ?? 20)
-  }
-
-  /**
-   * How many orders each option of the history's filters would show: the
-   * search, the period and the other filters apply, the filter's own choice
-   * doesn't (so the rest of its options can still be picked).
-   */
-  async historyFacets(storeId: string, filters: HistoryFilters) {
-    const count = async (facet: HistoryFacet, column: string) => {
-      const rows = await this.historyQuery(storeId, filters, facet)
-        .select(column)
-        .count('* as total')
-        .groupBy(column)
-        .pojo<Record<string, string | number>>()
-      return Object.fromEntries(rows.map((row) => [String(row[column]), Number(row.total)]))
-    }
-    // One after the other: inside a transaction they share one connection.
-    const status = await count('status', 'status')
-    const channel = await count('channel', 'channel')
-    const paymentMethod = await count('paymentMethod', 'payment_method')
-    return { status, channel, paymentMethod }
-  }
-
-  /** The history's filters on a query; `except` leaves one of them out (for its counts). */
-  private historyQuery(storeId: string, filters: HistoryFilters, except?: HistoryFacet) {
-    const [from, to] = (filters.createdAt ?? '~').split('~')
-    const search = filters.customerName?.trim()
-    const digits = search?.replace(/\D/g, '') ?? ''
-    const use = (facet: HistoryFacet, values?: string[]) =>
-      except !== facet && Boolean(values?.length)
-
-    return Order.query()
-      .where({ storeId })
-      .if(from, (query) => query.where('business_date', '>=', from))
-      .if(to, (query) => query.where('business_date', '<=', to))
-      .if(use('status', filters.status), (query) => query.whereIn('status', filters.status!))
-      .if(use('channel', filters.channel), (query) => query.whereIn('channel', filters.channel!))
-      .if(use('paymentMethod', filters.paymentMethod), (query) =>
-        query.whereIn('payment_method', filters.paymentMethod!)
-      )
-      .if(search, (query) =>
-        query.where((match) => {
-          match.whereILike('customer_name', `%${search}%`)
-          // "#12" or "12": the order number; 8+ digits: part of the phone.
-          if (/^#?\d{1,5}$/.test(search!)) match.orWhere('number', Number(digits))
-          if (digits.length >= 4) match.orWhere('customer_phone', 'like', `%${digits}%`)
-        })
-      )
-  }
-
-  async find(storeId: string, orderId: string) {
-    const order = await Order.query()
-      .where({ id: orderId, storeId })
-      .preload('items', (items) => items.preload('addons').orderBy('id'))
-      .preload('history', (history) => history.preload('user').orderBy('id'))
-      .preload('partner')
-      .preload('cancelRequests', (requests) =>
-        requests.where('status', CancelRequestStatus.PENDING).preload('requestedBy')
-      )
-      .first()
-    if (!order) throw new AppException('Pedido não encontrado', 404)
-    return order
-  }
-
-  async findByToken(publicToken: string) {
-    const order = await Order.query()
-      .where({ publicToken })
-      .preload('items', (items) => items.preload('addons').orderBy('id'))
-      .preload('history')
-      .preload('store')
-      .first()
-    if (!order) throw new AppException('Pedido não encontrado', 404)
-    return order
-  }
-
-  /** Orders of the given public tokens (a device's own history), newest first. */
-  async findManyByToken(publicTokens: string[]) {
-    if (publicTokens.length === 0) return []
-    return await Order.query()
-      .whereIn('publicToken', publicTokens)
-      .preload('items', (items) => items.orderBy('id'))
-      .preload('store')
-      .orderBy('createdAt', 'desc')
   }
 
   private assertCanOrder(store: Store, input: CreateOrderInput) {
@@ -1386,6 +931,7 @@ export default class OrderService {
     }
   }
 
+  /** Loads the lines' items as the menu shows them, and prices each one (`#orders/pricing`). */
   private async priceLines(store: Store, lines: OrderLineInput[], trx: TransactionClientContract) {
     const itemIds = [...new Set(lines.map((line) => line.itemId))]
     const items = await Item.query({ client: trx })
@@ -1401,133 +947,13 @@ export default class OrderService {
           .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
       )
     const unavailable = await this.inventory.unavailable(store, trx)
-
-    return lines.map((line) => {
-      const item = items.find((candidate) => candidate.id === line.itemId)
-      if (!item) throw new AppException('Um dos itens não existe mais no cardápio.', 422)
-      if (!item.isAvailable || unavailable.items.has(item.id)) {
-        throw new AppException(`${item.name} está indisponível no momento.`, 422, 'E_UNAVAILABLE')
-      }
-      if (
-        !Number.isInteger(line.quantity) ||
-        line.quantity < 1 ||
-        line.quantity > MAX_QUANTITY_PER_LINE
-      ) {
-        throw new AppException(`Quantidade inválida para ${item.name}.`, 422)
-      }
-
-      // Each pick knows its group: the group sets the price and the label
-      // ("Recheio extra: Carne"), and the same add-on may sit in two groups.
-      // A group that allows repeats keeps each pick ("Queijo" twice).
-      const picks = new Map<string, { addon: Addon; group: OptionGroup | null }>()
-      const pick = (addon: Addon, group: OptionGroup | null) => {
-        const key = `${group?.id ?? ''}:${addon.id}`
-        if (!group?.allowRepeat) return picks.set(key, { addon, group })
-        let n = 0
-        while (picks.has(`${key}#${n}`)) n++
-        return picks.set(`${key}#${n}`, { addon, group })
-      }
-      for (const choice of line.choices ?? []) {
-        const group = item.optionGroups.find((candidate) => candidate.id === choice.groupId)
-        const addon = group?.options.find((option) => option.id === choice.addonId)
-        if (!group || !addon) throw new AppException(`Adicional inválido para ${item.name}.`, 422)
-        pick(addon, group)
-      }
-      const pickedIn = (group: OptionGroup) =>
-        [...picks.values()].filter((entry) => entry.group?.id === group.id).length
-      for (const addonId of new Set(line.addonIds ?? [])) {
-        // Bags saved before `choices` send group options here too, as the
-        // groups counted them then: the first group (in the item's order)
-        // that offers it and still has room, else a free add-on.
-        const offering = item.optionGroups.filter((candidate) =>
-          candidate.options.some((option) => option.id === addonId)
-        )
-        const group =
-          offering.find((candidate) => pickedIn(candidate) < candidate.maxChoices) ??
-          (item.addons.some((candidate) => candidate.id === addonId) ? undefined : offering[0])
-        if (group) {
-          pick(
-            group.options.find((option) => option.id === addonId)!,
-            group
-          )
-          continue
-        }
-        const free = item.addons.find((candidate) => candidate.id === addonId)
-        if (!free) throw new AppException(`Adicional inválido para ${item.name}.`, 422)
-        pick(free, null)
-      }
-
-      // Choice groups: each one's minimum and maximum.
-      for (const group of item.optionGroups) {
-        const picked = pickedIn(group)
-        if (picked < group.minChoices || picked > group.maxChoices) {
-          const want =
-            group.minChoices === group.maxChoices
-              ? `${group.minChoices}`
-              : picked < group.minChoices
-                ? `pelo menos ${group.minChoices}`
-                : `até ${group.maxChoices}`
-          throw new AppException(
-            `${item.name}: escolha ${want} em "${group.name}".`,
-            422,
-            'E_CHOICE_REQUIRED'
-          )
-        }
-      }
-
-      // Groups priced by pick order: the nth pick (in the order chosen) costs
-      // the nth price, whichever option it is.
-      const priceOf = new Map<{ addon: Addon; group: OptionGroup | null }, number>()
-      const pickCount = new Map<string, number>()
-      for (const entry of picks.values()) {
-        if (!entry.group) continue
-        const index = pickCount.get(entry.group.id) ?? 0
-        pickCount.set(entry.group.id, index + 1)
-        priceOf.set(entry, pickPrice(entry.group, index) ?? optionPrice(entry.addon))
-      }
-
-      // Saved (and printed) like the menu shows them: groups in the item's
-      // order, each one's options in order, then the free add-ons.
-      const rank = ({ addon, group }: { addon: Addon; group: OptionGroup | null }) =>
-        group
-          ? item.optionGroups.indexOf(group) * 100 + group.options.indexOf(addon)
-          : Number.MAX_SAFE_INTEGER
-      const ranked = [...picks.values()].sort((a, b) => rank(a) - rank(b))
-      const addons = ranked.map((entry) => {
-        const { addon, group } = entry
-        if (!addon.isAvailable || unavailable.addons.has(addon.id)) {
-          throw new AppException(
-            `${addon.name} está indisponível no momento.`,
-            422,
-            'E_UNAVAILABLE'
-          )
-        }
-        return {
-          id: addon.id,
-          name: addon.name,
-          price: priceOf.get(entry) ?? addon.price,
-          groupName: group?.name ?? null,
-        }
-      })
-
-      const unitTotal = item.price + addons.reduce((sum, addon) => sum + addon.price, 0)
-      return {
-        item,
-        addons,
-        // "Pastel de Frango com Catupiry" on the staff screens (see OptionGroup.replacesInName).
-        displayName: displayName(
-          item.name,
-          // In the saved order, so the same picks always read the same.
-          ranked.map(({ addon, group }) => ({
-            name: addon.name,
-            replaces: group?.replacesInName ?? null,
-          }))
-        ),
-        quantity: line.quantity,
-        notes: line.notes?.trim() || null,
-        total: money(unitTotal * line.quantity),
-      }
-    })
+    return lines.map((line) =>
+      priceLine(
+        items.find((candidate) => candidate.id === line.itemId),
+        line,
+        unavailable
+      )
+    )
   }
 
   /** Received: stock is consumed; orders with nothing to cook are ready at once. */
@@ -1595,88 +1021,5 @@ export default class OrderService {
       { orderId: order.id, fromStatus: from, toStatus: to, userId: actor?.id ?? null },
       { client: trx }
     )
-  }
-
-  /**
-   * The customer's "avise quando ficar pronto" (push on the tracking page):
-   * sent once the order is ready, forgotten once it is over.
-   */
-  private async customerAlerts(order: Order) {
-    // Best effort: the change is already committed; a queue or DB hiccup here
-    // must not answer 500 nor skip the rest of the post-commit work.
-    try {
-      // WhatsApp notice (ADR 0025): once per state, when the customer asked.
-      await this.whatsapp.queueOrderNotice(order)
-    } catch (error) {
-      logger.warn({ err: error, orderId: order.id }, 'could not queue the WhatsApp notice')
-    }
-    try {
-      if (order.status === OrderStatus.COMPLETED || order.status === OrderStatus.CANCELLED) {
-        await this.push.forgetOrder(order.id)
-        return
-      }
-      if (order.status !== OrderStatus.READY || !order.readyAt) return
-      if (order.readyNotifiedAt && order.readyNotifiedAt >= order.readyAt) return
-      if (await this.push.hasOrderSubscriptions(order.id)) await NotifyOrderReady.dispatchFor(order)
-    } catch (error) {
-      logger.warn({ err: error, orderId: order.id }, 'could not handle the customer ready alert')
-    }
-  }
-
-  /** A partner's order changed: their screens refetch; ready and handed over are told. */
-  private async partnerAlerts(order: Order) {
-    broadcastPartnerEvent({
-      type: 'partner.orders.changed',
-      storeId: order.storeId,
-      partnerId: order.partnerId!,
-      orderId: order.id,
-    })
-    const alert = order.$extras.partnerAlert as OrderStatus | undefined
-    if (alert !== order.status) return
-    delete order.$extras.partnerAlert
-    try {
-      await this.notifications.notifyPartnerMembers(
-        order.storeId,
-        order.partnerId!,
-        alert === OrderStatus.READY ? 'partner.order_ready' : 'partner.order_handed_over',
-        { storeId: order.storeId, orderNumber: order.number, customerName: order.customerName }
-      )
-    } catch (error) {
-      logger.warn({ err: error, orderId: order.id }, 'could not notify the partner')
-    }
-  }
-
-  /** After commit: realtime hints for staff and the customer, and staff notifications. */
-  private async afterChange(
-    order: Order,
-    options: { type?: 'order.created' | 'order.updated'; notifyStaff?: boolean } = {}
-  ) {
-    const type = options.type ?? 'order.updated'
-    broadcastStoreEvent({ type, storeId: order.storeId, orderId: order.id, status: order.status })
-    broadcastOrderTracking(order.publicToken, {
-      type: 'order.updated',
-      status: order.status,
-      paymentStatus: order.paymentStatus,
-    })
-    await this.customerAlerts(order)
-    if (order.partnerId) await this.partnerAlerts(order)
-
-    // Staff are notified once an online order actually needs work (POS
-    // orders were entered by the staff themselves).
-    if (options.notifyStaff && order.channel === OrderChannel.ONLINE) {
-      // A plain query: on a model query the sum's alias never reached $extras
-      // (every notification said "0 itens").
-      const items = await db
-        .from('order_items')
-        .where('order_id', order.id)
-        .sum('quantity as total')
-        .first()
-      await this.notifications.notifyStoreMembers(order.storeId, 'order.received', {
-        storeId: order.storeId,
-        orderNumber: order.number,
-        customerName: order.customerName,
-        itemsCount: Number(items?.total ?? 0),
-      })
-    }
   }
 }

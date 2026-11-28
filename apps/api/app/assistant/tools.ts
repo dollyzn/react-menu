@@ -41,7 +41,8 @@ import OptionGroupService from '#services/option_group_service'
 import DashboardService from '#services/dashboard_service'
 import InventoryService from '#services/inventory_service'
 import ItemService from '#services/item_service'
-import OrderService, { BUSINESS_TIMEZONE, type HistoryFilters } from '#services/order_service'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import OrderRepository, { type HistoryFilters } from '#repositories/order_repository'
 import PaymentService from '#services/payment_service'
 import ReportService from '#services/report_service'
 import StoreService from '#services/store_service'
@@ -333,7 +334,7 @@ const ordersNow: ToolDefinition = {
   validate: (input) => noInput.validate(input),
   roles: everyone,
   async run(_input, ctx): Promise<AssistantOrdersNow> {
-    const orders = await app.container.make(OrderService)
+    const orders = await app.container.make(OrderRepository)
     const now = DateTime.now()
     const today = await orders.list(ctx.store.id, {
       statuses: [
@@ -408,7 +409,7 @@ const findOrders: ToolDefinition = {
   roles: managers,
   async run(input: Infer<typeof findOrdersInput>, ctx): Promise<AssistantFoundOrders> {
     const range = period(input.from, input.to)
-    const orders = await app.container.make(OrderService)
+    const orders = await app.container.make(OrderRepository)
     const page = await orders.listHistory(ctx.store.id, {
       createdAt: `${range.from}~${range.to}`,
       customerName: input.search || undefined,
@@ -441,7 +442,7 @@ const payLaterOpen: ToolDefinition = {
   validate: (input) => noInput.validate(input),
   roles: managers,
   async run(_input, ctx): Promise<AssistantPayLater> {
-    const orders = await app.container.make(OrderService)
+    const orders = await app.container.make(OrderRepository)
     const summary = await orders.payLaterSummary(ctx.store.id)
     return {
       count: summary.count,

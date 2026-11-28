@@ -1,6 +1,6 @@
 import { SUGGESTIONS_MARKER } from '#assistant/prompt'
 import { DateTime } from 'luxon'
-import { BUSINESS_TIMEZONE } from '#services/order_service'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { type ModelCall, say, scriptedModel, type StreamPart } from '#assistant/scripted_model'
 
 type Message = ModelCall['prompt'][number]

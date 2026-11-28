@@ -13,7 +13,7 @@ import {
   openingHoursError,
   type OpeningInterval,
 } from '#helpers/opening_hours'
-import { BUSINESS_TIMEZONE } from '#services/order_service'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { broadcastMenuChanged, broadcastStoreEvent } from '#helpers/realtime'
 import StoreRepository from '#repositories/store_repository'
 import NotificationService from '#services/notification_service'

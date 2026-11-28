@@ -9,7 +9,7 @@ import { UserStatusEnum } from '#enums/user_status'
 import NotificationPreference from '#models/notification_preference'
 import User from '#models/user'
 import ReportService from '#services/report_service'
-import { BUSINESS_TIMEZONE } from '#services/order_service'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import DailySummaryMail, { type StoreSummary } from '#mails/daily_summary_mail'
 
 /**

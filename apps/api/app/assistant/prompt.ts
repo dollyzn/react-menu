@@ -1,6 +1,6 @@
 import { DateTime } from 'luxon'
 import StoreRole from '#enums/store_role'
-import { BUSINESS_TIMEZONE } from '#services/order_service'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import type { ToolContext } from '#assistant/types'
 
 /**

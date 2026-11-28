@@ -3,7 +3,7 @@ import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import OrderStatus from '#enums/order_status'
 import StockMovementType from '#enums/stock_movement_type'
-import { BUSINESS_TIMEZONE } from '#services/order_service'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { ingredientBadge } from '#kitchen/ingredient_icons'
 
 /** Orders that count as sales: they reached the kitchen (paid online, or taken at the counter). */
