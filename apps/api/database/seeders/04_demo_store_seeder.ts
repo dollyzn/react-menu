@@ -31,7 +31,8 @@ export default class DemoStoreSeeder extends BaseSeeder {
   }
 
   private async createStore(): Promise<Store> {
-    const admin = await User.findByOrFail('email', env.get('ADMIN_USER'))
+    const admin = await User.findByEmail(env.get('ADMIN_USER'))
+    if (!admin) throw new Error('Seed the admin first (03_user_seeder).')
     const store = await Store.create({
       name: 'JJ Pastéis',
       slug: 'jj-pasteis',

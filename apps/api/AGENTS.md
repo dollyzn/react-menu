@@ -81,6 +81,10 @@ Imports use subpath aliases (`#services/*`, `#models/*`, ...) declared in
   `#helpers/like`, so `%` and `_` typed by someone are text. A lookup that
   must find one row (an e-mail, a name) uses `whereRaw(...sameText(column,
   value))`, never a bare `whereILike`: there `j_doe@x` finds `jxdoe@x`.
+  E-mails are one account per address in any case: `User.findByEmail`, the
+  user validators' `unique` and the index `users_email_lower_unique` (where
+  production had pairs, `node ace users:email-duplicates` lists them and,
+  once merged, `--create-index` adds it).
 - Business dates use `BUSINESS_TIMEZONE` (America/Sao_Paulo), not UTC.
 - Work that must happen later or be retried (expiry, refunds, push, mail)
   is a job, not a fire-and-forget promise. Dispatch after the transaction

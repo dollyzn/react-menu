@@ -56,20 +56,24 @@ picked from Product below, one PR at a time.
 
 ## Technical
 
-- **One account per e-mail, whatever the case.** Lookups by e-mail ignore
-  case (`User.findByEmail`), but the unique index on `users.email` and the
-  validators' `unique` checks don't: two accounts that differ only by case
-  could exist (an `ADMIN_USER` seeded with capitals). Check production for
-  such pairs, merge them, then make `users_email_lower_index` unique and the
-  validators compare with `sameText`.
+- **e2e signs in once.** Almost every spec signs in through the page
+  (password, e-mail code, a full page load), about 135 times per run. Sign
+  in once in a setup project and reuse the session (`storageState`) in the
+  specs that don't test signing in; the run is serial (one worker, a shared
+  store), so that time adds up.
 - **Enforce the Content-Security-Policy.** The web sends it as
   `Content-Security-Policy-Report-Only` (`apps/web/lib/csp.ts`, nonce from
-  `proxy.ts`); reports are logged by `/csp-report` (`docker compose logs web
-  | grep csp-report`). Zod's `eval` probe, the only report so far, is gone
-  since v1.0.1 (2026-11-07). Once Mercado Pago is set up in production and
-  a Pix and a card payment (Brick, 3-D Secure) went through without
-  reports, plus a few weeks of real traffic, switch the header to
-  `Content-Security-Policy`.
+  `proxy.ts`); `/csp-report` logs each report and, since 2026-11-28, puts it
+  as a span too, so they show in Grafana Cloud: Tempo,
+  `{resource.service.name="react-menu-web" && name="csp-violation"}`,
+  attributes `csp.directive`, `csp.blocked`, `csp.page`. The 41 reports of
+  2026-11-14 to 28 came from the panel: Zod's `Function("")` probe, run by a
+  schema built before `z.config({ jitless: true })` (fixed: the config is in
+  `instrumentation-client.ts`, before any app code). A production build
+  passing every panel and menu page reports nothing else. Once Mercado Pago
+  is set up in production and a Pix and a card payment (Brick, 3-D Secure)
+  went through, and a week of real traffic shows no reports, switch the
+  header to `Content-Security-Policy`.
 - Ace commands that end before Redis connects (e.g. `--help`) crash with
   "Connection is closed" (exit 1): `@boringnode/transmit` starts its bus
   `subscribe` with `void` and never catches it. Reported in
