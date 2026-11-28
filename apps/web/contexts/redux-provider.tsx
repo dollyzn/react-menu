@@ -1,6 +1,7 @@
 "use client";
 
-// Before any form validates: no eval under the CSP.
+// Also set first thing in the browser by instrumentation-client.ts; here for
+// the server render, where schemas built while rendering read it too.
 import "@/lib/zod-config";
 
 import store from "@/redux/store";

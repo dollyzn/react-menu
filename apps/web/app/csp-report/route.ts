@@ -1,3 +1,5 @@
+import { trace } from "@opentelemetry/api";
+
 /**
  * Receives Content-Security-Policy violation reports (the policy is
  * Report-Only for now: lib/csp.ts) and logs one line each, so the policy can
@@ -9,15 +11,20 @@ export async function POST(request: Request) {
     const body = JSON.parse(text) as Record<string, unknown> | Record<string, unknown>[];
     const reports = Array.isArray(body) ? body.map((entry) => entry.body ?? entry) : [body["csp-report"] ?? body];
     for (const report of reports as Record<string, unknown>[]) {
-      console.warn(
-        "csp-report",
-        JSON.stringify({
-          directive: report["effective-directive"] ?? report.effectiveDirective ?? report["violated-directive"],
-          blocked: report["blocked-uri"] ?? report.blockedURL,
-          page: report["document-uri"] ?? report.documentURL,
-          source: report["source-file"] ?? report.sourceFile,
-        }),
-      );
+      const violation = {
+        directive: report["effective-directive"] ?? report.effectiveDirective ?? report["violated-directive"],
+        blocked: report["blocked-uri"] ?? report.blockedURL,
+        page: report["document-uri"] ?? report.documentURL,
+        source: report["source-file"] ?? report.sourceFile,
+      };
+      console.warn("csp-report", JSON.stringify(violation));
+      // A span of its own: the traces reach Grafana, the web's logs don't
+      // (Tempo: {name="csp-violation"}, attributes csp.*).
+      const span = trace.getTracer("react-menu-web").startSpan("csp-violation");
+      for (const [key, value] of Object.entries(violation)) {
+        if (value !== undefined && value !== null) span.setAttribute(`csp.${key}`, String(value).slice(0, 500));
+      }
+      span.end();
     }
   } catch {
     // Not JSON: ignore.

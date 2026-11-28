@@ -5,11 +5,13 @@ import Role from '#models/role'
 
 export default class UserSeeder extends BaseSeeder {
   public async run() {
-    const email = env.get('ADMIN_USER')
+    // Lowercase, like every address the panel saves (one account per e-mail, any case).
+    const email = env.get('ADMIN_USER').trim().toLowerCase()
     const admin = await Role.findByOrFail('name', 'Administrador')
 
+    const existing = await User.findByEmail(email)
     await User.updateOrCreate(
-      { email },
+      { email: existing?.email ?? email },
       {
         roleId: admin.id,
         name: 'Admin',

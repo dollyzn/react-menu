@@ -169,7 +169,17 @@ export default class StoreMemberService {
             invitePending: true,
           },
           { client: trx }
-        )
+        ).catch((error) => {
+          // Someone added the same address at the same moment: adding again links it.
+          if (error?.code === '23505') {
+            throw new AppException(
+              'Essa pessoa acabou de ser cadastrada. Adicione de novo para incluí-la na equipe.',
+              409,
+              'E_EMAIL_TAKEN'
+            )
+          }
+          throw error
+        })
       }
       const membership = await this.membership(trx, storeId, existing.id)
       if (membership) {
