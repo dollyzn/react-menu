@@ -103,6 +103,41 @@ test.group('Assistant messages', () => {
     assert.isTrue(takeIncoming(messages, answer('r1', false), '').skipModel)
   })
 
+  test('a question never replaces a reply that shares its id', ({ assert }) => {
+    const messages: UIMessage[] = [
+      { id: 'q1', role: 'user', parts: [{ type: 'text', text: 'Oi' }] },
+      { id: 'r1', role: 'assistant', parts: [{ type: 'text', text: 'Olá' }] },
+    ]
+    takeIncoming(messages, question('r1', 'E agora?'), '')
+    assert.deepEqual(
+      messages.map((message) => `${message.role}:${message.id}`),
+      ['user:q1', 'assistant:r1', 'user:r1']
+    )
+  })
+
+  test('writes an approval left out are declined, not left waiting', ({ assert }) => {
+    const reply = waiting('r1', 'a1')
+    reply.parts.push({ ...waiting('r1', 'a2').parts[0], type: 'tool-record_stock' } as any)
+    const messages = [reply]
+    const taken = takeIncoming(
+      messages,
+      {
+        id: 'r1',
+        role: 'assistant',
+        parts: [{ type: 'tool-update_items', approval: { id: 'a1', approved: true } }],
+      },
+      ''
+    )
+    assert.isFalse(taken.skipModel)
+    assert.deepEqual(
+      messages[0].parts.map((part: any) => [part.state, part.approval.approved]),
+      [
+        ['approval-responded', true],
+        ['output-denied', false],
+      ]
+    )
+  })
+
   test('a reply cut off goes to the model without its reasoning or provider ids', ({ assert }) => {
     const cut = {
       id: 'r1',
@@ -118,7 +153,7 @@ test.group('Assistant messages', () => {
     assert.deepEqual(read[0].parts, [{ type: 'text', text: 'Vendeu', state: 'streaming' }] as any)
   })
 
-  test('each thought is timed, continuing the reply own list', async ({ assert }) => {
+  test('each thought is timed, continuing the list the reply already had', async ({ assert }) => {
     // Read when each thought starts and ends.
     const times = [1000, 1250]
     const chunks: UIMessageChunk[] = [
@@ -133,6 +168,8 @@ test.group('Assistant messages', () => {
         controller.enqueue(next)
       },
     }).pipeThrough(reasoningTimer([40], () => times.shift()!))
+    // Stored metadata may hold null: the list starts empty.
+    assert.doesNotThrow(() => reasoningTimer(null))
 
     const out: UIMessageChunk[] = []
     for await (const chunk of timed as unknown as AsyncIterable<UIMessageChunk>) out.push(chunk)

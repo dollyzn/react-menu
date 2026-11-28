@@ -203,8 +203,8 @@ export function takeIncoming(
     // Writes left unanswered are declined by the next message.
     answerApprovals(messages, () => null)
     // The same message again ("Gerar de novo", or an edit): it replaces
-    // itself and what came after it.
-    const again = messages.findIndex((row) => row.id === message.id)
+    // itself and what came after it. Only a question replaces a question.
+    const again = messages.findIndex((row) => row.role === 'user' && row.id === message.id)
     if (again >= 0) {
       // Asking again would drop a change already made, and the model
       // would make it twice.
@@ -232,6 +232,9 @@ export function takeIncoming(
     last?.role === 'assistant' && last.id === incoming.id
       ? answerApprovals([last], (id) => answers.get(id))
       : 0
+  // A write the answer left out is declined: the model never gets a call
+  // that has neither a result nor an approval (providers refuse it).
+  if (answered > 0) answerApprovals([last!], () => null)
   return { skipModel: answered === 0, title: null }
 }
 
@@ -246,10 +249,13 @@ export function continuedMetadata(messages: UIMessage[], incoming: Pick<Incoming
 /**
  * How long each thought took (the AI SDK doesn't time them): passes the
  * stream through and, after each thought ends, sends the list as message
- * metadata, continuing `previous` (the reply's own list).
+ * metadata, continuing `previous` (the reply's own list, if any).
  */
-export function reasoningTimer(previous: number[] = [], now: () => number = Date.now) {
-  const reasoningMs = [...previous]
+export function reasoningTimer(
+  previous: number[] | null | undefined,
+  now: () => number = Date.now
+) {
+  const reasoningMs = [...(previous ?? [])]
   const started = new Map<string, number>()
   return new TransformStream<UIMessageChunk, UIMessageChunk>({
     transform(chunk, controller) {
