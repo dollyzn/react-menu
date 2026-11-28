@@ -56,6 +56,12 @@ picked from Product below, one PR at a time.
 
 ## Technical
 
+- **One account per e-mail, whatever the case.** Lookups by e-mail ignore
+  case (`User.findByEmail`), but the unique index on `users.email` and the
+  validators' `unique` checks don't: two accounts that differ only by case
+  could exist (an `ADMIN_USER` seeded with capitals). Check production for
+  such pairs, merge them, then make `users_email_lower_index` unique and the
+  validators compare with `sameText`.
 - **Enforce the Content-Security-Policy.** The web sends it as
   `Content-Security-Policy-Report-Only` (`apps/web/lib/csp.ts`, nonce from
   `proxy.ts`); reports are logged by `/csp-report` (`docker compose logs web

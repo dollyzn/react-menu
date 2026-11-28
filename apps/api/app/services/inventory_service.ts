@@ -93,6 +93,16 @@ export default class InventoryService {
     >
   ) {
     const ingredient = await this.repo.findInStore(storeId, id)
+    // Renamed to another ingredient's name (any case): refused like a new one.
+    if (data.name !== undefined) {
+      const taken = await this.repo
+        .query()
+        .where({ storeId })
+        .whereNot('id', id)
+        .whereRaw(...sameText('name', data.name))
+        .first()
+      if (taken) throw new AppException('Já existe um ingrediente com esse nome', 422)
+    }
     // Badge parts left null stay automatic: they follow a rename.
     ingredient.merge(data)
     await ingredient.save()

@@ -12,4 +12,5 @@ export function containing(text: string) {
  * `%` are wildcards, and "j_doe@x" would find "jxdoe@x".
  */
 export const sameText = (column: string, value: string) =>
-  [`lower(${column}) = lower(?)`, [value]] as [string, string[]]
+  // `??`: the column is bound as an identifier (quoted by Knex), never pasted.
+  ['lower(??) = lower(?)', [column, value]] as [string, string[]]

@@ -228,6 +228,10 @@ test.group('Inventory', (group) => {
       search.body().data.map((i: { name: string }) => i.name),
       ['Carne moída']
     )
+    // "_" is a character: it finds no one.
+    const wildcard = await client.get(url).qs({ name: '_' }).loginAs(manager)
+    assert.equal(wildcard.body().meta.total, 0)
+
 
     const low = await client.get(url).qs({ stock: 'low' }).loginAs(manager)
     assert.deepEqual(
@@ -240,6 +244,19 @@ test.group('Inventory', (group) => {
       grams.body().data.map((i: { name: string }) => i.name),
       ['Carne moída', 'Catupiry']
     )
+
+    // Names are one per store whatever the case, on create and on rename;
+    // a name with "_" is its own.
+    const queijo = await Ingredient.findByOrFail({ storeId: store.id, name: 'Queijo' })
+    const taken = await client.post(url).json({ name: 'QUEIJO', unit: 'g' }).loginAs(manager)
+    taken.assertStatus(422)
+    const renamed = await client
+      .put(`${url}/${queijo.id}`)
+      .json({ name: 'catupiry' })
+      .loginAs(manager)
+    renamed.assertStatus(422)
+    const lookAlike = await client.post(url).json({ name: 'Q_eijo', unit: 'g' }).loginAs(manager)
+    lookAlike.assertStatus(200)
   })
 
   test('ingredients list counts each unit and stock status option', async ({ client, assert }) => {
