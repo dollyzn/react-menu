@@ -1,12 +1,11 @@
 import { SUGGESTIONS_MARKER } from '#assistant/prompt'
 import { DateTime } from 'luxon'
-import { BUSINESS_TIMEZONE } from '#services/order_service'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { type ModelCall, say, scriptedModel, type StreamPart } from '#assistant/scripted_model'
+import { brl } from '#helpers/money'
 
 type Message = ModelCall['prompt'][number]
 type ToolResult = { toolName: string; output: { type: string; value?: unknown; reason?: string } }
-
-const brl = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
 const dayMonth = (iso: string) => DateTime.fromISO(iso).toFormat('dd/MM')
 
