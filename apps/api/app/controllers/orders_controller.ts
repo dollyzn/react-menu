@@ -4,7 +4,9 @@ import { DateTime } from 'luxon'
 import OrderChannel from '#enums/order_channel'
 import PaymentMethod from '#enums/payment_method'
 import { ok, updated, created } from '#helpers/api_response'
-import OrderService, { BUSINESS_TIMEZONE } from '#services/order_service'
+import OrderService from '#services/order_service'
+import OrderRepository from '#repositories/order_repository'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import ExpireUnpaidOrder from '#jobs/expire_unpaid_order'
 import PaymentService from '#services/payment_service'
 import OrderCancellationService from '#services/order_cancellation_service'
@@ -41,6 +43,7 @@ function businessDay(date: Date) {
 export default class OrdersController {
   constructor(
     private orders: OrderService,
+    private orderRepo: OrderRepository,
     private payments: PaymentService,
     private cancellation: OrderCancellationService
   ) {}
@@ -77,12 +80,14 @@ export default class OrdersController {
     if (filters.page) {
       // How many orders each filter option would show, when the table asks
       // (its first page; the next pages reuse them).
-      const page = await this.orders.listHistory(storeId, filters)
-      const facets = filters.facets ? await this.orders.historyFacets(storeId, filters) : undefined
+      const page = await this.orderRepo.listHistoryInStore(storeId, filters)
+      const facets = filters.facets
+        ? await this.orderRepo.historyFacetsInStore(storeId, filters)
+        : undefined
       return ok(page.all(), { ...page.getMeta(), facets })
     }
     return ok(
-      await this.orders.list(storeId, {
+      await this.orderRepo.listInStore(storeId, {
         statuses: filters.status,
         date: day,
       })
@@ -93,7 +98,7 @@ export default class OrdersController {
     const storeId = await storeExistValidator.validate(params.storeId)
     const orderId = await uuidValidator.validate(params.orderId)
 
-    const order = await this.orders.find(storeId, orderId)
+    const order = await this.orderRepo.findInStore(storeId, orderId)
     return ok(await this.detail(order))
   }
 
@@ -102,7 +107,7 @@ export default class OrdersController {
     const storeId = await storeExistValidator.validate(params.storeId)
     const orderId = await uuidValidator.validate(params.orderId)
 
-    const order = await this.orders.find(storeId, orderId)
+    const order = await this.orderRepo.findInStore(storeId, orderId)
     await this.payments.refundNow(order, await Store.findOrFail(storeId))
 
     return updated(await this.detail(order), `Pedido #${order.number} reembolsado`)
@@ -229,7 +234,7 @@ export default class OrdersController {
       // A comma in the search ("Silva, Ana") arrives split (`comma: true`).
       customerName: qs.customerName === undefined ? undefined : [qs.customerName].flat().join(','),
     })
-    const page = await this.orders.listPayLater(storeId, filters)
+    const page = await this.orderRepo.listPayLaterInStore(storeId, filters)
     return ok(
       page.all().map((order) => ({
         ...order.serialize(),
@@ -255,7 +260,7 @@ export default class OrdersController {
       // A comma in the search arrives split (`comma: true`).
       search: qs.search === undefined ? undefined : [qs.search].flat().join(','),
     })
-    const { data, meta } = await this.orders.listPayLaterCustomers(storeId, filters)
+    const { data, meta } = await this.orderRepo.listPayLaterCustomersInStore(storeId, filters)
     return ok(
       data.map((customer) => ({
         ...customer,
@@ -284,7 +289,7 @@ export default class OrdersController {
   /** The tab's count and who owes the most (managers). */
   async payLaterSummary({ params }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
-    return ok(await this.orders.payLaterSummary(storeId))
+    return ok(await this.orderRepo.payLaterSummaryInStore(storeId))
   }
 
   /** Items added to an order still in the queue, charged now or left to receive. */
@@ -309,7 +314,7 @@ export default class OrdersController {
     const orderId = await uuidValidator.validate(params.orderId)
     const { method, amount } = await request.validateUsing(receivePaymentValidator)
 
-    const order = await this.orders.find(storeId, orderId)
+    const order = await this.orderRepo.findInStore(storeId, orderId)
     await this.orders.markPaid(
       order,
       { counterMethod: method, expected: amount },

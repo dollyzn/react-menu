@@ -50,6 +50,11 @@ test.group('Orders history', (group) => {
     assert.equal(byPhone.body().data[0].customerName, 'Ana Souza')
     const byNumber = await list({ customerName: '#1' })
     assert.equal(byNumber.body().data[0].number, 1)
+    // LIKE wildcards are text: "_" and "%" match only names that have them.
+    for (const wildcard of ['_', '%']) {
+      const literal = await list({ customerName: wildcard })
+      assert.equal(literal.body().meta.total, 0)
+    }
 
     const pos = await list({ channel: 'pos' })
     assert.lengthOf(pos.body().data, 1)

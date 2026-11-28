@@ -16,8 +16,7 @@ import { broadcastPartnerEvent } from '#helpers/realtime'
 import StorePartner from '#models/store_partner'
 import type User from '#models/user'
 import NotificationService from '#services/notification_service'
-
-const money = (value: number) => Math.round(value * 100) / 100
+import { money } from '#helpers/money'
 
 function assertRule(input: PartnerInput) {
   if (input.commissionType === PartnerCommissionType.PERCENT && input.commissionValue > 100) {

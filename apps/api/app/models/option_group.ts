@@ -9,7 +9,7 @@ import Store from './store.js'
  * What an option costs in a group loaded with its pivot: the group's price,
  * or the add-on's own when the group leaves it empty.
  */
-export function optionPrice(option: Addon) {
+export function optionPrice(option: Pick<Addon, 'price' | '$extras'>) {
   const price = option.$extras.pivot_price
   return price === null || price === undefined ? option.price : Number(price)
 }

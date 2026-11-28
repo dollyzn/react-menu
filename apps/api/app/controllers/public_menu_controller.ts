@@ -5,6 +5,7 @@ import PaymentService from '#services/payment_service'
 import { messageOnly, noStore, ok } from '#helpers/api_response'
 import { publicOrder, publicOrderSummary } from '#orders/public_order'
 import OrderService from '#services/order_service'
+import OrderRepository from '#repositories/order_repository'
 import PublicMenuService from '#services/public_menu_service'
 import {
   lookupTokens,
@@ -27,6 +28,7 @@ export default class PublicMenuController {
   constructor(
     private menus: PublicMenuService,
     private orders: OrderService,
+    private orderRepo: OrderRepository,
     private payments: PaymentService,
     private login: CustomerLoginService,
     private push: PushService
@@ -133,12 +135,12 @@ export default class PublicMenuController {
     const tokens = [request.qs().tokens]
       .flat()
       .flatMap((value) => (typeof value === 'string' ? value.split(',') : []))
-    const orders = await this.orders.findManyByToken(lookupTokens(tokens))
+    const orders = await this.orderRepo.findManyByToken(lookupTokens(tokens))
     return ok(orders.map((order) => publicOrderSummary(order, order.store)))
   }
 
   async trackOrder({ params }: HttpContext) {
-    const order = await this.orders.findByToken(params.token)
+    const order = await this.orderRepo.findByToken(params.token)
     return ok(publicOrder(order, order.store, await this.checkoutState(order, order.store)))
   }
 
@@ -149,7 +151,7 @@ export default class PublicMenuController {
    */
   async subscribeReady({ params, request }: HttpContext) {
     const { fid } = await request.validateUsing(orderPushValidator)
-    const order = await this.orders.findByToken(params.token)
+    const order = await this.orderRepo.findByToken(params.token)
     if (order.status === OrderStatus.COMPLETED || order.status === OrderStatus.CANCELLED) {
       throw new AppException('Este pedido já foi encerrado.', 409, 'E_ORDER_OVER')
     }
@@ -163,14 +165,14 @@ export default class PublicMenuController {
 
   async unsubscribeReady({ params, request }: HttpContext) {
     const { fid } = await request.validateUsing(orderPushValidator)
-    const order = await this.orders.findByToken(params.token)
+    const order = await this.orderRepo.findByToken(params.token)
     await this.push.unsubscribeFromOrder(order.id, fid)
     return messageOnly('Aviso desligado.')
   }
 
   /** Pays an order waiting for payment: Pix QR code or a tokenized card. */
   async payOrder({ params, request }: HttpContext) {
-    const order = await this.orders.findByToken(params.token)
+    const order = await this.orderRepo.findByToken(params.token)
     const input = await request.validateUsing(publicPaymentValidator)
     const key = request.header('idempotency-key')
 
@@ -180,25 +182,25 @@ export default class PublicMenuController {
       idempotencyKey: key ? `${order.id}:${key}` : undefined,
     })
 
-    const fresh = await this.orders.findByToken(params.token)
+    const fresh = await this.orderRepo.findByToken(params.token)
     return ok(publicOrder(fresh, fresh.store, await this.checkoutState(fresh, fresh.store)))
   }
 
   /** The payer finished the bank's challenge: refresh the attempt from the gateway. */
   async syncPayment({ params }: HttpContext) {
-    const order = await this.orders.findByToken(params.token)
+    const order = await this.orderRepo.findByToken(params.token)
     await this.payments.sync(order, order.store)
 
-    const fresh = await this.orders.findByToken(params.token)
+    const fresh = await this.orderRepo.findByToken(params.token)
     return ok(publicOrder(fresh, fresh.store, await this.checkoutState(fresh, fresh.store)))
   }
 
   /** Development fake gateway: approves the pending Pix. */
   async simulatePayment({ params }: HttpContext) {
-    const order = await this.orders.findByToken(params.token)
+    const order = await this.orderRepo.findByToken(params.token)
     await this.payments.simulateApproval(order)
 
-    const fresh = await this.orders.findByToken(params.token)
+    const fresh = await this.orderRepo.findByToken(params.token)
     return ok(publicOrder(fresh, fresh.store, await this.checkoutState(fresh, fresh.store)))
   }
 

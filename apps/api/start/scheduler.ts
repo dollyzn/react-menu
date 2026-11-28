@@ -18,7 +18,7 @@
 
 import logger from '@adonisjs/core/services/logger'
 import SendDailySummaries from '#jobs/send_daily_summaries'
-import { BUSINESS_TIMEZONE } from '#services/order_service'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 
 // The daily summary e-mail: every hour on the hour, for the people who chose
 // that hour. The id keeps one schedule however many times the API starts.

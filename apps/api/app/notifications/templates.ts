@@ -2,6 +2,7 @@ import type { NotificationCategory } from '@react-menu/contracts'
 import StoreStatus from '#enums/store_status'
 import StoreRole from '#enums/store_role'
 import PartnerCommissionType from '#enums/partner_commission_type'
+import { brl } from '#helpers/money'
 
 /**
  * Every notification the system can send is declared here. To add a new
@@ -50,8 +51,6 @@ const storeStatusLabels: Record<StoreStatus, string> = {
   [StoreStatus.CLOSED]: 'fechada',
   [StoreStatus.MAINTENANCE]: 'em manutenção',
 }
-
-const brl = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
 function formatCommission(type: PartnerCommissionType, value: number) {
   return type === PartnerCommissionType.PERCENT

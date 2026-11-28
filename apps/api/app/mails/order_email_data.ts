@@ -4,7 +4,7 @@ import env from '#start/env'
 import type Order from '#models/order'
 import { formatMoney } from '#mails/layout'
 import { addMoney } from '#payments/card_fee'
-import { BUSINESS_TIMEZONE } from '#services/order_service'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 
 /** What the customer e-mails show of an order, already formatted. */
 export type OrderEmailData = {

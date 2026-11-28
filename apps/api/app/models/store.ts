@@ -9,13 +9,11 @@ import Addon from './addon.js'
 import User from './user.js'
 import db from '@adonisjs/lucid/services/db'
 import { availability, type OpeningInterval } from '#helpers/opening_hours'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import type { PointPaymentType } from '#payments/point'
 import type { AssistantModelChoice, AssistantProvider } from '@react-menu/contracts'
 
 export type AssistantKeys = Partial<Record<AssistantProvider, string>>
-
-/** Same as #services/order_service (a model can't import a service). */
-const BUSINESS_TIMEZONE = 'America/Sao_Paulo'
 
 const encryptNullable = (value: string | null) => (value ? encryption.encrypt(value) : null)
 const decryptNullable = (value: string | null) =>
