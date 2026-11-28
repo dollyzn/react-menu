@@ -232,7 +232,6 @@ test.group('Inventory', (group) => {
     const wildcard = await client.get(url).qs({ name: '_' }).loginAs(manager)
     assert.equal(wildcard.body().meta.total, 0)
 
-
     const low = await client.get(url).qs({ stock: 'low' }).loginAs(manager)
     assert.deepEqual(
       low.body().data.map((i: { name: string }) => i.name),
