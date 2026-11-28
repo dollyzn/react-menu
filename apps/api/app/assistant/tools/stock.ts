@@ -1,0 +1,178 @@
+import app from '@adonisjs/core/services/app'
+import db from '@adonisjs/lucid/services/db'
+import vine from '@vinejs/vine'
+import type { Infer } from '@vinejs/vine/types'
+import type { AssistantStockForecast, AssistantStockStatus } from '@react-menu/contracts'
+import StockMovementType from '#enums/stock_movement_type'
+import Ingredient from '#models/ingredient'
+import InventoryService from '#services/inventory_service'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import {
+  type ToolDefinition,
+  ToolError,
+  dateField,
+  isoDate,
+  managers,
+  object,
+  period,
+  round3,
+} from '#assistant/tools/shared'
+
+/** Stock: the forecast and counting it (managers). */
+
+const stockForecastInput = vine.create(
+  vine.object({
+    baseFrom: isoDate,
+    baseTo: isoDate,
+    days: vine.number().withoutDecimals().min(1).max(30),
+  })
+)
+
+const STOCK_ORDER: Record<AssistantStockStatus, number> = { out: 0, short: 1, low: 2, ok: 3 }
+
+export const stockForecast: ToolDefinition = {
+  name: 'stock_forecast',
+  description:
+    'Estoque de cada insumo agora e quanto vai precisar nos próximos dias, se as vendas repetirem um período base (ex.: base = o último sábado, days = 1 para "vai faltar algo no sábado?"). Status: out (acabou), short (não dá para o período), low (fica abaixo do mínimo), ok.',
+  inputSchema: object(
+    {
+      baseFrom: dateField('Primeiro dia do período usado como base de consumo.'),
+      baseTo: dateField('Último dia da base, inclusive.'),
+      days: { type: 'integer', description: 'Quantos dias à frente prever (1 a 30).' },
+    },
+    ['baseFrom', 'baseTo', 'days']
+  ),
+  validate: (input) => stockForecastInput.validate(input),
+  roles: managers,
+  async run(input: Infer<typeof stockForecastInput>, ctx): Promise<AssistantStockForecast> {
+    const base = period(input.baseFrom, input.baseTo)
+    const empty = {
+      enabled: false,
+      base: { from: base.from, to: base.to, days: base.days },
+      days: input.days,
+      ingredients: [],
+    }
+    if (!ctx.store.inventoryEnabled) return empty
+
+    // One after the other: inside a transaction they share one connection.
+    const ingredients = await Ingredient.query().where('storeId', ctx.store.id).orderBy('name')
+    const used = await db
+      .from('stock_movements')
+      .where('store_id', ctx.store.id)
+      .whereIn('type', [StockMovementType.CONSUMPTION, StockMovementType.REVERSAL])
+      .whereRaw('(created_at at time zone ?)::date between ? and ?', [
+        BUSINESS_TIMEZONE,
+        base.from,
+        base.to,
+      ])
+      .select('ingredient_id')
+      .select(db.raw('-sum(quantity) as consumed'))
+      .groupBy('ingredient_id')
+    const consumed = new Map(used.map((row) => [Number(row.ingredient_id), Number(row.consumed)]))
+    return {
+      ...empty,
+      enabled: true,
+      ingredients: ingredients
+        .map((ingredient) => {
+          const dailyUse = round3(Math.max(0, consumed.get(ingredient.id) ?? 0) / base.days)
+          const need = round3(dailyUse * input.days)
+          const stock = ingredient.stockQuantity
+          const status: AssistantStockStatus =
+            stock <= 0
+              ? 'out'
+              : stock < need
+                ? 'short'
+                : stock - need < ingredient.minStock
+                  ? 'low'
+                  : 'ok'
+          return {
+            id: ingredient.id,
+            name: ingredient.name,
+            unit: ingredient.unit,
+            badge: ingredient.badge,
+            stock,
+            minStock: ingredient.minStock,
+            dailyUse,
+            need,
+            status,
+          }
+        })
+        .sort(
+          (a, b) => STOCK_ORDER[a.status] - STOCK_ORDER[b.status] || a.name.localeCompare(b.name)
+        ),
+    }
+  },
+}
+
+const recordStockInput = vine.create(
+  vine.object({
+    ingredientId: vine.number().withoutDecimals().positive(),
+    type: vine.enum([
+      StockMovementType.PURCHASE,
+      StockMovementType.WASTE,
+      StockMovementType.ADJUSTMENT,
+    ]),
+    quantity: vine.number().min(0).max(1_000_000),
+    note: vine.string().trim().maxLength(200).optional(),
+  })
+)
+
+export const recordStock: ToolDefinition = {
+  name: 'record_stock',
+  description:
+    'Lança uma movimentação de estoque de um insumo: purchase (compra: soma), waste (perda: tira) ou adjustment (contagem: o estoque passa a ser a quantidade). Pede aprovação. O id do insumo vem de stock_forecast. Quantidade na unidade do insumo.',
+  inputSchema: object(
+    {
+      ingredientId: { type: 'integer' },
+      type: { type: 'string', enum: ['purchase', 'waste', 'adjustment'] },
+      quantity: { type: 'number', description: 'Na unidade do insumo (kg, un, l...).' },
+      note: { type: 'string', description: 'Opcional: observação ("compra no atacado").' },
+    },
+    ['ingredientId', 'type', 'quantity']
+  ),
+  validate: (input) => recordStockInput.validate(input),
+  roles: managers,
+  approval: {
+    async preview(input: Infer<typeof recordStockInput>, ctx, toolCallId) {
+      const ingredient = await Ingredient.query()
+        .where({ storeId: ctx.store.id, id: input.ingredientId })
+        .first()
+      if (!ingredient) throw new ToolError('Insumo não encontrado nesta loja.')
+      const before = ingredient.stockQuantity
+      const after =
+        input.type === StockMovementType.PURCHASE
+          ? before + input.quantity
+          : input.type === StockMovementType.WASTE
+            ? before - input.quantity
+            : input.quantity
+      return {
+        preview: {
+          kind: 'record_stock',
+          toolCallId,
+          name: ingredient.name,
+          unit: ingredient.unit,
+          type: input.type,
+          quantity: input.quantity,
+          before,
+          after: round3(after),
+          note: input.note ?? null,
+        },
+        state: null,
+      }
+    },
+    async apply(input: Infer<typeof recordStockInput>, ctx) {
+      const inventory = await app.container.make(InventoryService)
+      const ingredient = await inventory.recordMovement(
+        ctx.store.id,
+        input.ingredientId,
+        { type: input.type, quantity: input.quantity, note: input.note ?? 'Pelo assistente' },
+        ctx.user.id
+      )
+      return {
+        name: ingredient.name,
+        unit: ingredient.unit,
+        stockQuantity: ingredient.stockQuantity,
+      }
+    },
+  },
+}

@@ -1,0 +1,120 @@
+import vine from '@vinejs/vine'
+import type { JSONSchema7 } from 'ai'
+import { DateTime } from 'luxon'
+import type { AssistantApprovalPreview } from '@react-menu/contracts'
+import OrderStatus from '#enums/order_status'
+import StoreRole from '#enums/store_role'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import Order from '#models/order'
+import type { ToolContext } from '#assistant/types'
+
+/** Helpers every tool module shares: the definition type, periods, roles, schema builders. */
+
+/** Orders that count as sales (as in ReportService). */
+export const NOT_SALES = [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED]
+
+export const MAX_DAYS = 366
+
+export const money = (value: unknown) => Math.round(Number(value ?? 0) * 100) / 100
+
+export const round3 = (value: number) => Math.round(value * 1000) / 1000
+
+export const isoDate = vine
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+
+/** A business-day period, from ≤ to, up to a year. */
+export function period(from: string, to: string) {
+  const start = DateTime.fromISO(from, { zone: BUSINESS_TIMEZONE })
+  const end = DateTime.fromISO(to, { zone: BUSINESS_TIMEZONE })
+  if (!start.isValid || !end.isValid) throw new ToolError('Data inválida: use AAAA-MM-DD.')
+  if (end < start) throw new ToolError('A data final vem antes da inicial.')
+  const days = Math.round(end.diff(start, 'days').days) + 1
+  if (days > MAX_DAYS) throw new ToolError('Escolha um período de até um ano.')
+  return { from: start.toISODate()!, to: end.toISODate()!, days, start }
+}
+
+/** Text for a LIKE pattern: the model's `%` and `_` match themselves. */
+export function likeText(text: string) {
+  return text.replace(/[\\%_]/g, (char) => `\\${char}`)
+}
+
+/** A failure the model should read and explain (not a crash). */
+export class ToolError extends Error {}
+
+export const itemsLine = (order: Order) =>
+  order.items.map((line) => `${line.quantity}× ${line.displayName ?? line.name}`).join(', ')
+
+export type ToolDefinition = {
+  name: string
+  /** What the model reads to decide when to call it (pt-BR, like the people using it). */
+  description: string
+  inputSchema: JSONSchema7
+  validate: (input: unknown) => Promise<any>
+  /** Store roles allowed to use it. Everyone else gets "Sem permissão" (never the data). */
+  roles: StoreRole[]
+  /** Reads run right away. */
+  run?: (input: any, ctx: ToolContext) => Promise<unknown>
+  /**
+   * Writes wait for the person's approval: `preview` reads what will change
+   * (shown on the approval card), `apply` runs after the yes, with the
+   * `state` the preview kept.
+   */
+  approval?: {
+    preview: (
+      input: any,
+      ctx: ToolContext,
+      toolCallId: string
+    ) => Promise<{ preview: AssistantApprovalPreview; state: unknown }>
+    apply: (input: any, ctx: ToolContext, state: any) => Promise<unknown>
+  }
+}
+
+export const object = (
+  properties: Record<string, JSONSchema7>,
+  required: string[] = []
+): JSONSchema7 => ({
+  type: 'object',
+  properties,
+  required,
+  additionalProperties: false,
+})
+
+export const dateField = (description: string): JSONSchema7 => ({
+  type: 'string',
+  format: 'date',
+  description,
+})
+
+// As in the panel: attendants work the orders board and the POS (orders,
+// menu, whether the store is open); stock, reports and store settings,
+// opening and closing it included, are the managers'.
+export const managers = [StoreRole.MANAGER]
+
+export const everyone = [StoreRole.MANAGER, StoreRole.ATTENDANT]
+
+export const noInput = vine.create(vine.object({}))
+
+export const orderRef = {
+  number: vine.number().withoutDecimals().positive(),
+  date: isoDate.clone().optional(),
+}
+
+/** A store's order by its number on a business day (numbers start again each day). */
+export async function orderByNumber(ctx: ToolContext, number: number, date?: string) {
+  const day = date ?? DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()!
+  const order = await Order.query()
+    .where({ storeId: ctx.store.id, number })
+    .where('business_date', day)
+    .preload('items', (items) => items.preload('addons').orderBy('id'))
+    .preload('history', (history) => history.orderBy('id'))
+    .preload('partner')
+    .preload('cancelRequests', (requests) => requests.where('status', 'pending'))
+    .first()
+  if (!order) throw new ToolError(`Não achei o pedido #${number} de ${day}.`)
+  return order
+}
+
+export const CHANGED_SINCE =
+  'Isso mudou depois do cartão de aprovação (alguém editou no painel). Consulte de novo e proponha outra vez.'
