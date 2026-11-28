@@ -8,6 +8,7 @@ import AppException from '#exceptions/app_exception'
 import PasswordResetToken from '#models/password_reset_token'
 import User from '#models/user'
 import ResetPasswordNotification from '#mails/reset_password_notification'
+import { sameText } from '#helpers/like'
 
 const TOKEN_TTL = { hours: 1 }
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
@@ -30,7 +31,9 @@ export default class PasswordResetService {
       }
     }
 
-    const user = await User.query().whereILike('email', normalized).first()
+    const user = await User.query()
+      .whereRaw(...sameText('email', normalized))
+      .first()
     if (!user) return
 
     const url = await this.issueLink(user, TOKEN_TTL)

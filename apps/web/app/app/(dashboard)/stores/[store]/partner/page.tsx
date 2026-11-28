@@ -14,7 +14,7 @@ import { PointChargeDialog } from "@/components/app/point/point-charge-dialog";
 import { PendingChargesBar } from "@/components/app/point/pending-charges-bar";
 import { CATEGORY_ACCENTS, ProductCard } from "@/components/app/pos/product-card";
 import { CategoryFilter } from "@/components/app/pos/category-filter";
-import { lineTotal, POS_TOAST, ticketTotal, unitTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
+import { lineTotal, linesInput, POS_TOAST, ticketTotal, unitTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
 import { PartnerAreaGate } from "@/components/app/partner/partner-area-gate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,7 +30,6 @@ import {
   useGetPartnerContextQuery,
   useGetPartnerMenuQuery,
 } from "@/redux/features/partner/partnerAreaApi";
-import { lineAddonsInput } from "@/redux/slices/cart";
 import { formatCurrencyBRL, formatPhoneBR, normalizeSearch } from "@/utils/string";
 
 /**
@@ -140,12 +139,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
     }
     const input = {
       customer: { name: customerName.trim(), phone: customerPhone || undefined },
-      lines: lines.map((line) => ({
-        itemId: line.itemId,
-        quantity: line.quantity,
-        ...lineAddonsInput(line.addons),
-        notes: line.notes || undefined,
-      })),
+      lines: linesInput(lines),
     };
     setTicketOpen(false);
     setSelling({

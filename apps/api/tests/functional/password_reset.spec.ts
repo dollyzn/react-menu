@@ -1,4 +1,6 @@
 import { test } from '@japa/runner'
+import app from '@adonisjs/core/services/app'
+import PasswordResetService from '#services/password_reset_service'
 import mail from '@adonisjs/mail/services/main'
 import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
@@ -39,6 +41,21 @@ test.group('Password reset', (group) => {
       sent.build()
       return sent.message.hasTo(user.email)
     })
+  })
+
+  test("an address with _ or % never finds someone else's account", async () => {
+    const fake = mail.fake()
+    await createStaff({ email: 'jxdoe@example.com' })
+    const resets = await app.container.make(PasswordResetService)
+
+    // Its own network: the other tests' requests per IP stay theirs.
+    for (const email of ['j_doe@example.com', 'j%@example.com']) {
+      await resets.request(email, '203.0.113.7')
+    }
+    fake.mails.assertQueuedCount(ResetPasswordNotification, 0)
+    // The account itself still gets its link.
+    await resets.request('JXDOE@example.com', '203.0.113.7')
+    fake.mails.assertQueuedCount(ResetPasswordNotification, 1)
   })
 
   test('the link sets a new password once and ends every session and trusted device', async ({

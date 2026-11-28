@@ -20,6 +20,7 @@ import PartnerMemberRole from '#enums/partner_member_role'
 import type { PartnerInput } from '@react-menu/contracts'
 import { ONLINE_WINDOW_MS, forgetLastSeen } from '#helpers/user_activity'
 import { hasActiveStore } from '#helpers/membership'
+import { sameText } from '#helpers/like'
 
 type Membership = {
   role: StoreRole
@@ -156,7 +157,9 @@ export default class StoreMemberService {
     const email = input.email.trim().toLowerCase()
 
     const { user, invited } = await db.transaction(async (trx) => {
-      let existing = await User.query({ client: trx }).whereILike('email', email).first()
+      let existing = await User.query({ client: trx })
+        .whereRaw(...sameText('email', email))
+        .first()
       const isNew = !existing
       if (!existing) {
         // Unusable random password until they create theirs from the invite.

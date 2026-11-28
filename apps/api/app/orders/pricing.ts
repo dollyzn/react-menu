@@ -133,8 +133,8 @@ export function priceLine<I extends PricingItem>(
   }
 
   // Saved (and printed) like the menu shows them: groups in the item's
-  // order, each one's options in order, then the free add-ons.
-  // By group, then by option (free add-ons last, in the order picked).
+  // order, each one's options in order, then the free add-ons in the order
+  // picked. Compared as a pair, so a group's size never matters.
   const rank = ({ addon, group }: Picked) =>
     group
       ? [item.optionGroups.indexOf(group), group.options.indexOf(addon)]

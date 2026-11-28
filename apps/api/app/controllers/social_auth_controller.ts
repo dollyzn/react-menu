@@ -14,6 +14,7 @@ import { DateTime } from 'luxon'
 import { GoogleDriver } from '@adonisjs/ally/drivers/google'
 import { TwitterDriver } from '@adonisjs/ally/drivers/twitter'
 import { FacebookDriver } from '@adonisjs/ally/drivers/facebook'
+import { sameText } from '#helpers/like'
 
 /**
  * Sign in with a social account (popup flow, see apps/web app/app/(auth)/social).
@@ -62,7 +63,9 @@ export default class SocialAuthController {
         return redirect('Confirme seu e-mail na conta do provedor e tente de novo.')
       }
 
-      const user = await User.query().whereILike('email', socialUser.email).first()
+      const user = await User.query()
+        .whereRaw(...sameText('email', socialUser.email))
+        .first()
 
       if (!user) {
         return redirect(

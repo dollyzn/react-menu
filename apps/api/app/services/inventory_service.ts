@@ -14,6 +14,7 @@ import Store from '#models/store'
 import IngredientRepository, {
   type IngredientListOptions,
 } from '#repositories/ingredient_repository'
+import { sameText } from '#helpers/like'
 
 type RecipeLine = { ingredientId: number; quantity: number }
 
@@ -58,7 +59,7 @@ export default class InventoryService {
       const exists = await this.repo
         .query({ client: trx })
         .where({ storeId })
-        .whereILike('name', data.name)
+        .whereRaw(...sameText('name', data.name))
         .first()
       if (exists) throw new AppException('Já existe um ingrediente com esse nome', 422)
 
