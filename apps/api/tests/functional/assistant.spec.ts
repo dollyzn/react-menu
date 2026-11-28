@@ -21,6 +21,10 @@ import { say, scriptedModel, type ModelCall, type StreamPart } from '#assistant/
 import { DENIED_REASON, SKIPPED_REASON } from '#services/assistant_service'
 import { createMenuStore, createUser, linkUser } from '#tests/helpers/fixtures'
 import { emptyDatabase } from '#tests/helpers/database'
+import { connectStore } from '#tests/helpers/fake_whatsapp'
+import WhatsAppMessage from '#models/whatsapp_message'
+import WhatsAppAccount from '#models/whatsapp_account'
+import { TEMPLATES } from '#whatsapp/templates'
 
 type Chunk = Record<string, any>
 const today = () => DateTime.now().setZone('America/Sao_Paulo').toISODate()!
@@ -1269,5 +1273,94 @@ test.group('Store assistant', (group) => {
       .json(ask('Oi'))
       .loginAs(seller)
     partnerChat.assertStatus(403)
+  })
+
+  test('WhatsApp: the connection and its messages, and notices turned on as the card showed', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, attendant, turns } = await setup()
+    const chat = (body: object, user = manager) =>
+      streamOf(client.post(`/api/v1/stores/${store.id}/assistant/chat`).json(body).loginAs(user))
+
+    // Not connected yet: the model reads where to connect, not a crash.
+    turns.push([...say.tool('whatsapp_status', {})])
+    const none = await chat(ask('Como está o WhatsApp?'))
+    const missing = none.find((chunk) => chunk.type === 'tool-output-error')
+    assert.include(missing?.errorText, 'não tem WhatsApp conectado')
+
+    await connectStore(store)
+    await WhatsAppMessage.create({
+      storeId: store.id,
+      kind: 'order_ready',
+      dedupKey: 'order:x:ready',
+      to: '5511987654321',
+      content: { type: 'template', name: TEMPLATES.ORDER_READY, params: {} },
+      status: 'failed',
+      errorTitle: 'Número sem WhatsApp',
+    })
+    turns.push([...say.tool('whatsapp_status', {})])
+    const status = outputsByTool(await chat(ask('E agora?'))).get('whatsapp_status')
+    assert.equal(status.number, '+55 11 3333-4444')
+    assert.isTrue(status.notifyOrders)
+    assert.deepEqual(
+      status.notices.map((notice: any) => notice.kind),
+      ['received', 'preparing', 'ready', 'completed', 'cancelled']
+    )
+    assert.equal(status.today.failed, 1)
+    assert.deepEqual(status.failures[0], {
+      kind: 'order_ready',
+      errorTitle: 'Número sem WhatsApp',
+      orderNumber: null,
+      customerName: null,
+      at: status.failures[0].at,
+    })
+    // Never the customer's phone.
+    assert.notInclude(JSON.stringify(status), '987654321')
+
+    // "Entregue" is off by default: turned on, the card shows only what changes.
+    turns.push([
+      ...say.tool('update_whatsapp_settings', { notices: { completed: true, ready: true } }),
+    ])
+    const body = ask('Liga o aviso de entregue')
+    const first = await chat(body)
+    const preview = first.find((chunk) => chunk.type === 'data-approval')!.data
+    assert.equal(preview.kind, 'whatsapp_settings')
+    assert.deepEqual(
+      preview.rows.map((row: any) => [row.key, row.before, row.after]),
+      [['completed', false, true]]
+    )
+    await chat(answer(body.id, first, true))
+    const account = await WhatsAppAccount.findByOrFail('storeId', store.id)
+    assert.isTrue(account.noticeOn('completed'))
+    // Only what the card changed is kept (the other notices stay at their defaults).
+    assert.deepEqual(account.notices, { completed: true })
+
+    // Changed in the tab after the card: nothing is saved, the model is told.
+    turns.push([...say.tool('update_whatsapp_settings', { customerLogin: false })])
+    const late = ask('Desliga o histórico pelo WhatsApp')
+    const card = await chat(late)
+    // Someone turns the order notices off in the tab meanwhile.
+    account.notifyOrders = false
+    await account.save()
+    const refused = await chat(answer(late.id, card, true))
+    assert.include(
+      refused.find((chunk) => chunk.type === 'tool-output-error')?.errorText,
+      'Isso mudou depois do cartão'
+    )
+    await account.refresh()
+    assert.isTrue(account.customerLogin)
+    assert.isFalse(account.notifyOrders)
+
+    // The WhatsApp tab is the managers': attendants get "Sem permissão".
+    turns.push([
+      ...say.tool('whatsapp_status', {}),
+      ...say.tool('update_whatsapp_settings', { notifyOrders: true }),
+    ])
+    const denied = await chat(ask('Liga os avisos'), attendant)
+    assert.isUndefined(denied.find((chunk) => chunk.type === 'data-approval'))
+    const errors = denied.filter((chunk) => chunk.type === 'tool-output-error')
+    assert.lengthOf(errors, 2)
+    for (const chunk of errors) assert.include(chunk.errorText, 'Sem permissão')
   })
 })

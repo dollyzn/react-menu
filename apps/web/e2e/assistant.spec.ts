@@ -168,3 +168,48 @@ test("managers connect providers and choose the chat's models", async ({ page })
   await expect(page.getByText("Claude (Anthropic) desconectado").first()).toBeVisible();
   await expect(tab.getByText("Conecte um provedor para escolher os modelos.")).toBeVisible();
 });
+
+test("on the WhatsApp tab the assistant reads the connection and turns a notice on after approval", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
+  const storeId = menu.data.store.id as string;
+  await login(page);
+  await page.goto(`/app/stores/${storeId}?aba=whatsapp`);
+  await page.getByRole("button", { name: "Conectar número de teste" }).click();
+  await expect(page.getByText("+55 11 90000-0000")).toBeVisible();
+  try {
+    const retirado = page.getByRole("switch", { name: 'Enviar "Retirado"' });
+    await expect(retirado).not.toBeChecked();
+
+    await page.getByRole("button", { name: "Abrir o assistente" }).click();
+    const sheet = page.getByRole("dialog", { name: /Assistente/ });
+    // The tab's own questions come first: three of its four, so at least two
+    // of the three only this tab has (the fourth every manager screen may show).
+    await expect(
+      sheet.getByRole("button", {
+        name: /^(Alguma mensagem falhou hoje\?|Quais avisos os clientes recebem\?|Liga o aviso de pedido entregue)$/,
+      })
+    ).not.toHaveCount(0);
+
+    const field = sheet.getByLabel("Mensagem para o assistente");
+    await field.fill("Como está o WhatsApp?");
+    await field.press("Enter");
+    await expect(sheet.getByRole("heading", { name: "WhatsApp +55 11 90000-0000" })).toBeVisible();
+    await expect(sheet.getByText("Avisos de pedido ligados")).toBeVisible();
+
+    // A write: the card says what changes; the tab follows once approved.
+    await field.fill("Liga o aviso de entregue");
+    await field.press("Enter");
+    await expect(sheet.getByText("Ligar no WhatsApp: Retirado")).toBeVisible();
+    await sheet.getByRole("button", { name: "Aprovar" }).click();
+    await expect(sheet.getByText("Pronto: o WhatsApp foi atualizado.")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(retirado).toBeChecked();
+  } finally {
+    // The other tests run without WhatsApp, even when this one fails.
+    await page.goto(`/app/stores/${storeId}?aba=whatsapp`);
+    await page.getByRole("button", { name: "Desconectar" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
+    await expect(page.getByRole("button", { name: "Conectar número de teste" })).toBeVisible();
+  }
+});

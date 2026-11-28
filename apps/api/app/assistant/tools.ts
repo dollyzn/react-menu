@@ -26,6 +26,7 @@ import {
   partnersTool,
   settlePartnerCommission,
 } from '#assistant/tools/partners'
+import { updateWhatsAppSettings, whatsappStatus } from '#assistant/tools/whatsapp'
 
 export { ToolError, type ToolDefinition } from '#assistant/tools/shared'
 
@@ -60,6 +61,9 @@ export const TOOLS: ToolDefinition[] = [
   cancelRequestsTool,
   settlePartnerCommission,
   answerCancelRequest,
+  // Added last: the list is part of the cached prefix.
+  whatsappStatus,
+  updateWhatsAppSettings,
 ]
 
 export const NO_PERMISSION = 'Sem permissão: só os gerentes da loja podem usar isso.'

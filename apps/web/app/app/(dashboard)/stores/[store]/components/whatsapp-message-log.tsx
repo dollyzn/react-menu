@@ -11,7 +11,8 @@ import { useGetWhatsAppMessagesQuery } from "@/redux/features/whatsapp/whatsappA
 import { cn } from "@/lib/utils";
 import { GROW } from "./whatsapp-notices";
 
-const KIND: Record<WhatsAppMessageLog["kind"], string> = {
+/** What each message was, as the tab and the assistant's card name it. */
+export const KIND: Record<WhatsAppMessageLog["kind"], string> = {
   order_received: "Pedido recebido",
   order_preparing: "Em preparo",
   order_ready: "Pronto para retirar",
