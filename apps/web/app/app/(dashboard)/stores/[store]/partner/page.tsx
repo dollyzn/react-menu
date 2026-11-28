@@ -1,8 +1,6 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Toggle } from "@base-ui/react/toggle";
-import { ToggleGroup as ToggleGroupPrimitive } from "@base-ui/react/toggle-group";
 import { useParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
@@ -15,6 +13,8 @@ import { SearchInput } from "@/components/app/search-input";
 import { PointChargeDialog } from "@/components/app/point/point-charge-dialog";
 import { PendingChargesBar } from "@/components/app/point/pending-charges-bar";
 import { CATEGORY_ACCENTS, ProductCard } from "@/components/app/pos/product-card";
+import { CategoryFilter } from "@/components/app/pos/category-filter";
+import { lineTotal, linesInput, POS_TOAST, ticketTotal, unitTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
 import { PartnerAreaGate } from "@/components/app/partner/partner-area-gate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,14 +30,7 @@ import {
   useGetPartnerContextQuery,
   useGetPartnerMenuQuery,
 } from "@/redux/features/partner/partnerAreaApi";
-import { lineAddonsInput } from "@/redux/slices/cart";
 import { formatCurrencyBRL, formatPhoneBR, normalizeSearch } from "@/utils/string";
-
-type TicketLine = CustomizedLine & { key: string };
-const unitTotal = (line: CustomizedLine) => line.unitPrice + line.addons.reduce((sum, addon) => sum + addon.price, 0);
-const lineTotal = (line: CustomizedLine) => unitTotal(line) * line.quantity;
-
-const TOAST = { position: "top-center" } as const;
 
 /**
  * The partner's point of sale (ADR 0024): what the store lets them sell,
@@ -96,7 +89,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
   );
   const leftFor = (itemId: string) => unitsLeft(stockOf.get(itemId) ?? null, inTicket.get(itemId) ?? 0);
 
-  const total = Math.round(lines.reduce((sum, line) => sum + lineTotal(line), 0) * 100) / 100;
+  const total = ticketTotal(lines);
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
   const rule = context?.partner.commission;
   // Null for the partner's attendants: only its managers see the commission.
@@ -125,7 +118,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
   const changeQuantity = (key: string, delta: number) => {
     const line = lines.find((candidate) => candidate.key === key);
     if (delta > 0 && line && leftFor(line.itemId) === 0) {
-      toast.info(`A loja não tem mais ${line.name} agora.`, { ...TOAST, id: "stock-limit" });
+      toast.info(`A loja não tem mais ${line.name} agora.`, { ...POS_TOAST, id: "stock-limit" });
       return;
     }
     setLines((current) =>
@@ -146,12 +139,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
     }
     const input = {
       customer: { name: customerName.trim(), phone: customerPhone || undefined },
-      lines: lines.map((line) => ({
-        itemId: line.itemId,
-        quantity: line.quantity,
-        ...lineAddonsInput(line.addons),
-        notes: line.notes || undefined,
-      })),
+      lines: linesInput(lines),
     };
     setTicketOpen(false);
     setSelling({
@@ -233,42 +221,12 @@ function PartnerPos({ storeId }: { storeId: string }) {
             aria-label="Buscar produto"
             className="h-10 rounded-xl"
           />
-          {/* One tab stop; arrow keys move between categories (the store's POS chips). */}
-          <ToggleGroupPrimitive
-            aria-label="Categorias"
-            value={[String(categoryId)]}
-            onValueChange={(value: string[]) => {
-              if (value[0]) setCategoryId(value[0] === "all" ? "all" : Number(value[0]));
-            }}
-            className="-mx-4 flex gap-1.5 overflow-x-auto px-4 scrollbar-none scroll-fade-x scroll-fade-12"
-          >
-            {[
-              { id: "all" as const, name: "Tudo", size: categories.reduce((sum, category) => sum + category.items.length, 0) },
-              ...categories.map((category) => ({ ...category, size: category.items.length })),
-            ].map((category) => {
-              const selected = categoryId === category.id;
-              return (
-                <Toggle
-                  key={category.id}
-                  value={String(category.id)}
-                  className={cn(
-                    "flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                    selected ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted"
-                  )}
-                >
-                  {category.name}
-                  <span
-                    className={cn(
-                      "rounded-full px-1.5 text-xs tabular-nums",
-                      selected ? "bg-primary-foreground/20" : "bg-muted text-muted-foreground"
-                    )}
-                  >
-                    {category.size}
-                  </span>
-                </Toggle>
-              );
-            })}
-          </ToggleGroupPrimitive>
+          <CategoryFilter
+            categories={categories}
+            totalItems={categories.reduce((sum, category) => sum + category.items.length, 0)}
+            value={categoryId}
+            onChange={setCategoryId}
+          />
         </div>
 
         <div className="flex-1 p-4 pb-28 lg:pb-4">
@@ -367,7 +325,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
           setSelling(null);
           setResuming(null);
         }}
-        onPaid={() => toast.success("Pago! O pedido foi para a cozinha da loja.", TOAST)}
+        onPaid={() => toast.success("Pago! O pedido foi para a cozinha da loja.", POS_TOAST)}
       />
     </div>
   );

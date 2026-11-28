@@ -6,7 +6,7 @@ import { useHydrated } from "@/hooks/use-hydrated";
 import { randomId } from "@/lib/idempotency";
 import { readTicket, saveTicket } from "@/lib/pos-ticket-storage";
 import { unitsLeft } from "@/lib/stock";
-import { POS_TOAST, sameLine, ticketTotal, type TicketLine } from "./ticket-lines";
+import { POS_TOAST, sameLine, ticketTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
 
 /**
  * The POS ticket's state: its lines and customer, kept per store across

@@ -15,7 +15,7 @@ export const NOT_SALES = [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED]
 
 export const MAX_DAYS = 366
 
-export const money = (value: unknown) => Math.round(Number(value ?? 0) * 100) / 100
+export { moneyOf as money } from '#helpers/money'
 
 export const round3 = (value: number) => Math.round(value * 1000) / 1000
 
@@ -33,11 +33,6 @@ export function period(from: string, to: string) {
   const days = Math.round(end.diff(start, 'days').days) + 1
   if (days > MAX_DAYS) throw new ToolError('Escolha um período de até um ano.')
   return { from: start.toISODate()!, to: end.toISODate()!, days, start }
-}
-
-/** Text for a LIKE pattern: the model's `%` and `_` match themselves. */
-export function likeText(text: string) {
-  return text.replace(/[\\%_]/g, (char) => `\\${char}`)
 }
 
 /** A failure the model should read and explain (not a crash). */

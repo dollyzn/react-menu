@@ -16,7 +16,6 @@ import {
   ToolError,
   dateField,
   isoDate,
-  likeText,
   managers,
   money,
   noInput,
@@ -25,6 +24,7 @@ import {
   orderRef,
   period,
 } from '#assistant/tools/shared'
+import { containing } from '#helpers/like'
 
 /** Partners (ADR 0024): their rules, cancellation requests and settling commissions. */
 
@@ -89,6 +89,7 @@ export const cancelRequestsTool: ToolDefinition = {
     const service = await app.container.make(CancelRequestService)
     const pending = await service.listPending(ctx.store.id)
     const orders = await Order.query()
+      .where('storeId', ctx.store.id)
       .whereIn(
         'id',
         pending.map((request) => request.order.id)
@@ -113,7 +114,7 @@ export const cancelRequestsTool: ToolDefinition = {
 async function partnerByName(ctx: ToolContext, name: string) {
   const found = await StorePartner.query()
     .where('storeId', ctx.store.id)
-    .whereILike('name', `%${likeText(name.trim())}%`)
+    .whereILike('name', containing(name.trim()))
     .orderBy('name')
   if (found.length === 0) throw new ToolError(`Não achei um parceiro "${name}".`)
   const exact = found.find((partner) => partner.name.toLowerCase() === name.trim().toLowerCase())

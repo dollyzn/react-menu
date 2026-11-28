@@ -6,8 +6,8 @@ import OrderStatus from '#enums/order_status'
 import Store from '#models/store'
 import InventoryService from '#services/inventory_service'
 import { ingredientBadge } from '#kitchen/ingredient_icons'
+import { moneyOf as money } from '#helpers/money'
 
-const money = (value: unknown) => Math.round(Number(value ?? 0) * 100) / 100
 /** Orders that count as sales: they reached the kitchen. */
 const NOT_SALES = [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED]
 

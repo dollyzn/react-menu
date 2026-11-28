@@ -30,10 +30,10 @@ import { PointChargeDialog } from "@/components/app/point/point-charge-dialog";
 import { PendingChargesBar } from "@/components/app/point/pending-charges-bar";
 import { CATEGORY_ACCENTS } from "@/components/app/pos/product-card";
 import { useGetPointConfigQuery } from "@/redux/features/point/pointApi";
-import { CategoryFilter } from "./components/category-filter";
+import { CategoryFilter } from "@/components/app/pos/category-filter";
 import { ProductGrid } from "./components/product-grid";
 import { Ticket } from "./components/ticket";
-import { linesInput, POS_TOAST, ticketTotal, type TicketLine } from "./components/ticket-lines";
+import { linesInput, POS_TOAST, ticketTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
 import { usePosTicket } from "./components/use-pos-ticket";
 
 /** Point of sale: staff build an order fast and send it to the kitchen. */

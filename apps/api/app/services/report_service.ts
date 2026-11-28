@@ -5,11 +5,10 @@ import OrderStatus from '#enums/order_status'
 import StockMovementType from '#enums/stock_movement_type'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { ingredientBadge } from '#kitchen/ingredient_icons'
+import { moneyOf as money } from '#helpers/money'
 
 /** Orders that count as sales: they reached the kitchen (paid online, or taken at the counter). */
 const NOT_SALES = [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED]
-
-const money = (value: unknown) => Math.round(Number(value ?? 0) * 100) / 100
 
 export type ReportPeriod = { from: string; to: string }
 

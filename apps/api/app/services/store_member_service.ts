@@ -156,7 +156,7 @@ export default class StoreMemberService {
     const email = input.email.trim().toLowerCase()
 
     const { user, invited } = await db.transaction(async (trx) => {
-      let existing = await User.query({ client: trx }).whereILike('email', email).first()
+      let existing = await User.findByEmail(email, { client: trx })
       const isNew = !existing
       if (!existing) {
         // Unusable random password until they create theirs from the invite.

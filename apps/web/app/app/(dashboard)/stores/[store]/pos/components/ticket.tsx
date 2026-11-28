@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { addonLabels } from "@/lib/addon-label";
 import { cn } from "@/lib/utils";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
-import { lineTotal, unitTotal, type TicketLine } from "./ticket-lines";
+import { lineTotal, unitTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
 
 /** The POS ticket: the customer, the lines and how it is sent (side panel, or the phone drawer). */
 export function Ticket({

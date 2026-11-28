@@ -30,7 +30,7 @@ export default class PasswordResetService {
       }
     }
 
-    const user = await User.query().whereILike('email', normalized).first()
+    const user = await User.findByEmail(normalized)
     if (!user) return
 
     const url = await this.issueLink(user, TOKEN_TTL)
