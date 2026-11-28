@@ -7,6 +7,9 @@ export type TicketLine = CustomizedLine & { key: string };
 export const unitTotal = (line: CustomizedLine) =>
   line.unitPrice + line.addons.reduce((sum, addon) => sum + addon.price, 0);
 export const lineTotal = (line: CustomizedLine) => unitTotal(line) * line.quantity;
+/** To the cent: a float sum (1.1 + 2.2) would make the exact cash amount look short. */
+export const ticketTotal = (lines: CustomizedLine[]) =>
+  Math.round(lines.reduce((sum, line) => sum + lineTotal(line), 0) * 100) / 100;
 export const linesInput = (lines: TicketLine[]) =>
   lines.map((line) => ({
     itemId: line.itemId,

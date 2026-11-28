@@ -62,7 +62,10 @@ export function ProductGrid({
   return (
     <div className="flex flex-col gap-6">
       {groups.map((group, groupIndex) => (
-        <section key={group.id} aria-labelledby={`pos-category-${group.id}`}>
+        <section
+          key={group.id}
+          {...(showHeadings ? { "aria-labelledby": `pos-category-${group.id}` } : { "aria-label": group.name })}
+        >
           {showHeadings && (
             <h3 id={`pos-category-${group.id}`} className="mb-2 flex items-center gap-2 text-sm font-semibold">
               <span aria-hidden className={cn("size-2.5 rounded-full", group.accent.dot)} />

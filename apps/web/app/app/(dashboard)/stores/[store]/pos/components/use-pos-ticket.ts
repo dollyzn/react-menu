@@ -6,7 +6,7 @@ import { useHydrated } from "@/hooks/use-hydrated";
 import { randomId } from "@/lib/idempotency";
 import { readTicket, saveTicket } from "@/lib/pos-ticket-storage";
 import { unitsLeft } from "@/lib/stock";
-import { lineTotal, POS_TOAST, sameLine, type TicketLine } from "./ticket-lines";
+import { POS_TOAST, sameLine, ticketTotal, type TicketLine } from "./ticket-lines";
 
 /**
  * The POS ticket's state: its lines and customer, kept per store across
@@ -15,12 +15,12 @@ import { lineTotal, POS_TOAST, sameLine, type TicketLine } from "./ticket-lines"
 export function usePosTicket({
   storeId,
   menu,
-  addingTo,
+  addingToId,
 }: {
   storeId: string;
   menu: PublicMenu | undefined;
   /** `?pedido=`: adding to an order, whose ticket is never saved nor restored. */
-  addingTo: string | null;
+  addingToId: string | null;
 }) {
   const [lines, setLines] = useState<TicketLine[]>([]);
   const [customerName, setCustomerName] = useState("");
@@ -73,12 +73,12 @@ export function usePosTicket({
   };
   // Never while adding to an order: a ticket kept for another customer must
   // not go into it.
-  if (hydrated && menu && !addingTo && restoredFor !== storeId) {
+  if (hydrated && menu && !addingToId && restoredFor !== storeId) {
     setRestoredFor(storeId);
     if (lines.length === 0) restoreKept();
     else if (readTicket(storeId)) setKeptAside(true);
   }
-  if (keptAside && !addingTo && lines.length === 0) {
+  if (keptAside && !addingToId && lines.length === 0) {
     setKeptAside(false);
     restoreKept();
   }
@@ -104,9 +104,9 @@ export function usePosTicket({
   useEffect(() => {
     // Not before restoring (the empty first render would erase what was
     // kept), and not while adding to an order (that ticket is the order's).
-    if (restoredFor !== storeId || addingTo || keptAside) return;
+    if (restoredFor !== storeId || addingToId || keptAside) return;
     saveTicket(storeId, { lines, customerName, customerPhone });
-  }, [restoredFor, storeId, lines, customerName, customerPhone, addingTo, keptAside]);
+  }, [restoredFor, storeId, lines, customerName, customerPhone, addingToId, keptAside]);
 
   /** Units the stock still allows for an item, after what the ticket holds (null = no limit). */
   const leftFor = (itemId: string) => unitsLeft(itemsById.get(itemId)?.stockLeft ?? null, inTicket.get(itemId) ?? 0);
@@ -115,8 +115,7 @@ export function usePosTicket({
   const unitsElsewhere = (itemId: string, exceptKey?: string) =>
     lines.reduce((sum, line) => (line.itemId === itemId && line.key !== exceptKey ? sum + line.quantity : sum), 0);
 
-  // To the cent: a float sum (1.1 + 2.2) would make the exact cash amount look short.
-  const total = Math.round(lines.reduce((sum, line) => sum + lineTotal(line), 0) * 100) / 100;
+  const total = ticketTotal(lines);
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
 
   const addToTicket = (line: CustomizedLine) => {
@@ -147,8 +146,13 @@ export function usePosTicket({
   const changeQuantity = (key: string, delta: number) => {
     const line = lines.find((candidate) => candidate.key === key);
     if (delta > 0 && line && leftFor(line.itemId) === 0) {
-      const stock = inTicket.get(line.itemId) ?? 0;
-      toast.info(`Só tem ${stock} ${line.name} no estoque: a comanda já tem todas.`, { ...POS_TOAST, id: "stock-limit" });
+      const held = inTicket.get(line.itemId) ?? 0;
+      // The stock may have dropped below what the ticket holds (a sale elsewhere).
+      const stock = itemsById.get(line.itemId)?.stockLeft ?? held;
+      toast.info(
+        `Só tem ${stock} ${line.name} no estoque: a comanda já tem ${held > stock ? held : "todas"}.`,
+        { ...POS_TOAST, id: "stock-limit" }
+      );
       return;
     }
     setLines((current) =>

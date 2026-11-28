@@ -33,7 +33,7 @@ import { useGetPointConfigQuery } from "@/redux/features/point/pointApi";
 import { CategoryFilter } from "./components/category-filter";
 import { ProductGrid } from "./components/product-grid";
 import { Ticket } from "./components/ticket";
-import { lineTotal, linesInput, POS_TOAST, type TicketLine } from "./components/ticket-lines";
+import { linesInput, POS_TOAST, ticketTotal, type TicketLine } from "./components/ticket-lines";
 import { usePosTicket } from "./components/use-pos-ticket";
 
 /** Point of sale: staff build an order fast and send it to the kitchen. */
@@ -92,7 +92,7 @@ export default function PosPage() {
     addToTicket,
     saveLine,
     changeQuantity,
-  } = usePosTicket({ storeId, menu, addingTo });
+  } = usePosTicket({ storeId, menu, addingToId: addingTo });
   const [ticketOpen, setTicketOpen] = useState(false);
   // Mercado Pago Point: a machine on lets the ticket be charged right after it is sent.
   const { data: point } = useGetPointConfigQuery(storeId);
@@ -528,7 +528,7 @@ export default function PosPage() {
           {...ticketProps}
           lines={drawerLines}
           count={drawerLines.reduce((sum, line) => sum + line.quantity, 0)}
-          total={drawerLines.reduce((sum, line) => sum + lineTotal(line), 0)}
+          total={ticketTotal(drawerLines)}
           customerName={drawerCustomerName}
           customerPhone={drawerCustomerPhone}
           inModal
