@@ -76,12 +76,20 @@ test.group('Store members', (group) => {
 
     linked.assertStatus(200)
     linked.assertBodyContains({ data: { id: existing.id, role: 'attendant' } })
+    // "_" is a character, not a wildcard: a look-alike address is someone else.
+    const [local, domain] = existing.email.split('@')
+    const lookAlike = await client
+      .post(`/api/v1/stores/${store.id}/members`)
+      .json({ email: `${local.slice(0, -1)}_@${domain}`, name: 'Outra', role: 'kitchen' })
+      .loginAs(manager)
+    lookAlike.assertStatus(200)
+    assert.notEqual(lookAlike.body().data.id, existing.id)
     invited.assertStatus(200)
     invited.assertBodyContains({ data: { name: 'Caio', role: 'kitchen' } })
     again.assertStatus(409)
 
-    // Only the new person gets an invite; its link creates the password.
-    fake.mails.assertQueuedCount(StaffInviteNotification, 1)
+    // Only the new people get an invite; its link creates the password.
+    fake.mails.assertQueuedCount(StaffInviteNotification, 2)
     // The existing account is told in the panel and by e-mail.
     fake.mails.assertQueuedCount(StoreAccessNotification, 1)
     const added = await Notification.query().where('userId', existing.id).firstOrFail()

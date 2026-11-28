@@ -77,6 +77,10 @@ Imports use subpath aliases (`#services/*`, `#models/*`, ...) declared in
   `orderThrottle` (`PUBLIC_ORDER_RATE_LIMIT`).
 - Decimal columns use `@column(decimal)` from `#helpers/columns` so values
   are numbers at runtime.
+- Text matching: a search ("contains") goes through `containing()` from
+  `#helpers/like`, so `%` and `_` typed by someone are text. A lookup that
+  must find one row (an e-mail, a name) uses `whereRaw(...sameText(column,
+  value))`, never a bare `whereILike`: there `j_doe@x` finds `jxdoe@x`.
 - Business dates use `BUSINESS_TIMEZONE` (America/Sao_Paulo), not UTC.
 - Work that must happen later or be retried (expiry, refunds, push, mail)
   is a job, not a fire-and-forget promise. Dispatch after the transaction

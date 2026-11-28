@@ -138,6 +138,29 @@ test.group('Order pricing', () => {
     assert.equal(line.displayName, 'Pastel de Mussarela')
   })
 
+  test('picks are saved by group, then option, however big a group is', ({ assert }) => {
+    // 120 options: the 105th of the first group must still come before the second group's.
+    const many = Array.from({ length: 120 }, (_, index) => option(addon(`S${index}`, 0)))
+    const first = group('Sabores', many, { maxChoices: 1 })
+    const second = group('Molho', [option(addon('Alho', 0))], { maxChoices: 1 })
+    const line = priceLine(
+      item({ optionGroups: [first, second] }),
+      {
+        itemId: 'pastel',
+        quantity: 1,
+        choices: [
+          { groupId: 'Molho', addonId: 'Alho' },
+          { groupId: 'Sabores', addonId: 'S105' },
+        ],
+      },
+      none
+    )
+    assert.deepEqual(
+      line.addons.map((picked) => picked.name),
+      ['S105', 'Alho']
+    )
+  })
+
   test('refuses what the menu no longer offers', ({ assert }) => {
     assert.throws(
       () => priceLine(undefined, { itemId: 'gone', quantity: 1 }, none),

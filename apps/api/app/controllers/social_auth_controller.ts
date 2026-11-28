@@ -14,6 +14,10 @@ import { DateTime } from 'luxon'
 import { GoogleDriver } from '@adonisjs/ally/drivers/google'
 import { TwitterDriver } from '@adonisjs/ally/drivers/twitter'
 import { FacebookDriver } from '@adonisjs/ally/drivers/facebook'
+import vine from '@vinejs/vine'
+
+/** The provider's address, normalized like `normalizeEmail()` in the team and user validators. */
+const providerEmail = vine.create(vine.string().trim().email().normalizeEmail())
 
 /**
  * Sign in with a social account (popup flow, see apps/web app/app/(auth)/social).
@@ -62,7 +66,9 @@ export default class SocialAuthController {
         return redirect('Confirme seu e-mail na conta do provedor e tente de novo.')
       }
 
-      const user = await User.query().whereILike('email', socialUser.email).first()
+      // Normalized like the addresses saved by the team screens (Gmail dots, +tags).
+      const email = await providerEmail.validate(socialUser.email).catch(() => null)
+      const user = email ? await User.findByEmail(email) : null
 
       if (!user) {
         return redirect(

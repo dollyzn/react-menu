@@ -12,11 +12,11 @@ import {
   type ToolDefinition,
   ToolError,
   everyone,
-  likeText,
   managers,
   money,
   object,
 } from '#assistant/tools/shared'
+import { containing } from '#helpers/like'
 
 /** The menu: listing items, prices and availability, new items, an item's details. */
 
@@ -41,9 +41,9 @@ export const menuItems: ToolDefinition = {
     const items = await Item.query()
       .whereHas('category', (category) => {
         category.where('store_id', ctx.store.id)
-        if (input.category) category.whereILike('name', `%${likeText(input.category)}%`)
+        if (input.category) category.whereILike('name', containing(input.category))
       })
-      .if(input.search, (query) => query.whereILike('name', `%${likeText(input.search ?? '')}%`))
+      .if(input.search, (query) => query.whereILike('name', containing(input.search ?? '')))
       .preload('category')
       .preload('optionGroups', (groups) => groups.orderBy('item_option_groups.order', 'asc'))
       .preload('addons')

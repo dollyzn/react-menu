@@ -19,8 +19,7 @@ import type User from '#models/user'
 import PartnerService from '#services/partner_service'
 import { containing } from '#helpers/like'
 import type { SortSpec } from '#helpers/query_string_parser'
-
-const money = (value: unknown) => Math.round(Number(value ?? 0) * 100) / 100
+import { moneyOf as money } from '#helpers/money'
 
 /** Where a sale's commission is: paid, to pay (handed over), or the order is still at the store. */
 const SETTLEMENT_BUCKET = `case

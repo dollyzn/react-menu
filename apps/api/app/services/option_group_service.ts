@@ -5,6 +5,7 @@ import AppException from '#exceptions/app_exception'
 import Addon from '#models/addon'
 import OptionGroup from '#models/option_group'
 import type { SortSpec } from '#helpers/query_string_parser'
+import { containing } from '#helpers/like'
 
 export type OptionGroupInput = {
   name: string
@@ -39,7 +40,7 @@ export default class OptionGroupService {
     const query = OptionGroup.query()
       .where('storeId', storeId)
       .if(typeof name === 'string' && name.trim(), (byName) =>
-        byName.whereILike('name', `%${String(name).trim()}%`)
+        byName.whereILike('name', containing(String(name).trim()))
       )
       .preload('options', (opts) => opts.orderBy('option_group_addons.order', 'asc'))
       .withCount('items')

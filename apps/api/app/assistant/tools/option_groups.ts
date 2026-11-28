@@ -14,10 +14,10 @@ import {
   CHANGED_SINCE,
   type ToolDefinition,
   ToolError,
-  likeText,
   managers,
   object,
 } from '#assistant/tools/shared'
+import { containing } from '#helpers/like'
 
 /** Choice groups and add-ons ("Escolha o queijo", "Recheio extra"), and which items offer them. */
 
@@ -111,7 +111,7 @@ export const optionGroups: ToolDefinition = {
   async run(input: Infer<typeof optionGroupsInput>, ctx): Promise<AssistantOptionGroups> {
     const groups = await OptionGroup.query()
       .where('storeId', ctx.store.id)
-      .if(input.search, (query) => query.whereILike('name', `%${likeText(input.search ?? '')}%`))
+      .if(input.search, (query) => query.whereILike('name', containing(input.search ?? '')))
       .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
       .orderBy('name')
       .limit(40)

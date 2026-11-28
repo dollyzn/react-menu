@@ -1,4 +1,5 @@
 import db from '@adonisjs/lucid/services/db'
+import { containing } from '#helpers/like'
 
 const ACCENTED = 'áàâãäéèêëíìîïóòôõöúùûüç'
 const PLAIN = 'aaaaaeeeeiiiiooooouuuuc'
@@ -32,7 +33,7 @@ export default class CustomerService {
       .leftJoin('orders as o', 'o.customer_id', 'c.id')
       .where('c.store_id', storeId)
       .where((match) => {
-        match.whereRaw(`${FOLD_SQL} like ?`, [`%${fold(text)}%`])
+        match.whereRaw(`${FOLD_SQL} like ?`, [containing(fold(text))])
         if (digits.length >= 3) match.orWhere('c.phone', 'like', `%${digits}%`)
       })
       .groupBy('c.id', 'c.name', 'c.phone')

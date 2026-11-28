@@ -5,3 +5,12 @@
 export function containing(text: string) {
   return `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
 }
+
+/**
+ * `column` equal to `value`, ignoring case: for lookups that must find one
+ * row (an e-mail, a name). Never ILIKE without `containing`: there `_` and
+ * `%` are wildcards, and "j_doe@x" would find "jxdoe@x".
+ */
+export const sameText = (column: string, value: string) =>
+  // `??`: the column is bound as an identifier (quoted by Knex), never pasted.
+  ['lower(??) = lower(?)', [column, value]] as [string, string[]]

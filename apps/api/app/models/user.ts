@@ -15,6 +15,8 @@ import type PartnerMemberRole from '#enums/partner_member_role'
 import PushRegistration from '#models/push_registration'
 import UserSocialAccount from '#models/user_social_account'
 import Store from './store.js'
+import { sameText } from '#helpers/like'
+import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 
 /**
  * Lifetime of an access token and of the auth cookie that carries it. Used
@@ -193,4 +195,15 @@ export default class User extends compose(BaseModel, AuthFinder) {
   }
 
   static accessTokens = DbAccessTokensProvider.forModel(User, { expiresIn: SESSION_TTL })
+
+  /**
+   * The account of an e-mail, ignoring case (never ILIKE: "j_doe@x" would
+   * find "jxdoe@x"). Every lookup by e-mail goes through here: sign-in with
+   * a provider, password reset, adding a member.
+   */
+  static findByEmail(email: string, options?: { client?: TransactionClientContract }) {
+    return User.query(options)
+      .whereRaw(...sameText('email', email.trim()))
+      .first()
+  }
 }

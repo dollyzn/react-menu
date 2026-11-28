@@ -130,6 +130,8 @@ export default class OrderRepository {
     return await this.historyQuery(storeId, filters)
       .preload('items', (items) => items.preload('addons').orderBy('id'))
       .orderBy(column === 'total' ? 'total' : 'created_at', direction)
+      // Ties (same total) in a fixed order: pages never repeat or skip one.
+      .orderBy('id')
       .paginate(filters.page ?? 1, filters.perPage ?? 20)
   }
 

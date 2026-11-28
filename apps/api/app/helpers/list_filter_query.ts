@@ -1,4 +1,5 @@
 import type { LucidModel, ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
+import { containing } from '#helpers/like'
 
 /** Filtro vindo da query: um valor ou vários (?campo=a&campo=b). */
 export type MultiString = string | string[]
@@ -9,7 +10,7 @@ function expandStrings(value: MultiString | undefined): string[] {
   return arr.map((s) => s.trim()).filter((s) => s.length > 0)
 }
 
-/** Um termo: `ILIKE %termo%` (sem diferenciar maiúsculas). Vários: OR no mesmo campo. */
+/** Um termo: `ILIKE %termo%` (sem diferenciar maiúsculas; `%` e `_` do termo são texto). Vários: OR no mesmo campo. */
 export function whereLikeAnyColumn<Model extends LucidModel>(
   query: ModelQueryBuilderContract<Model>,
   column: string,
@@ -18,13 +19,13 @@ export function whereLikeAnyColumn<Model extends LucidModel>(
   const terms = expandStrings(value)
   if (terms.length === 0) return
   if (terms.length === 1) {
-    query.whereILike(column, `%${terms[0]}%`)
+    query.whereILike(column, containing(terms[0]))
     return
   }
   query.where((b) => {
-    b.whereILike(column, `%${terms[0]}%`)
+    b.whereILike(column, containing(terms[0]))
     for (let i = 1; i < terms.length; i++) {
-      b.orWhereILike(column, `%${terms[i]}%`)
+      b.orWhereILike(column, containing(terms[i]))
     }
   })
 }
