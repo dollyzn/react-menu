@@ -55,6 +55,10 @@ function titleOf(preview: AssistantApprovalPreview) {
       return preview.rows.length === 1
         ? `Mudar os grupos e adicionais de ${preview.rows[0].name}`
         : `Mudar os grupos e adicionais de ${preview.rows.length} itens`;
+    case "whatsapp_settings":
+      return preview.rows.length === 1
+        ? `${preview.rows[0].after ? "Ligar" : "Desligar"} no WhatsApp: ${preview.rows[0].label}`
+        : `Mudar ${preview.rows.length} avisos do WhatsApp`;
   }
 }
 
@@ -103,6 +107,8 @@ function descriptionOf(preview: AssistantApprovalPreview) {
     }
     case "item_extras":
       return "Muda no cardápio online e no PDV.";
+    case "whatsapp_settings":
+      return "Vale para os próximos pedidos dos clientes que pediram avisos. Dá para mudar de novo em Loja › WhatsApp.";
   }
 }
 
@@ -127,6 +133,24 @@ function SaleChange({ before, after }: { before: boolean; after: boolean }) {
       <Badge variant="secondary">Pausado</Badge>
     );
   if (before === after) return badge(after);
+  return (
+    <span className="inline-flex items-center gap-1">
+      {badge(before)}
+      <ArrowRight className="size-3 text-muted-foreground" />
+      {badge(after)}
+    </span>
+  );
+}
+
+function SwitchChange({ before, after }: { before: boolean; after: boolean }) {
+  const badge = (on: boolean) =>
+    on ? (
+      <Badge variant="outline" className="text-success">
+        Ligado
+      </Badge>
+    ) : (
+      <Badge variant="secondary">Desligado</Badge>
+    );
   return (
     <span className="inline-flex items-center gap-1">
       {badge(before)}
@@ -349,6 +373,20 @@ function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
                   </>
                 )}
               </span>
+            </li>
+          ))}
+        </ul>
+      );
+    case "whatsapp_settings":
+      return (
+        <ul className="flex flex-col divide-y text-xs">
+          {preview.rows.map((row) => (
+            <li key={row.label} className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
+              <span className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium">{row.label}</span>
+                <SwitchChange before={row.before} after={row.after} />
+              </span>
+              {row.note && <span className="text-warning">{row.note}</span>}
             </li>
           ))}
         </ul>

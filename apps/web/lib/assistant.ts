@@ -17,7 +17,11 @@ import {
   ReceiptText,
   Store,
   Timer,
-  TrendingUp, Handshake } from "lucide-react";
+  TrendingUp,
+  Handshake,
+  BellRing,
+  MessageCircle,
+} from "lucide-react";
 import type {
   AssistantApprovalPreview,
   AssistantMessageMetadata,
@@ -67,6 +71,8 @@ export const TOOL_LABELS: Record<AssistantToolName, { running: string; done: str
   cancel_requests: { running: "Vendo os pedidos de cancelamento", done: "Viu os pedidos de cancelamento", icon: Ban },
   settle_partner_commission: { running: "Registrando a comissão paga", done: "Registrou a comissão paga", icon: HandCoins },
   answer_cancel_request: { running: "Respondendo o cancelamento", done: "Respondeu o cancelamento", icon: Ban },
+  whatsapp_status: { running: "Olhando o WhatsApp", done: "Olhou o WhatsApp", icon: MessageCircle },
+  update_whatsapp_settings: { running: "Mudando os avisos do WhatsApp", done: "Mudou os avisos do WhatsApp", icon: BellRing },
 };
 
 /** The panel screen of a path (`/app/stores/:id/reports` → "Relatórios"), for the assistant's context. */
@@ -86,9 +92,21 @@ const PAGES: Record<string, string> = {
   partners: "Parceiros",
 };
 
-export function pageOf(pathname: string) {
+/** The store page's tabs (`?aba=`), named in the context like "Loja · WhatsApp". */
+const STORE_TABS: Record<string, string> = {
+  perfil: "Perfil",
+  cardapio: "Cardápio",
+  funcionamento: "Funcionamento",
+  pagamentos: "Pagamentos",
+  whatsapp: "WhatsApp",
+  assistente: "Assistente",
+};
+
+export function pageOf(pathname: string, tab?: string | null) {
   const match = pathname.match(/\/app\/stores\/[^/]+\/?([^/?#]*)/);
-  return match ? (PAGES[match[1]] ?? null) : null;
+  if (!match) return null;
+  const page = PAGES[match[1]] ?? null;
+  return page === "Loja" && tab && STORE_TABS[tab] ? `Loja · ${STORE_TABS[tab]}` : page;
 }
 
 /** Questions per screen; managers see these, attendants only theirs (`ATTENDANT`). */
@@ -126,6 +144,12 @@ const BY_PAGE: Record<string, string[]> = {
     "Quais pedidos estão prontos?",
   ],
   Loja: ["A loja está aberta?", "Fecha a loja agora", "Qual o tempo de retirada agora?"],
+  "Loja · WhatsApp": [
+    "Como está o WhatsApp da loja?",
+    "Alguma mensagem falhou hoje?",
+    "Quais avisos os clientes recebem?",
+    "Liga o aviso de pedido entregue",
+  ],
   Parceiros: [
     "Quanto cada parceiro vendeu este mês?",
     "Quanto devo de comissão aos parceiros?",
@@ -147,6 +171,7 @@ const MANAGER_GENERAL = [
   "Quais itens estão pausados?",
   "Quais grupos de escolha cada pastel usa?",
   "Quanto devo de comissão aos parceiros?",
+  "Como está o WhatsApp da loja?",
 ];
 
 /** Attendants: what their tools answer (orders now, the menu, whether it's open). */
@@ -177,7 +202,9 @@ function shuffled<T>(list: T[], seed: number) {
  */
 export function suggestionsFor(page: string | null, role: StoreRole | null, seed = 0): string[] {
   if (role !== "manager") return shuffled(ATTENDANT, seed).slice(0, 5);
-  const forPage = shuffled((page && BY_PAGE[page]) || [], seed).slice(0, 3);
+  // A store page tab without its own ("Loja · Perfil") gets the store page's.
+  const own = page ? (BY_PAGE[page] ?? BY_PAGE[page.split(" · ")[0]]) : undefined;
+  const forPage = shuffled(own ?? [], seed).slice(0, 3);
   return [...new Set([...forPage, ...shuffled(MANAGER_GENERAL, seed + 0.5)])].slice(0, 6);
 }
 
