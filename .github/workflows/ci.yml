@@ -96,10 +96,29 @@ jobs:
         run: PGPASSWORD=postgres psql -h localhost -U postgres -c 'CREATE DATABASE "react-menu-e2e"'
       - name: Install Playwright browser
         run: pnpm --filter @react-menu/web exec playwright install --with-deps chromium
+      # The e2e runs `next dev`, which compiles each page on its first visit
+      # (slow on this runner, and the cause of timeouts on first visits).
+      # Turbopack keeps that work in its cache and checks it against the
+      # sources itself, so an older cache is a safe start. Every run reads the
+      # newest one GitHub lets it see (its own branch's, else main's); only
+      # pushes to main save one, so pull requests don't pile up copies.
+      - name: Restore Turbopack's dev cache
+        uses: actions/cache/restore@v6
+        with:
+          path: apps/web/.next-e2e/dev/cache/turbopack
+          key: turbopack-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            turbopack-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - name: E2E tests
         run: pnpm test:e2e
         env:
           NODE_ENV: development
+      - name: Save Turbopack's dev cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: apps/web/.next-e2e/dev/cache/turbopack
+          key: turbopack-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

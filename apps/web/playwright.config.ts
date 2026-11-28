@@ -21,6 +21,9 @@ export default defineConfig({
   workers: 1,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
+  // Per test. CI runs `next dev` on a small runner: a page's first compile
+  // alone can take most of the default 30 s (login waits up to 60 s for it).
+  timeout: process.env.CI ? 90_000 : 30_000,
   reporter: process.env.CI ? "github" : "list",
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
