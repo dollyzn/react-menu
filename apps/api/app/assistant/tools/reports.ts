@@ -14,13 +14,13 @@ import {
   type ToolDefinition,
   dateField,
   isoDate,
-  likeText,
   managers,
   money,
   noInput,
   object,
   period,
 } from '#assistant/tools/shared'
+import { containing } from '#helpers/like'
 
 /** Sales reports and the day's overview (managers). */
 
@@ -80,7 +80,7 @@ async function itemSalesIn(storeId: string, query: string, from: string, to: str
     .where('orders.store_id', storeId)
     .whereBetween('orders.business_date', [range.from, range.to])
     .whereNotIn('orders.status', NOT_SALES)
-    .whereILike('order_items.name', `%${likeText(query)}%`)
+    .whereILike('order_items.name', containing(query))
     .select('order_items.name')
     .select(db.raw(`to_char(orders.business_date, 'YYYY-MM-DD') as date`))
     .sum('order_items.quantity as units')

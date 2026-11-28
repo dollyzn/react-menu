@@ -56,6 +56,14 @@ test.group('Orders history', (group) => {
       assert.equal(literal.body().meta.total, 0)
     }
 
+    // Two orders cost the same: one per page, each once.
+    const byTotal = []
+    for (const page of [1, 2, 3]) {
+      const response = await list({ sort: 'total:asc', perPage: 1, page })
+      byTotal.push(response.body().data[0].id)
+    }
+    assert.lengthOf(new Set(byTotal), 3)
+
     const pos = await list({ channel: 'pos' })
     assert.lengthOf(pos.body().data, 1)
 
