@@ -1327,12 +1327,14 @@ test.group('Store assistant', (group) => {
     const preview = first.find((chunk) => chunk.type === 'data-approval')!.data
     assert.equal(preview.kind, 'whatsapp_settings')
     assert.deepEqual(
-      preview.rows.map((row: any) => [row.before, row.after]),
-      [[false, true]]
+      preview.rows.map((row: any) => [row.key, row.before, row.after]),
+      [['completed', false, true]]
     )
     await chat(answer(body.id, first, true))
     const account = await WhatsAppAccount.findByOrFail('storeId', store.id)
     assert.isTrue(account.noticeOn('completed'))
+    // Only what the card changed is kept (the other notices stay at their defaults).
+    assert.deepEqual(account.notices, { completed: true })
 
     // Changed in the tab after the card: nothing is saved, the model is told.
     turns.push([...say.tool('update_whatsapp_settings', { customerLogin: false })])

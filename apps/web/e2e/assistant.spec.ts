@@ -183,8 +183,13 @@ test("on the WhatsApp tab the assistant reads the connection and turns a notice 
 
     await page.getByRole("button", { name: "Abrir o assistente" }).click();
     const sheet = page.getByRole("dialog", { name: /Assistente/ });
-    // The tab's own questions come first (three of its four, shuffled).
-    await expect(sheet.getByRole("button", { name: /WhatsApp|falhou|aviso/ }).first()).toBeVisible();
+    // The tab's own questions come first: three of its four, so at least two
+    // of the three only this tab has (the fourth every manager screen may show).
+    await expect(
+      sheet.getByRole("button", {
+        name: /^(Alguma mensagem falhou hoje\?|Quais avisos os clientes recebem\?|Liga o aviso de pedido entregue)$/,
+      })
+    ).not.toHaveCount(0);
 
     const field = sheet.getByLabel("Mensagem para o assistente");
     await field.fill("Como está o WhatsApp?");

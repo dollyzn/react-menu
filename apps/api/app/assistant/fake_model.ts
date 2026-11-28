@@ -80,7 +80,7 @@ function plan(q: string): StreamPart[] {
   const day = (date: DateTime) => date.toISODate()!
   const lastWeek = { from: day(today.minus({ days: 6 })), to: day(today) }
 
-  if (/whatsapp|zap|avisos?\b/.test(q)) {
+  if (/whatsapp|zap|avisos?\b|mensage.* falh|falh.* mensage/.test(q)) {
     // "Liga o aviso de entregue", "desliga os avisos": the settings; else how it is.
     const on = /\bliga/.test(q) && !/desliga/.test(q)
     if (/\b(liga|desliga)/.test(q)) {
@@ -93,12 +93,14 @@ function plan(q: string): StreamPart[] {
             : /cancel/.test(q)
               ? 'cancelled'
               : null
+      const change = notice
+        ? { notices: { [notice]: on } }
+        : /histor|entrar|login/.test(q)
+          ? { customerLogin: on }
+          : { notifyOrders: on }
       return [
         ...say.text('Confira a mudança no WhatsApp:'),
-        ...say.tool(
-          'update_whatsapp_settings',
-          notice ? { notices: { [notice]: on } } : { notifyOrders: on }
-        ),
+        ...say.tool('update_whatsapp_settings', change),
       ]
     }
     return [

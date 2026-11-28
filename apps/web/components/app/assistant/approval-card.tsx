@@ -58,7 +58,7 @@ function titleOf(preview: AssistantApprovalPreview) {
     case "whatsapp_settings":
       return preview.rows.length === 1
         ? `${preview.rows[0].after ? "Ligar" : "Desligar"} no WhatsApp: ${preview.rows[0].label}`
-        : `Mudar ${preview.rows.length} avisos do WhatsApp`;
+        : `Mudar ${preview.rows.length} configurações do WhatsApp`;
   }
 }
 
@@ -107,8 +107,20 @@ function descriptionOf(preview: AssistantApprovalPreview) {
     }
     case "item_extras":
       return "Muda no cardápio online e no PDV.";
-    case "whatsapp_settings":
-      return "Vale para os próximos pedidos dos clientes que pediram avisos. Dá para mudar de novo em Loja › WhatsApp.";
+    case "whatsapp_settings": {
+      const login = preview.rows.find((row) => row.key === "customerLogin");
+      const notices = preview.rows.some((row) => row.key !== "customerLogin");
+      return [
+        notices && "Os avisos valem para os próximos pedidos dos clientes que pediram.",
+        login &&
+          (login.after
+            ? "Os clientes voltam a abrir o histórico provando o celular pelo WhatsApp."
+            : "Os clientes deixam de abrir o histórico pelo WhatsApp."),
+        "Dá para mudar de novo em Loja › WhatsApp.",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    }
   }
 }
 
@@ -381,7 +393,7 @@ function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
       return (
         <ul className="flex flex-col divide-y text-xs">
           {preview.rows.map((row) => (
-            <li key={row.label} className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
+            <li key={row.key} className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
               <span className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium">{row.label}</span>
                 <SwitchChange before={row.before} after={row.after} />

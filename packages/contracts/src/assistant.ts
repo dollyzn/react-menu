@@ -607,7 +607,13 @@ export type AssistantApprovalPreview =
       kind: 'whatsapp_settings';
       toolCallId: string;
       /** Only what changes; `note` says when a notice turned on still won't go out. */
-      rows: { label: string; before: boolean; after: boolean; note: string | null }[];
+      rows: {
+        key: 'notifyOrders' | 'customerLogin' | WhatsAppNoticeKind;
+        label: string;
+        before: boolean;
+        after: boolean;
+        note: string | null;
+      }[];
     };
 
 /** `whatsapp_status`: the store's WhatsApp as the tab shows it (never a customer's phone). */

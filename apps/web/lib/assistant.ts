@@ -106,7 +106,8 @@ export function pageOf(pathname: string, tab?: string | null) {
   const match = pathname.match(/\/app\/stores\/[^/]+\/?([^/?#]*)/);
   if (!match) return null;
   const page = PAGES[match[1]] ?? null;
-  return page === "Loja" && tab && STORE_TABS[tab] ? `Loja · ${STORE_TABS[tab]}` : page;
+  // Own keys only: "?aba=constructor" isn't a tab.
+  return page === "Loja" && tab && Object.hasOwn(STORE_TABS, tab) ? `Loja · ${STORE_TABS[tab]}` : page;
 }
 
 /** Questions per screen; managers see these, attendants only theirs (`ATTENDANT`). */

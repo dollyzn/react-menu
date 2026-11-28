@@ -1,4 +1,5 @@
 import app from '@adonisjs/core/services/app'
+import db from '@adonisjs/lucid/services/db'
 import vine from '@vinejs/vine'
 import type { Infer } from '@vinejs/vine/types'
 import type {
@@ -6,6 +7,7 @@ import type {
   WhatsAppNoticeKind,
   WhatsAppTemplateStatus,
 } from '@react-menu/contracts'
+import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
 import { NOTICE_KINDS } from '#whatsapp/templates'
@@ -148,6 +150,7 @@ export const updateWhatsAppSettings: ToolDefinition = {
       const before = settingsOf(shown)
       const after = changed(before, input)
       const rows: {
+        key: 'notifyOrders' | 'customerLogin' | WhatsAppNoticeKind
         label: string
         before: boolean
         after: boolean
@@ -155,6 +158,7 @@ export const updateWhatsAppSettings: ToolDefinition = {
       }[] = []
       if (before.notifyOrders !== after.notifyOrders) {
         rows.push({
+          key: 'notifyOrders',
           label: 'Avisos de pedido',
           before: before.notifyOrders,
           after: after.notifyOrders,
@@ -163,6 +167,7 @@ export const updateWhatsAppSettings: ToolDefinition = {
       }
       if (before.customerLogin !== after.customerLogin) {
         rows.push({
+          key: 'customerLogin',
           label: 'Histórico pelo WhatsApp',
           before: before.customerLogin,
           after: after.customerLogin,
@@ -172,6 +177,7 @@ export const updateWhatsAppSettings: ToolDefinition = {
       for (const notice of shown.notices) {
         if (before.notices[notice.kind] === after.notices[notice.kind]) continue
         rows.push({
+          key: notice.kind,
           label: notice.label,
           before: before.notices[notice.kind],
           after: after.notices[notice.kind],
@@ -190,11 +196,34 @@ export const updateWhatsAppSettings: ToolDefinition = {
       }
     },
     async apply(_input: UpdateInput, ctx, state: { before: Settings; after: Settings } | null) {
-      const { accounts, account, shown } = await connectionOf(ctx.store.id)
-      // Changed in the tab since the card was shown: propose again.
-      if (!state || !sameSettings(settingsOf(shown), state.before))
-        throw new ToolError(CHANGED_SINCE)
-      await accounts.updateSettings(account, state.after)
+      if (!state) throw new ToolError(CHANGED_SINCE)
+      const accounts = await app.container.make(WhatsAppAccountService)
+      // Compared and saved under the row's lock: a save in the tab waits, or wins first.
+      await db.transaction(async (trx) => {
+        const account = await WhatsAppAccount.query({ client: trx })
+          .where('storeId', ctx.store.id)
+          .forUpdate()
+          .first()
+        const shown = accounts.present(account).account
+        if (!account || !shown) throw new ToolError(NOT_CONNECTED)
+        // Changed in the tab since the card was shown: propose again.
+        if (!sameSettings(settingsOf(shown), state.before)) throw new ToolError(CHANGED_SINCE)
+        // Only what the card changes.
+        const notices = Object.fromEntries(
+          NOTICE_KINDS.filter(
+            (kind) => state.before.notices[kind] !== state.after.notices[kind]
+          ).map((kind) => [kind, state.after.notices[kind]])
+        )
+        await accounts.updateSettings(account, {
+          ...(state.before.notifyOrders !== state.after.notifyOrders && {
+            notifyOrders: state.after.notifyOrders,
+          }),
+          ...(state.before.customerLogin !== state.after.customerLogin && {
+            customerLogin: state.after.customerLogin,
+          }),
+          notices,
+        })
+      })
       return state.after
     },
   },
