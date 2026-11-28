@@ -99,9 +99,11 @@ jobs:
       # The e2e runs `next dev`, which compiles each page on its first visit
       # (slow on this runner, and the cause of timeouts on first visits).
       # Turbopack keeps that work in its cache and checks it against the
-      # sources itself, so the newest cache of any branch is a safe start.
+      # sources itself, so an older cache is a safe start. Every run reads the
+      # newest one GitHub lets it see (its own branch's, else main's); only
+      # pushes to main save one, so pull requests don't pile up copies.
       - name: Restore Turbopack's dev cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: apps/web/.next-e2e/dev/cache/turbopack
           key: turbopack-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
@@ -111,6 +113,12 @@ jobs:
         run: pnpm test:e2e
         env:
           NODE_ENV: development
+      - name: Save Turbopack's dev cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: apps/web/.next-e2e/dev/cache/turbopack
+          key: turbopack-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
