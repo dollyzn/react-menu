@@ -9,8 +9,6 @@ import {
   Output,
   stepCountIs,
   streamText,
-  type LanguageModelUsage,
-  type UIMessage,
 } from 'ai'
 import { DateTime } from 'luxon'
 import { z } from 'zod'
@@ -26,7 +24,6 @@ import type {
   AssistantSettingsInput,
   AssistantStatus,
   AssistantSuggestions,
-  AssistantTokens,
   AssistantUsage as Usage,
 } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
@@ -40,7 +37,17 @@ import { contextBlock, suggestionsPrompt, SYSTEM_PROMPT } from '#assistant/promp
 import { costOf, priceOf } from '#assistant/pricing'
 import { buildTools, toolErrorMessage } from '#assistant/tools'
 import type { ToolContext } from '#assistant/types'
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TEXT } from '#validators/assistant'
+import {
+  addTokens,
+  approvalData,
+  continuedMetadata,
+  forModel,
+  hasContent,
+  reasoningTimer,
+  takeIncoming,
+  tokensOf,
+  type IncomingMessage,
+} from '#assistant/messages'
 
 /** How long a request may hold its conversation (a crashed one frees it after this). */
 const BUSY_SECONDS = 180
@@ -49,9 +56,7 @@ const PROVIDERS: AssistantProvider[] = ['anthropic', 'openai', 'google']
 /** Model calls per request: a question rarely needs more than three or four. */
 const MAX_STEPS = 10
 
-export const DENIED_REASON = 'A pessoa recusou a ação no painel; nada foi alterado.'
-export const SKIPPED_REASON =
-  'A pessoa não respondeu à aprovação e mandou outra mensagem; nada foi alterado.'
+export { DENIED_REASON, SKIPPED_REASON } from '#assistant/messages'
 
 type ChatInput = {
   id: string
@@ -59,177 +64,10 @@ type ChatInput = {
   /** One of the store's models ("openai:gpt-6.2-sol"); the default when left out. */
   model?: string
   page?: string
-  message: { id: string; role: 'user' | 'assistant'; parts: unknown[] }
-}
-
-type Part = Record<string, any>
-/** The context block of a person's message (who, where, when) is kept in its metadata. */
-type Metadata = { context?: string }
-
-const invalid = (message: string) => new AppException(message, 422, 'E_ASSISTANT_INVALID_MESSAGE')
-
-/** The person's message for the history: text and up to four photos (data URLs). */
-function readUserMessage(message: ChatInput['message'], context: string): UIMessage {
-  const parts = message.parts as Part[]
-  const text = parts
-    .filter((part) => part?.type === 'text' && typeof part.text === 'string')
-    .map((part) => part.text as string)
-    .join('\n')
-    .trim()
-  if (text.length > MAX_TEXT) throw invalid(`Mensagem longa demais (até ${MAX_TEXT} caracteres).`)
-
-  const files = parts.filter((part) => part?.type === 'file')
-  if (files.length > MAX_IMAGES) throw invalid(`Envie até ${MAX_IMAGES} fotos por mensagem.`)
-  const images = files.map((file) => {
-    const mediaType = String(file.mediaType ?? '') as (typeof IMAGE_TYPES)[number]
-    const prefix = `data:${mediaType};base64,`
-    const url = typeof file.url === 'string' ? file.url : ''
-    if (!IMAGE_TYPES.includes(mediaType) || !url.startsWith(prefix)) {
-      throw invalid('Só dá para enviar fotos (JPG, PNG, WebP ou GIF).')
-    }
-    const data = url.slice(prefix.length)
-    if (!/^[A-Za-z0-9+/]+=*$/.test(data) || (data.length * 3) / 4 > MAX_IMAGE_BYTES) {
-      throw invalid('A foto é grande demais ou está corrompida.')
-    }
-    return {
-      type: 'file' as const,
-      mediaType,
-      url,
-      ...(typeof file.filename === 'string' ? { filename: file.filename.slice(0, 120) } : {}),
-    }
-  })
-  if (!text && !images.length) throw invalid('Escreva uma mensagem.')
-
-  return {
-    id: message.id,
-    role: 'user',
-    metadata: { context } satisfies Metadata,
-    parts: [...(text ? [{ type: 'text' as const, text }] : []), ...images],
-  }
-}
-
-/** The person's answers to the writes that waited: approval id → approved. */
-function readApprovals(message: ChatInput['message']) {
-  const answers = new Map<string, boolean>()
-  for (const part of message.parts as Part[]) {
-    const approval = part?.approval
-    if (
-      typeof part?.type === 'string' &&
-      part.type.startsWith('tool-') &&
-      typeof approval?.id === 'string' &&
-      typeof approval?.approved === 'boolean'
-    ) {
-      answers.set(approval.id, approval.approved)
-    }
-  }
-  return answers
-}
-
-/**
- * Applies answers to the tool parts still waiting for one (`answer` gives
- * true/false, or null to decline one left unanswered). Returns how many changed.
- */
-function answerApprovals(
-  messages: UIMessage[],
-  answer: (approvalId: string) => boolean | null | undefined
-) {
-  let changed = 0
-  for (const message of messages) {
-    if (message.role !== 'assistant') continue
-    message.parts = message.parts.map((part: Part) => {
-      if (part.state !== 'approval-requested' || !part.approval?.id) return part
-      const approved = answer(part.approval.id)
-      if (approved === undefined) return part
-      changed++
-      if (approved === null) {
-        return {
-          ...part,
-          state: 'output-denied',
-          approval: { id: part.approval.id, approved: false, reason: SKIPPED_REASON },
-        }
-      }
-      return {
-        ...part,
-        state: 'approval-responded',
-        approval: {
-          id: part.approval.id,
-          approved,
-          ...(approved ? {} : { reason: DENIED_REASON }),
-        },
-      }
-    }) as UIMessage['parts']
-  }
-  return changed
-}
-
-/** An assistant message with something in it (a failed request leaves only `step-start`). */
-const hasContent = (message: UIMessage) =>
-  message.role !== 'assistant' || message.parts.some((part) => part.type !== 'step-start')
-
-/**
- * What the model reads: each person's message starts with its context
- * block, and replies cut off (the panel closed, "Parar", a failed call) go
- * as plain text. Their reasoning and the provider's item ids stay out:
- * OpenAI refuses a whole conversation with a reasoning item whose answer
- * never came, and every later message would fail.
- */
-function forModel(messages: UIMessage[]): UIMessage[] {
-  return messages.filter(hasContent).map((message) => {
-    if (message.role === 'user') {
-      const context = (message.metadata as Metadata | undefined)?.context
-      return context
-        ? { ...message, parts: [{ type: 'text', text: context }, ...message.parts] }
-        : message
-    }
-    const cut = (message.parts as Part[]).some((part) => part.state === 'streaming')
-    if (!cut) return message
-    return {
-      ...message,
-      parts: (message.parts as Part[])
-        .filter((part) => part.type !== 'reasoning')
-        .map(({ providerMetadata: _meta, callProviderMetadata: _call, ...part }) => part),
-    } as UIMessage
-  })
-}
-
-/** The data part a write's approval card was drawn from (its preview and what it read). */
-function approvalData(messages: UIMessage[], toolCallId: string) {
-  for (const message of messages) {
-    for (const part of message.parts as Part[]) {
-      if (part.type === 'data-approval' && part.id === toolCallId) return part.data
-    }
-  }
-  return null
-}
-
-/** The AI SDK's usage as the panel shows it. */
-function tokensOf(usage: LanguageModelUsage): AssistantTokens {
-  return {
-    input: usage.inputTokens ?? 0,
-    output: usage.outputTokens ?? 0,
-    reasoning: usage.outputTokenDetails?.reasoningTokens ?? 0,
-    cachedInput: usage.inputTokenDetails?.cacheReadTokens ?? 0,
-  }
+  message: IncomingMessage
 }
 
 type Lease = { until: Date }
-
-/** A message with a write that was approved (applied, or tried). */
-function changedData(message: UIMessage) {
-  return message.parts.some(
-    (part: any) => part.type?.startsWith('tool-') && part.approval?.approved === true
-  )
-}
-
-function addTokens(a: AssistantTokens | undefined, b: AssistantTokens): AssistantTokens {
-  if (!a) return b
-  return {
-    input: a.input + b.input,
-    output: a.output + b.output,
-    reasoning: a.reasoning + b.reasoning,
-    cachedInput: a.cachedInput + b.cachedInput,
-  }
-}
 
 /**
  * What to log of an error: never the whole AI SDK error, whose request body
@@ -630,41 +468,9 @@ export default class AssistantService {
     let skipModel = false
     const messages = structuredClone(conversation.uiMessages)
     try {
-      if (input.message.role === 'user') {
-        const message = readUserMessage(input.message, contextBlock(ctx, input.page ?? null))
-        // Writes left unanswered are declined by the next message.
-        answerApprovals(messages, () => null)
-        // The same message again ("Gerar de novo", or an edit): it replaces
-        // itself and what came after it.
-        const again = messages.findIndex((row) => row.id === message.id)
-        if (again >= 0) {
-          // Asking again would drop a change already made, and the model
-          // would make it twice.
-          if (messages.slice(again).some(changedData)) {
-            throw new AppException(
-              'Essa resposta já mudou dados da loja. Mande uma nova mensagem em vez de gerar de novo.',
-              409,
-              'E_ASSISTANT_CHANGED'
-            )
-          }
-          messages.length = again
-        }
-        messages.push(message)
-        const text = message.parts.find((part) => part.type === 'text')
-        conversation.title ??= (text?.type === 'text' ? text.text : 'Foto do cardápio')
-          .replace(/\s+/g, ' ')
-          .slice(0, 80)
-      } else {
-        const last = messages.at(-1)
-        const answers = readApprovals(input.message)
-        // Only the last answer's writes, and only while they wait: a repeated
-        // approval finds nothing to answer and runs nothing.
-        const answered =
-          last?.role === 'assistant' && last.id === input.message.id
-            ? answerApprovals([last], (id) => answers.get(id))
-            : 0
-        skipModel = answered === 0
-      }
+      const taken = takeIncoming(messages, input.message, contextBlock(ctx, input.page ?? null))
+      skipModel = taken.skipModel
+      if (taken.title) conversation.title ??= taken.title
       conversation.uiMessages = messages
       await conversation.save()
       // A repeated approval runs nothing and costs nothing.
@@ -734,12 +540,8 @@ export default class AssistantService {
         })
         // Usage of this answer, and the input of its last call: how full the context is.
         let contextTokens = 0
-        // An approval continues its message: the tokens before it count too.
-        const continued = messages.at(-1)
-        const before =
-          continued?.role === 'assistant' && input.message.role === 'assistant'
-            ? (continued.metadata as AssistantMessageMetadata | undefined)?.tokens
-            : undefined
+        // An approval continues its message: its tokens and thought times count too.
+        const continued = continuedMetadata(messages, input.message)
         const ui = result.toUIMessageStream({
           sendReasoning: true,
           onError: (error) => {
@@ -753,37 +555,12 @@ export default class AssistantService {
             return {
               model: resolved.choice.id,
               usage: { ...usage, used: usage.used + (input.message.role === 'user' ? 1 : 0) },
-              tokens: addTokens(before, tokensOf(part.totalUsage)),
+              tokens: addTokens(continued?.tokens, tokensOf(part.totalUsage)),
               contextTokens,
             } satisfies AssistantMessageMetadata
           },
         })
-        // How long each thought took (the AI SDK doesn't time them): sent as
-        // metadata after each one ends, continuing the message's own list.
-        const last = messages.at(-1)
-        const reasoningMs = [
-          ...(last?.role === 'assistant' && input.message.role === 'assistant'
-            ? ((last.metadata as AssistantMessageMetadata | undefined)?.reasoningMs ?? [])
-            : []),
-        ]
-        const started = new Map<string, number>()
-        writer.merge(
-          ui.pipeThrough(
-            new TransformStream({
-              transform(chunk, controller) {
-                controller.enqueue(chunk)
-                if (chunk.type === 'reasoning-start') started.set(chunk.id, Date.now())
-                if (chunk.type === 'reasoning-end' && started.has(chunk.id)) {
-                  reasoningMs.push(Date.now() - started.get(chunk.id)!)
-                  controller.enqueue({
-                    type: 'message-metadata',
-                    messageMetadata: { reasoningMs: [...reasoningMs] },
-                  })
-                }
-              },
-            })
-          )
-        )
+        writer.merge(ui.pipeThrough(reasoningTimer(continued?.reasoningMs)))
       },
       onError: (error) => {
         logger.error({ err: errorSummary(error) }, 'assistant: chat stream failed')
