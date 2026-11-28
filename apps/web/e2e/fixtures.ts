@@ -84,7 +84,9 @@ export async function login(page: Page, credentials = E2E_ADMIN, options: { land
   await expect(page.getByRole("heading", { name: "Confirme que é você" })).toBeVisible();
   // Six digits submit by themselves.
   await page.getByLabel("Código de 6 dígitos").fill(await signInCode(page.request, credentials.email));
-  await page.waitForURL(options.landing ?? /\/app\/stores\/[^/]+/);
+  // The URL, not the load event: entering the panel is a full page load that
+  // may replace a navigation in flight (waitForURL then fails ERR_ABORTED).
+  await expect(page).toHaveURL(options.landing ?? /\/app\/stores\/[^/]+/, { timeout: 15_000 });
 }
 
 /** Both steps through the API, on a request context (its cookies keep the session). */
