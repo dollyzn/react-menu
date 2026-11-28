@@ -98,6 +98,8 @@ are built for the Vercel AI SDK's UI message protocol (`useChat`).
   provider in `AssistantModels.providerOptions`.
 - Questions, answers and tool results (sales, names, masked phones) go to the
   store's chosen provider; the privacy policy should say so.
-- New tools go in `#assistant/tools` (schema, VineJS validator, roles, and
-  `approval` for writes) and get a card in the panel
+- New tools go in their domain module, `#assistant/tools/<domain>` (schema,
+  VineJS validator, roles, and `approval` for writes; shared helpers in
+  `tools/shared.ts`), are added to `TOOLS` in `#assistant/tools` (the order
+  is part of the cached prefix: add at the end) and get a card in the panel
   (`components/app/assistant/tool-cards.tsx`).
