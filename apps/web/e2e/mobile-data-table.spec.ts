@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 
 const PHONE = { width: 390, height: 844 };
 
@@ -12,7 +12,7 @@ async function shot(page: Page, name: string) {
 
 test("phones: the table's search stays on screen, filters live in a drawer and the list grows", async ({ page }) => {
   await page.setViewportSize(PHONE);
-  await login(page);
+  await signIn(page);
   const store = page.url().match(/\/app\/stores\/[^/?#]+/)![0];
   await page.goto(`${store}/items`);
 
@@ -71,7 +71,7 @@ test("phones: the table's search stays on screen, filters live in a drawer and t
 
 test("phones: the history's period and sorting in the drawer", async ({ page }) => {
   await page.setViewportSize(PHONE);
-  await login(page);
+  await signIn(page);
   const store = page.url().match(/\/app\/stores\/[^/?#]+/)![0];
   await page.goto(`${store}/orders?view=historico`);
   await expect(page.getByRole("searchbox", { name: "Buscar por número, cliente ou telefone" })).toBeVisible();
@@ -107,7 +107,7 @@ test("phones: the history's period and sorting in the drawer", async ({ page }) 
 
 test("phones: a failed \"Carregar mais\" says so and tries again", async ({ page }) => {
   await page.setViewportSize(PHONE);
-  await login(page);
+  await signIn(page);
   const store = page.url().match(/\/app\/stores\/[^/?#]+/)![0];
   // The next step fails once (422: not retried by the client).
   let failures = 0;
@@ -131,7 +131,7 @@ test("phones: a failed \"Carregar mais\" says so and tries again", async ({ page
 
 test("phones: a table with only a search has no filters drawer, just the view switch", async ({ page }) => {
   await page.setViewportSize(PHONE);
-  await login(page);
+  await signIn(page);
   const store = page.url().match(/\/app\/stores\/[^/?#]+/)![0];
   await page.goto(`${store}/categories`);
   await expect(page.getByRole("searchbox", { name: "Buscar por nome" })).toBeVisible();

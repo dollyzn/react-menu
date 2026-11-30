@@ -1,5 +1,5 @@
 import path from "node:path";
-import { test, expect, login, createStoreViaApi, storeApi } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 /** Any real photo works: the form shrinks it to WebP before sending. */
@@ -20,7 +20,7 @@ test("item photo: pick it when creating, see it, remove it when editing", async 
   };
 
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${store.id}/items`, { timeout: 30_000 });
   await page.getByRole("button", { name: "Criar item" }).click();
   const create = page.getByRole("dialog", { name: "Criar novo item" });
@@ -71,7 +71,7 @@ test("add-on photo: picked in the panel, shown next to the option on the custome
   await api.post(`/categories/${category.id}/items`, { name: "Pastel montado", price: 15 });
 
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${store.id}/addons`, { timeout: 30_000 });
   await page.getByRole("button", { name: "Criar adicional" }).click();
   const create = page.getByRole("dialog", { name: "Criar novo adicional" });

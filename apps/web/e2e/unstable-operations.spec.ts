@@ -1,5 +1,5 @@
 import { request as playwrightRequest, type APIRequestContext, type Page } from "@playwright/test";
-import { test, expect, apiSignIn, login, DEMO_STAFF } from "./fixtures";
+import { test, expect, apiSignIn, signIn, DEMO_STAFF } from "./fixtures";
 import { API_URL, E2E_ADMIN } from "../playwright.config";
 
 /**
@@ -96,7 +96,7 @@ async function addPastryToTicket(page: Page, customer: string) {
 
 test("POS: an order paid in Pix whose answer is lost is sent once, paid once", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(page.url().replace(/\/orders$/, "/pos"));
   const keys = await loseFirstAnswer(page, "**/api/v1/stores/*/orders");
 
@@ -118,7 +118,7 @@ test("POS: an order paid in Pix whose answer is lost is sent once, paid once", a
 
 test("POS: offline for a moment, the order waits and goes once when the connection is back", async ({ page, context }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(page.url().replace(/\/orders$/, "/pos"));
 
   const customer = `Sem internet ${Date.now()}`;
@@ -146,7 +146,7 @@ test("kitchen: \"Fiz 1\" whose answer is lost counts one unit, not two", async (
     data: { customer: { name: customer }, lines: [{ itemId: pastry.id, quantity: 3 }], counterMethod: "cash" },
   });
 
-  await login(page, DEMO_STAFF.kitchen);
+  await signIn(page, DEMO_STAFF.kitchen);
   await expect(page).toHaveURL(/\/kitchen$/);
   const keys = await loseFirstAnswer(page, "**/api/v1/stores/*/kitchen/prepare");
   const now = page.getByRole("region", { name: "Fazer agora" });
@@ -175,7 +175,7 @@ test("orders board: receiving and delivering with lost answers ends paid once an
   const created = (await placed.json()).data as { id: string; number: number };
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   const paymentKeys = await loseFirstAnswer(page, `**/api/v1/stores/*/orders/${created.id}/payment`);
   const completeKeys = await loseFirstAnswer(page, `**/api/v1/stores/*/orders/${created.id}/complete`);
 
@@ -201,7 +201,7 @@ test("orders board: receiving and delivering with lost answers ends paid once an
 
 test("orders board: back online after a gap, it shows the orders placed meanwhile", async ({ page, context }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await expect(page.getByText("Hoje, ao vivo.")).toBeVisible();
 
   await context.setOffline(true);
@@ -225,7 +225,7 @@ test("orders board: back online after a gap, it shows the orders placed meanwhil
 test("POS: when every retry fails and the cashier resends with another method, still one order", async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(page.url().replace(/\/orders$/, "/pos"));
 
   // The first send reaches the server; every answer is lost until the connection recovers.

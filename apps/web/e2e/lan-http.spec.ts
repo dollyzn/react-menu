@@ -1,5 +1,5 @@
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 /**
@@ -16,7 +16,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("the panel works without secure-context APIs (realtime, writes)", async ({ page }) => {
-  await login(page);
+  await signIn(page);
   // The notifications popover starts the realtime (Transmit) client.
   await expect(page.getByRole("button", { name: /Notificações/ })).toBeVisible();
   await page.reload();

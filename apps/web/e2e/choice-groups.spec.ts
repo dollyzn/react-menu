@@ -1,4 +1,4 @@
-import { test, expect, login, createStoreViaApi, storeApi } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 test("a required choice group: created in the panel, chosen on the menu", async ({ page }) => {
@@ -14,7 +14,7 @@ test("a required choice group: created in the panel, chosen on the menu", async 
 
   // The manager creates "Escolha o queijo" (choose 1) from two add-ons.
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${store.id}/option-groups`, { timeout: 30_000 });
   await page.getByRole("button", { name: "Criar grupo" }).click();
   const dialog = page.getByRole("dialog", { name: "Novo grupo de escolha" });
@@ -66,7 +66,7 @@ test("an optional extra filling: priced in the group, closed on the menu, named 
 
   // "Recheio extra": optional, up to 1, every filling at R$ 4 in this group.
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${store.id}/option-groups`, { timeout: 30_000 });
   await page.getByRole("button", { name: "Criar grupo" }).click();
   const dialog = page.getByRole("dialog", { name: "Novo grupo de escolha" });
@@ -152,7 +152,7 @@ test("a group priced by pick order: the 1st extra filling + R$ 3, the others + R
   const { slug } = (await (await page.request.get(base)).json()).data;
 
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${store.id}/option-groups`, { timeout: 30_000 });
   await page.getByRole("button", { name: "Criar grupo" }).click();
   const dialog = page.getByRole("dialog", { name: "Novo grupo de escolha" });

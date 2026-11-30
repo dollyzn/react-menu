@@ -1,11 +1,11 @@
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 test("team: invite someone, change their role, switch access off and on, remove them", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   // The demo store (other tests create stores; login may land on one).
   const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${menu.data.store.id}`);
   await page.getByRole("link", { name: "Equipe" }).click();
   await expect(page.getByRole("heading", { name: "Equipe" })).toBeVisible();
@@ -56,7 +56,7 @@ test("team: invite someone, change their role, switch access off and on, remove 
 test("team: on a phone, only the add dialog's body scrolls, picking a role doesn't jump it", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 640 });
   const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${menu.data.store.id}/members`);
   await page.getByRole("button", { name: "Adicionar pessoa" }).click();
   const dialog = page.getByRole("dialog");

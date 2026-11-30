@@ -1,4 +1,4 @@
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 const TOKEN = "TEST-1234567890123456-102114-abcdefabcdefabcdef-123456789"; // gitleaks:allow (fake test credential)
@@ -7,7 +7,7 @@ const PUBLIC_KEY = "TEST-0b7c6a2e-3d4f-4a1b-9c8d-123456789abc";
 test("Mercado Pago settings validate in the form and keep saved secrets", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${menu.data.store.id}?aba=pagamentos`);
 
   await page.getByRole("button", { name: "Configurar" }).click();

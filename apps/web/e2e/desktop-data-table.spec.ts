@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 async function shot(page: Page, name: string) {
@@ -12,7 +12,7 @@ async function shot(page: Page, name: string) {
 
 test("desktop tables: the search is a field, filters are always there and the pages are numbered", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
-  await login(page);
+  await signIn(page);
   const store = page.url().match(/\/app\/stores\/[^/?#]+/)![0];
   await page.goto(`${store}/items`);
 
@@ -73,7 +73,7 @@ test("desktop tables: a row that opens something takes the keyboard", async ({ p
   await api.dispose();
 
   await page.setViewportSize({ width: 1280, height: 860 });
-  await login(page);
+  await signIn(page);
   const store = page.url().match(/\/app\/stores\/[^/?#]+/)![0];
   await page.goto(`${store}/orders?view=historico`);
   // Switch to the table if the history opens on cards here.
@@ -97,7 +97,7 @@ test("desktop tables: a row that opens something takes the keyboard", async ({ p
 
 test("desktop tables: the first and last columns stay while the rest scrolls sideways", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 800 });
-  await login(page);
+  await signIn(page);
   const store = page.url().match(/\/app\/stores\/[^/?#]+/)![0];
   await page.goto(`${store}/items`);
   const toTable = page.getByRole("button", { name: "Exibir como tabela" });

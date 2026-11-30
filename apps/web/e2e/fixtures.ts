@@ -1,5 +1,5 @@
-import { test as base, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { API_URL, E2E_ADMIN } from "../playwright.config";
+import { test as base, expect, type APIRequestContext, type Cookie, type Locator, type Page } from "@playwright/test";
+import { API_URL, AUTH_COOKIE, E2E_ADMIN } from "../playwright.config";
 
 type ConsoleEntry = { type: string; text: string; url: string };
 
@@ -75,7 +75,7 @@ export async function signInCode(request: APIRequestContext, email: string) {
   return (await response.json()).code as string;
 }
 
-/** Both steps through the login page (password, then the e-mail code). */
+/** Both steps through the login page (password, then the e-mail code): for specs about signing in. */
 export async function login(page: Page, credentials = E2E_ADMIN, options: { landing?: RegExp } = {}) {
   await page.goto("/app/login");
   await page.getByLabel("E-mail").fill(credentials.email);
@@ -89,6 +89,35 @@ export async function login(page: Page, credentials = E2E_ADMIN, options: { land
   // ERR_ABORTED. 60 s: the page may compile for the first time on `next dev`.
   await expect(page).toHaveURL(options.landing ?? /\/app\/stores\/[^/]+/, { timeout: 60_000 });
   // Then the page that stayed, so callers never act before it loaded.
+  await page.waitForLoadState("load");
+}
+
+/** Session cookies per e-mail, kept for the whole run (one worker). */
+const sessions = new Map<string, Cookie[]>();
+
+/**
+ * Into the panel as this user without the login page: the first time it
+ * signs in through the API and keeps the session's cookies; later it puts
+ * them back and only checks the session is still alive (a spec may have
+ * signed it out, ended it or changed the password), signing in again if not.
+ * Then it lands where signing in would (the first store's home for the
+ * role). Specs about signing in or out use `login()`.
+ */
+export async function signIn(page: Page, credentials = E2E_ADMIN, options: { landing?: RegExp } = {}) {
+  const context = page.context();
+  const kept = sessions.get(credentials.email);
+  if (kept) await context.addCookies(kept);
+  const alive = kept && (await page.request.get(`${API_URL}/api/v1/auth/me`)).ok();
+  if (!alive) {
+    await context.clearCookies({ name: AUTH_COOKIE });
+    await apiSignIn(page.request, credentials);
+    sessions.set(
+      credentials.email,
+      (await context.cookies(API_URL)).filter((cookie) => cookie.name === AUTH_COOKIE),
+    );
+  }
+  await page.goto("/app/stores");
+  await expect(page).toHaveURL(options.landing ?? /\/app\/stores\/[^/]+/, { timeout: 60_000 });
   await page.waitForLoadState("load");
 }
 

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { test, request as playwrightRequest, type Page } from "@playwright/test";
 import sharp from "sharp";
-import { login, apiSignIn } from "./fixtures";
+import { signIn, apiSignIn } from "./fixtures";
 import { API_URL, E2E_ADMIN } from "../playwright.config";
 
 /**
@@ -84,7 +84,7 @@ test("capture the login marquee screenshots", async ({ page }) => {
     await capture(page, `tracking-${scheme}`);
   }
 
-  await login(page);
+  await signIn(page);
   const store = `/app/stores/${storeId}`;
   const screens: Record<string, string> = {
     store,

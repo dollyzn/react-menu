@@ -1,4 +1,4 @@
-import { test, expect, login, createStoreViaApi, storeApi } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 
 /** Every visible interactive element must have an accessible name. */
 test("admin screens have no unnamed controls", async ({ page }) => {
@@ -10,7 +10,7 @@ test("admin screens have no unnamed controls", async ({ page }) => {
   const category = await api.post("/categories", { name: "Pastéis" });
   await api.post(`/categories/${category.id}/items`, { name: "Pastel", price: 10 });
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
 
   for (const path of ["", "/overview", "/reports", "/categories", "/items", "/addons"]) {
     await page.goto(`/app/stores/${store.id}${path}`);

@@ -1,8 +1,8 @@
-import { test, expect, login, DEMO_STAFF } from "./fixtures";
+import { test, expect, signIn, DEMO_STAFF } from "./fixtures";
 
 test("leaving while a save is in flight waits for it, then continues", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(page.url().replace(/\/orders$/, "/pos"));
 
   // A slow connection: the order takes a while to reach the API.

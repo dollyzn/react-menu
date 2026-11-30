@@ -1,4 +1,4 @@
-import { test, expect, login, apiSignIn, DEMO_STAFF } from "./fixtures";
+import { test, expect, signIn, apiSignIn, DEMO_STAFF } from "./fixtures";
 import { request as playwrightRequest } from "@playwright/test";
 import { API_URL, E2E_ADMIN } from "../playwright.config";
 
@@ -10,7 +10,7 @@ test("pagar depois: sent as fiado, handed over unpaid, received later from the m
   const shownPhone = `(13) ${local.slice(0, 5)}-${local.slice(5)}`;
 
   // The attendant sends it as "pagar depois": the dialog asks the phone.
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.getByRole("link", { name: "Novo pedido" }).first().click();
   await expect(page).toHaveURL(/\/pos$/);
   await page.getByRole("searchbox", { name: "Buscar produto" }).fill("coca");
@@ -61,7 +61,7 @@ test("pagar depois: sent as fiado, handed over unpaid, received later from the m
   // The manager follows them in "Pagar depois", by customer, and receives both at once.
   const managerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const manager = await managerContext.newPage();
-  await login(manager);
+  await signIn(manager);
   await manager.goto(page.url());
   await manager.getByRole("tab", { name: /Pagar depois/ }).click();
   const owed = manager.getByRole("article", { name: new RegExp(`^${customer}: R\\$`) });
@@ -109,7 +109,7 @@ test("pagar depois: sent as fiado, handed over unpaid, received later from the m
 test("pagar depois: an order sent as \"receber depois\" becomes fiado from the card's menu", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const customer = `Depois ${Date.now() % 100000}`;
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.getByRole("link", { name: "Novo pedido" }).first().click();
   await page.getByRole("searchbox", { name: "Buscar produto" }).fill("coca");
   await page.getByRole("button", { name: /^Coca-Cola/ }).first().click();
@@ -153,7 +153,7 @@ test("pagar depois: who to charge comes from the store's customers, like the tic
   expect(known.ok()).toBeTruthy();
   await api.dispose();
 
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.getByRole("link", { name: "Novo pedido" }).first().click();
   await page.getByRole("searchbox", { name: "Buscar produto" }).fill("coca");
   await page.getByRole("button", { name: /^Coca-Cola/ }).first().click();

@@ -15,6 +15,9 @@ export const E2E_ADMIN = {
 
 export const API_URL = `http://localhost:${API_PORT}`;
 
+/** The session cookie: both apps are told its name (e2e/fixtures.ts keeps it per user). */
+export const AUTH_COOKIE = "session-token";
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
@@ -60,6 +63,7 @@ export default defineConfig({
         // Jobs of the e2e run stay apart from the dev worker's queue.
         QUEUE_REDIS_PREFIX: "react-menu-e2e:",
         DRIVE_DISK: "fs",
+        AUTH_COOKIE_NAME: AUTH_COOKIE,
         FRONTEND_URL: `http://localhost:${WEB_PORT}`,
         ADMIN_USER: E2E_ADMIN.email,
         ADMIN_PASS: E2E_ADMIN.password,
@@ -83,6 +87,7 @@ export default defineConfig({
       env: {
         NEXT_DIST_DIR: ".next-e2e",
         NEXT_PUBLIC_API_URL: `${API_URL}/api/v1`,
+        NEXT_PUBLIC_AUTH_COOKIE_NAME: AUTH_COOKIE,
         NEXT_PUBLIC_APP_URL: `http://localhost:${WEB_PORT}`,
       },
     },
