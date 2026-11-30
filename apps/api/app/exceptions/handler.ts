@@ -166,12 +166,22 @@ export default class HttpExceptionHandler extends ExceptionHandler {
         details: error.details,
         stack: this.debug ? (error as any).stack : undefined,
       })
-    else
-      return response.status(500).send({
+    // The framework's own 4xx (the bodyparser's malformed, too large or too
+    // deep body…): the client's fault, so its status and code, not a 500.
+    const { status, code } = error as { status?: unknown; code?: unknown }
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      return response.status(status).send({
         success: false,
-        error: 'Algo deu errado. Tente novamente mais tarde.',
-        code: 'INTERNAL_SERVER_ERROR',
+        error: 'Requisição inválida.',
+        code: typeof code === 'string' ? code : 'E_BAD_REQUEST',
       })
+    }
+
+    return response.status(500).send({
+      success: false,
+      error: 'Algo deu errado. Tente novamente mais tarde.',
+      code: 'INTERNAL_SERVER_ERROR',
+    })
   }
 
   async report(error: unknown, ctx: HttpContext) {

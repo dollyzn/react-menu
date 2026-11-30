@@ -24,6 +24,10 @@ const bodyParserConfig = defineConfig({
     // The assistant's chat sends up to 4 photos as data URLs (3.5 MB each
     // decoded, a third more in base64); the default 1 MB refused 2 photos.
     limit: '20mb',
+    // Public routes (menu, orders, webhooks) take JSON from anyone. Our
+    // deepest legit body is the assistant's message echoing a tool's input
+    // and output, far below this; deeper bodies answer 400.
+    maxDepth: 32,
     types: [
       'application/json',
       'application/json-patch+json',

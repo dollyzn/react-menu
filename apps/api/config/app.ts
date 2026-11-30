@@ -24,6 +24,15 @@ export const http = defineConfig({
   useAsyncLocalStorage: true,
 
   /**
+   * Static routes from a map and dynamic ones from a segment tree, instead
+   * of testing every route in order. Precedence is unchanged; it becomes
+   * the default in the next major.
+   */
+  router: {
+    matcher: 'tree',
+  },
+
+  /**
    * Manage cookies configuration. The settings for the session id cookie are
    * defined inside the "config/session.ts" file.
    */
