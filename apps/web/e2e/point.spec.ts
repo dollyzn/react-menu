@@ -1,4 +1,4 @@
-import { test, expect, login, apiSignIn } from "./fixtures";
+import { test, expect, signIn, apiSignIn } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 /** The development fake (PAYMENTS_FAKE_GATEWAY): one pretend machine. */
@@ -10,7 +10,7 @@ test("card machine: turn it on, charge a POS order and see it paid", async ({ pa
   const storeId = menu.store.id as string;
 
   try {
-    await login(page);
+    await signIn(page);
     await page.goto(`/app/stores/${storeId}?aba=pagamentos`);
 
     // Settings: the account's machines; turn the pretend one on for the POS.
@@ -116,7 +116,7 @@ test("card machine, kitchen after payment: a refused card keeps the order off th
     });
 
   try {
-    await login(page);
+    await signIn(page);
     await apiSignIn(page.request);
     const enabled = await page.request.post(`${API_URL}/api/v1/stores/${storeId}/point/terminals`, {
       data: { terminalId: FAKE_TERMINAL, name: "Caixa" },

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect, login, createStoreViaApi, storeApi } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 /** A new store with three counter orders today: 3 meat + 1 cheese pastries, R$ 46,00. */
@@ -23,7 +23,7 @@ async function storeWithSales(page: Page) {
     expect(placed.ok()).toBeTruthy();
   }
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
   return store;
 }
 

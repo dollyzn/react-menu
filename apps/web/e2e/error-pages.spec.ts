@@ -1,4 +1,4 @@
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 
 test.describe("Not found pages", () => {
   test("unknown URL shows the 404 page with a way back to the menu", async ({ page }) => {
@@ -18,7 +18,7 @@ test.describe("Not found pages", () => {
   });
 
   test("unknown panel URL offers the way back to the panel", async ({ page }) => {
-    await login(page);
+    await signIn(page);
     const storePath = new URL(page.url()).pathname.replace(/\/$/, "");
 
     const response = await page.goto(`${storePath}/secao-inexistente`);

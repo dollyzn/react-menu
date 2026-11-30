@@ -56,11 +56,6 @@ picked from Product below, one PR at a time.
 
 ## Technical
 
-- **e2e signs in once.** Almost every spec signs in through the page
-  (password, e-mail code, a full page load), about 135 times per run. Sign
-  in once in a setup project and reuse the session (`storageState`) in the
-  specs that don't test signing in; the run is serial (one worker, a shared
-  store), so that time adds up.
 - **Enforce the Content-Security-Policy.** The web sends it as
   `Content-Security-Policy-Report-Only` (`apps/web/lib/csp.ts`, nonce from
   `proxy.ts`); `/csp-report` logs each report and, since 2026-11-28, puts it

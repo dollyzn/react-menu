@@ -1,5 +1,5 @@
 import type { Browser, Page } from "@playwright/test";
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 const phone = "11912345678";
@@ -45,7 +45,7 @@ test("with the store's WhatsApp, customers ask for notices and open their histor
   const storeId = menu.data.store.id as string;
 
   // The manager connects the number (development fake: no Meta popup).
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${storeId}?aba=whatsapp`);
   await page.getByRole("button", { name: "Conectar número de teste" }).click();
   await expect(page.getByText("+55 11 90000-0000")).toBeVisible();

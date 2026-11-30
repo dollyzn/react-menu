@@ -1,4 +1,4 @@
-import { test, expect, login, createStoreViaApi, storeApi } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 const ZONE = "America/Sao_Paulo";
@@ -30,7 +30,7 @@ test("a store on a schedule opens and closes by itself; 'Fechar agora' pauses it
   const end = new Date(start.getTime() + 60 * 60 * 1000);
   const day = DAYS[dayOf(start)];
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${store.id}?aba=funcionamento`, { timeout: 30_000 });
   await page.getByText("Abrir e fechar sozinha pelo horário").click();
   await page.getByRole("checkbox", { name: `Abre ${day}` }).click();

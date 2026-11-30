@@ -1,5 +1,5 @@
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 test("a cancelled Pix order shows the pending refund and a manager refunds it", async ({ page }) => {
@@ -28,7 +28,7 @@ test("a cancelled Pix order shows the pending refund and a manager refunds it", 
   expect((await paid.json()).data.paymentStatus).toBe("paid");
   await api.dispose();
 
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${menu.store.id}/orders?view=historico`);
   await page.getByRole("searchbox", { name: "Buscar por número, cliente ou telefone" }).fill(customer);
   await page.getByRole("row", { name: new RegExp(customer) }).click();

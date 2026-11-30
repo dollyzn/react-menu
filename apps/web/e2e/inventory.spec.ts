@@ -1,7 +1,7 @@
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 
 test("inventory: cards by default, paginated, searchable, counts and low-stock filter", async ({ page }) => {
-  await login(page);
+  await signIn(page);
   const storePath = new URL(page.url()).pathname.match(/^\/app\/stores\/[^/]+/)![0];
   await page.goto(`${storePath}/inventory`);
 
@@ -30,7 +30,7 @@ test("inventory: cards by default, paginated, searchable, counts and low-stock f
 test("an ingredient's badge: automatic from the name, then an icon found by search, a color and a tag", async ({
   page,
 }) => {
-  await login(page);
+  await signIn(page);
   const storePath = new URL(page.url()).pathname.match(/^\/app\/stores\/[^/]+/)![0];
   await page.goto(`${storePath}/inventory`);
   const name = `Catupiry ${Date.now().toString(36)}`;

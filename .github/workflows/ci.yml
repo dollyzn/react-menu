@@ -107,8 +107,11 @@ jobs:
         with:
           path: apps/web/.next-e2e/dev/cache/turbopack
           key: turbopack-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          # Then any lockfile's: a dependency change (even the API's alone)
+          # would otherwise start from nothing until main saves a new one.
           restore-keys: |
             turbopack-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            turbopack-e2e-${{ runner.os }}-
       - name: E2E tests
         run: pnpm test:e2e
         env:

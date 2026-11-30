@@ -1,4 +1,4 @@
-import { test, expect, login, createStoreViaApi, storeApi } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 test("bulk edit: raise prices by % with rounding, and a concurrent change is caught", async ({ page }) => {
@@ -9,7 +9,7 @@ test("bulk edit: raise prices by % with rounding, and a concurrent change is cau
   await api.post(`/categories/${category.id}/items`, { name: "Pastel de queijo", price: 11 });
 
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${store.id}/items`);
   await expect(page.getByRole("row", { name: /Pastel de carne/ })).toBeVisible();
 
