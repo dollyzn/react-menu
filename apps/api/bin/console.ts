@@ -15,7 +15,7 @@
 // endpoint); other Ace commands skip it.
 if (process.argv.includes('queue:work')) await import('../otel.js')
 import 'reflect-metadata'
-import { Ignitor, prettyPrintError } from '@adonisjs/core'
+import { Ignitor, prettyPrintError } from '@adonisjs/core/ignitor'
 
 /**
  * URL to the application root. AdonisJS need it to resolve
