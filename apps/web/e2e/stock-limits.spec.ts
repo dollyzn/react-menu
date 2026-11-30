@@ -1,4 +1,4 @@
-import { test, expect, login, createStoreViaApi, storeApi } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 test("the POS shows what's left, stops at the stock, and a quick count changes it", async ({ page }) => {
@@ -23,7 +23,7 @@ test("the POS shows what's left, stops at the stock, and a quick count changes i
   ).toBeTruthy();
 
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${store.id}/pos`, { timeout: 30_000 });
 
   const product = page.getByRole("button", { name: /^Pastel de ovo/ });

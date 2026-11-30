@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { test, expect, login, createStoreViaApi } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 test("the store's logo becomes the favicon and the PWA icons, in the menu and the panel", async ({ page }) => {
@@ -31,7 +31,7 @@ test("the store's logo becomes the favicon and the PWA icons, in the menu and th
   expect(manifest.icons.map((icon: { src: string }) => icon.src).join()).toContain(`/icons/store/${slug}/`);
 
   // Inside the store's panel too.
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${id}/orders`);
   await expect(page.locator('link[rel="icon"]').first()).toHaveAttribute("href", new RegExp(`/icons/store/${slug}/`));
   const panelHref = await page.locator('link[rel="manifest"]').getAttribute("href");

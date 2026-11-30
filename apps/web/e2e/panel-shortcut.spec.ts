@@ -1,5 +1,5 @@
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, login, DEMO_STAFF } from "./fixtures";
+import { test, expect, signIn, DEMO_STAFF } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 test("staff signed in on the device get a shortcut from the menu to their panel", async ({ page }) => {
@@ -11,7 +11,7 @@ test("staff signed in on the device get a shortcut from the menu to their panel"
   await expect(page.getByRole("link", { name: "Abrir o painel" })).toHaveCount(0);
 
   // An attendant lands on the orders board of this store.
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto("/");
   const shortcut = page.getByRole("link", { name: "Abrir o painel" });
   await expect(shortcut).toHaveAttribute("href", `/app/stores/${menu.store.id}/orders`);

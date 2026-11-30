@@ -1,5 +1,5 @@
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, login, apiSignIn, DEMO_STAFF } from "./fixtures";
+import { test, expect, signIn, apiSignIn, DEMO_STAFF } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 /** The development fake (PAYMENTS_FAKE_GATEWAY): one pretend machine. */
@@ -27,7 +27,7 @@ test("partner: sells on the lent machine, the store hands it over, the partner d
 
   try {
     // The partner lands on their own POS, with their commission on screen.
-    await login(page, DEMO_STAFF.partner, { landing: /\/partner$/ });
+    await signIn(page, DEMO_STAFF.partner, { landing: /\/partner$/ });
     await expect(page.getByText("Comissão: 10% de cada venda")).toBeVisible();
 
     await page.getByRole("searchbox", { name: "Buscar produto" }).fill("coca");
@@ -75,7 +75,7 @@ test("partner: sells on the lent machine, the store hands it over, the partner d
 test("partner: the store's screens are closed to them", async ({ page }) => {
   const menu = (await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json()).data;
   const storeId = menu.store.id as string;
-  await login(page, DEMO_STAFF.partner, { landing: /\/partner$/ });
+  await signIn(page, DEMO_STAFF.partner, { landing: /\/partner$/ });
 
   // The sidebar has only their area.
   await expect(page.getByRole("link", { name: "Meus pedidos" })).toBeVisible();
@@ -128,7 +128,7 @@ test("partners: managers follow the table, settle a sale and choose the menu", a
     ).toBeTruthy();
     expect((await request.post(store(`/orders/${sold.id}/complete`))).ok()).toBeTruthy();
 
-    await login(page);
+    await signIn(page);
     await page.goto(`/app/stores/${storeId}/partners`);
     const row = page.getByRole("row", { name: /Açaí da Praça/ });
     await expect(row).toBeVisible();
@@ -177,7 +177,7 @@ test("partners: managers follow the table, settle a sale and choose the menu", a
 test("partner's attendant: sells without seeing the commission", async ({ page }) => {
   const menu = (await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json()).data;
   const storeId = menu.store.id as string;
-  await login(page, DEMO_STAFF.partnerAttendant, { landing: /\/partner$/ });
+  await signIn(page, DEMO_STAFF.partnerAttendant, { landing: /\/partner$/ });
 
   await expect(page.getByRole("link", { name: "Meus pedidos" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Comissão" })).toBeHidden();
@@ -237,7 +237,7 @@ test("partners: the order's detail shows a cancellation asked, live", async ({ p
     });
 
     // The manager has the order open when the partner asks.
-    await login(page);
+    await signIn(page);
     await page.goto(`/app/stores/${storeId}/orders?pedido=${sold.id}`);
     const sheet = page.getByRole("dialog");
     await expect(sheet.getByText("Desistente").first()).toBeVisible();

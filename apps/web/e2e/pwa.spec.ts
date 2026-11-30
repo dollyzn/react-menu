@@ -1,4 +1,4 @@
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 import { API_URL } from "../playwright.config";
 import type { Browser, Page } from "@playwright/test";
 
@@ -7,7 +7,7 @@ const HIDE_DEV = "nextjs-portal{display:none!important} [data-sonner-toaster]{di
 async function shot(browser: Browser, url: string, file: string, width: number, height: number, staff = false, prep?: (page: Page) => Promise<void>) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: "light" });
   const page = await context.newPage();
-  if (staff) await login(page);
+  if (staff) await signIn(page);
   await page.goto(url);
   await page.addStyleTag({ content: HIDE_DEV });
   if (prep) await prep(page);
@@ -45,7 +45,7 @@ test("customer and staff apps are installable", async ({ page, browser }) => {
   const customer = await installability(page, /\/manifest\.webmanifest$/);
   expect(customer.manifest.name).toBe("JJ Pastéis · Cardápio");
 
-  await login(page);
+  await signIn(page);
   // Inside a store, the panel's manifest carries its name and logo (?store=).
   const staff = await installability(page, /\/app\/manifest\.webmanifest\?store=[\w-]+$/);
   expect(staff.manifest.scope).toBe("/app/");

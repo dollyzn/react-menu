@@ -1,9 +1,9 @@
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 
 test("panel layout: grouped sidebar, router breadcrumbs, theme and settings", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.context().addCookies([{ name: "sidebar_state", value: "true", url: "http://localhost:3100" }]);
-  await login(page);
+  await signIn(page);
 
   // Grouped navigation.
   const sidebar = page.locator("[data-slot=sidebar]").first();

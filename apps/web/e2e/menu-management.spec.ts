@@ -1,10 +1,10 @@
-import { test, expect, login, createStoreViaApi, storeApi } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 
 test.describe("Menu management", () => {
   test("create and delete a category", async ({ page }) => {
     const store = await createStoreViaApi(page, "Categorias");
     await page.context().clearCookies();
-    await login(page);
+    await signIn(page);
     await page.goto(`/app/stores/${store.id}/categories`);
 
     await page.getByRole("button", { name: "Criar categoria" }).click();
@@ -29,7 +29,7 @@ test.describe("Menu management", () => {
     await api.post(`/categories/${category.id}/items`, { name: "Pastel de queijo", price: 11 });
 
     await page.context().clearCookies();
-    await login(page);
+    await signIn(page);
     await page.goto(`/app/stores/${store.id}/items`);
     await expect(page.getByRole("row", { name: /Pastel de carne/ })).toBeVisible();
 
@@ -48,7 +48,7 @@ test("reorder categories with the keyboard on the store page", async ({ page }) 
     await api.post("/categories", { name });
   }
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${store.id}?aba=cardapio`);
 
   const reorderResponse = page.waitForResponse(

@@ -1,5 +1,5 @@
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, login, createStoreViaApi, apiSignIn } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, apiSignIn } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 test("store members are notified in realtime when the status changes", async ({ page }) => {
@@ -16,7 +16,7 @@ test("store members are notified in realtime when the status changes", async ({ 
   });
 
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
   // The toast only arrives once this page is subscribed to the notifications
   // channel; networkidle doesn't guarantee that on a slow runner.
   const subscribed = page.waitForResponse(

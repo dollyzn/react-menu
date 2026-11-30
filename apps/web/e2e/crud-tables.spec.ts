@@ -1,4 +1,4 @@
-import { test, expect, login, createStoreViaApi, storeApi } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 
 /** Items CRUD: category select, availability, filters kept in the URL. */
 test("item edit, sold out and URL-persisted filters", async ({ page }) => {
@@ -10,7 +10,7 @@ test("item edit, sold out and URL-persisted filters", async ({ page }) => {
   await api.post(`/categories/${drinks.id}/items`, { name: "Guaraná lata", price: 6 });
 
   await page.context().clearCookies();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${store.id}/items`);
   const carne = page.getByRole("row", { name: /Pastel de carne/ });
   const guarana = page.getByRole("row", { name: /Guaraná lata/ });

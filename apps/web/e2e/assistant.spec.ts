@@ -1,4 +1,4 @@
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 /**
@@ -9,7 +9,7 @@ test("the assistant answers with cards and asks before changing the menu", async
   await page.setViewportSize({ width: 1280, height: 900 });
   const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
   const storeId = menu.data.store.id as string;
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${storeId}/reports`);
 
   await page.getByRole("button", { name: "Abrir o assistente" }).click();
@@ -138,7 +138,7 @@ test("the assistant answers with cards and asks before changing the menu", async
 test("managers connect providers and choose the chat's models", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${menu.data.store.id}?aba=assistente`);
   const tab = page.getByRole("tabpanel", { name: "Assistente" });
 
@@ -173,7 +173,7 @@ test("on the WhatsApp tab the assistant reads the connection and turns a notice 
   await page.setViewportSize({ width: 1280, height: 900 });
   const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
   const storeId = menu.data.store.id as string;
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${storeId}?aba=whatsapp`);
   await page.getByRole("button", { name: "Conectar número de teste" }).click();
   await expect(page.getByText("+55 11 90000-0000")).toBeVisible();

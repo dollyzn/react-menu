@@ -1,5 +1,5 @@
 import { request as playwrightRequest } from "@playwright/test";
-import { test, expect, login, DEMO_STAFF, apiSignIn, slowClick } from "./fixtures";
+import { test, expect, signIn, DEMO_STAFF, apiSignIn, slowClick } from "./fixtures";
 import { API_URL, E2E_ADMIN } from "../playwright.config";
 
 /** Marks every pending kitchen unit as done so this test owns the queue. */
@@ -19,7 +19,7 @@ test("POS → kitchen → pickup: the whole shop floor flow", async ({ page, bro
   const note = `sem cebola ${Date.now()}`;
 
   // Attendant lands on the orders board and opens the POS.
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await expect(page).toHaveURL(/\/orders$/);
   await page.getByRole("link", { name: "Novo pedido" }).first().click();
   await expect(page).toHaveURL(/\/pos$/);
@@ -42,7 +42,7 @@ test("POS → kitchen → pickup: the whole shop floor flow", async ({ page, bro
   // The cook sees it as the current batch, with the note and the ingredients.
   const kitchenContext = await browser.newContext();
   const kitchenPage = await kitchenContext.newPage();
-  await login(kitchenPage, DEMO_STAFF.kitchen);
+  await signIn(kitchenPage, DEMO_STAFF.kitchen);
   await expect(kitchenPage).toHaveURL(/\/kitchen$/);
   const now = kitchenPage.getByRole("region", { name: "Fazer agora" });
   await expect(now).toContainText("2×");
@@ -95,7 +95,7 @@ test("with a long queue the kitchen's action button stays on screen", async ({ p
   await api.dispose();
 
   await page.setViewportSize({ width: 1280, height: 720 });
-  await login(page, DEMO_STAFF.kitchen);
+  await signIn(page, DEMO_STAFF.kitchen);
   await page.goto(page.url().replace(/\/[^/]+$/, "/kitchen"));
   const now = page.getByRole("region", { name: "Fazer agora" });
   await expect(now).toBeVisible();
@@ -117,7 +117,7 @@ test("orders history: search, open the detail and see who did what", async ({ pa
   const number = (await placed.json()).data.number as number;
   await api.dispose();
 
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${menu.store.id}/orders`);
   await page.getByRole("tab", { name: "Histórico" }).click();
   await expect(page).toHaveURL(/view=historico/);
@@ -138,7 +138,7 @@ test("orders history: search, open the detail and see who did what", async ({ pa
 });
 
 test("orders history: the period filter picks days on the calendar", async ({ page }) => {
-  await login(page);
+  await signIn(page);
   const storePath = new URL(page.url()).pathname.match(/^\/app\/stores\/[^/]+/)![0];
   await page.goto(`${storePath}/orders?view=historico`);
 
@@ -157,7 +157,7 @@ test("orders history: the period filter picks days on the calendar", async ({ pa
 
 test("orders history on a phone: the period is in the filters drawer, with quick periods and the dates", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await login(page);
+  await signIn(page);
   const storePath = new URL(page.url()).pathname.match(/^\/app\/stores\/[^/]+/)![0];
   await page.goto(`${storePath}/orders?view=historico`);
 
@@ -194,7 +194,7 @@ test("kitchen: swipe right finishes the batch", async ({ page }) => {
   await api.dispose();
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await login(page, DEMO_STAFF.kitchen);
+  await signIn(page, DEMO_STAFF.kitchen);
   await page.goto(page.url().replace(/\/[^/]+$/, "/kitchen"));
   const card = page.getByRole("region", { name: "Fazer agora" });
   await expect(card).toBeVisible();
@@ -222,7 +222,7 @@ test("kitchen: undo from the toast brings the batch back", async ({ page }) => {
   });
   await api.dispose();
 
-  await login(page, DEMO_STAFF.kitchen);
+  await signIn(page, DEMO_STAFF.kitchen);
   await page.goto(page.url().replace(/\/[^/]+$/, "/kitchen"));
   await page.getByRole("region", { name: "Fazer agora" }).getByRole("button", { name: "Pronto" }).click();
   await expect(page.getByText("Tudo pronto por aqui!")).toBeVisible();
@@ -235,7 +235,7 @@ test("kitchen: undo from the toast brings the batch back", async ({ page }) => {
 test("POS: customer autocomplete fills name and phone", async ({ page }) => {
   const name = `Joaquim Brandão ${Date.now() % 10000}`;
   await page.setViewportSize({ width: 1280, height: 800 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(page.url().replace(/\/orders$/, "/pos"));
 
   // First visit: a customer with a phone is remembered by the store.
@@ -282,7 +282,7 @@ test("POS: customer autocomplete fills name and phone", async ({ page }) => {
 
 test("POS on a phone: clearing the ticket closes its drawer", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(page.url().replace(/\/orders$/, "/pos"));
 
   await page.getByRole("button", { name: /^Pastel de Carne R\$/ }).click();
@@ -309,7 +309,7 @@ test("orders board: the order's menu fits its items on one line", async ({ page 
   const number = (await placed.json()).data.number as number;
   await api.dispose();
 
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${menu.store.id}/orders`);
   await page.getByRole("button", { name: `Mais ações do pedido ${number}` }).click();
   for (const name of ["Receber pagamento", "Cancelar pedido"]) {
@@ -333,7 +333,7 @@ test("kitchen: after \"Fiz 1\" the card comes back without flashing the other si
   await api.dispose();
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await login(page, DEMO_STAFF.kitchen);
+  await signIn(page, DEMO_STAFF.kitchen);
   await page.goto(page.url().replace(/\/[^/]+$/, "/kitchen"));
   const card = page.getByRole("region", { name: "Fazer agora" });
   await expect(card).toBeVisible();
@@ -382,7 +382,7 @@ test("orders board: \"Entregar\" reminds of the items that skip the kitchen", as
   // The kitchen finishes the pastry: the order is ready.
   await clearKitchen();
 
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   const card = page.getByRole("article", { name: new RegExp(`Pedido ${number} de`) });
   await card.getByRole("button", { name: "Entregar" }).click();
   // Paid at the counter: the payment comes first, with the reminder.
@@ -433,7 +433,7 @@ test("kitchen: swiping a card off never makes the page scroll sideways", async (
   }
   await api.dispose();
   await page.setViewportSize({ width: 390, height: 844 });
-  await login(page, DEMO_STAFF.kitchen);
+  await signIn(page, DEMO_STAFF.kitchen);
   await page.goto(page.url().replace(/\/[^/]+$/, "/kitchen"));
   const card = page.getByRole("region", { name: "Fazer agora" });
   await expect(card).toBeVisible();
@@ -474,7 +474,7 @@ test("orders board: today's finished orders, in a collapsed list that opens them
   await api.dispose();
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${menu.store.id}/orders`);
   const toggle = page.getByRole("button", { name: /Concluídos e cancelados hoje/ });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -489,7 +489,7 @@ test("orders board: today's finished orders, in a collapsed list that opens them
 
 test("orders history on a phone: the view switches to the table in the drawer and stays", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await login(page);
+  await signIn(page);
   const storePath = new URL(page.url()).pathname.match(/^\/app\/stores\/[^/]+/)![0];
   await page.goto(`${storePath}/orders?view=historico`);
 
@@ -527,7 +527,7 @@ test("attendants: today's board only, no cancelling, and Entregar takes the paym
   await api.dispose();
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(`/app/stores/${menu.store.id}/orders?view=historico`);
   // No history: the board, without the tabs or the day's finished list.
   await expect(page.getByText("Hoje, ao vivo.")).toBeVisible();
@@ -587,7 +587,7 @@ test("orders board: a paid order's \"Separou tudo?\" keeps a long item name insi
   await api.dispose();
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await login(page);
+  await signIn(page);
   await page.goto(`/app/stores/${menu.store.id}/orders`);
   await page.getByRole("article").filter({ hasText: `#${order.number}` }).getByRole("button", { name: "Entregar" }).click();
   const dialog = page.getByRole("alertdialog");
@@ -603,7 +603,7 @@ test("orders board: a paid order's \"Separou tudo?\" keeps a long item name insi
 
 test("POS: an order paid in cash goes with the change worked out, recording how", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(page.url().replace(/\/orders$/, "/pos"));
 
   await page.getByRole("button", { name: /^Pastel de Carne R\$/ }).click();
@@ -683,7 +683,7 @@ test("orders board: items added to an order in the queue, paid on Pix or left to
   const order = (await placed.json()).data as { id: string; number: number; total: number };
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(`/app/stores/${menu.store.id}/orders`);
   const card = page.getByRole("article").filter({ hasText: `#${order.number}` });
   const addItems = async () => {
@@ -748,7 +748,7 @@ test("orders board: items added to an order in the queue, paid on Pix or left to
 
 test("POS: a line in the ticket opens with its picks and is saved in place", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(page.url().replace(/\/orders$/, "/pos"));
 
   await page.getByRole("searchbox", { name: "Buscar produto" }).fill("coca");
@@ -806,7 +806,7 @@ test("POS: a line in the ticket opens with its picks and is saved in place", asy
 
 test("POS: the ticket survives a reload and is gone once sent", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(page.url().replace(/\/orders$/, "/pos"));
   const ticket = page.getByRole("complementary", { name: "Comanda" });
 
@@ -847,7 +847,7 @@ test("kitchen: add-ons by group, the group once and each pick on its own", async
   await api.dispose();
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.kitchen);
+  await signIn(page, DEMO_STAFF.kitchen);
   await page.goto(`/app/stores/${menu.store.id}/kitchen`);
   const now = page.getByText("Fazer agora").locator("xpath=ancestor::*[contains(@class,'flex-col')][1]");
   await expect(now.getByRole("term").filter({ hasText: "Escolha o queijo" })).toBeVisible();
@@ -871,7 +871,7 @@ test("POS: an item whose stock runs out shows sold out without a reload", async 
     api.post(`/api/v1/stores/${storeId}/ingredients/${stock.id}/movements`, { data: { type: "adjustment", quantity } });
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(`/app/stores/${storeId}/pos`);
   const product = page.getByRole("button", { name: new RegExp(`^${name}`) });
   await expect(product).toBeEnabled();
@@ -905,7 +905,7 @@ test("POS: a kept ticket never goes into an order being added to", async ({ page
   await api.dispose();
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   await page.goto(`/app/stores/${menu.store.id}/pos`);
   const ticket = page.getByRole("complementary", { name: "Comanda" });
   await page.getByRole("button", { name: new RegExp(`^${drink.name} R\\$`) }).click();
@@ -924,7 +924,7 @@ test("POS: a kept ticket never goes into an order being added to", async ({ page
 
 test("POS: a kept ticket comes back at today's prices, and signing out forgets it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await login(page, DEMO_STAFF.attendant);
+  await signIn(page, DEMO_STAFF.attendant);
   const storePath = new URL(page.url()).pathname.replace(/\/orders$/, "");
   const storeId = storePath.split("/")[3];
   const menu = (await (await page.request.get(`${API_URL}/api/v1/public/menu?preview=1`)).json()).data;

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect, login } from "./fixtures";
+import { test, expect, signIn } from "./fixtures";
 
 /** Chromium fires beforeinstallprompt on its own only for real installable visits; fake it. */
 async function offerInstall(page: Page, outcome: "accepted" | "dismissed" = "accepted") {
@@ -38,7 +38,7 @@ test("customers are invited to install on a returning visit, and 'not now' stick
 });
 
 test("staff can install the panel from the user menu", async ({ page }) => {
-  await login(page);
+  await signIn(page);
   await offerInstall(page);
   await page.getByRole("button", { name: "Menu do usuário" }).click();
   await page.getByRole("menuitem", { name: "Instalar app" }).click();
