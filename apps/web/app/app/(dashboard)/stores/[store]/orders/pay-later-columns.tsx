@@ -3,7 +3,6 @@
 import { Icons } from "@/components/app/icons";
 import { createContext, useContext } from "react";
 import { format, parseISO } from "date-fns";
-import { ptBR } from "date-fns/locale";
 import { Banknote, Phone } from "lucide-react";
 import type { PayLaterOrder } from "@react-menu/contracts";
 import type { ColumnDef, HeaderContext, Row } from "@/components/app/data-table/features";
@@ -12,7 +11,9 @@ import { DataTableColumnHeader } from "@/components/app/data-table/data-table-co
 import DataTableColumnCell from "@/components/app/data-table/data-table-column-cell";
 import { cellButtonSize } from "@/components/app/data-table/density";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { lineName } from "@/lib/order-line";
+import { linesSummary } from "@/lib/order-line";
+import { callHref, phoneDigits, whatsAppHref } from "@/lib/phone-links";
+import { placedAt } from "./order-labels";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 
 /** What the page does for a row ("Receber" opens its dialog); columns and cards stay static. */
@@ -26,9 +27,6 @@ function usePayLaterActions() {
 
 /** The phone as the staff read it ("(13) 99999-0000"), and its digits for links. */
 const shownPhone = (order: PayLaterOrder) => (order.customerPhone ? formatPhoneBR(order.customerPhone) : null);
-const linkPhone = (order: PayLaterOrder) => order.customerPhone?.replace(/\D/g, "").replace(/^(?!55)/, "55") ?? null;
-const itemsSummary = (order: PayLaterOrder) => order.items.map((line) => `${line.quantity}× ${lineName(line)}`).join(", ");
-const when = (order: PayLaterOrder) => format(parseISO(order.createdAt), "EEE, dd/MM 'às' HH:mm", { locale: ptBR });
 
 type CellSize = "xs" | "sm" | "default" | "lg";
 /** The icon links match the "Receber" button beside them. */
@@ -37,17 +35,17 @@ const ICON_SIZE = { xs: "icon-xs", sm: "icon-sm", default: "icon", lg: "icon-lg"
 /** Ligar / WhatsApp (when there is a phone) and "Receber". */
 function PayLaterRowActions({ order, size = "sm" }: { order: PayLaterOrder; size?: CellSize }) {
   const { receive } = usePayLaterActions();
-  const phone = linkPhone(order);
+  const phone = phoneDigits(order.customerPhone);
   const icon = buttonVariants({ variant: "ghost", size: ICON_SIZE[size] });
   return (
     <div className="flex items-center justify-end gap-1">
       {phone && (
         <>
-          <a href={`tel:+${phone}`} aria-label={`Ligar para ${order.customerName}`} className={icon}>
+          <a href={callHref(phone)} aria-label={`Ligar para ${order.customerName}`} className={icon}>
             <Phone />
           </a>
           <a
-            href={`https://wa.me/${phone}`}
+            href={whatsAppHref(phone)}
             target="_blank"
             rel="noreferrer"
             aria-label={`WhatsApp de ${order.customerName}`}
@@ -116,7 +114,7 @@ export const payLaterColumns: ColumnDef<PayLaterOrder>[] = [
     enableSorting: false,
     cell: ({ row }) => (
       <DataTableColumnCell>
-        <span className="block max-w-70 truncate text-muted-foreground">{itemsSummary(row.original)}</span>
+        <span className="block max-w-70 truncate text-muted-foreground">{linesSummary(row.original.items)}</span>
       </DataTableColumnCell>
     ),
     meta: { name: "Itens" },
@@ -186,9 +184,9 @@ export function renderPayLaterCard(row: Row<PayLaterOrder>) {
       </header>
       <div className="flex-1 rounded-xl bg-muted/50 px-3 py-2">
         <p className="text-sm font-semibold">
-          #{order.number} · <span className="font-normal text-muted-foreground">{when(order)}</span>
+          #{order.number} · <span className="font-normal text-muted-foreground">{placedAt(order.createdAt)}</span>
         </p>
-        <p className="line-clamp-2 text-xs text-muted-foreground">{itemsSummary(order)}</p>
+        <p className="line-clamp-2 text-xs text-muted-foreground">{linesSummary(order.items)}</p>
       </div>
       <footer className="flex items-center justify-between gap-2">
         <p className="min-w-0 truncate text-xs text-muted-foreground">

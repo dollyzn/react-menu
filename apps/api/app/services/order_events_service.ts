@@ -68,6 +68,20 @@ export default class OrderEventsService {
     }
   }
 
+  /**
+   * Something around the order changed, not the order itself (a cancellation
+   * request answered): the store's boards and the partner's screens refetch.
+   */
+  boardsChanged(order: Order) {
+    broadcastStoreEvent({
+      type: 'order.updated',
+      storeId: order.storeId,
+      orderId: order.id,
+      status: order.status,
+    })
+    if (order.partnerId) this.partnerOrdersChanged(order)
+  }
+
   /** A partner's order changed: their screens refetch. */
   partnerOrdersChanged(order: Order) {
     broadcastPartnerEvent({
@@ -78,8 +92,16 @@ export default class OrderEventsService {
     })
   }
 
-  /** Cancelled another way (the board, the expiry): whoever asked to cancel is told it was. */
-  async tellRequesters(order: Order, requests: OrderCancelRequest[], actor?: User) {
+  /**
+   * Whoever asked to cancel is told the decision: approved when the order
+   * was cancelled (by their request, the board or the expiry), or refused.
+   */
+  async tellRequesters(
+    order: Order,
+    requests: OrderCancelRequest[],
+    actor?: User,
+    decision: { approved: boolean; note: string | null } = { approved: true, note: null }
+  ) {
     for (const request of requests) {
       if (!request.requestedById) continue
       try {
@@ -88,9 +110,9 @@ export default class OrderEventsService {
           {
             storeId: order.storeId,
             orderNumber: order.number,
-            approved: true,
+            approved: decision.approved,
             decidedBy: actor ? (actor.name ?? actor.email) : 'A loja',
-            note: null,
+            note: decision.note,
           },
           { userIds: [request.requestedById], storeId: order.storeId }
         )

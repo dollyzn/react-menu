@@ -1,7 +1,8 @@
 import { DateTime } from 'luxon'
 import { BaseModel, belongsTo, column } from '@adonisjs/lucid/orm'
 import type { BelongsTo } from '@adonisjs/lucid/types/relations'
-import type CancelRequestStatus from '#enums/cancel_request_status'
+import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
+import CancelRequestStatus from '#enums/cancel_request_status'
 import Order from '#models/order'
 import User from '#models/user'
 
@@ -39,6 +40,26 @@ export default class OrderCancelRequest extends BaseModel {
 
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
+
+  /**
+   * Marks the pending requests matched (all of an order, or one by id) as
+   * approved by this decision: the order was cancelled.
+   */
+  static approvePending(
+    match: { orderId: string } | { id: number },
+    decision: { decidedById: string | null; note: string | null },
+    client?: TransactionClientContract
+  ) {
+    return OrderCancelRequest.query({ client })
+      .where(match)
+      .where('status', CancelRequestStatus.PENDING)
+      .update({
+        status: CancelRequestStatus.APPROVED,
+        decided_by_id: decision.decidedById,
+        decided_at: DateTime.now().toSQL(),
+        decision_note: decision.note,
+      })
+  }
 
   /** The contract's shape (names only for the people). */
   present() {
