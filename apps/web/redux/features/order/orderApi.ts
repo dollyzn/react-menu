@@ -28,6 +28,17 @@ const orderTag = (orderId: string) => ({ type: "Order" as const, id: orderId });
  * event): changed by sending, marking, receiving, delivering or cancelling.
  */
 const payLaterTag = (storeId: string) => ({ type: "Order" as const, id: `pay-later-${storeId}` });
+/**
+ * What a change to one order refreshes: the board, its detail and "Pagar
+ * depois" (any change may put it there or take it out); `kitchen` when the
+ * change moves the kitchen's queue (items added, cancelled, paid into it).
+ */
+const afterOrderChange = (storeId: string, orderId: string, { kitchen = false } = {}) => [
+  ordersTag(storeId),
+  orderTag(orderId),
+  payLaterTag(storeId),
+  ...(kitchen ? [kitchenTag(storeId)] : []),
+];
 
 export const orderApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
@@ -101,7 +112,7 @@ export const orderApi = baseApi.injectEndpoints({
         method: "POST",
         body: { name, phone } satisfies PayLaterInput,
       }),
-      invalidatesTags: (_res, _err, { storeId, orderId }) => [ordersTag(storeId), orderTag(orderId), payLaterTag(storeId)],
+      invalidatesTags: (_res, _err, { storeId, orderId }) => afterOrderChange(storeId, orderId),
     }),
 
     /** One order with its status history (who changed what). */
@@ -144,27 +155,17 @@ export const orderApi = baseApi.injectEndpoints({
         body: input,
         headers: { [IDEMPOTENCY_HEADER]: idempotencyKey },
       }),
-      invalidatesTags: (_res, _err, { storeId, orderId }) => [
-        ordersTag(storeId),
-        kitchenTag(storeId),
-        orderTag(orderId),
-        payLaterTag(storeId),
-      ],
+      invalidatesTags: (_res, _err, { storeId, orderId }) => afterOrderChange(storeId, orderId, { kitchen: true }),
     }),
 
     completeOrder: build.mutation<Order, { storeId: string; orderId: string }>({
       query: ({ storeId, orderId }) => ({ url: `stores/${storeId}/orders/${orderId}/complete`, method: "POST" }),
-      invalidatesTags: (_res, _err, { storeId, orderId }) => [ordersTag(storeId), orderTag(orderId), payLaterTag(storeId)],
+      invalidatesTags: (_res, _err, { storeId, orderId }) => afterOrderChange(storeId, orderId),
     }),
 
     cancelOrder: build.mutation<Order, { storeId: string; orderId: string }>({
       query: ({ storeId, orderId }) => ({ url: `stores/${storeId}/orders/${orderId}/cancel`, method: "POST" }),
-      invalidatesTags: (_res, _err, { storeId, orderId }) => [
-        ordersTag(storeId),
-        kitchenTag(storeId),
-        orderTag(orderId),
-        payLaterTag(storeId),
-      ],
+      invalidatesTags: (_res, _err, { storeId, orderId }) => afterOrderChange(storeId, orderId, { kitchen: true }),
     }),
 
     /** Managers: retry the refund of a cancelled paid order. */
@@ -183,12 +184,7 @@ export const orderApi = baseApi.injectEndpoints({
         method: "POST",
         body: { method, amount } satisfies ReceivePaymentInput,
       }),
-      invalidatesTags: (_res, _err, { storeId, orderId }) => [
-        ordersTag(storeId),
-        kitchenTag(storeId),
-        orderTag(orderId),
-        payLaterTag(storeId),
-      ],
+      invalidatesTags: (_res, _err, { storeId, orderId }) => afterOrderChange(storeId, orderId, { kitchen: true }),
     }),
 
     getKitchenQueue: build.query<ProductionBatch[], string>({

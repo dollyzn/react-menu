@@ -17,7 +17,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import useDebouncedEffect from "@/hooks/use-debonced-effect";
 import { useLastValue } from "@/hooks/use-last-value";
-import { lineName } from "@/lib/order-line";
+import { linesSummary } from "@/lib/order-line";
+import { callHref, phoneDigits, whatsAppHref } from "@/lib/phone-links";
+import { placedAt } from "./order-labels";
 import { cn } from "@/lib/utils";
 import { useAppSelector } from "@/redux/hooks";
 import { useGetPayLaterCustomersQuery, useReceivePayLaterMutation } from "@/redux/features/order/orderApi";
@@ -35,9 +37,6 @@ const SORTS: { value: PayLaterCustomerSort; label: string }[] = [
   { value: "name:asc", label: "Nome (A–Z)" },
 ];
 
-const itemsSummary = (order: PayLaterOrder) => order.items.map((line) => `${line.quantity}× ${lineName(line)}`).join(", ");
-const when = (iso: string) => format(parseISO(iso), "EEE, dd/MM 'às' HH:mm", { locale: ptBR });
-const linkPhone = (phone: string | null) => phone?.replace(/\D/g, "").replace(/^(?!55)/, "55") ?? null;
 const initials = (name: string) =>
   name
     .replace(/\(.*?\)/g, "")
@@ -211,7 +210,7 @@ function CustomerCard({
   const visible = all ? customer.orders : customer.orders.slice(0, FIRST_ORDERS);
   const chosen = customer.orders.filter((order) => picked.has(order.id));
   const chosenDue = chosen.reduce((sum, order) => sum + order.amountDue, 0);
-  const phone = linkPhone(customer.phone);
+  const phone = phoneDigits(customer.phone);
   const icon = buttonVariants({ variant: "outline", size: "icon" });
   const toggle = (id: string, on: boolean) =>
     setPicked((current) => {
@@ -272,9 +271,9 @@ function CustomerCard({
             <>
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-semibold">
-                  #{order.number} <span className="font-normal text-muted-foreground">· {when(order.createdAt)}</span>
+                  #{order.number} <span className="font-normal text-muted-foreground">· {placedAt(order.createdAt)}</span>
                 </span>
-                <span className="line-clamp-1 text-xs text-muted-foreground">{itemsSummary(order)}</span>
+                <span className="line-clamp-1 text-xs text-muted-foreground">{linesSummary(order.items)}</span>
                 {order.payLaterBy?.name && (
                   <span className="block text-xs text-muted-foreground/80">
                     {order.status === "completed" ? "Entregue" : "Ainda no quadro"} · por {order.payLaterBy.name}
@@ -323,11 +322,11 @@ function CustomerCard({
       <footer className="mt-auto flex flex-wrap items-center gap-2 border-t p-3">
         {phone && (
           <>
-            <a href={`tel:+${phone}`} aria-label={`Ligar para ${customer.name}`} className={icon}>
+            <a href={callHref(phone)} aria-label={`Ligar para ${customer.name}`} className={icon}>
               <Phone />
             </a>
             <a
-              href={`https://wa.me/${phone}?text=${encodeURIComponent(chargeMessage(customer, storeName))}`}
+              href={whatsAppHref(phone, chargeMessage(customer, storeName))}
               target="_blank"
               rel="noreferrer"
               aria-label={`Cobrar ${customer.name} no WhatsApp`}
