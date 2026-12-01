@@ -35,6 +35,14 @@ export function parsePositiveInt(value: string | string[] | undefined): number |
   return n
 }
 
+/**
+ * A search typed with a comma ("Silva, Ana") arrives split into an array
+ * (the query string parser's `comma: true`): joined back into the text.
+ */
+export function searchText(value: string | string[] | undefined) {
+  return value === undefined ? undefined : [value].flat().join(',')
+}
+
 /** `?facets=1`: the list also counts each filter option (`meta.facets`); only tables ask. */
 export function wantsFacets(q: QueryStringRecord) {
   const value = [q.facets].flat()[0]

@@ -1,7 +1,9 @@
 import AppException from '#exceptions/app_exception'
 import OrderChannel from '#enums/order_channel'
 import OrderStatus from '#enums/order_status'
+import PaymentStatus from '#enums/payment_status'
 import { brl } from '#helpers/money'
+import { normalizeBrazilianPhone } from '#helpers/phone'
 import type Order from '#models/order'
 
 /**
@@ -65,3 +67,66 @@ export function assertExpected(due: number, expected: number | undefined) {
 /** Who owes a "pagar depois" order: the phone, or the name when it has none. */
 export const debtorOf = (order: Pick<Order, 'customerPhone' | 'customerName'>) =>
   order.customerPhone ?? `name:${order.customerName}`
+
+/** The phone typed for an order: digits with the country code, null when left empty. */
+export function customerPhone(raw?: string | null) {
+  if (!raw) return null
+  const phone = normalizeBrazilianPhone(raw)
+  if (!phone) throw new AppException('Telefone inválido. Use DDD + número.', 422, 'E_INVALID_PHONE')
+  return phone
+}
+
+/**
+ * The counter drops (instead of a manager cancelling) only a POS order that
+ * never reached the kitchen nor took any money: its card was refused on the
+ * machine. Online orders wait for the customer's Pix or card, and partners
+ * drop their own.
+ */
+export function assertDiscardable(order: Pick<Order, 'channel' | 'status' | 'amountPaid'>) {
+  if (
+    order.channel === OrderChannel.POS &&
+    order.status === OrderStatus.PENDING_PAYMENT &&
+    order.amountPaid <= 0
+  ) {
+    return
+  }
+  throw new AppException(
+    order.amountPaid > 0
+      ? 'Este pedido já foi pago. Só um gerente pode cancelá-lo.'
+      : order.channel === OrderChannel.PARTNER
+        ? 'Pedido de parceiro: quem descarta é o próprio parceiro, ou um gerente.'
+        : order.channel !== OrderChannel.POS
+          ? 'Pedido online aguardando o pagamento do cliente. Só um gerente pode cancelá-lo.'
+          : 'Este pedido já foi para a cozinha. Só um gerente pode cancelá-lo.',
+    403,
+    'E_NOT_DISCARDABLE'
+  )
+}
+
+/**
+ * "Pagar depois" on an order already sent: not cancelled, not paid, and in
+ * the kitchen's flow (one waiting for its online payment or the card machine
+ * isn't), unless it is already "pagar depois" (correcting who to charge).
+ */
+export function assertCanPayLater(order: Pick<Order, 'status' | 'paymentStatus' | 'payLaterAt'>) {
+  if (order.status === OrderStatus.CANCELLED) {
+    throw new AppException('Este pedido foi cancelado.', 409, 'E_ORDER_CANCELLED')
+  }
+  if (order.paymentStatus === PaymentStatus.PAID) {
+    throw new AppException('Este pedido já está pago.', 409, 'E_ALREADY_PAID')
+  }
+  if (!order.payLaterAt && order.status === OrderStatus.PENDING_PAYMENT) {
+    throw new AppException(
+      'Este pedido ainda espera o pagamento. Ele não pode ficar para pagar depois.',
+      409,
+      'E_ORDER_NOT_IN_QUEUE'
+    )
+  }
+}
+
+/** Who pays later must be reachable: the phone is required. */
+export function assertPayLaterPhone(phone: string | null): asserts phone is string {
+  if (!phone) {
+    throw new AppException('Informe o telefone de quem vai pagar depois.', 422, 'E_PHONE_REQUIRED')
+  }
+}

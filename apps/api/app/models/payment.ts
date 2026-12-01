@@ -1,4 +1,5 @@
 import { DateTime } from 'luxon'
+import AppException from '#exceptions/app_exception'
 import { BaseModel, belongsTo, column } from '@adonisjs/lucid/orm'
 import type { BelongsTo } from '@adonisjs/lucid/types/relations'
 import PaymentAttemptStatus from '#enums/payment_attempt_status'
@@ -84,5 +85,20 @@ export default class Payment extends BaseModel {
       .where('expiresAt', '>', DateTime.now().toSQL()!)
       .orderBy('createdAt', 'desc')
       .first()
+  }
+
+  /**
+   * 409 `E_CHARGE_WAITING` while a charge for the order waits on a card
+   * machine: it was sent for the order as it is, so the order can't change
+   * (or go) until that charge ends. `message` says what to do first.
+   */
+  static async assertNoChargeWaiting(
+    orderId: string,
+    client: TransactionClientContract,
+    message: string
+  ) {
+    if (await Payment.waitingOnMachine(orderId, client)) {
+      throw new AppException(message, 409, 'E_CHARGE_WAITING')
+    }
   }
 }

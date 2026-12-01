@@ -1,5 +1,6 @@
 import type { Infer } from '@vinejs/vine/types'
 import db from '@adonisjs/lucid/services/db'
+import type { ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import CancelRequestStatus from '#enums/cancel_request_status'
@@ -22,6 +23,28 @@ export type PayLaterCustomerSort = 'due:desc' | 'since:asc' | 'name:asc'
 
 /** Who owes a "pagar depois" order, in SQL (`debtorOf` in `#orders/guards`). */
 const DEBTOR = `coalesce(customer_phone, 'name:' || customer_name)`
+
+/** One row per debtor of open "pagar depois": their latest name, phone, what they owe, since when. */
+const debtorColumns = () => [
+  db.raw(`${DEBTOR} as debtor`),
+  db.raw('(array_agg(customer_name order by created_at desc))[1] as name'),
+  db.raw('max(customer_phone) as phone'),
+  db.raw('sum(total - amount_paid) as due'),
+  db.raw('min(created_at) as since'),
+]
+
+/**
+ * The staff's order search: part of the customer's name; "#12" or "12" the
+ * order number; 4+ digits part of the phone.
+ */
+function matchingSearch(search: string) {
+  const digits = search.replace(/\D/g, '')
+  return (match: ModelQueryBuilderContract<typeof Order>) => {
+    match.whereILike('customer_name', containing(search))
+    if (/^#?\d{1,5}$/.test(search)) match.orWhere('number', Number(digits))
+    if (digits.length >= 4) match.orWhere('customer_phone', 'like', `%${digits}%`)
+  }
+}
 
 /**
  * Reading orders, always through the store (or the partner, or the public
@@ -160,7 +183,6 @@ export default class OrderRepository {
   private historyQuery(storeId: string, filters: HistoryFilters, except?: HistoryFacet) {
     const [from, to] = (filters.createdAt ?? '~').split('~')
     const search = filters.customerName?.trim()
-    const digits = search?.replace(/\D/g, '') ?? ''
     const use = (facet: HistoryFacet, values?: string[]) =>
       except !== facet && Boolean(values?.length)
 
@@ -173,14 +195,7 @@ export default class OrderRepository {
       .if(use('paymentMethod', filters.paymentMethod), (query) =>
         query.whereIn('payment_method', filters.paymentMethod!)
       )
-      .if(search, (query) =>
-        query.where((match) => {
-          match.whereILike('customer_name', containing(search!))
-          // "#12" or "12": the order number; 4+ digits: part of the phone.
-          if (/^#?\d{1,5}$/.test(search!)) match.orWhere('number', Number(digits))
-          if (digits.length >= 4) match.orWhere('customer_phone', 'like', `%${digits}%`)
-        })
-      )
+      .if(search, (query) => query.where(matchingSearch(search!)))
   }
 
   /**
@@ -197,20 +212,12 @@ export default class OrderRepository {
     } = {}
   ) {
     const search = filters.customerName?.trim()
-    const digits = search?.replace(/\D/g, '') ?? ''
     const [column, direction] = (filters.sort ?? 'createdAt:asc').split(':') as [
       'createdAt' | 'amountDue',
       'asc' | 'desc',
     ]
     return await this.openPayLater(storeId)
-      .if(search, (query) =>
-        query.where((match) => {
-          match.whereILike('customer_name', containing(search!))
-          // "#12" or "12": the order number; 4+ digits: part of the phone.
-          if (/^#?\d{1,5}$/.test(search!)) match.orWhere('number', Number(digits))
-          if (digits.length >= 4) match.orWhere('customer_phone', 'like', `%${digits}%`)
-        })
-      )
+      .if(search, (query) => query.where(matchingSearch(search!)))
       .preload('items', (items) => items.preload('addons').orderBy('id'))
       .preload('payLaterBy')
       // Allowlisted: what is still owed, or when it was placed.
@@ -230,14 +237,7 @@ export default class OrderRepository {
    */
   async payLaterSummaryInStore(storeId: string) {
     const rows = await this.openPayLater(storeId)
-      .select(
-        db.raw(`${DEBTOR} as debtor`),
-        db.raw('(array_agg(customer_name order by created_at desc))[1] as name'),
-        db.raw('max(customer_phone) as phone'),
-        db.raw('count(*)::int as orders'),
-        db.raw('sum(total - amount_paid) as due'),
-        db.raw('min(created_at) as since')
-      )
+      .select(...debtorColumns(), db.raw('count(*)::int as orders'))
       .groupByRaw(DEBTOR)
       .orderByRaw('due desc, name asc')
       .pojo<{
@@ -280,17 +280,12 @@ export default class OrderRepository {
     filters: { search?: string; sort?: PayLaterCustomerSort; page?: number; perPage?: number } = {}
   ) {
     const search = filters.search?.trim()
-    const digits = search?.replace(/\D/g, '') ?? ''
     const page = filters.page ?? 1
     const perPage = filters.perPage ?? 20
     // The search only finds the customers: what they owe counts all their open orders.
     const hits = search
       ? await this.openPayLater(storeId)
-          .where((match) => {
-            match.whereILike('customer_name', containing(search))
-            if (/^#?\d{1,5}$/.test(search)) match.orWhere('number', Number(digits))
-            if (digits.length >= 4) match.orWhere('customer_phone', 'like', `%${digits}%`)
-          })
+          .where(matchingSearch(search))
           .select(db.raw(`distinct ${DEBTOR} as debtor`))
           .pojo<{ debtor: string }>()
       : null
@@ -300,13 +295,7 @@ export default class OrderRepository {
         query.whereRaw(`${DEBTOR} = any(?)`, [found!])
       )
     const grouped = matching()
-      .select(
-        db.raw(`${DEBTOR} as debtor`),
-        db.raw('(array_agg(customer_name order by created_at desc))[1] as name'),
-        db.raw('max(customer_phone) as phone'),
-        db.raw('sum(total - amount_paid) as due'),
-        db.raw('min(created_at) as since')
-      )
+      .select(...debtorColumns())
       .groupByRaw(DEBTOR)
     const order = {
       // `debtor` last: a stable order for the pages (ties would repeat or skip customers).

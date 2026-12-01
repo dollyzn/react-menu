@@ -8,11 +8,10 @@ import CancelRequestStatus from '#enums/cancel_request_status'
 import type CounterPaymentMethod from '#enums/counter_payment_method'
 import OrderChannel from '#enums/order_channel'
 import OrderStatus from '#enums/order_status'
-import PaymentMethod, { isOnlinePayment } from '#enums/payment_method'
+import PaymentMethod from '#enums/payment_method'
 import PaymentStatus from '#enums/payment_status'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { money } from '#helpers/money'
-import { normalizeBrazilianPhone } from '#helpers/phone'
 import Customer from '#models/customer'
 import Item from '#models/item'
 import Order from '#models/order'
@@ -24,7 +23,14 @@ import OrderStatusHistory from '#models/order_status_history'
 import Payment from '#models/payment'
 import Store from '#models/store'
 import type User from '#models/user'
-import { assertExpected, assertInQueue, assertNotPartnerOrder, debtorOf } from '#orders/guards'
+import { orderFlow } from '#orders/flow'
+import {
+  assertDiscardable,
+  assertExpected,
+  assertInQueue,
+  assertNotPartnerOrder,
+  customerPhone,
+} from '#orders/guards'
 import { ACTIVE_STATUSES, canTransition } from '#orders/order_state'
 import { linesTotal, priceLine, stockLines, type PricedLine } from '#orders/pricing'
 import { commissionFor } from '#partners/commission'
@@ -110,45 +116,15 @@ export default class OrderService {
       await this.inventory.assertStock(store, stockLines(priced), trx)
       const subtotal = linesTotal(priced)
 
-      const phone = input.customer.phone ? normalizeBrazilianPhone(input.customer.phone) : null
-      if (input.customer.phone && !phone) {
-        throw new AppException('Telefone inválido. Use DDD + número.', 422, 'E_INVALID_PHONE')
-      }
-      const payLater =
-        input.channel === OrderChannel.POS &&
-        Boolean(input.payLater) &&
-        !input.counterMethod &&
-        !input.payOnMachine
-      if (payLater && !phone) {
-        throw new AppException(
-          'Informe o telefone de quem vai pagar depois.',
-          422,
-          'E_PHONE_REQUIRED'
-        )
-      }
-      if (input.channel === OrderChannel.ONLINE && !phone) {
-        throw new AppException(
-          'Informe um telefone para acompanhar o pedido.',
-          422,
-          'E_INVALID_PHONE'
-        )
-      }
-      // The counter (staff) may correct a customer's name; an online order
-      // only names a new customer (anyone can type someone else's phone).
+      const phone = customerPhone(input.customer.phone)
+      const flow = orderFlow(input, store, phone)
       // A partner's customers aren't the store's (ADR 0024).
       const customer =
         phone && !partner
-          ? input.channel === OrderChannel.ONLINE
-            ? await Customer.firstOrCreate(
-                { storeId, phone },
-                { name: input.customer.name },
-                { client: trx }
-              )
-            : await Customer.updateOrCreate(
-                { storeId, phone },
-                { name: input.customer.name },
-                { client: trx }
-              )
+          ? await Customer.forOrder(storeId, phone, input.customer.name, {
+              rename: input.channel !== OrderChannel.ONLINE,
+              client: trx,
+            })
           : null
 
       const businessDate = DateTime.now().setZone(BUSINESS_TIMEZONE).startOf('day')
@@ -167,9 +143,7 @@ export default class OrderService {
           customerName: input.customer.name,
           customerPhone: phone,
           channel: input.channel,
-          // Only online customers ask for notices, and only with a phone to send them to.
-          whatsappOptIn:
-            input.channel === OrderChannel.ONLINE && Boolean(input.whatsappOptIn && phone),
+          whatsappOptIn: flow.whatsappOptIn,
           status: OrderStatus.PENDING_PAYMENT,
           paymentMethod: input.paymentMethod,
           ...(input.counterMethod
@@ -181,7 +155,7 @@ export default class OrderService {
                 amountPaid: subtotal,
               }
             : { paymentStatus: PaymentStatus.PENDING, amountPaid: 0 }),
-          ...(payLater && { payLaterAt: DateTime.now(), payLaterById: actor?.id ?? null }),
+          ...(flow.payLater && { payLaterAt: DateTime.now(), payLaterById: actor?.id ?? null }),
           subtotal,
           total: subtotal,
           notes: input.notes || null,
@@ -215,17 +189,7 @@ export default class OrderService {
 
       await this.history(created, null, OrderStatus.PENDING_PAYMENT, trx, actor)
 
-      // Online payments wait for approval, and so does a POS order charged
-      // on the machine when the store says so; the rest go to the kitchen.
-      const waitsForMachine =
-        input.channel === OrderChannel.POS &&
-        Boolean(input.payOnMachine) &&
-        !input.counterMethod &&
-        store.pointKitchenAfterPayment
-      // A partner's order always waits for the partner's machine (ADR 0024).
-      if (!isOnlinePayment(input.paymentMethod) && !waitsForMachine && !partner) {
-        await this.enterKitchen(created, trx, actor)
-      }
+      if (flow.entersKitchen) await this.enterKitchen(created, trx, actor)
       return { order: created, replayed: false }
     })
 
@@ -287,9 +251,10 @@ export default class OrderService {
   /**
    * Records a receipt (under the caller's lock) and marks the order paid
    * once it covers the total. False when there was nothing to record: the
-   * approval was recorded before, or nothing was left to pay.
+   * approval was recorded before, or nothing was left to pay. Also used by
+   * `PayLaterService`, inside its transaction.
    */
-  private async receive(
+  async receive(
     order: Order,
     meta: {
       payment?: Payment
@@ -394,14 +359,11 @@ export default class OrderService {
       }
       assertInQueue(order)
       // A charge waiting on the card machine was sent for the old total.
-      const waiting = await Payment.waitingOnMachine(order.id, trx)
-      if (waiting) {
-        throw new AppException(
-          'Há uma cobrança na maquininha para este pedido. Termine ou cancele essa cobrança antes de adicionar.',
-          409,
-          'E_CHARGE_WAITING'
-        )
-      }
+      await Payment.assertNoChargeWaiting(
+        order.id,
+        trx,
+        'Há uma cobrança na maquininha para este pedido. Termine ou cancele essa cobrança antes de adicionar.'
+      )
 
       const store = await Store.findOrFail(storeId, { client: trx })
       const priced = await this.priceLines(store, input.lines, trx)
@@ -477,7 +439,7 @@ export default class OrderService {
    * received it), so the customer isn't charged twice without anyone noticing.
    * The same method again is a retry: a success that changes nothing.
    */
-  private async assertReceivable(
+  async assertReceivable(
     order: Order,
     method: CounterPaymentMethod,
     trx?: TransactionClientContract
@@ -653,35 +615,14 @@ export default class OrderService {
       await this.lock(order, trx)
       if (order.status === OrderStatus.CANCELLED) return false
       if (guard) await guard(order, trx)
-      // Online orders wait for the customer's Pix or card: the managers' call.
-      if (
-        onlyUnpaid &&
-        (order.channel !== OrderChannel.POS ||
-          order.status !== OrderStatus.PENDING_PAYMENT ||
-          order.amountPaid > 0)
-      ) {
-        throw new AppException(
-          order.amountPaid > 0
-            ? 'Este pedido já foi pago. Só um gerente pode cancelá-lo.'
-            : order.channel === OrderChannel.PARTNER
-              ? 'Pedido de parceiro: quem descarta é o próprio parceiro, ou um gerente.'
-              : order.channel !== OrderChannel.POS
-                ? 'Pedido online aguardando o pagamento do cliente. Só um gerente pode cancelá-lo.'
-                : 'Este pedido já foi para a cozinha. Só um gerente pode cancelá-lo.',
-          403,
-          'E_NOT_DISCARDABLE'
-        )
-      }
-      // The customer may still pay it on the machine: that charge ends first.
       if (onlyUnpaid) {
-        const waiting = await Payment.waitingOnMachine(order.id, trx)
-        if (waiting) {
-          throw new AppException(
-            'A cobrança deste pedido ainda está na maquininha. Cancele a cobrança antes de descartar.',
-            409,
-            'E_CHARGE_WAITING'
-          )
-        }
+        assertDiscardable(order)
+        // The customer may still pay it on the machine: that charge ends first.
+        await Payment.assertNoChargeWaiting(
+          order.id,
+          trx,
+          'A cobrança deste pedido ainda está na maquininha. Cancele a cobrança antes de descartar.'
+        )
       }
       await this.transition(order, OrderStatus.CANCELLED, trx, actor)
       await this.inventory.reverseForOrder(order, trx)
@@ -691,14 +632,11 @@ export default class OrderService {
         orderId: order.id,
         status: CancelRequestStatus.PENDING,
       })
-      await OrderCancelRequest.query({ client: trx })
-        .where({ orderId: order.id, status: CancelRequestStatus.PENDING })
-        .update({
-          status: CancelRequestStatus.APPROVED,
-          decided_by_id: actor?.id ?? null,
-          decided_at: DateTime.now().toSQL(),
-          decision_note: decisionNote,
-        })
+      await OrderCancelRequest.approvePending(
+        { orderId: order.id },
+        { decidedById: actor?.id ?? null, note: decisionNote },
+        trx
+      )
       return true
     })
     if (changed) {
@@ -759,153 +697,6 @@ export default class OrderService {
       throw new AppException('A loja está fechada agora.', 409, 'E_STORE_CLOSED')
     }
     return partner
-  }
-
-  /**
-   * Turns an unpaid order into "Pagar depois" (sent as "receber depois", the
-   * customer will settle another day). Name and phone are who to charge: the
-   * order's, or corrected now (also on an order already "pagar depois").
-   * Repeating it is a success.
-   */
-  async markPayLater(
-    storeId: string,
-    orderId: string,
-    input: { name?: string | null; phone?: string | null },
-    actor?: User
-  ) {
-    const order = await this.orders.findInStore(storeId, orderId)
-    assertNotPartnerOrder(order)
-    const given = input.phone ? normalizeBrazilianPhone(input.phone) : null
-    if (input.phone && !given) {
-      throw new AppException('Telefone inválido. Use DDD + número.', 422, 'E_INVALID_PHONE')
-    }
-    const changed = await db.transaction(async (trx) => {
-      await this.lock(order, trx)
-      if (order.status === OrderStatus.CANCELLED) {
-        throw new AppException('Este pedido foi cancelado.', 409, 'E_ORDER_CANCELLED')
-      }
-      if (order.paymentStatus === PaymentStatus.PAID) {
-        throw new AppException('Este pedido já está pago.', 409, 'E_ALREADY_PAID')
-      }
-      const name = input.name?.trim() || order.customerName
-      const phone = given ?? order.customerPhone
-      // Already "pagar depois": a repeat, or a correction of who to charge.
-      if (
-        order.payLaterAt &&
-        name === order.customerName &&
-        phone === order.customerPhone &&
-        order.customerId
-      ) {
-        return false
-      }
-      // Waiting for its online payment or the card machine (held from the kitchen).
-      if (!order.payLaterAt && order.status === OrderStatus.PENDING_PAYMENT) {
-        throw new AppException(
-          'Este pedido ainda espera o pagamento. Ele não pode ficar para pagar depois.',
-          409,
-          'E_ORDER_NOT_IN_QUEUE'
-        )
-      }
-      if (!order.payLaterAt && (await Payment.waitingOnMachine(order.id, trx))) {
-        throw new AppException(
-          'Há uma cobrança na maquininha para este pedido. Termine ou cancele essa cobrança antes.',
-          409,
-          'E_CHARGE_WAITING'
-        )
-      }
-      if (!phone) {
-        throw new AppException(
-          'Informe o telefone de quem vai pagar depois.',
-          422,
-          'E_PHONE_REQUIRED'
-        )
-      }
-      // Linked to the customer of that phone (named as the counter says), like a POS order.
-      if (phone !== order.customerPhone || name !== order.customerName || !order.customerId) {
-        const customer = await Customer.updateOrCreate(
-          { storeId, phone },
-          { name },
-          { client: trx }
-        )
-        order.customerName = name
-        order.customerPhone = phone
-        order.customerId = customer.id
-      }
-      if (!order.payLaterAt) {
-        order.payLaterAt = DateTime.now()
-        order.payLaterById = actor?.id ?? null
-      }
-      await order.useTransaction(trx).save()
-      return true
-    })
-    if (changed) await this.events.afterChange(order)
-    return order
-  }
-
-  /**
-   * "Receber" for several open "pagar depois" orders of one customer at once:
-   * each gets a receipt for what it owes, the same way, under one transaction
-   * (locked in id order, so two cashiers never deadlock). `amount` is the
-   * total on screen. Orders already paid this same way are skipped, so a
-   * repeated request records nothing twice.
-   */
-  async receivePayLater(
-    storeId: string,
-    input: { orderIds: string[]; method: CounterPaymentMethod; amount: number },
-    actor: User
-  ) {
-    const orders = await Order.query()
-      .where({ storeId })
-      .whereIn('id', input.orderIds)
-      .orderBy('id')
-    if (orders.length !== input.orderIds.length) {
-      throw new AppException('Pedido não encontrado.', 404, 'E_ORDER_NOT_FOUND')
-    }
-    if (orders.some((order) => !order.payLaterAt)) {
-      throw new AppException(
-        'Só pedidos marcados como “Pagar depois” são recebidos juntos.',
-        422,
-        'E_NOT_PAY_LATER'
-      )
-    }
-    if (new Set(orders.map(debtorOf)).size > 1) {
-      throw new AppException(
-        'Escolha pedidos de um cliente só para receber juntos.',
-        422,
-        'E_MIXED_CUSTOMERS'
-      )
-    }
-    let amount = 0
-    const received = await db.transaction(async (trx) => {
-      for (const order of orders) {
-        await this.lock(order, trx)
-        await this.assertReceivable(order, input.method, trx)
-      }
-      // Again on the locked rows: the customer may have been corrected meanwhile.
-      if (orders.some((order) => !order.payLaterAt) || new Set(orders.map(debtorOf)).size > 1) {
-        throw new AppException(
-          'Os pedidos mudaram de cliente. Confira e tente de novo.',
-          409,
-          'E_MIXED_CUSTOMERS'
-        )
-      }
-      const open = orders.filter((order) => order.paymentStatus !== PaymentStatus.PAID)
-      const due = money(open.reduce((sum, order) => sum + order.amountDue, 0))
-      // Everything already received this way: a repeat of a request that went through.
-      if (open.length === 0) return []
-      assertExpected(due, input.amount)
-      const changed: Order[] = []
-      for (const order of open) {
-        const owed = order.amountDue
-        if (await this.receive(order, { counterMethod: input.method }, trx, actor)) {
-          changed.push(order)
-          amount = money(amount + owed)
-        }
-      }
-      return changed
-    })
-    for (const order of received) await this.events.afterChange(order)
-    return { orders: received.length, amount }
   }
 
   private assertCanOrder(store: Store, input: CreateOrderInput) {
@@ -984,7 +775,7 @@ export default class OrderService {
    * the same order from different places wait for each other and the checks
    * after this run on the latest state (preloaded relations are kept).
    */
-  private async lock(order: Order, trx: TransactionClientContract) {
+  async lock(order: Order, trx: TransactionClientContract) {
     await trx.from('orders').where('id', order.id).forUpdate().select('id').first()
     await order.useTransaction(trx).refresh()
   }
