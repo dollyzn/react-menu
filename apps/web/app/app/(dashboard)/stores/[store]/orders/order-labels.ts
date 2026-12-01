@@ -62,14 +62,19 @@ type PaymentFields = Pick<
 
 /**
  * The order's payment in a few words, the same on the board's card and in
- * the detail: paid (and how), "Pagar depois", what is still to receive, or
- * waiting for the payment. `tone` colors it.
+ * the detail: paid (and how), refunded, not paid (cancelled or failed),
+ * "Pagar depois", what is still to receive, or waiting for the payment.
+ * `tone` colors it.
  */
 export function paymentSummary(order: PaymentFields): { label: string; tone: string } {
   if (order.paymentStatus === "refunded") return { label: "Reembolsado", tone: "text-muted-foreground" };
   if (order.paymentStatus === "paid") {
     const how = order.counterMethod ? paidWith(order.counterMethod) : PAID_WITH[order.paymentMethod];
     return { label: how ? `Pago ${how}` : "Pago", tone: "text-success" };
+  }
+  // Cancelled (or its online payment failed) before it was paid: nothing is coming.
+  if (order.status === "cancelled" || order.paymentStatus === "failed") {
+    return { label: "Não pago", tone: "text-muted-foreground" };
   }
   const partlyPaid = order.amountPaid > 0;
   // "Pagar depois" (fiado): handed over unpaid, the managers follow it.

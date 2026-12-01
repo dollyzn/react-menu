@@ -91,6 +91,12 @@ export function OrderDetailSheet({
                 <p className="font-semibold">{show.customerName}</p>
                 <p className="mt-0.5 flex items-center gap-1.5 text-sm text-muted-foreground">
                   <ChannelLabel order={show} /> ·{" "}
+                  {/* How it will be paid, until it is (then the summary says how it was). */}
+                  {show.paymentStatus !== "paid" && show.paymentStatus !== "refunded" && (
+                    <>
+                      {show.counterMethod ? COUNTER_METHODS[show.counterMethod].label : PAYMENT[show.paymentMethod]} ·{" "}
+                    </>
+                  )}
                   <span className={paymentSummary(show).tone}>{paymentSummary(show).label}</span>
                 </p>
                 {/* Who received a counter payment, and when. */}
