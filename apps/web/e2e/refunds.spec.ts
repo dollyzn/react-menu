@@ -45,6 +45,8 @@ test("a cancelled Pix order shows the pending refund and a manager refunds it", 
 
   await detail.getByRole("button", { name: "Reembolsar agora" }).click();
   await expect(detail.getByText(/Reembolso pendente/)).toBeHidden();
-  await expect(detail.getByText("reembolsado", { exact: true })).toBeVisible();
-  await expect(detail.getByText("Reembolsado", { exact: true })).toBeVisible();
+  await expect(detail.getByRole("region", { name: "Cliente" }).getByText("Reembolsado", { exact: true })).toBeVisible();
+  await expect(
+    detail.getByRole("region", { name: "Pagamento online" }).getByText("Reembolsado", { exact: true })
+  ).toBeVisible();
 });

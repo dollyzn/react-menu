@@ -6,7 +6,10 @@ import PaymentMethod from '#enums/payment_method'
 import { ok, updated, created } from '#helpers/api_response'
 import OrderService from '#services/order_service'
 import OrderRepository from '#repositories/order_repository'
-import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import { BUSINESS_TIMEZONE, businessDayOf } from '#helpers/business_time'
+import { searchText } from '#helpers/query_string_parser'
+import { payLaterOrder, staffOrderDetail } from '#orders/staff_order'
+import PayLaterService from '#services/pay_later_service'
 import ExpireUnpaidOrder from '#jobs/expire_unpaid_order'
 import PaymentService from '#services/payment_service'
 import OrderCancellationService from '#services/order_cancellation_service'
@@ -26,26 +29,14 @@ import {
   receivePaymentValidator,
 } from '#validators/order'
 
-/**
- * The calendar day a `YYYY-MM-DD` query asked for, in the business timezone.
- * Vine parses it as midnight in the server's own timezone (UTC in
- * production), so it is read by its date parts, not converted (which made
- * "2026-11-10" the 9th in São Paulo).
- */
-function businessDay(date: Date) {
-  return DateTime.fromObject(
-    { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() },
-    { zone: BUSINESS_TIMEZONE }
-  )
-}
-
 @inject()
 export default class OrdersController {
   constructor(
     private orders: OrderService,
     private orderRepo: OrderRepository,
     private payments: PaymentService,
-    private cancellation: OrderCancellationService
+    private cancellation: OrderCancellationService,
+    private payLater: PayLaterService
   ) {}
 
   /** Orders of a business day (today by default), optionally by status. */
@@ -59,8 +50,7 @@ export default class OrdersController {
       channel: list(qs.channel),
       paymentMethod: list(qs.paymentMethod),
       sort: [qs.sort].flat()[0],
-      // A comma in the search ("Silva, Ana") arrives split (`comma: true`).
-      customerName: qs.customerName === undefined ? undefined : [qs.customerName].flat().join(','),
+      customerName: searchText(qs.customerName),
     })
 
     // This endpoint serves two screens of the panel's "Pedidos" page:
@@ -70,7 +60,7 @@ export default class OrdersController {
     //   managers only. Asking "Ao vivo" for another day (`date`) is the same
     //   as looking at the history, so it is managers only too.
     const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()
-    const day = filters.date ? businessDay(filters.date) : undefined
+    const day = filters.date ? businessDayOf(filters.date) : undefined
     const otherDay = day !== undefined && day.toISODate() !== today
     if (filters.page || otherDay) {
       await bouncer.authorize('hasStoreRole', storeId, [StoreRole.MANAGER])
@@ -120,40 +110,9 @@ export default class OrdersController {
       order.load('paidBy'),
       order.load('receipts', (receipts) => receipts.preload('receivedBy').orderBy('id')),
     ])
-    return {
-      // `paidBy` is replaced below by its name only.
-      ...order.serialize(),
-      payments: payments.map((payment) => ({
-        method: payment.method,
-        status: payment.status,
-        statusDetail: payment.statusDetail,
-        amount: payment.amount,
-        fee: payment.fee,
-        createdAt: payment.createdAt.toISO(),
-      })),
-      // Paid online and cancelled, but the money hasn't gone back yet.
-      refundPending:
-        order.status === OrderStatus.CANCELLED && (await this.payments.hasRefundable(order)),
-      // Who received a counter payment: only the name leaves the API.
-      paidBy: order.paidBy ? { id: order.paidBy.id, name: order.paidBy.name } : null,
-      receipts: order.receipts.map((receipt) => ({
-        amount: receipt.amount,
-        fee: receipt.fee,
-        paymentMethod: receipt.paymentMethod,
-        counterMethod: receipt.counterMethod,
-        receivedAt: receipt.receivedAt.toISO(),
-        receivedBy: receipt.receivedBy
-          ? { id: receipt.receivedBy.id, name: receipt.receivedBy.name }
-          : null,
-      })),
-      // Who changed each status: only the name leaves the API.
-      history: order.history.map((entry) => ({
-        fromStatus: entry.fromStatus,
-        toStatus: entry.toStatus,
-        createdAt: entry.createdAt.toISO(),
-        user: entry.user ? { id: entry.user.id, name: entry.user.name } : null,
-      })),
-    }
+    const refundPending =
+      order.status === OrderStatus.CANCELLED && (await this.payments.hasRefundable(order))
+    return staffOrderDetail(order, payments, refundPending)
   }
 
   /**
@@ -211,12 +170,12 @@ export default class OrdersController {
   }
 
   /** "Pagar depois" on an order already sent (front of house, like the POS). */
-  async payLater({ params, request, auth }: HttpContext) {
+  async markPayLater({ params, request, auth }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
     const orderId = await uuidValidator.validate(params.orderId)
     const input = await request.validateUsing(payLaterValidator)
 
-    const order = await this.orders.markPayLater(storeId, orderId, input, auth.getUserOrFail())
+    const order = await this.payLater.mark(storeId, orderId, input, auth.getUserOrFail())
 
     return updated(order, `Pedido #${order.number} fica para pagar depois`)
   }
@@ -231,19 +190,10 @@ export default class OrdersController {
     const filters = await payLaterListValidator.validate({
       ...qs,
       sort: [qs.sort].flat()[0],
-      // A comma in the search ("Silva, Ana") arrives split (`comma: true`).
-      customerName: qs.customerName === undefined ? undefined : [qs.customerName].flat().join(','),
+      customerName: searchText(qs.customerName),
     })
     const page = await this.orderRepo.listPayLaterInStore(storeId, filters)
-    return ok(
-      page.all().map((order) => ({
-        ...order.serialize(),
-        payLaterBy: order.payLaterBy
-          ? { id: order.payLaterBy.id, name: order.payLaterBy.name }
-          : null,
-      })),
-      page.getMeta()
-    )
+    return ok(page.all().map(payLaterOrder), page.getMeta())
   }
 
   /**
@@ -257,20 +207,11 @@ export default class OrdersController {
     const filters = await payLaterCustomersValidator.validate({
       ...qs,
       sort: [qs.sort].flat()[0],
-      // A comma in the search arrives split (`comma: true`).
-      search: qs.search === undefined ? undefined : [qs.search].flat().join(','),
+      search: searchText(qs.search),
     })
     const { data, meta } = await this.orderRepo.listPayLaterCustomersInStore(storeId, filters)
     return ok(
-      data.map((customer) => ({
-        ...customer,
-        orders: customer.orders.map((order) => ({
-          ...order.serialize(),
-          payLaterBy: order.payLaterBy
-            ? { id: order.payLaterBy.id, name: order.payLaterBy.name }
-            : null,
-        })),
-      })),
+      data.map((customer) => ({ ...customer, orders: customer.orders.map(payLaterOrder) })),
       meta
     )
   }
@@ -279,7 +220,7 @@ export default class OrdersController {
   async receivePayLater({ params, request, auth }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
     const input = await request.validateUsing(receivePayLaterValidator)
-    const result = await this.orders.receivePayLater(storeId, input, auth.getUserOrFail())
+    const result = await this.payLater.receive(storeId, input, auth.getUserOrFail())
     return updated(
       result,
       result.orders === 1 ? 'Pagamento recebido' : `${result.orders} pedidos recebidos`

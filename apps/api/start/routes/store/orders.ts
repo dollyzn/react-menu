@@ -48,7 +48,7 @@ export default function registerStoreOrderRoutes() {
     .use(frontOfHouse)
   // An order sent unpaid becomes "pagar depois" (front of house, like the POS).
   router
-    .post('/orders/:orderId/pay-later', [OrdersController, 'payLater'])
+    .post('/orders/:orderId/pay-later', [OrdersController, 'markPayLater'])
     .as('orders.payLater')
     .use(frontOfHouse)
   router

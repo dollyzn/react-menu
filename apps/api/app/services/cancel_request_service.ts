@@ -3,12 +3,11 @@ import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import CancelRequestStatus from '#enums/cancel_request_status'
-import { broadcastPartnerEvent, broadcastStoreEvent } from '#helpers/realtime'
 import Order from '#models/order'
 import OrderCancelRequest from '#models/order_cancel_request'
 import type User from '#models/user'
-import NotificationService from '#services/notification_service'
 import OrderCancellationService from '#services/order_cancellation_service'
+import OrderEventsService from '#services/order_events_service'
 
 /**
  * The managers' answer to cancellation requests (a partner past their
@@ -19,7 +18,7 @@ import OrderCancellationService from '#services/order_cancellation_service'
 export default class CancelRequestService {
   constructor(
     private cancellation: OrderCancellationService,
-    private notifications: NotificationService
+    private events: OrderEventsService
   ) {}
 
   async listPending(storeId: string) {
@@ -71,14 +70,7 @@ export default class CancelRequestService {
       },
     })
     // Already cancelled some other way (the expiry, a manager): answered too.
-    await OrderCancelRequest.query()
-      .where({ id: request.id, status: CancelRequestStatus.PENDING })
-      .update({
-        status: CancelRequestStatus.APPROVED,
-        decided_by_id: actor.id,
-        decided_at: DateTime.now().toSQL(),
-        decision_note: note,
-      })
+    await OrderCancelRequest.approvePending({ id: request.id }, { decidedById: actor.id, note })
     await request.refresh()
     await this.told(request, actor, true)
     return request
@@ -132,32 +124,10 @@ export default class CancelRequestService {
   /** After the decision: the boards refetch and whoever asked is told. */
   private async told(request: OrderCancelRequest, actor: User, approved: boolean) {
     const order = await Order.findOrFail(request.orderId)
-    broadcastStoreEvent({
-      type: 'order.updated',
-      storeId: order.storeId,
-      orderId: order.id,
-      status: order.status,
+    this.events.boardsChanged(order)
+    await this.events.tellRequesters(order, [request], actor, {
+      approved,
+      note: request.decisionNote,
     })
-    if (order.partnerId) {
-      broadcastPartnerEvent({
-        type: 'partner.orders.changed',
-        storeId: order.storeId,
-        partnerId: order.partnerId,
-        orderId: order.id,
-      })
-    }
-    if (request.requestedById) {
-      await this.notifications.notify(
-        'order.cancel_decided',
-        {
-          storeId: order.storeId,
-          orderNumber: order.number,
-          approved,
-          decidedBy: actor.name ?? actor.email,
-          note: request.decisionNote,
-        },
-        { userIds: [request.requestedById], storeId: order.storeId }
-      )
-    }
   }
 }

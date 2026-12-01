@@ -5,3 +5,7 @@ import type { OrderItem } from "@react-menu/contracts";
  * choice renames the item (the API's `displayName`), else the item's name.
  */
 export const lineName = (line: Pick<OrderItem, "name" | "displayName">) => line.displayName ?? line.name;
+
+/** "2× Pastel de Carne, 1× Caldo de Cana": an order's lines in one line of text. */
+export const linesSummary = (lines: Pick<OrderItem, "name" | "displayName" | "quantity">[]) =>
+  lines.map((line) => `${line.quantity}× ${lineName(line)}`).join(", ");

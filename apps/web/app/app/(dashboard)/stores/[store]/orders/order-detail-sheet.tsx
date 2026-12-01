@@ -3,23 +3,21 @@
 import { Icons } from "@/components/app/icons";
 import { lineName } from "@/lib/order-line";
 import { useState } from "react";
+import type { Order } from "@react-menu/contracts";
 import { format, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { AlertTriangle, Ban, Banknote, ExternalLink, Phone, Undo2 } from "lucide-react";
 import { toast } from "sonner";
-import { AlertDialogDestructive } from "@/components/app/alert-dialog-destructive";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  useCancelOrderMutation,
-  useGetOrderQuery,
-  useRefundOrderMutation,
-} from "@/redux/features/order/orderApi";
+import { useGetOrderQuery, useRefundOrderMutation } from "@/redux/features/order/orderApi";
 import { useStoreRole } from "@/hooks/use-store-role";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 import { cn } from "@/lib/utils";
-import { ATTEMPT, CHANNEL, PAYMENT, STATUS } from "./order-labels";
+import { ATTEMPT, CHANNEL, PAYMENT, STATUS, paymentSummary } from "./order-labels";
+import { CancelOrderDialog } from "./cancel-order-dialog";
+import { callHref, phoneDigits, whatsAppHref } from "@/lib/phone-links";
 import { DeliverOrderButton } from "./deliver-order-button";
 import { addonLabels } from "@/lib/addon-label";
 import { useLastValue } from "@/hooks/use-last-value";
@@ -47,7 +45,6 @@ export function OrderDetailSheet({
     { storeId, orderId: shownId ?? "" },
     { skip: !shownId }
   );
-  const [cancel, { isLoading: cancelling }] = useCancelOrderMutation();
   const [receiving, setReceiving] = useState(false);
   const [refund, { isLoading: refunding }] = useRefundOrderMutation();
   const isManager = useStoreRole(storeId) === "manager";
@@ -59,7 +56,7 @@ export function OrderDetailSheet({
   const partnerOrder = show?.channel === "partner";
   const cancelRequested = Boolean(show?.cancelRequest);
   const cardFeePaid = (show?.receipts ?? []).reduce((sum, receipt) => sum + (receipt.fee ?? 0), 0);
-  const phone = show?.customerPhone?.replace(/^55/, "");
+  const phone = phoneDigits(show?.customerPhone);
 
   return (
     <Sheet open={Boolean(orderId)} onOpenChange={(open) => !open && onClose()}>
@@ -93,31 +90,14 @@ export function OrderDetailSheet({
               <section aria-label="Cliente" className="rounded-xl border p-3">
                 <p className="font-semibold">{show.customerName}</p>
                 <p className="mt-0.5 flex items-center gap-1.5 text-sm text-muted-foreground">
-                  {(() => {
-                    const channel = CHANNEL[show.channel];
-                    return (
-                      <>
-                        <channel.icon className="size-3.5" /> {partnerOrder ? (show.partner?.name ?? channel.label) : channel.label} ·{" "}
-                        {show.counterMethod ? COUNTER_METHODS[show.counterMethod].label : PAYMENT[show.paymentMethod]} ·{" "}
-                        <span
-                          className={cn(
-                            show.paymentStatus === "paid" && "text-success",
-                            show.paymentStatus === "refunded" && "text-muted-foreground"
-                          )}
-                        >
-                          {show.paymentStatus === "paid"
-                            ? "pago"
-                            : show.paymentStatus === "refunded"
-                              ? "reembolsado"
-                              : show.payLaterAt
-                                ? `pagar depois · ${formatCurrencyBRL(show.amountDue)}`
-                                : show.amountPaid > 0
-                                  ? `falta receber ${formatCurrencyBRL(show.amountDue)}`
-                                  : "não pago"}
-                        </span>
-                      </>
-                    );
-                  })()}
+                  <ChannelLabel order={show} /> ·{" "}
+                  {/* How it will be paid, until it is (then the summary says how it was). */}
+                  {show.paymentStatus !== "paid" && show.paymentStatus !== "refunded" && (
+                    <>
+                      {show.counterMethod ? COUNTER_METHODS[show.counterMethod].label : PAYMENT[show.paymentMethod]} ·{" "}
+                    </>
+                  )}
+                  <span className={paymentSummary(show).tone}>{paymentSummary(show).label}</span>
                 </p>
                 {/* Who received a counter payment, and when. */}
                 {show.paidBy && show.paidAt && (
@@ -127,11 +107,11 @@ export function OrderDetailSheet({
                 )}
                 {phone && (
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <a href={`tel:+55${phone}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
+                    <a href={callHref(phone)} className={buttonVariants({ variant: "outline", size: "sm" })}>
                       <Phone /> {formatPhoneBR(phone)}
                     </a>
                     <a
-                      href={`https://wa.me/55${phone}`}
+                      href={whatsAppHref(phone)}
                       target="_blank"
                       rel="noreferrer"
                       className={buttonVariants({ variant: "outline", size: "sm" })}
@@ -316,23 +296,7 @@ export function OrderDetailSheet({
               </footer>
             )}
 
-            <AlertDialogDestructive
-              open={confirmCancel}
-              onOpenChange={setConfirmCancel}
-              loading={cancelling}
-              title={`Cancelar o pedido #${show.number}?`}
-              description={
-                show.paymentStatus === "paid" && show.paymentMethod !== "counter"
-                  ? "O pedido sai da cozinha, o estoque usado é devolvido e o valor pago online é reembolsado ao cliente. Esta ação não pode ser desfeita."
-                  : "O pedido sai da cozinha e o estoque usado é devolvido. Esta ação não pode ser desfeita."
-              }
-              confirmLabel="Cancelar pedido"
-              onConfirm={async () => {
-                await cancel({ storeId, orderId: show.id }).unwrap();
-                setConfirmCancel(false);
-                toast.success(`Pedido #${show.number} cancelado`);
-              }}
-            />
+            <CancelOrderDialog order={show} storeId={storeId} open={confirmCancel} onOpenChange={setConfirmCancel} />
             {/* Mounted while the order turns paid, so it closes smoothly (closed, it fetches nothing). */}
             {canOperate && !partnerOrder && (
               <ReceivePayment order={show} storeId={storeId} open={receiving} onClose={() => setReceiving(false)} />
@@ -341,5 +305,16 @@ export function OrderDetailSheet({
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+/** Where the order came from, with its icon; a partner's order names the partner. */
+function ChannelLabel({ order }: { order: Order }) {
+  const channel = CHANNEL[order.channel];
+  return (
+    <>
+      <channel.icon className="size-3.5" />{" "}
+      {order.channel === "partner" ? (order.partner?.name ?? channel.label) : channel.label}
+    </>
   );
 }
