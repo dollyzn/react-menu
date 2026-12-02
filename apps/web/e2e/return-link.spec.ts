@@ -2,6 +2,11 @@ import type { Page } from "@playwright/test";
 import { test, expect, login, signInCode } from "./fixtures";
 import { API_URL, E2E_ADMIN } from "../playwright.config";
 
+// URLs are awaited with expect(page).toHaveURL, never page.waitForURL: entering
+// the panel is a full page load that may replace another in flight, and
+// waitForURL then fails with ERR_ABORTED (see login in fixtures). Where the
+// test acts on the page next, it then waits for the page that stayed to load.
+
 /** A panel link, as notification e-mails carry (the history with an order open). */
 async function panelLink(page: Page) {
   const menu = (await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json()).data;
@@ -23,7 +28,7 @@ test("signed out: a panel link goes to the login and then back to it", async ({ 
   await expect(page).toHaveURL(/\/app\/login\?next=/);
 
   await signIn(page);
-  await page.waitForURL(/\/orders\?view=historico$/);
+  await expect(page).toHaveURL(/\/orders\?view=historico$/, { timeout: 60_000 });
 });
 
 test("signed in: a link from another site (an e-mail) opens the page, not the login", async ({ page }) => {
@@ -39,7 +44,7 @@ test("signed in: a link from another site (an e-mail) opens the page, not the lo
   await page.goto("http://email.test/inbox");
   await page.getByRole("link", { name: "Abrir no painel" }).click();
 
-  await page.waitForURL(/\/orders\?view=historico$/);
+  await expect(page).toHaveURL(/\/orders\?view=historico$/, { timeout: 60_000 });
   await expect(page.getByRole("heading", { name: "Pedidos" })).toBeVisible();
   expect(visited.some((url) => url.includes("/app/login"))).toBe(false);
 });
@@ -55,7 +60,7 @@ test("a link from another site to the logout page asks instead of signing out", 
 
   await expect(page.getByRole("heading", { name: "Sair da conta?" })).toBeVisible();
   await page.getByRole("link", { name: "Voltar ao painel" }).click();
-  await page.waitForURL(/\/app\/stores\/[^/]+/);
+  await expect(page).toHaveURL(/\/app\/stores\/[^/]+/, { timeout: 60_000 });
 });
 
 test("the panel's own Sair signs out without asking", async ({ page }) => {
@@ -63,13 +68,13 @@ test("the panel's own Sair signs out without asking", async ({ page }) => {
   await page.goto("/app/settings");
   await page.getByRole("button", { name: "Sair", exact: true }).click();
   await expect(page.getByText("Encerrando sessão")).toBeVisible();
-  await page.waitForURL(/\/app\/login/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/app\/login/, { timeout: 15_000 });
 });
 
 test("the login never leaves the panel through ?next", async ({ page }) => {
   await page.goto("/app/login?next=https://evil.test/");
   await signIn(page);
-  await page.waitForURL(/\/app\/stores/);
+  await expect(page).toHaveURL(/\/app\/stores/, { timeout: 60_000 });
   expect(new URL(page.url()).host).not.toBe("evil.test");
 });
 
@@ -77,12 +82,13 @@ test("signing out and in again lands in the panel, not back on the logout", asyn
   await login(page);
   await page.goto("/app/logout");
   await page.getByRole("button", { name: "Sair", exact: true }).click();
-  await page.waitForURL(/\/app\/login/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/app\/login/, { timeout: 15_000 });
+  await page.waitForLoadState("load");
   // Never the logout page as the destination (it would sign out again).
   expect(new URL(page.url()).searchParams.get("next") ?? "").not.toContain("/app/logout");
 
   await signIn(page);
-  await page.waitForURL(/\/app\/stores\/[^/]+/);
+  await expect(page).toHaveURL(/\/app\/stores\/[^/]+/, { timeout: 60_000 });
   // Settled there: no second sign-out sending it back to the login.
   await page.waitForTimeout(3000);
   await expect(page).toHaveURL(/\/app\/stores\/[^/]+/);
@@ -92,17 +98,20 @@ test("signed out, a visit to the forgot-password page, then signing in goes stra
   await login(page);
   await page.goto("/app/settings");
   await page.getByRole("button", { name: "Sair", exact: true }).click();
-  await page.waitForURL(/\/app\/login/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/app\/login/, { timeout: 15_000 });
+  await page.waitForLoadState("load");
   await page.getByRole("link", { name: "Esqueceu a senha?" }).click();
-  await page.waitForURL(/\/app\/forgot-password$/);
+  await expect(page).toHaveURL(/\/app\/forgot-password$/, { timeout: 60_000 });
+  await page.waitForLoadState("load");
   await page.getByRole("link", { name: /login/i }).last().click();
-  await page.waitForURL(/\/app\/login$/);
+  await expect(page).toHaveURL(/\/app\/login$/, { timeout: 60_000 });
+  await page.waitForLoadState("load");
 
   // The router used to reuse what it fetched signed out (a panel page sent
   // back to the login) and stay on the login until a reload.
   const visited: string[] = [];
   page.on("framenavigated", (frame) => frame === page.mainFrame() && visited.push(frame.url()));
   await signIn(page);
-  await page.waitForURL(/\/app\/stores\/[^/]+/);
+  await expect(page).toHaveURL(/\/app\/stores\/[^/]+/, { timeout: 60_000 });
   expect(visited.filter((url) => url.includes("/app/login"))).toEqual([]);
 });
