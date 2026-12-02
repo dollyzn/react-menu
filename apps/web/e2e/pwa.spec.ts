@@ -21,12 +21,13 @@ async function installability(page: Page, manifestUrl: RegExp) {
   // After a client-side navigation the browser fetches the new manifest a
   // moment after its <link> lands (metadata is streamed), so wait for the
   // one expected (the page signing in lands on can hand over another first).
+  // 30 s: on `next dev` the store's page may still be compiling.
   let result: Awaited<ReturnType<typeof cdp.send<"Page.getAppManifest">>> | undefined;
   await expect
     .poll(async () => {
       result = await cdp.send("Page.getAppManifest");
       return result.data ? result.url : "";
-    }, { timeout: 10_000 })
+    }, { timeout: 30_000 })
     .toMatch(manifestUrl);
   const { installabilityErrors } = await cdp.send("Page.getInstallabilityErrors");
   const { url, errors, data } = result!;

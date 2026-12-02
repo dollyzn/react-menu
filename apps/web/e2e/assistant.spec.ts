@@ -30,8 +30,14 @@ test("the assistant answers with cards and asks before changing the menu", async
 
   // A read: the tool runs and its card shows above the answer.
   const field = sheet.getByLabel("Mensagem para o assistente");
-  await field.fill("Quanto vendi na última semana?");
-  await field.press("Enter");
+  // Only an idle chat sends: after an approval is answered the chat sends the
+  // answer by itself, and Enter typed while that runs is dropped.
+  const ask = async (text: string) => {
+    await expect(sheet.getByRole("button", { name: "Enviar", exact: true })).toBeVisible();
+    await field.fill(text);
+    await field.press("Enter");
+  };
+  await ask("Quanto vendi na última semana?");
   // The steps fold into one line (Chain of Thought) that opens into them.
   await sheet.getByRole("button", { name: /^Pensou (por|em)/ }).first().click();
   await expect(sheet.getByText("Consultou as vendas")).toBeVisible();
@@ -53,14 +59,12 @@ test("the assistant answers with cards and asks before changing the menu", async
   }
 
   // The choice groups, with who uses each.
-  await field.fill("Quais grupos de escolha cada pastel usa?");
-  await field.press("Enter");
+  await ask("Quais grupos de escolha cada pastel usa?");
   await expect(sheet.getByRole("heading", { name: "Grupos de escolha" })).toBeVisible();
   await expect(sheet.getByText("Escolha o queijo").first()).toBeVisible();
 
   // A write: nothing changes until "Aprovar".
-  await field.fill("Pausa o pastel de carne");
-  await field.press("Enter");
+  await ask("Pausa o pastel de carne");
   const card = sheet.getByText(/^Alterar /);
   await expect(card).toBeVisible();
   const item = (await card.textContent())!.replace(/^Alterar /, "");
@@ -76,12 +80,12 @@ test("the assistant answers with cards and asks before changing the menu", async
   expect(rows.find((row) => row.name === item)?.isAvailable).toBe(false);
 
   // Back on sale (the other tests use the menu), declined first.
-  await field.fill(`Volta a vender ${item}`);
-  await field.press("Enter");
+  await ask(`Volta a vender ${item}`);
   await sheet.getByRole("button", { name: "Recusar" }).click();
   await expect(sheet.getByText("Recusado: nada foi alterado.")).toBeVisible();
-  await field.fill(`Volta a vender ${item}`);
-  await field.press("Enter");
+  // The card says so at once; the chat then sends the answer and the model replies.
+  await expect(sheet.getByText("Tudo bem, não alterei nada.")).toBeVisible();
+  await ask(`Volta a vender ${item}`);
   await sheet.getByRole("button", { name: "Aprovar" }).last().click();
   await expect(sheet.getByText("Pronto: 1 item(ns) alterado(s).")).toHaveCount(2);
   const after = await page.request.get(`${API_URL}/api/v1/stores/${storeId}/items`, {
@@ -90,13 +94,11 @@ test("the assistant answers with cards and asks before changing the menu", async
   expect(((await after.json()).data as { name: string; isAvailable: boolean }[]).find((row) => row.name === item)?.isAvailable).toBe(true);
 
   // Closing and opening the store, approved each time.
-  await field.fill("Fecha a loja agora");
-  await field.press("Enter");
+  await ask("Fecha a loja agora");
   await expect(sheet.getByText("Fechar a loja", { exact: true })).toBeVisible();
   await sheet.getByRole("button", { name: "Aprovar" }).click();
   await expect(sheet.getByText("Pronto: a loja está fechada.")).toBeVisible();
-  await field.fill("Abre a loja de novo");
-  await field.press("Enter");
+  await ask("Abre a loja de novo");
   await sheet.getByRole("button", { name: "Aprovar" }).click();
   await expect(sheet.getByText("Pronto: a loja está aberta.")).toBeVisible();
 
@@ -110,8 +112,7 @@ test("the assistant answers with cards and asks before changing the menu", async
   await sheet.getByRole("button", { name: "Remover addons-light.webp" }).click();
 
   // New items by category: the first one open, the others fold; declined.
-  await field.fill("Cria os itens do cardápio da foto");
-  await field.press("Enter");
+  await ask("Cria os itens do cardápio da foto");
   await expect(sheet.getByText("Criar 6 itens no cardápio")).toBeVisible();
   await expect(sheet.getByText("X-Bacon")).toBeVisible();
   await expect(sheet.getByText("Frango bacon")).toBeHidden();
