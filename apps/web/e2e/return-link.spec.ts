@@ -4,7 +4,8 @@ import { API_URL, E2E_ADMIN } from "../playwright.config";
 
 // URLs are awaited with expect(page).toHaveURL, never page.waitForURL: entering
 // the panel is a full page load that may replace another in flight, and
-// waitForURL then fails with ERR_ABORTED (see login in fixtures).
+// waitForURL then fails with ERR_ABORTED (see login in fixtures). Where the
+// test acts on the page next, it then waits for the page that stayed to load.
 
 /** A panel link, as notification e-mails carry (the history with an order open). */
 async function panelLink(page: Page) {
@@ -82,6 +83,7 @@ test("signing out and in again lands in the panel, not back on the logout", asyn
   await page.goto("/app/logout");
   await page.getByRole("button", { name: "Sair", exact: true }).click();
   await expect(page).toHaveURL(/\/app\/login/, { timeout: 15_000 });
+  await page.waitForLoadState("load");
   // Never the logout page as the destination (it would sign out again).
   expect(new URL(page.url()).searchParams.get("next") ?? "").not.toContain("/app/logout");
 
@@ -97,10 +99,13 @@ test("signed out, a visit to the forgot-password page, then signing in goes stra
   await page.goto("/app/settings");
   await page.getByRole("button", { name: "Sair", exact: true }).click();
   await expect(page).toHaveURL(/\/app\/login/, { timeout: 15_000 });
+  await page.waitForLoadState("load");
   await page.getByRole("link", { name: "Esqueceu a senha?" }).click();
   await expect(page).toHaveURL(/\/app\/forgot-password$/, { timeout: 60_000 });
+  await page.waitForLoadState("load");
   await page.getByRole("link", { name: /login/i }).last().click();
   await expect(page).toHaveURL(/\/app\/login$/, { timeout: 60_000 });
+  await page.waitForLoadState("load");
 
   // The router used to reuse what it fetched signed out (a panel page sent
   // back to the login) and stay on the login until a reload.

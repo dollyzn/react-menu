@@ -33,8 +33,11 @@ test("the assistant answers with cards and asks before changing the menu", async
   // Only an idle chat sends: after an approval is answered the chat sends the
   // answer by itself, and Enter typed while that runs is dropped.
   const ask = async (text: string) => {
-    await expect(sheet.getByRole("button", { name: "Enviar", exact: true })).toBeVisible();
+    const send = sheet.getByRole("button", { name: "Enviar", exact: true });
+    await expect(send).toBeVisible();
     await field.fill(text);
+    // Ready to send: not reading a photo, not disabled.
+    await expect(send).not.toHaveAttribute("aria-disabled", "true");
     await field.press("Enter");
   };
   await ask("Quanto vendi na última semana?");
@@ -121,6 +124,7 @@ test("the assistant answers with cards and asks before changing the menu", async
   await sheet.getByRole("button", { name: "Recusar" }).click();
   // The second declined card of this conversation (the first was the pause).
   await expect(sheet.getByText("Recusado: nada foi alterado.")).toHaveCount(2);
+  await expect(sheet.getByText("Tudo bem, não alterei nada.")).toHaveCount(2);
 
   // The conversation is in the history.
   await sheet.getByRole("button", { name: "Nova conversa" }).click();
