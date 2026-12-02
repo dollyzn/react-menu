@@ -89,7 +89,7 @@ export default class Payment extends BaseModel {
 
   /**
    * The charge waiting on this card machine of the store, if any (a machine
-   * takes one at a time), with its order.
+   * takes one at a time).
    */
   static waitingOnTerminal(storeId: string, terminalId: string) {
     return Payment.query()
@@ -100,7 +100,6 @@ export default class Payment extends BaseModel {
         pointTerminalId: terminalId,
       })
       .where('expiresAt', '>', DateTime.now().toSQL()!)
-      .preload('order')
       .first()
   }
 

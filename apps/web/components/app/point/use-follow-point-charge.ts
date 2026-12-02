@@ -34,14 +34,21 @@ export function useFollowPointCharge({
   const dispatch = useAppDispatch();
   const [follow] = useLazyGetPointChargeQuery();
   const polls = useRef(0);
+  // Read through refs: callers pass inline functions, which must not
+  // restart the polling nor run "paid" again on every render.
   const settledRef = useRef(onSettled);
+  const paidRef = useRef(onPaid);
   useEffect(() => {
     settledRef.current = onSettled;
+    paidRef.current = onPaid;
   });
 
   useEffect(() => {
     if (charge?.status !== "pending") return;
     const orderId = charge.order.id;
+    // An answer arriving after this charge stopped being followed (cancelled,
+    // tried again) must not replace the charge on screen.
+    let stale = false;
     const timer = setInterval(async () => {
       polls.current += 1;
       const result = await follow({
@@ -51,19 +58,26 @@ export function useFollowPointCharge({
         paymentId: charge.id,
         check: polls.current % CHECK_EVERY === 0,
       });
-      if (result.data && result.data.status !== "pending") {
+      if (stale || result.data?.id !== charge.id) return;
+      if (result.data.status !== "pending") {
         settledRef.current(result.data);
         dispatch(baseApi.util.invalidateTags([chargesTag(storeId, area)]));
       }
     }, POLL_MS);
-    return () => clearInterval(timer);
+    return () => {
+      stale = true;
+      clearInterval(timer);
+    };
   }, [area, charge?.id, charge?.order.id, charge?.status, dispatch, follow, storeId]);
 
-  // Paid: the board and the order show it at once.
+  // Paid: the board and the order show it at once, once per charge.
+  const told = useRef<string | null>(null);
   const settled = charge?.status;
+  const settledId = charge?.id;
   const settledOrder = charge?.order.id;
   useEffect(() => {
-    if (settled !== "approved" || !settledOrder) return;
+    if (settled !== "approved" || !settledOrder || told.current === settledId) return;
+    told.current = settledId ?? null;
     dispatch(
       baseApi.util.invalidateTags([
         ordersTag(storeId),
@@ -72,8 +86,8 @@ export function useFollowPointCharge({
         partnerTag(storeId, "commission"),
       ])
     );
-    onPaid?.();
-  }, [dispatch, onPaid, settled, settledOrder, storeId]);
+    paidRef.current?.();
+  }, [dispatch, settled, settledId, settledOrder, storeId]);
 
   return { restart: () => (polls.current = 0) };
 }

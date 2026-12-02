@@ -409,7 +409,21 @@ export default class PaymentService {
     order.paymentStatus = PaymentStatus.REFUNDED
     await order.save()
 
-    await this.sendRefundNotice(order, store, targets)
+    // Every attempt that went back, also those of an earlier run of the job
+    // that failed halfway (they aren't targets any more). Duplicates and
+    // mispriced charges were given back on their own.
+    const refunded = await Payment.query()
+      .where({ orderId: order.id, status: PaymentAttemptStatus.REFUNDED })
+      .where((query) =>
+        query
+          .whereNull('statusDetail')
+          .orWhereNotIn('statusDetail', ['duplicate_refunded', MISPRICED])
+      )
+    await this.sendRefundNotice(
+      order,
+      store,
+      refunded.map((payment) => ({ payment }))
+    )
   }
 
   /**

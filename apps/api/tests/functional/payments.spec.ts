@@ -21,6 +21,10 @@ import SendOrderReceipt from '#jobs/send_order_receipt'
 import mail from '@adonisjs/mail/services/main'
 import OrderReceiptNotification from '#mails/order_receipt_notification'
 import OrderRefundNotification from '#mails/order_refund_notification'
+import { formatMoney } from '#mails/layout'
+import { money } from '#helpers/money'
+import PaymentAttemptStatus from '#enums/payment_attempt_status'
+import PaymentMethod from '#enums/payment_method'
 import { emptyDatabase } from '#tests/helpers/database'
 
 const TOKEN = 'TEST-1234567890-abcdef'
@@ -786,6 +790,60 @@ test.group('Payments (in-app checkout)', (group) => {
       return true
     })
     mail.restore()
+  })
+
+  test('a refund that failed halfway and was retried e-mails everything that went back', async ({
+    client,
+    assert,
+    cleanup,
+  }) => {
+    const mails = mail.fake()
+    // Even when an assertion fails (a fake left behind keeps the run from ending).
+    cleanup(() => mail.restore())
+    const { store, carne } = await onlinePaymentStore()
+    const manager = await createUser()
+    await linkUser(store, manager, StoreRole.MANAGER)
+    const token = await placeOrder(client, store.slug, carne.id, 'card')
+    await client.post(`/api/v1/public/orders/${token}/payments`).json({
+      method: 'card',
+      payer,
+      card: { token: 't', installments: 1, paymentMethodId: 'visa' },
+    })
+    const order = await Order.findByOrFail('publicToken', token)
+    // A second approved charge of the same order (items added, charged on the machine).
+    const machine = await Payment.create({
+      orderId: order.id,
+      storeId: store.id,
+      gateway: 'mercado_pago',
+      method: PaymentMethod.POINT,
+      gatewayPaymentId: 'ORD-MACHINE',
+      status: PaymentAttemptStatus.APPROVED,
+      statusDetail: 'accredited',
+      amount: 5,
+      fee: 0,
+    })
+    await client.post(`/api/v1/stores/${store.id}/orders/${order.id}/cancel`).loginAs(manager)
+
+    // The card goes back; the machine's charge fails this time.
+    const refund = fake.refundOrder.bind(fake)
+    let machineDown = true
+    fake.refundOrder = async (accessToken, orderId) => {
+      if (orderId === machine.gatewayPaymentId && machineDown) {
+        throw new AppException('down', 502, 'E_PAYMENT_PROVIDER')
+      }
+      return refund(accessToken, orderId)
+    }
+    await assert.rejects(() => runJob(RefundOrder, { orderId: order.id }))
+    mails.mails.assertNoneQueued()
+    machineDown = false
+    await runJob(RefundOrder, { orderId: order.id })
+
+    const total = money(Number(carne.price) + 5)
+    mails.mails.assertQueued(OrderRefundNotification, (queued) => {
+      queued.message.assertTo(payer.email)
+      queued.message.assertHtmlIncludes(formatMoney(total))
+      return true
+    })
   })
 
   test('payment is refused (nothing charged) when the stock ran out after ordering', async ({

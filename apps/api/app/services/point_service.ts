@@ -232,6 +232,7 @@ export default class PointService {
 
     // The machine takes one charge at a time (Mercado Pago refuses a second).
     const busy = await Payment.waitingOnTerminal(store.id, terminal.terminalId)
+    await busy?.load('order')
     if (busy && (await this.stillPending(busy.order, store, busy))) {
       throw new AppException(
         `A maquininha ${terminal.name} está com a cobrança do pedido #${busy.order.number} em aberto. Termine ou cancele essa cobrança antes.`,
