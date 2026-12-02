@@ -11,6 +11,22 @@ import StoreRole from '#enums/store_role'
 type Payload = { orderId: string }
 
 /**
+ * A refund gave up: the store's managers are told (the order detail offers
+ * "Reembolsar agora"; otherwise it is refunded by hand in Mercado Pago).
+ */
+export async function tellRefundFailed(
+  notifications: NotificationService,
+  order: { storeId: string; id: string; number: number }
+) {
+  await notifications.notifyStoreMembers(
+    order.storeId,
+    'order.refund_failed',
+    { storeId: order.storeId, orderId: order.id, orderNumber: order.number },
+    { roles: [StoreRole.MANAGER] }
+  )
+}
+
+/**
  * Gives the money back for a cancelled paid order. Retried with backoff
  * (gateway down, network); after the last try it's left for a manual
  * refund in the gateway's panel.
@@ -46,12 +62,6 @@ export default class RefundOrder extends AppJob<Payload> {
       'automatic refund gave up: refund it manually in the gateway'
     )
     const order = await Order.find(this.payload.orderId)
-    if (!order) return
-    await this.notifications.notifyStoreMembers(
-      order.storeId,
-      'order.refund_failed',
-      { storeId: order.storeId, orderId: order.id, orderNumber: order.number },
-      { roles: [StoreRole.MANAGER] }
-    )
+    if (order) await tellRefundFailed(this.notifications, order)
   }
 }

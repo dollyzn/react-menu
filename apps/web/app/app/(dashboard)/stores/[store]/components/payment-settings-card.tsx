@@ -25,11 +25,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 import { getApiOrigin } from "@/lib/api-base-url";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
+import { INSTALLMENT_LIMITS } from "@/lib/payment-methods";
 
-const INSTALLMENT_ITEMS = Array.from({ length: 12 }, (_, index) => ({
-  value: String(index + 1),
-  label: index === 0 ? "Só à vista" : `Até ${index + 1}x`,
-}));
 
 /** Mercado Pago credentials of the in-app checkout (ADR 0015); managers only. */
 export function PaymentSettingsCard({ store }: { store: Store }) {
@@ -261,7 +258,7 @@ function PaymentSettingsDialog({
                   <Field>
                     <FieldLabel htmlFor="mp-installments">Parcelamento no cartão</FieldLabel>
                     <Select
-                      items={INSTALLMENT_ITEMS}
+                      items={INSTALLMENT_LIMITS}
                       value={field.value}
                       onValueChange={(value) => field.onChange(String(value))}
                       disabled={busy}
@@ -270,7 +267,7 @@ function PaymentSettingsDialog({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {INSTALLMENT_ITEMS.map((item) => (
+                        {INSTALLMENT_LIMITS.map((item) => (
                           <SelectItem key={item.value} value={item.value}>
                             {item.label}
                           </SelectItem>

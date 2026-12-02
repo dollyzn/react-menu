@@ -62,10 +62,8 @@ export default class PointController {
 
   /** What the POS needs: the machines on and how they charge (no call to Mercado Pago). */
   async show({ params }: HttpContext) {
-    const store = await this.store(params)
     // The store's own machines: the ones lent to partners charge only their orders.
-    const terminals = await this.point.enabledTerminals(store, { partnerId: null })
-    return ok(this.config(store, terminals))
+    return ok(await this.point.posConfig(await this.store(params)))
   }
 
   /** Every machine of the account (managers set them up). */
@@ -77,19 +75,7 @@ export default class PointController {
   async updateSettings({ params, request }: HttpContext) {
     const store = await this.store(params)
     const data = await request.validateUsing(pointSettingsValidator)
-    store.merge({
-      pointPaymentTypes: data.paymentTypes,
-      pointMaxInstallments: data.maxInstallments,
-      pointPrintTicket: data.printTicket,
-      ...(data.kitchenAfterPayment !== undefined && {
-        pointKitchenAfterPayment: data.kitchenAfterPayment,
-      }),
-    })
-    await store.save()
-    return updated(
-      this.config(store, await this.point.enabledTerminals(store, { partnerId: null })),
-      'Maquininha salva'
-    )
+    return updated(await this.point.updateSettings(store, data), 'Maquininha salva')
   }
 
   async enable({ params, request }: HttpContext) {
@@ -97,7 +83,7 @@ export default class PointController {
     const { terminalId, name } = await request.validateUsing(pointTerminalValidator)
     await this.point.enable(store, terminalId, name)
     return created(
-      this.config(store, await this.point.enabledTerminals(store, { partnerId: null })),
+      await this.point.posConfig(store),
       'Maquininha ativada. Reinicie a maquininha para ela receber as cobranças.'
     )
   }
@@ -201,17 +187,6 @@ export default class PointController {
       terminalName,
       resumed,
     })
-  }
-
-  private config(store: Store, terminals: { terminalId: string; name: string }[]) {
-    return {
-      available: this.point.available(store),
-      terminals: terminals.map(({ terminalId, name }) => ({ id: terminalId, name })),
-      paymentTypes: store.pointPaymentTypes,
-      maxInstallments: store.pointMaxInstallments,
-      printTicket: store.pointPrintTicket,
-      kitchenAfterPayment: store.pointKitchenAfterPayment,
-    }
   }
 
   private async store(params: Record<string, string>) {

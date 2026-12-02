@@ -22,7 +22,7 @@ import { useCopied } from "@/hooks/use-copied";
 import { errorCode, getErrorMessage, isConnectionError } from "@/utils/get-error-message";
 import { formatCurrencyBRL } from "@/utils/string";
 import { cardFee, formatPercent, withCardFee, type CardType } from "@/lib/card-fee";
-import { CHECKOUT_METHODS, cardRejection } from "../_lib/payment-methods";
+import { CHECKOUT_METHODS, cardRejection } from "@/lib/payment-methods";
 import { CardChallenge } from "./card-challenge";
 
 const CardPaymentForm = dynamic(() => import("./card-payment-form"), {

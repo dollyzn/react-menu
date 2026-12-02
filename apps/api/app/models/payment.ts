@@ -88,6 +88,22 @@ export default class Payment extends BaseModel {
   }
 
   /**
+   * The charge waiting on this card machine of the store, if any (a machine
+   * takes one at a time).
+   */
+  static waitingOnTerminal(storeId: string, terminalId: string) {
+    return Payment.query()
+      .where({
+        storeId,
+        method: PaymentMethod.POINT,
+        status: PaymentAttemptStatus.PENDING,
+        pointTerminalId: terminalId,
+      })
+      .where('expiresAt', '>', DateTime.now().toSQL()!)
+      .first()
+  }
+
+  /**
    * 409 `E_CHARGE_WAITING` while a charge for the order waits on a card
    * machine: it was sent for the order as it is, so the order can't change
    * (or go) until that charge ends. `message` says what to do first.

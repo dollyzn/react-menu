@@ -30,18 +30,6 @@ export default class PaymentsController {
   async updateSettings({ params, request }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
     const data = await request.validateUsing(paymentSettingsValidator)
-    const store = await Store.findOrFail(storeId)
-
-    store.merge(data)
-    await store.save()
-
-    return ok({
-      mercadoPagoEnabled: store.mercadoPagoEnabled,
-      mercadoPagoPublicKey: store.mercadoPagoPublicKey,
-      maxInstallments: store.maxInstallments,
-      cardFeeEnabled: store.cardFeeEnabled,
-      cardCreditFeePercent: store.cardCreditFeePercent,
-      cardDebitFeePercent: store.cardDebitFeePercent,
-    })
+    return ok(await this.payments.updateSettings(await Store.findOrFail(storeId), data))
   }
 }

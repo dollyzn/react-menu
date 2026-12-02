@@ -15,6 +15,12 @@ export const CHECKOUT_METHODS: Record<
   counter: { label: "Pagar na retirada", hint: "Dinheiro, cartão ou Pix no balcão", icon: StoreIcon },
 };
 
+/** The store's installment limit (online and on the card machine): 1 to 12, as a select lists it. */
+export const INSTALLMENT_LIMITS = Array.from({ length: 12 }, (_, index) => ({
+  value: String(index + 1),
+  label: index === 0 ? "Só à vista" : `Até ${index + 1}x`,
+}));
+
 /**
  * Friendly reason for a rejected card: Mercado Pago `status_detail` of the
  * Orders API (rejected_by_issuer…) and of older Payments API attempts (cc_rejected_…).

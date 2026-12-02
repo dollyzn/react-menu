@@ -1,8 +1,17 @@
+import env from '#start/env'
 import AppException from '#exceptions/app_exception'
 import PaymentAttemptStatus from '#enums/payment_attempt_status'
 import PaymentMethod from '#enums/payment_method'
 import Payment from '#models/payment'
 import type { GatewayPayment, PaymentGateway, PixRequest } from '#payments/gateway'
+
+/**
+ * The development fakes are on: PAYMENTS_FAKE_GATEWAY outside production.
+ * They stand in for Mercado Pago in the checkout (this gateway) and on the
+ * card machine (`PointService`'s pretend machine).
+ */
+export const fakePaymentsEnabled = () =>
+  env.get('NODE_ENV') !== 'production' && env.get('PAYMENTS_FAKE_GATEWAY') === true
 
 /**
  * Development only (PAYMENTS_FAKE_GATEWAY=true, never in production): a Pix

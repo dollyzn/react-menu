@@ -1,3 +1,8 @@
+import AppException from '#exceptions/app_exception'
+import OrderStatus from '#enums/order_status'
+import PaymentStatus from '#enums/payment_status'
+import type Order from '#models/order'
+
 /**
  * Mercado Pago's virtual machine for test credentials: serial SBX0000001 on
  * a model's id. Its results are simulated with POST /v1/orders/{id}/events.
@@ -49,4 +54,43 @@ export const orderIdOf = (reference: string | null | undefined) =>
 export function describeTerminal(id: string) {
   const [model = id, serial = ''] = id.split('__')
   return { model: model.replace(/_/g, ' '), serial }
+}
+
+/** The card machine charges an order that is neither cancelled nor paid. */
+export function assertChargeable(order: Pick<Order, 'status' | 'paymentStatus'>) {
+  if (order.status === OrderStatus.CANCELLED) {
+    throw new AppException('Este pedido foi cancelado.', 409, 'E_NOT_PAYABLE')
+  }
+  if (order.paymentStatus === PaymentStatus.PAID) {
+    throw new AppException('Este pedido já está pago.', 409, 'E_NOT_PAYABLE')
+  }
+}
+
+/**
+ * The machine to charge, among the ones the order may use (the store's own,
+ * or the ones lent to the order's partner, ADR 0024): the one asked for, or
+ * the only one. 422 `E_NO_TERMINAL` says what is missing.
+ */
+export function pickTerminal<T extends { terminalId: string }>(
+  terminals: T[],
+  asked: string | undefined,
+  forPartner: boolean
+): T {
+  const terminal = asked
+    ? terminals.find((candidate) => candidate.terminalId === asked)
+    : terminals.length === 1
+      ? terminals[0]
+      : undefined
+  if (terminal) return terminal
+  throw new AppException(
+    terminals.length === 0
+      ? forPartner
+        ? 'Nenhuma maquininha emprestada a este parceiro. Peça para a loja liberar uma.'
+        : 'Nenhuma maquininha ativa nesta loja. Ative uma em Configurações > Pagamentos.'
+      : asked
+        ? 'Esta maquininha não cobra este pedido.'
+        : 'Escolha a maquininha.',
+    422,
+    'E_NO_TERMINAL'
+  )
 }
