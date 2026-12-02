@@ -1,34 +1,37 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
+import type { Infer } from '@vinejs/vine/types'
 import { DateTime } from 'luxon'
 import env from '#start/env'
 import AppException from '#exceptions/app_exception'
 import OrderStatus from '#enums/order_status'
 import PaymentAttemptStatus from '#enums/payment_attempt_status'
 import PaymentMethod from '#enums/payment_method'
-import PaymentStatus from '#enums/payment_status'
 import Order from '#models/order'
 import Payment from '#models/payment'
 import PointTerminal from '#models/point_terminal'
 import type Store from '#models/store'
+import { assertInstallments } from '#payments/checkout'
+import { fakePaymentsEnabled } from '#payments/fake_gateway'
 import MercadoPagoClient, { type MercadoPagoOrder } from '#payments/mercado_pago_client'
 import {
   SANDBOX_TERMINAL,
+  assertChargeable,
   describeTerminal,
+  pickTerminal,
   pointReference,
   type MercadoPagoTerminal,
   type PointPaymentType,
 } from '#payments/point'
 import PaymentService from '#services/payment_service'
+import type { pointSettingsValidator } from '#validators/point'
 
 /** How long a charge waits on the machine before Mercado Pago drops it. */
 const CHARGE_TTL_MINUTES = 10
 
 /** Development only: one pretend machine, approved from the POS. */
 const FAKE_TERMINAL_ID = 'FAKE_POINT__TESTE'
-const fakeEnabled = () =>
-  env.get('NODE_ENV') !== 'production' && env.get('PAYMENTS_FAKE_GATEWAY') === true
 /** Mercado Pago test credentials: the virtual machine (never in production). */
 const sandboxEnabled = () =>
   env.get('NODE_ENV') !== 'production' && env.get('MERCADO_PAGO_POINT_SANDBOX') === true
@@ -59,7 +62,34 @@ export default class PointService {
 
   /** Charging on a machine is possible: Mercado Pago set up (or the dev fake). */
   available(store: Store) {
-    return Boolean(store.mercadoPagoAccessToken) || fakeEnabled()
+    return Boolean(store.mercadoPagoAccessToken) || fakePaymentsEnabled()
+  }
+
+  /** The store's own machines on, as the POS reads them (no call to Mercado Pago). */
+  async posConfig(store: Store) {
+    const terminals = await this.enabledTerminals(store, { partnerId: null })
+    return {
+      available: this.available(store),
+      terminals: terminals.map(({ terminalId, name }) => ({ id: terminalId, name })),
+      paymentTypes: store.pointPaymentTypes,
+      maxInstallments: store.pointMaxInstallments,
+      printTicket: store.pointPrintTicket,
+      kitchenAfterPayment: store.pointKitchenAfterPayment,
+    }
+  }
+
+  /** How the store's machines charge (managers); answers the POS's config. */
+  async updateSettings(store: Store, data: Infer<typeof pointSettingsValidator>) {
+    store.merge({
+      pointPaymentTypes: data.paymentTypes,
+      pointMaxInstallments: data.maxInstallments,
+      pointPrintTicket: data.printTicket,
+      ...(data.kitchenAfterPayment !== undefined && {
+        pointKitchenAfterPayment: data.kitchenAfterPayment,
+      }),
+    })
+    await store.save()
+    return await this.posConfig(store)
   }
 
   /** The account's machines, with the ones this store charges from. */
@@ -67,7 +97,7 @@ export default class PointService {
     const enabled = await PointTerminal.query().where('storeId', store.id).orderBy('name')
     const listed: MercadoPagoTerminal[] = store.mercadoPagoAccessToken
       ? await this.client.listTerminals(store.mercadoPagoAccessToken)
-      : fakeEnabled()
+      : fakePaymentsEnabled()
         ? [{ id: FAKE_TERMINAL_ID, operating_mode: 'PDV' }]
         : []
     if (
@@ -120,15 +150,7 @@ export default class PointService {
       if (!partner) throw new AppException('Parceiro não encontrado nesta loja.', 404)
     }
     // A charge waiting on it belongs to its current owner: finish it first.
-    const waiting = await Payment.query()
-      .where({
-        storeId: store.id,
-        method: PaymentMethod.POINT,
-        status: PaymentAttemptStatus.PENDING,
-        pointTerminalId: terminalId,
-      })
-      .where('expiresAt', '>', DateTime.now().toSQL()!)
-      .first()
+    const waiting = await Payment.waitingOnTerminal(store.id, terminalId)
     if (waiting && terminal.partnerId !== partnerId) {
       throw new AppException(
         `A maquininha ${terminal.name} está com uma cobrança em aberto. Termine ou cancele antes.`,
@@ -182,20 +204,13 @@ export default class PointService {
     store: Store,
     input: PointChargeInput
   ): Promise<{ payment: Payment; resumed: boolean }> {
-    if (order.status === OrderStatus.CANCELLED) {
-      throw new AppException('Este pedido foi cancelado.', 409, 'E_NOT_PAYABLE')
-    }
-    if (order.paymentStatus === PaymentStatus.PAID) {
-      throw new AppException('Este pedido já está pago.', 409, 'E_NOT_PAYABLE')
-    }
+    assertChargeable(order)
     const mine = await this.pending(order)
     if (mine && (await this.stillPending(order, store, mine))) {
       return { payment: mine, resumed: true }
     }
     // Reading that charge may have just found it paid (settle updates `order`).
-    if ((order.paymentStatus as PaymentStatus) === PaymentStatus.PAID) {
-      throw new AppException('Este pedido já está pago.', 409, 'E_NOT_PAYABLE')
-    }
+    assertChargeable(order)
     // Held from the kitchen until paid ("Cozinha só depois do pagamento"):
     // its stock isn't taken yet, so it is checked before the customer pays.
     if (order.status === OrderStatus.PENDING_PAYMENT) {
@@ -205,48 +220,18 @@ export default class PointService {
       throw new AppException('Esta forma de pagamento não está ativa na maquininha.', 422)
     }
     const installments = input.paymentType === 'credit_card' ? (input.installments ?? 1) : 1
-    if (installments > store.pointMaxInstallments) {
-      throw new AppException(
-        store.pointMaxInstallments === 1
-          ? 'Esta loja cobra só à vista na maquininha.'
-          : `Esta loja parcela em até ${store.pointMaxInstallments}x na maquininha.`,
-        422
-      )
-    }
+    assertInstallments(installments, store.pointMaxInstallments, 'machine')
 
     // The order says which machines: a partner's order on the partner's
     // machines, the store's orders on the store's own (ADR 0024).
-    const terminals = await this.enabledTerminals(store, { partnerId: order.partnerId })
-    const terminal = input.terminalId
-      ? terminals.find((candidate) => candidate.terminalId === input.terminalId)
-      : terminals.length === 1
-        ? terminals[0]
-        : undefined
-    if (!terminal) {
-      throw new AppException(
-        terminals.length === 0
-          ? order.partnerId
-            ? 'Nenhuma maquininha emprestada a este parceiro. Peça para a loja liberar uma.'
-            : 'Nenhuma maquininha ativa nesta loja. Ative uma em Configurações > Pagamentos.'
-          : input.terminalId
-            ? 'Esta maquininha não cobra este pedido.'
-            : 'Escolha a maquininha.',
-        422,
-        'E_NO_TERMINAL'
-      )
-    }
+    const terminal = pickTerminal(
+      await this.enabledTerminals(store, { partnerId: order.partnerId }),
+      input.terminalId,
+      Boolean(order.partnerId)
+    )
 
     // The machine takes one charge at a time (Mercado Pago refuses a second).
-    const busy = await Payment.query()
-      .where({
-        storeId: store.id,
-        method: PaymentMethod.POINT,
-        status: PaymentAttemptStatus.PENDING,
-        pointTerminalId: terminal.terminalId,
-      })
-      .where('expiresAt', '>', DateTime.now().toSQL()!)
-      .preload('order')
-      .first()
+    const busy = await Payment.waitingOnTerminal(store.id, terminal.terminalId)
     if (busy && (await this.stillPending(busy.order, store, busy))) {
       throw new AppException(
         `A maquininha ${terminal.name} está com a cobrança do pedido #${busy.order.number} em aberto. Termine ou cancele essa cobrança antes.`,
@@ -287,17 +272,13 @@ export default class PointService {
         )
       : this.fakeCharge(order, attempt)
 
-    const existing = await Payment.query()
-      .where({
-        gateway: store.mercadoPagoAccessToken ? 'mercado_pago' : 'fake',
-        gatewayPaymentId: result.id,
-      })
-      .first()
+    const gateway = store.mercadoPagoAccessToken ? 'mercado_pago' : 'fake'
+    const existing = await Payment.query().where({ gateway, gatewayPaymentId: result.id }).first()
     if (existing) return { payment: existing, resumed: true }
     const payment = await Payment.create({
       orderId: order.id,
       storeId: store.id,
-      gateway: store.mercadoPagoAccessToken ? 'mercado_pago' : 'fake',
+      gateway,
       method: PaymentMethod.POINT,
       gatewayPaymentId: result.id,
       status: PaymentAttemptStatus.PENDING,
@@ -391,12 +372,8 @@ export default class PointService {
    * case the webhook is slow or can't reach this server).
    */
   async check(order: Order, store: Store, payment: Payment) {
-    if (payment.status !== PaymentAttemptStatus.PENDING) return payment
-    if (payment.gateway === 'fake' || !payment.gatewayPaymentId) return payment
-    const gateway = this.payments.gatewayFor(store)
-    if (!gateway || gateway.name !== payment.gateway) return payment
-    await this.payments.update(payment, await gateway.fetch(payment.gatewayPaymentId))
-    await this.payments.settle(order, payment)
+    // The dev fake's charges change only through "Simular".
+    if (payment.gateway !== 'fake') await this.payments.refresh(order, store, payment)
     return payment
   }
 
@@ -419,7 +396,7 @@ export default class PointService {
   /** The POS may offer "Simular": the dev fake, or the virtual machine on test credentials. */
   simulatable(payment: Payment) {
     return (
-      (payment.gateway === 'fake' && fakeEnabled()) ||
+      (payment.gateway === 'fake' && fakePaymentsEnabled()) ||
       (payment.pointTerminalId === SANDBOX_TERMINAL && sandboxEnabled())
     )
   }
@@ -459,7 +436,7 @@ export default class PointService {
   }
 
   private fakeCharge(order: Order, attempt: string): MercadoPagoOrder {
-    if (!fakeEnabled()) throw new AppException('Maquininha indisponível nesta loja.', 422)
+    if (!fakePaymentsEnabled()) throw new AppException('Maquininha indisponível nesta loja.', 422)
     return { id: `fake-point-${order.id}-${attempt}`, status: 'created', status_detail: 'created' }
   }
 }

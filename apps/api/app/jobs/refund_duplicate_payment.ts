@@ -6,7 +6,7 @@ import type { JobOptions } from '@adonisjs/queue/types'
 import Payment from '#models/payment'
 import PaymentService from '#services/payment_service'
 import NotificationService from '#services/notification_service'
-import StoreRole from '#enums/store_role'
+import { tellRefundFailed } from '#jobs/refund_order'
 
 type Payload = { paymentId: string }
 
@@ -54,12 +54,6 @@ export default class RefundDuplicatePayment extends AppJob<Payload> {
       .where('id', this.payload.paymentId)
       .preload('order')
       .first()
-    if (!payment) return
-    await this.notifications.notifyStoreMembers(
-      payment.storeId,
-      'order.refund_failed',
-      { storeId: payment.storeId, orderId: payment.orderId, orderNumber: payment.order.number },
-      { roles: [StoreRole.MANAGER] }
-    )
+    if (payment) await tellRefundFailed(this.notifications, payment.order)
   }
 }

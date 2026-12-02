@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
 import db from '@adonisjs/lucid/services/db'
+import mail from '@adonisjs/mail/services/main'
+import type { Infer } from '@vinejs/vine/types'
 import { DateTime } from 'luxon'
-import env from '#start/env'
 import AppException from '#exceptions/app_exception'
 import OrderStatus from '#enums/order_status'
 import PaymentAttemptStatus from '#enums/payment_attempt_status'
@@ -13,17 +14,17 @@ import Order from '#models/order'
 import Payment from '#models/payment'
 import OrderReceipt from '#models/order_receipt'
 import SendOrderReceipt from '#jobs/send_order_receipt'
-import mail from '@adonisjs/mail/services/main'
 import OrderRefundNotification from '#mails/order_refund_notification'
-import { storeBrand } from '#mails/layout'
+import { formatMoney, storeBrand } from '#mails/layout'
 import { orderEmailData } from '#mails/order_email_data'
-import { formatMoney } from '#mails/layout'
 import type Store from '#models/store'
-import FakeGateway from '#payments/fake_gateway'
+import { addMoney, cardFee, cardTypeOf } from '#payments/card_fee'
+import { assertAwaitingPayment, assertInstallments, chargeFor } from '#payments/checkout'
+import FakeGateway, { fakePaymentsEnabled } from '#payments/fake_gateway'
 import type { GatewayPayment, PaymentGateway } from '#payments/gateway'
 import MercadoPagoClient, { isValidWebhookSignature } from '#payments/mercado_pago_client'
 import MercadoPagoGateway from '#payments/mercado_pago_gateway'
-import { addMoney, cardFee, cardTypeOf } from '#payments/card_fee'
+import type { paymentSettingsValidator } from '#validators/payment'
 import OrderService from '#services/order_service'
 import InventoryService from '#services/inventory_service'
 
@@ -58,9 +59,6 @@ export type PayInput = {
   idempotencyKey?: string
 }
 
-const fakeGatewayEnabled = () =>
-  env.get('NODE_ENV') !== 'production' && env.get('PAYMENTS_FAKE_GATEWAY') === true
-
 /**
  * In-app checkout (ADR 0015). Orders are paid on their tracking page with
  * the methods the store's gateway offers (Pix, card); each try is a Payment.
@@ -76,8 +74,33 @@ export default class PaymentService {
   /** The store's gateway: its Mercado Pago account, or the dev fake. */
   gatewayFor(store: Store): PaymentGateway | null {
     if (store.mercadoPagoAccessToken) return new MercadoPagoGateway(this.client, store)
-    if (fakeGatewayEnabled()) return new FakeGateway()
+    if (fakePaymentsEnabled()) return new FakeGateway()
     return null
+  }
+
+  /**
+   * The gateway that took an attempt (the dev fake's stay with it), or the
+   * store's for one with no attempt row (legacy Checkout Pro).
+   */
+  private gatewayOf(payment: Payment | undefined, store: Store) {
+    return payment?.gateway === 'fake' ? new FakeGateway() : this.gatewayFor(store)
+  }
+
+  /**
+   * The store's Mercado Pago settings (managers): credentials, installments
+   * and the card fee passed on. A null credential clears it.
+   */
+  async updateSettings(store: Store, data: Infer<typeof paymentSettingsValidator>) {
+    store.merge(data)
+    await store.save()
+    return {
+      mercadoPagoEnabled: store.mercadoPagoEnabled,
+      mercadoPagoPublicKey: store.mercadoPagoPublicKey,
+      maxInstallments: store.maxInstallments,
+      cardFeeEnabled: store.cardFeeEnabled,
+      cardCreditFeePercent: store.cardCreditFeePercent,
+      cardDebitFeePercent: store.cardDebitFeePercent,
+    }
   }
 
   /** Methods a customer can pick for a new order, in display order. */
@@ -155,27 +178,14 @@ export default class PaymentService {
    * now and approved or rejected on the spot.
    */
   async pay(order: Order, store: Store, input: PayInput) {
-    if (
-      order.status !== OrderStatus.PENDING_PAYMENT ||
-      order.paymentStatus === PaymentStatus.PAID
-    ) {
-      throw new AppException('Este pedido não está aguardando pagamento.', 409, 'E_NOT_PAYABLE')
-    }
+    assertAwaitingPayment(order)
     const gateway = this.gatewayFor(store)
     if (!gateway || !gateway.methods.includes(input.method)) {
       throw new AppException('Esta forma de pagamento não está disponível.', 422)
     }
 
-    if (
-      input.method === PaymentMethod.CARD &&
-      (input.card?.installments ?? 1) > store.maxInstallments
-    ) {
-      throw new AppException(
-        store.maxInstallments === 1
-          ? 'Esta loja aceita cartão só à vista.'
-          : `Esta loja parcela em até ${store.maxInstallments}x.`,
-        422
-      )
+    if (input.method === PaymentMethod.CARD) {
+      assertInstallments(input.card?.installments ?? 1, store.maxInstallments, 'online')
     }
 
     // The order was placed earlier; the counter may have used the stock since.
@@ -195,21 +205,11 @@ export default class PaymentService {
     }
 
     // The store may pass the card fee on: charged on top, kept apart from the order.
-    const fee =
-      input.method === PaymentMethod.CARD
-        ? cardFee(store, order.total, cardTypeOf(input.card?.paymentTypeId))
-        : 0
-    const charged = addMoney(order.total, fee)
-    // With a fee, the total the customer saw is required: a page that never
-    // showed it (loaded before the store turned the fee on) must not charge it.
-    const unseen = fee > 0 && input.amount === undefined
-    if (unseen || (input.amount !== undefined && Math.abs(input.amount - charged) > 0.005)) {
-      throw new AppException(
-        'O valor a pagar mudou. Confira o novo total e tente de novo.',
-        409,
-        'E_AMOUNT_CHANGED'
-      )
-    }
+    const { fee, charged } = chargeFor(store, order.total, {
+      card: input.method === PaymentMethod.CARD,
+      paymentTypeId: input.card?.paymentTypeId,
+      amount: input.amount,
+    })
 
     const request = {
       orderId: order.id,
@@ -360,7 +360,7 @@ export default class PaymentService {
   /** Development: approve the order's pending fake Pix. */
   async simulateApproval(order: Order) {
     const payment = await this.latestFor(order)
-    if (!fakeGatewayEnabled() || payment?.gateway !== 'fake') {
+    if (!fakePaymentsEnabled() || payment?.gateway !== 'fake') {
       throw new AppException('Simulação disponível só no modo de teste.', 404)
     }
     payment.status = PaymentAttemptStatus.APPROVED
@@ -400,16 +400,7 @@ export default class PaymentService {
     }
 
     for (const target of targets) {
-      const gateway =
-        target.payment?.gateway === 'fake' ? new FakeGateway() : this.gatewayFor(store)
-      if (!gateway) throw new Error('no gateway to refund the payment')
-      // Refunded elsewhere first (the store's Mercado Pago app or panel): the
-      // provider refuses a second refund, so only record it. A failed lookup
-      // still tries the refund, which answers for itself.
-      const current = await gateway.fetch(target.gatewayPaymentId).catch(() => null)
-      if (current?.status !== PaymentAttemptStatus.REFUNDED) {
-        await gateway.refund(target.gatewayPaymentId, `refund-${target.gatewayPaymentId}`)
-      }
+      await this.refundAt(this.gatewayOf(target.payment, store), target.gatewayPaymentId)
       if (target.payment) {
         target.payment.status = PaymentAttemptStatus.REFUNDED
         await target.payment.save()
@@ -418,7 +409,31 @@ export default class PaymentService {
     order.paymentStatus = PaymentStatus.REFUNDED
     await order.save()
 
-    // The card fee the customer paid goes back with the payment.
+    await this.sendRefundNotice(order, store, targets)
+  }
+
+  /**
+   * Refunds at the gateway, unless it was refunded there first (the store's
+   * Mercado Pago app or panel): the provider refuses a second refund, so it
+   * is only recorded. A failed lookup still tries the refund, which answers
+   * for itself. Throws when the gateway fails (the jobs retry).
+   */
+  private async refundAt(gateway: PaymentGateway | null, gatewayPaymentId: string) {
+    if (!gateway) throw new Error('no gateway to refund the payment')
+    const current = await gateway.fetch(gatewayPaymentId).catch(() => null)
+    if (current?.status !== PaymentAttemptStatus.REFUNDED) {
+      await gateway.refund(gatewayPaymentId, `refund-${gatewayPaymentId}`)
+    }
+  }
+
+  /**
+   * Tells the payer what went back: the gateway's part, with the card fee
+   * they paid (items added later and paid at the counter, or not paid,
+   * aren't in it). Only when they gave an e-mail to pay.
+   */
+  private async sendRefundNotice(order: Order, store: Store, targets: { payment?: Payment }[]) {
+    const payerEmail = targets.find((target) => target.payment?.payerEmail)?.payment?.payerEmail
+    if (!payerEmail) return
     const refunded = targets.reduce(
       (sum, target) =>
         addMoney(
@@ -427,24 +442,16 @@ export default class PaymentService {
         ),
       0
     )
-    const payerEmail = targets.find((target) => target.payment?.payerEmail)?.payment?.payerEmail
-    if (payerEmail) {
-      await order.load((loader) =>
-        loader.preload('items', (items) => items.orderBy('id').preload('addons'))
-      )
-      await mail.sendLater(
-        new OrderRefundNotification(payerEmail, storeBrand(store), {
-          ...orderEmailData(
-            order,
-            undefined,
-            targets.reduce((sum, target) => addMoney(sum, target.payment?.fee ?? 0), 0)
-          ),
-          // What went back: the gateway's part (items added later and paid
-          // at the counter, or not paid, aren't in it).
-          totalLabel: formatMoney(refunded),
-        })
-      )
-    }
+    const fees = targets.reduce((sum, target) => addMoney(sum, target.payment?.fee ?? 0), 0)
+    await order.load((loader) =>
+      loader.preload('items', (items) => items.orderBy('id').preload('addons'))
+    )
+    await mail.sendLater(
+      new OrderRefundNotification(payerEmail, storeBrand(store), {
+        ...orderEmailData(order, undefined, fees),
+        totalLabel: formatMoney(refunded),
+      })
+    )
   }
 
   /**
@@ -466,8 +473,18 @@ export default class PaymentService {
    */
   async sync(order: Order, store: Store) {
     const payment = await this.latestFor(order)
-    if (payment?.status !== PaymentAttemptStatus.PENDING || !payment.gatewayPaymentId) return
-    const gateway = payment.gateway === 'fake' ? new FakeGateway() : this.gatewayFor(store)
+    if (payment) await this.refresh(order, store, payment)
+  }
+
+  /**
+   * Reads a pending attempt from its gateway now and mirrors it on the order
+   * (the tracking page after 3-D Secure, the expiry's last word, the POS
+   * following a machine charge). Nothing for one already settled, or whose
+   * gateway the store no longer has.
+   */
+  async refresh(order: Order, store: Store, payment: Payment) {
+    if (payment.status !== PaymentAttemptStatus.PENDING || !payment.gatewayPaymentId) return
+    const gateway = this.gatewayOf(payment, store)
     if (!gateway || gateway.name !== payment.gateway) return
     await this.update(payment, await gateway.fetch(payment.gatewayPaymentId))
     await this.settle(order, payment)
@@ -485,13 +502,7 @@ export default class PaymentService {
       orderId: order.id,
       status: PaymentAttemptStatus.PENDING,
     })
-    for (const payment of pending) {
-      if (!payment.gatewayPaymentId) continue
-      const gateway = payment.gateway === 'fake' ? new FakeGateway() : this.gatewayFor(store)
-      if (!gateway || gateway.name !== payment.gateway) continue
-      await this.update(payment, await gateway.fetch(payment.gatewayPaymentId))
-      await this.settle(order, payment)
-    }
+    for (const payment of pending) await this.refresh(order, store, payment)
   }
 
   /**
@@ -536,12 +547,7 @@ export default class PaymentService {
    */
   async refundDuplicate(payment: Payment, store: Store) {
     if (payment.status !== PaymentAttemptStatus.APPROVED || !payment.gatewayPaymentId) return
-    const gateway = payment.gateway === 'fake' ? new FakeGateway() : this.gatewayFor(store)
-    if (!gateway) throw new Error('no gateway to refund the payment')
-    const current = await gateway.fetch(payment.gatewayPaymentId).catch(() => null)
-    if (current?.status !== PaymentAttemptStatus.REFUNDED) {
-      await gateway.refund(payment.gatewayPaymentId, `refund-${payment.gatewayPaymentId}`)
-    }
+    await this.refundAt(this.gatewayOf(payment, store), payment.gatewayPaymentId)
     payment.status = PaymentAttemptStatus.REFUNDED
     const mispriced = payment.statusDetail === MISPRICED
     payment.statusDetail = mispriced ? MISPRICED : 'duplicate_refunded'
@@ -587,17 +593,25 @@ export default class PaymentService {
       await this.refundDuplicate(payment, store)
     } catch (error) {
       logger.warn({ err: error, paymentId: payment.id }, 'mispriced card charge: refund queued')
-      const { default: RefundDuplicatePayment } = await import('#jobs/refund_duplicate_payment')
-      await RefundDuplicatePayment.dispatchFor(payment)
+      await this.giveBack(payment)
     }
+  }
+
+  /**
+   * An approved payment the order didn't need goes back through
+   * `RefundDuplicatePayment` (retried). Imported here: the job injects this
+   * service.
+   */
+  private async giveBack(payment: Payment) {
+    const { default: RefundDuplicatePayment } = await import('#jobs/refund_duplicate_payment')
+    await RefundDuplicatePayment.dispatchFor(payment)
   }
 
   /** Mirrors the attempt on the order (only the latest attempt decides). */
   async settle(order: Order, payment: Payment) {
     if (payment.statusDetail === MISPRICED) {
       if (payment.status === PaymentAttemptStatus.APPROVED && payment.gateway === 'mercado_pago') {
-        const { default: RefundDuplicatePayment } = await import('#jobs/refund_duplicate_payment')
-        await RefundDuplicatePayment.dispatchFor(payment)
+        await this.giveBack(payment)
       }
       return
     }
@@ -610,10 +624,7 @@ export default class PaymentService {
       // twice finds its own receipt.
       const receipt = await OrderReceipt.findBy('paymentId', payment.id)
       if (!receipt) {
-        if (payment.gateway === 'mercado_pago') {
-          const { default: RefundDuplicatePayment } = await import('#jobs/refund_duplicate_payment')
-          await RefundDuplicatePayment.dispatchFor(payment)
-        }
+        if (payment.gateway === 'mercado_pago') await this.giveBack(payment)
         return
       }
       await SendOrderReceipt.dispatchFor(payment)
