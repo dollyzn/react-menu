@@ -23,7 +23,7 @@ import { placedAt } from "./order-labels";
 import { cn } from "@/lib/utils";
 import { useAppSelector } from "@/redux/hooks";
 import { useGetPayLaterCustomersQuery, useReceivePayLaterMutation } from "@/redux/features/order/orderApi";
-import { getErrorMessage } from "@/utils/get-error-message";
+import { errorCode, getErrorMessage } from "@/utils/get-error-message";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 import { ReceivePayment } from "./receive-payment";
 
@@ -402,7 +402,7 @@ function ReceiveSeveral({
           const message = getErrorMessage(err as { data?: { error?: string } }, "Não foi possível registrar o pagamento.");
           // The amount changed (one of them was received elsewhere): the list
           // is read again, and the next try starts from it, never this total.
-          if ((err as { data?: { code?: string } }).data?.code === "E_AMOUNT_CHANGED") {
+          if (errorCode(err) === "E_AMOUNT_CHANGED") {
             toast.error(message);
             onClose();
             return;

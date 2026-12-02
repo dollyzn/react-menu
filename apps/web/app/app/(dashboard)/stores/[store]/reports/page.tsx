@@ -21,7 +21,7 @@ import { IngredientBadge } from "@/components/app/ingredient-badge";
 import { useGetSalesReportQuery } from "@/redux/features/report/reportApi";
 import { formatQuantity } from "@/utils/units";
 import { formatCurrencyBRL } from "@/utils/string";
-import { CHECKOUT_METHODS } from "@/app/(menu)/_lib/payment-methods";
+import { CHECKOUT_METHODS } from "@/lib/payment-methods";
 import { PeriodFilter } from "./components/period-filter";
 import { RankedList, type RankedRow } from "@/components/app/ranked-list";
 import { DailyRevenueChart, HourlyOrdersChart } from "./components/sales-charts";

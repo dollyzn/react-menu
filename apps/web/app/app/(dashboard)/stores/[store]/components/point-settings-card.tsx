@@ -35,6 +35,7 @@ import {
 import { getErrorMessage } from "@/utils/get-error-message";
 import { useGetPartnersQuery } from "@/redux/features/partner/partnersApi";
 import { cn } from "@/lib/utils";
+import { INSTALLMENT_LIMITS } from "@/lib/payment-methods";
 
 const TYPES: { value: PointPaymentType; label: string; hint: string; icon: typeof CreditCard }[] = [
   { value: "credit_card", label: "Crédito", hint: "", icon: CreditCard },
@@ -42,10 +43,6 @@ const TYPES: { value: PointPaymentType; label: string; hint: string; icon: typeo
   { value: "qr", label: "Pix / QR", hint: "Confira se o modelo aceita", icon: QrCode },
 ];
 
-const INSTALLMENTS = Array.from({ length: 12 }, (_, index) => ({
-  value: String(index + 1),
-  label: index === 0 ? "Só à vista" : `Até ${index + 1}x`,
-}));
 
 /**
  * Mercado Pago Point (ADR 0020): which card machines of the store's Mercado
@@ -230,7 +227,7 @@ export function PointSettingsCard({ store }: { store: Store }) {
                     <span className="block text-xs text-muted-foreground">Sem juros para o cliente</span>
                   </span>
                   <Select
-                    items={INSTALLMENTS}
+                    items={INSTALLMENT_LIMITS}
                     value={String(config.maxInstallments)}
                     onValueChange={(value) => change({ maxInstallments: Number(value) })}
                   >
@@ -238,7 +235,7 @@ export function PointSettingsCard({ store }: { store: Store }) {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {INSTALLMENTS.map((option) => (
+                      {INSTALLMENT_LIMITS.map((option) => (
                         <SelectItem key={option.value} value={option.value}>
                           {option.label}
                         </SelectItem>

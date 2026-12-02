@@ -13,7 +13,8 @@ import type {
   StorePartner,
 } from "@react-menu/contracts";
 
-const listTag = (storeId: string) => ({ type: "Partner" as const, id: `list-${storeId}` });
+/** The store's partners (list and pickers). */
+export const listTag = (storeId: string) => ({ type: "Partner" as const, id: `list-${storeId}` });
 const salesTag = (storeId: string) => ({ type: "Partner" as const, id: `sales-${storeId}` });
 const requestsTag = (storeId: string) => ({ type: "Partner" as const, id: `requests-${storeId}` });
 const ordersTag = (storeId: string) => ({ type: "Order" as const, id: `store-${storeId}` });

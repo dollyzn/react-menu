@@ -51,7 +51,7 @@ import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 import { getErrorMessage } from "@/utils/get-error-message";
 import { cn } from "@/lib/utils";
 import { formatPercent } from "@/lib/card-fee";
-import { CHECKOUT_METHODS } from "../_lib/payment-methods";
+import { CHECKOUT_METHODS } from "@/lib/payment-methods";
 
 type Store = PublicMenu["store"];
 

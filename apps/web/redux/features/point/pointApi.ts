@@ -1,5 +1,8 @@
 import { baseApi } from "@/redux/api/baseApi";
 import { IDEMPOTENCY_HEADER } from "@/lib/idempotency";
+import { orderTag, ordersTag } from "@/redux/features/order/orderApi";
+import { partnerTag } from "@/redux/features/partner/partnerAreaApi";
+import { listTag as partnersTag } from "@/redux/features/partner/partnersApi";
 import type {
   PointCharge,
   PointChargeInput,
@@ -10,17 +13,16 @@ import type {
 
 const configTag = (storeId: string) => ({ type: "PointConfig" as const, id: storeId });
 const terminalsTag = (storeId: string) => ({ type: "PointConfig" as const, id: `terminals-${storeId}` });
-const ordersTag = (storeId: string) => ({ type: "Order" as const, id: `store-${storeId}` });
-const orderTag = (orderId: string) => ({ type: "Order" as const, id: orderId });
 
 /**
  * Whose charges: the store's POS (default) or the partner area (ADR 0024),
  * which charges the partner's orders on the partner's machine.
  */
 export type PointArea = "store" | "partner";
-const ordersPath = (storeId: string, area?: PointArea) =>
-  `stores/${storeId}${area === "partner" ? "/partner" : ""}/orders`;
-const chargesTag = (storeId: string, area?: PointArea) => ({
+const areaPath = (storeId: string, area?: PointArea) => `stores/${storeId}${area === "partner" ? "/partner" : ""}`;
+const ordersPath = (storeId: string, area?: PointArea) => `${areaPath(storeId, area)}/orders`;
+/** The charges waiting on the machines of the store's POS, or of the partner area. */
+export const chargesTag = (storeId: string, area?: PointArea) => ({
   type: "PointConfig" as const,
   id: `charges-${area === "partner" ? "partner-" : ""}${storeId}`,
 });
@@ -85,7 +87,7 @@ export const pointApi = baseApi.injectEndpoints({
       invalidatesTags: (_res, _err, { storeId }) => [
         configTag(storeId),
         terminalsTag(storeId),
-        { type: "Partner" as const, id: `list-${storeId}` },
+        partnersTag(storeId),
       ],
     }),
 
@@ -106,7 +108,7 @@ export const pointApi = baseApi.injectEndpoints({
     /** Charges waiting on the store's machines; `check` asks Mercado Pago about each. */
     getPendingPointCharges: build.query<PointCharge[], { storeId: string; check?: boolean; area?: PointArea }>({
       query: ({ storeId, check, area }) =>
-        `stores/${storeId}${area === "partner" ? "/partner" : ""}/point/charges${check ? "?check=1" : ""}`,
+        `${areaPath(storeId, area)}/point/charges${check ? "?check=1" : ""}`,
       providesTags: (_res, _err, { storeId, area }) => [chargesTag(storeId, area)],
       extraOptions: { quiet: true, background: true },
     }),
@@ -136,7 +138,7 @@ export const pointApi = baseApi.injectEndpoints({
         ordersTag(storeId),
         orderTag(orderId),
         chargesTag(storeId, area),
-        { type: "Partner" as const, id: `orders-${storeId}` },
+        partnerTag(storeId, "orders"),
       ],
     }),
   }),

@@ -20,9 +20,11 @@ import type {
   ProductionBatch,
 } from "@react-menu/contracts";
 
-const ordersTag = (storeId: string) => ({ type: "Order" as const, id: `store-${storeId}` });
+/** Today's board and the history of a store. */
+export const ordersTag = (storeId: string) => ({ type: "Order" as const, id: `store-${storeId}` });
 const kitchenTag = (storeId: string) => ({ type: "Kitchen" as const, id: storeId });
-const orderTag = (orderId: string) => ({ type: "Order" as const, id: orderId });
+/** One order's detail. */
+export const orderTag = (orderId: string) => ({ type: "Order" as const, id: orderId });
 /**
  * The managers' "Pagar depois" (every day, so not refetched on every board
  * event): changed by sending, marking, receiving, delivering or cancelling.
