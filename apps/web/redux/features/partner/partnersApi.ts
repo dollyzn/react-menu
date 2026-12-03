@@ -1,4 +1,5 @@
 import { baseApi } from "@/redux/api/baseApi";
+import { kitchenTag, orderTag, ordersTag } from "@/redux/features/order/orderTags";
 import type { PaginatedList } from "@/types/paginated-list";
 import { buildStoreListUrl, type StoreScopedListArg } from "@/redux/api/listQueryParams";
 import type {
@@ -17,7 +18,6 @@ import type {
 export const listTag = (storeId: string) => ({ type: "Partner" as const, id: `list-${storeId}` });
 const salesTag = (storeId: string) => ({ type: "Partner" as const, id: `sales-${storeId}` });
 const requestsTag = (storeId: string) => ({ type: "Partner" as const, id: `requests-${storeId}` });
-const ordersTag = (storeId: string) => ({ type: "Order" as const, id: `store-${storeId}` });
 
 /** The managers' side of partners (ADR 0024). */
 export const partnersApi = baseApi.injectEndpoints({
@@ -112,8 +112,8 @@ export const partnersApi = baseApi.injectEndpoints({
       invalidatesTags: (_res, _err, { storeId, orderId }) => [
         requestsTag(storeId),
         ordersTag(storeId),
-        { type: "Order" as const, id: orderId },
-        { type: "Kitchen" as const, id: storeId },
+        orderTag(orderId),
+        kitchenTag(storeId),
         salesTag(storeId),
       ],
     }),

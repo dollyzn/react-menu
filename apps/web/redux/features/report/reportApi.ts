@@ -1,5 +1,6 @@
 import type { DashboardToday, SalesReport } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
+import { ordersTag } from "@/redux/features/order/orderTags";
 
 export type ReportPeriodArg = { storeId: string; from: string; to: string };
 
@@ -14,7 +15,7 @@ export const reportApi = baseApi.injectEndpoints({
     getDashboardToday: build.query<DashboardToday, string>({
       query: (storeId) => `stores/${storeId}/dashboard/today`,
       providesTags: (_res, _err, storeId) => [
-        { type: "Order", id: `store-${storeId}` },
+        ordersTag(storeId),
         { type: "Ingredient", id: `store-${storeId}` },
         { type: "Store", id: storeId },
       ],

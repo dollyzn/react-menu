@@ -25,6 +25,12 @@ export function usePosTicket({
   const [lines, setLines] = useState<TicketLine[]>([]);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  /** No lines, no customer: after the ticket went, or "Limpar". */
+  const emptyTicket = () => {
+    setLines([]);
+    setCustomerName("");
+    setCustomerPhone("");
+  };
 
   const inTicket = useMemo(() => {
     const counts = new Map<string, number>();
@@ -91,14 +97,7 @@ export function usePosTicket({
       description:
         `${units} ${units === 1 ? "item" : "itens"} de antes` +
         (dropped > 0 ? ` · ${dropped} ${dropped === 1 ? "saiu" : "saíram"} (fora do cardápio agora)` : ""),
-      action: {
-        label: "Limpar",
-        onClick: () => {
-          setLines([]);
-          setCustomerName("");
-          setCustomerPhone("");
-        },
-      },
+      action: { label: "Limpar", onClick: emptyTicket },
     });
   }, [recovered]);
   useEffect(() => {
@@ -178,5 +177,6 @@ export function usePosTicket({
     addToTicket,
     saveLine,
     changeQuantity,
+    emptyTicket,
   };
 }

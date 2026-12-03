@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useAppDispatch } from "@/redux/hooks";
 import { baseApi } from "@/redux/api/baseApi";
+import { kitchenTag, orderTag, ordersTag, payLaterTag } from "@/redux/features/order/orderTags";
 import { getTransmit } from "@/lib/transmit";
 import type { StoreEvent } from "@/types/realtime";
 
@@ -25,15 +26,14 @@ export function useStoreRealtime(storeId: string) {
     ];
     // "Pagar depois" (managers): the summary is cheap, the list is read only
     // while its tab is open; an order paid, marked or cancelled elsewhere changes them.
-    const payLaterTag = { type: "Order" as const, id: `pay-later-${storeId}` };
     // Back after a gap: anything missed is read again, the menu included.
     const refresh = () =>
       dispatch(
         baseApi.util.invalidateTags([
           { type: "Store", id: storeId },
-          { type: "Order", id: `store-${storeId}` },
-          payLaterTag,
-          { type: "Kitchen", id: storeId },
+          ordersTag(storeId),
+          payLaterTag(storeId),
+          kitchenTag(storeId),
           ...menuTags,
         ])
       );
@@ -46,11 +46,11 @@ export function useStoreRealtime(storeId: string) {
       else
         dispatch(
           baseApi.util.invalidateTags([
-            { type: "Order", id: `store-${storeId}` },
+            ordersTag(storeId),
             // The order itself (its detail, open or cached): a cancellation asked, a payment.
-            { type: "Order", id: event.orderId },
-            { type: "Kitchen", id: storeId },
-            payLaterTag,
+            orderTag(event.orderId),
+            kitchenTag(storeId),
+            payLaterTag(storeId),
             // Stock moves when an order is placed, gets items or is
             // cancelled; not on every kitchen tap, payment or hand-over.
             ...(event.type === "order.created" || event.status === "received" || event.status === "cancelled"

@@ -1,6 +1,6 @@
 import { baseApi } from "@/redux/api/baseApi";
 import { IDEMPOTENCY_HEADER } from "@/lib/idempotency";
-import { orderTag, ordersTag } from "@/redux/features/order/orderApi";
+import { orderTag, ordersTag } from "@/redux/features/order/orderTags";
 import { partnerTag } from "@/redux/features/partner/partnerAreaApi";
 import { listTag as partnersTag } from "@/redux/features/partner/partnersApi";
 import type {

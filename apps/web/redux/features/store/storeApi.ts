@@ -1,5 +1,6 @@
 import type { OpeningInterval } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
+import { kitchenTag } from "@/redux/features/order/orderTags";
 
 const storeTag = (id: string) => ({ type: "Store" as const, id });
 
@@ -31,7 +32,7 @@ export const storeApi = baseApi.injectEndpoints({
       extraOptions: { quiet: true },
       // Kitchen batching changes the kitchen queue too; the rest doesn't.
       invalidatesTags: (_res, _err, { id, data }) =>
-        data.kitchenBatchLookahead === undefined ? [storeTag(id)] : [storeTag(id), { type: "Kitchen", id }],
+        data.kitchenBatchLookahead === undefined ? [storeTag(id)] : [storeTag(id), kitchenTag(id)],
     }),
 
     updateStoreImages: build.mutation<
