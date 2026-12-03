@@ -4,12 +4,12 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
-import { ChevronLeft, ChevronRight, RotateCw, Sparkles, TriangleAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, RotateCw, Sparkles, TriangleAlert, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Spinner } from "@/components/ui/spinner";
 import { useHorizontalScroll } from "@/hooks/use-horizontal-scroll";
 import type { AssistantEffort, AssistantModelChoice, AssistantUsage, StoreRole } from "@react-menu/contracts";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import {
@@ -422,18 +422,33 @@ export function AssistantChat({
 
       <div className="flex flex-col gap-2 border-t bg-background/95 px-4 pt-3 pb-[max(env(safe-area-inset-bottom),0.75rem)]">
         {errorText && (
-          <Alert variant="destructive">
+          // The action goes under the text (beside it, a long message ran under the button).
+          <Alert variant="destructive" className="border-destructive/30 bg-destructive/5 py-2.5 pr-9">
             <TriangleAlert />
             <AlertTitle>Não deu certo</AlertTitle>
             <AlertDescription>{errorText}</AlertDescription>
             {messages.length > 0 && !limitReached && !lastChanged && (
-              <AlertAction>
-                <Button size="sm" variant="outline" onClick={() => void regenerate()}>
+              <div className="col-start-2 mt-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="border-destructive/30 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => void regenerate()}
+                >
                   <RotateCw data-icon="inline-start" />
                   Tentar de novo
                 </Button>
-              </AlertAction>
+              </div>
             )}
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Fechar o aviso"
+              className="absolute top-2 right-2 text-destructive/70 hover:bg-destructive/10 hover:text-destructive"
+              onClick={clearError}
+            >
+              <X />
+            </Button>
           </Alert>
         )}
         {limitReached && !errorText && (

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatStatus } from "ai";
 import type { AssistantUIMessage } from "@/lib/assistant";
-import { DOZE_MS, failedTools, FLASH_MS, pipoMood, type PipoMood } from "@/lib/pipo";
+import { DOZE_MS, failedTools, FLASH_MS, pipoMood, type PipoMood, WORKING_MIN_MS } from "@/lib/pipo";
 
 type Flash = { mood: PipoMood; id: number };
 
@@ -47,11 +47,26 @@ export function usePipoMood({
     setFlash({ mood: "happy", id: answered });
   }
 
+  // A change shows its face long enough to be seen; the happy face at the
+  // end waits for it (a failed tool's face doesn't).
+  const live = pipoMood({ status, message, error, flash: null, drafting, exhausted, suggesting, dozing: false });
+  const [hold, setHold] = useState<Flash | null>(null);
+  const [holds, setHolds] = useState(0);
+  if (live === "working" && hold?.mood !== "working") {
+    setHolds(holds + 1);
+    setHold({ mood: "working", id: holds + 1 });
+  }
   useEffect(() => {
-    if (!flash) return;
+    if (!hold) return;
+    const timer = setTimeout(() => setHold((current) => (current?.id === hold.id ? null : current)), WORKING_MIN_MS);
+    return () => clearTimeout(timer);
+  }, [hold]);
+
+  useEffect(() => {
+    if (!flash || (hold && flash.mood !== "error")) return;
     const timer = setTimeout(() => setFlash((current) => (current?.id === flash.id ? null : current)), FLASH_MS[flash.mood] ?? 2000);
     return () => clearTimeout(timer);
-  }, [flash]);
+  }, [flash, hold]);
 
   const [dozing, setDozing] = useState(false);
   // An answer on its way (sent after an approval too) wakes him for good.
@@ -67,7 +82,8 @@ export function usePipoMood({
     setActivity((value) => value + 1);
   }, []);
 
-  const mood = pipoMood({ status, message, error, flash: flash?.mood ?? null, drafting, exhausted, suggesting, dozing });
+  const passing = flash?.mood === "error" ? "error" : (hold?.mood ?? flash?.mood ?? null);
+  const mood = pipoMood({ status, message, error, flash: passing, drafting, exhausted, suggesting, dozing });
   const awakeIdle = mood === "idle";
   useEffect(() => {
     if (!awakeIdle) return;

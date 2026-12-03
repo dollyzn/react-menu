@@ -14,12 +14,29 @@ export const BUSY_MOODS: ReadonlySet<PipoMood> = new Set(["thinking", "searching
 /** How long a passing face lasts: a tool that failed, an answer that ended well. */
 export const FLASH_MS: Partial<Record<PipoMood, number>> = { error: 2600, happy: 1800 };
 
+/**
+ * A change runs in a blink: its face stays at least this long so it is
+ * seen (the end of the answer waits for it).
+ */
+export const WORKING_MIN_MS = 1600;
+
 /** Pipo dozes off after this long with nothing going on (any touch wakes him). */
 export const DOZE_MS = 45_000;
 
 /** Tools that failed in a message (Pipo makes a face for each new one). */
 export const failedTools = (message: AssistantUIMessage | undefined) =>
   message?.role === "assistant" ? message.parts.filter((part) => isToolPart(part) && part.state === "output-error").length : 0;
+
+/** An approved change being made: from the approval (the chat sends it) to its result. */
+const changing = (message: AssistantUIMessage | undefined) =>
+  message?.role === "assistant" &&
+  message.parts.some(
+    (part) =>
+      isToolPart(part) &&
+      "approval" in part &&
+      part.approval?.approved === true &&
+      (part.state === "approval-responded" || part.state === "input-available")
+  );
 
 /** The face while an answer streams in, from its newest part. */
 function streamingMood(message: AssistantUIMessage | undefined): PipoMood {
@@ -38,8 +55,9 @@ function streamingMood(message: AssistantUIMessage | undefined): PipoMood {
 /**
  * Pipo's face for the chat as it stands, most telling first: a chat error;
  * a passing face (a tool that failed, the happy moment after an answer);
- * the answer streaming in (thinking, searching the system, working on an
- * approved change, speaking); the store out of messages for the day
+ * an approved change being made (working, also while the chat sends the
+ * approval); the answer streaming in (thinking, searching the system,
+ * speaking); the store out of messages for the day
  * (asleep); writing the next questions (thinking); a card waiting for an
  * answer or a message being written (listening); dozing; idle.
  */
@@ -68,6 +86,8 @@ export function pipoMood({
 }): PipoMood {
   if (error) return "error";
   if (flash) return flash;
+  const busy = status === "submitted" || status === "streaming";
+  if (busy && changing(message)) return "working";
   if (status === "submitted") return "thinking";
   if (status === "streaming") return streamingMood(message);
   if (exhausted) return "sleeping";
