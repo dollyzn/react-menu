@@ -3,6 +3,8 @@ import { cn } from "@/lib/utils";
 
 interface StatusScreenProps {
   icon: LucideIcon;
+  /** In the icon's place (the panel's pages: Pipo). */
+  media?: React.ReactNode;
   /** Big faded number behind the icon (404, 500...). */
   code?: string;
   title: string;
@@ -20,6 +22,7 @@ interface StatusScreenProps {
  */
 export function StatusScreen({
   icon: Icon,
+  media,
   code,
   title,
   description,
@@ -43,9 +46,11 @@ export function StatusScreen({
             {code}
           </span>
         )}
-        <span className="relative flex size-16 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-lg shadow-primary/25">
-          <Icon className="size-8" aria-hidden />
-        </span>
+        {media ?? (
+          <span className="relative flex size-16 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-lg shadow-primary/25">
+            <Icon className="size-8" aria-hidden />
+          </span>
+        )}
       </div>
 
       <h1 className="font-heading text-2xl font-semibold tracking-tight text-balance sm:text-3xl">

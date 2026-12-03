@@ -455,6 +455,7 @@ export function AssistantChat({
                             // Not after a change went through: asking again would lose it.
                             onRetry={last && !changedData(message) ? () => void regenerate({ messageId: message.id }) : undefined}
                             onAnswer={(id, approved) => void addToolApprovalResponse({ id, approved })}
+                            question={index > 0 && messages[index - 1].role === "user" ? answerText(messages[index - 1]) : undefined}
                           />
                         )}
                       </MessageScrollerItem>

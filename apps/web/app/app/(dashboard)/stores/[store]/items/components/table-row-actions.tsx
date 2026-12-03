@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+import { AskPipoSubmenu } from "@/components/app/assistant/ask-pipo";
 import { UpdateItemDialog } from "./update-item-dialog";
 import { DeleteItemDialog } from "./delete-item-dialog";
 import { RecipeDialog } from "./recipe-dialog";
@@ -71,6 +72,14 @@ export function RowActions({ row, size = "icon" }: RowActionsProps) {
             )}
             {item.isAvailable ? "Marcar esgotado" : "Marcar disponível"}
           </DropdownMenuItem>
+          <AskPipoSubmenu
+            managers
+            questions={[
+              `Como estão as vendas de ${item.name} nos últimos 30 dias?`,
+              `Em que dias e horários ${item.name} vende mais?`,
+              `Quais grupos de escolha e adicionais ${item.name} tem?`,
+            ]}
+          />
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onClick={() => setIsDeleteModalOpen(true)}>
             <Trash2 />
