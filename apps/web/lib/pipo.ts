@@ -24,6 +24,10 @@ export const DOZE_MS = 45_000;
 export const failedTools = (message: AssistantUIMessage | undefined) =>
   message?.role === "assistant" ? message.parts.filter((part) => isToolPart(part) && part.state === "output-error").length : 0;
 
+/** A change waits for the person's Aprovar/Recusar on its card. */
+export const awaitingApproval = (message: AssistantUIMessage | undefined) =>
+  message?.role === "assistant" && message.parts.some((part) => isToolPart(part) && part.state === "approval-requested");
+
 /** An approved change being made: from the approval (the chat sends it) to its result. */
 const changing = (message: AssistantUIMessage | undefined) =>
   message?.role === "assistant" &&
@@ -89,8 +93,7 @@ export function pipoMood({
   if (status === "streaming") return streamingMood(message);
   if (exhausted) return "sleeping";
   if (suggesting) return "thinking";
-  const waiting = message?.role === "assistant" && message.parts.some((part) => isToolPart(part) && part.state === "approval-requested");
-  if (waiting || drafting) return "listening";
+  if (awaitingApproval(message) || drafting) return "listening";
   return dozing ? "sleeping" : "idle";
 }
 
