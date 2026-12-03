@@ -12,10 +12,10 @@ export type PipoMood = "idle" | "thinking" | "searching" | "listening" | "speaki
 export const FLASH_MS: Partial<Record<PipoMood, number>> = { error: 2600, happy: 1800 };
 
 /**
- * A change runs in a blink: its face stays at least this long so it is
- * seen (the end of the answer waits for it).
+ * Tools run in a blink: their faces stay at least this long so they are
+ * seen (what comes next waits, the happy face at the end too).
  */
-export const WORKING_MIN_MS = 1600;
+export const HOLD_MS: Partial<Record<PipoMood, number>> = { working: 1600, searching: 1200 };
 
 /** Pipo dozes off after this long with nothing going on (any touch wakes him). */
 export const DOZE_MS = 45_000;

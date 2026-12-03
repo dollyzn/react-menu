@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatStatus } from "ai";
 import type { AssistantUIMessage } from "@/lib/assistant";
-import { DOZE_MS, failedTools, FLASH_MS, pipoMood, type PipoMood, WORKING_MIN_MS } from "@/lib/pipo";
+import { DOZE_MS, failedTools, FLASH_MS, HOLD_MS, pipoMood, type PipoMood } from "@/lib/pipo";
 
 type Flash = { mood: PipoMood; id: number };
 
@@ -47,18 +47,19 @@ export function usePipoMood({
     setFlash({ mood: "happy", id: answered });
   }
 
-  // A change shows its face long enough to be seen; the happy face at the
-  // end waits for it (a failed tool's face doesn't).
+  // A tool shows its face long enough to be seen (reading the system, making
+  // a change); the happy face at the end waits for it (a failed tool's
+  // face doesn't). A read right after a change doesn't cut the change short.
   const live = pipoMood({ status, message, error, flash: null, drafting, exhausted, suggesting, dozing: false });
   const [hold, setHold] = useState<Flash | null>(null);
   const [holds, setHolds] = useState(0);
-  if (live === "working" && hold?.mood !== "working") {
+  if (HOLD_MS[live] && hold?.mood !== live && hold?.mood !== "working") {
     setHolds(holds + 1);
-    setHold({ mood: "working", id: holds + 1 });
+    setHold({ mood: live, id: holds + 1 });
   }
   useEffect(() => {
     if (!hold) return;
-    const timer = setTimeout(() => setHold((current) => (current?.id === hold.id ? null : current)), WORKING_MIN_MS);
+    const timer = setTimeout(() => setHold((current) => (current?.id === hold.id ? null : current)), HOLD_MS[hold.mood]);
     return () => clearTimeout(timer);
   }, [hold]);
 
