@@ -174,7 +174,8 @@ export default function KitchenPage() {
                     growing={growing}
                     onGrowing={setGrowing}
                     saving={saving}
-                    onDone={(all) => markDone(current, all)}
+                    // A failure is told by baseApi's toast (the swipe brings the card back by itself).
+                    onDone={(all) => void markDone(current, all).catch(() => undefined)}
                   />
                 </SwipeCard>
               </motion.div>

@@ -34,14 +34,15 @@ export function useNewBatchChime(batches: ProductionBatch[], enabled: boolean) {
 export function useSpaceFinishes(
   current: ProductionBatch | undefined,
   saving: boolean,
-  markDone: (batch: ProductionBatch, all: boolean) => unknown
+  markDone: (batch: ProductionBatch, all: boolean) => Promise<unknown>
 ) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (event.code !== "Space" || !current || saving || target.closest("button, input, textarea")) return;
       event.preventDefault();
-      void markDone(current, true);
+      // A failure is told by baseApi's toast.
+      markDone(current, true).catch(() => undefined);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

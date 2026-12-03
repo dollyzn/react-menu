@@ -20,8 +20,7 @@ import type {
   PayLaterSummary,
 } from "@react-menu/contracts";
 
-/** Today's board and the history of a store. */
-export /**
+/**
  * What a change to one order refreshes: the board, its detail and "Pagar
  * depois" (any change may put it there or take it out); `kitchen` when the
  * change moves the kitchen's queue (items added, cancelled, paid into it).
