@@ -79,6 +79,27 @@ are built for the Vercel AI SDK's UI message protocol (`useChat`).
   ignored in production) that calls the same tools by keyword; there,
   `fake-…` keys connect without asking a provider.
 
+### Identity: Pipo (2026-12-03)
+
+The assistant is called **Pipo** (`ASSISTANT_NAME` in `apps/web/lib/pipo.ts`;
+v1.16.0, #144). The name is what he looks after:
+
+> **P**edidos, **I**tens, **P**agamentos e **O**peração, para você cuidar
+> dos clientes.
+
+These are the areas his tools read and change: orders, the menu's items,
+payments, and the store's operation (stock, opening, choice groups,
+WhatsApp, partners). Say it this way when telling where the name comes from
+(an "about" line, a launch post, onboarding). It is a backronym: the name
+came first, for its sound (short, friendly, a robot's "pi-po"), so it is
+written as a name, never as "P.I.P.O.". The system prompt (`#assistant/prompt`)
+tells the model the same: his name, where it comes from, and his tone (a
+friendly counter colleague, first person, candid when something fails).
+
+His face is robot-heads' TV head in the store's `--primary`, and it follows
+what the chat is doing (see `apps/web/AGENTS.md`, "Store assistant"). The
+product's own name is still open; `react-menu` stays the code name.
+
 ## Alternatives considered
 
 - **A provider's own SDK (Anthropic's) with a hand-written stream.** It gives

@@ -184,12 +184,12 @@ function questionsFor(report: SalesReport) {
     ]),
     hourly: asked([
       `Em que horários vale reforçar a equipe, pelos pedidos ${period}?`,
-      peak && `O que mais sai entre ${peak.hour}h e ${peak.hour + 1}h?`,
+      peak && `O que mais sai entre ${peak.hour}h e ${peak.hour + 1}h ${period}?`,
     ]),
     items: asked([
       `Quais itens venderam menos ${period}, e o que eu faço com eles?`,
       report.items[0] && `Como foram as vendas de ${report.items[0].name} ${period}?`,
-      "Quais itens cresceram em relação ao período anterior?",
+      `Quais itens cresceram ${period}, em relação ao período anterior?`,
     ]),
     stock: [
       "O que vai acabar no estoque nos próximos dias?",

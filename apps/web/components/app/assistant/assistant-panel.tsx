@@ -39,6 +39,7 @@ import {
 import { ASSISTANT_NAME, PIPO_MOOD_LABELS, type PipoMood } from "@/lib/pipo";
 import { onPipoAsk } from "@/lib/pipo-ask";
 import { BRIEF_QUESTION } from "@/lib/pipo-news";
+import { businessToday } from "@/lib/report-period";
 import { cn } from "@/lib/utils";
 import { usePipoAvailable } from "./ask-pipo";
 import { type AnswerOutcome, AssistantChat } from "./assistant-chat";
@@ -134,6 +135,8 @@ export function AssistantPanel() {
     setUnseen(null);
     setPeek(false);
     setParty(null);
+    // A question asked in the last store is not asked in this one.
+    setAsk(null);
   }
   const openRef = useRef(open);
   const busyRef = useRef(pipo.busy);
@@ -165,18 +168,20 @@ export function AssistantPanel() {
 
   // "Perguntar ao Pipo": the sheet opens and asks it in a new conversation;
   // an answer still coming in isn't cut short for it.
+  // Says whether it was asked.
   const askNow = useCallback(
     (text: string) => {
       setOpen(true);
       if (busyRef.current) {
         toast.info(`O ${ASSISTANT_NAME} está terminando uma resposta. Pergunte de novo quando ele acabar.`);
-        return;
+        return false;
       }
       setAsk((current) => ({ id: (current?.id ?? 0) + 1, text }));
+      return true;
     },
     [setOpen]
   );
-  useEffect(() => (allowed ? onPipoAsk(askNow) : undefined), [allowed, askNow]);
+  useEffect(() => (allowed ? onPipoAsk((text) => void askNow(text)) : undefined), [allowed, askNow]);
 
   // A milestone reached: told now, once (the news remembers it), with a party.
   if (!open && !peek && !party && news.news?.kind === "celebrate") {
@@ -247,7 +252,6 @@ export function AssistantPanel() {
             className="px-0 text-muted-foreground"
             onClick={() => {
               news.silence();
-              done(["brief"]);
               toast.success(`Combinado: o ${ASSISTANT_NAME} não manda mais resumos e comemorações neste navegador.`);
             }}
           >
@@ -256,10 +260,8 @@ export function AssistantPanel() {
           {available ? (
             <Button
               size="sm"
-              onClick={() => {
-                done(["brief"]);
-                askNow(BRIEF_QUESTION);
-              }}
+              // Kept for later when it can't be asked now (an answer still coming in).
+              onClick={() => askNow(BRIEF_QUESTION) && done(["brief"])}
             >
               Conversar sobre isso
             </Button>
@@ -274,9 +276,11 @@ export function AssistantPanel() {
     closeBubble = () => done(["brief"]);
   }
   // The brief's arrival makes him hop too (the answer's does, in onAnswered).
+  // Once per brief: each store's, each day's.
   const [hopFor, setHopFor] = useState<string | null>(null);
-  if (bubble?.key === "brief" && hopFor !== "brief") {
-    setHopFor("brief");
+  const briefId = bubble?.key === "brief" ? `${storeId}:${businessToday()}` : null;
+  if (briefId && hopFor !== briefId) {
+    setHopFor(briefId);
     setHops(hops + 1);
   }
   // Stable for the bubble's timer; the latest close is read when it runs.

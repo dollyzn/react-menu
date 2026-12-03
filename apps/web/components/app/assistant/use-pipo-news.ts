@@ -79,8 +79,8 @@ export function usePipoNews({ storeId, userId, manager }: { storeId: string | nu
   };
   /** Told: not again today (`keys`: the news' and, for a milestone, the lower ones reached with it). */
   const done = (keys: string[]) => told && keep({ ...told, keys: [...new Set([...told.keys, ...keys])] });
-  /** No more news on this browser. */
-  const silence = () => told && keep({ ...told, quiet: true });
+  /** No more news on this browser (the brief that asked it is told, in the same update). */
+  const silence = () => told && keep({ ...told, quiet: true, keys: [...new Set([...told.keys, "brief"])] });
 
   let news: PipoNews | null = null;
   if (listening) {
@@ -88,8 +88,9 @@ export function usePipoNews({ storeId, userId, manager }: { storeId: string | nu
     const reached = pulse.data?.date === today ? milestonesOf(pulse.data) : [];
     const fresh = reached.find((milestone) => !told.keys.includes(milestone.key));
     if (fresh) {
-      // The lower ones reached with it are not told after it.
-      news = { kind: "celebrate", key: fresh.key, milestone: fresh, all: reached.map((milestone) => milestone.key) };
+      // A round count told: the lower counts reached with it are not told after it.
+      const counts = fresh.key.startsWith("orders-") ? reached.filter((milestone) => milestone.key.startsWith("orders-")) : [fresh];
+      news = { kind: "celebrate", key: fresh.key, milestone: fresh, all: counts.map((milestone) => milestone.key) };
     } else if (briefDue) {
       // First loads only: a poll of the pulse doesn't take the brief off the screen.
       const settled = [week, lastDay, pulse, payLater].every((query) => !query.isLoading);
