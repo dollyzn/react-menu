@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import type { PointCharge } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
 import { useAppDispatch } from "@/redux/hooks";
-import { orderTag, ordersTag } from "@/redux/features/order/orderApi";
+import { orderTag, ordersTag } from "@/redux/features/order/orderTags";
 import { partnerTag } from "@/redux/features/partner/partnerAreaApi";
 import { chargesTag, useLazyGetPointChargeQuery, type PointArea } from "@/redux/features/point/pointApi";
 

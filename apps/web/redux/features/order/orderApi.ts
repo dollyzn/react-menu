@@ -2,6 +2,7 @@ import { baseApi } from "@/redux/api/baseApi";
 import { IDEMPOTENCY_HEADER } from "@/lib/idempotency";
 import { buildStoreListUrl, type StoreScopedListArg } from "@/redux/api/listQueryParams";
 import type { PaginatedList } from "@/types/paginated-list";
+import { kitchenTag, orderTag, ordersTag, payLaterTag } from "./orderTags";
 import type {
   AddOrderItemsInput,
   CounterPaymentMethod,
@@ -17,19 +18,8 @@ import type {
   ReceivePayLaterResult,
   PayLaterOrder,
   PayLaterSummary,
-  ProductionBatch,
 } from "@react-menu/contracts";
 
-/** Today's board and the history of a store. */
-export const ordersTag = (storeId: string) => ({ type: "Order" as const, id: `store-${storeId}` });
-const kitchenTag = (storeId: string) => ({ type: "Kitchen" as const, id: storeId });
-/** One order's detail. */
-export const orderTag = (orderId: string) => ({ type: "Order" as const, id: orderId });
-/**
- * The managers' "Pagar depois" (every day, so not refetched on every board
- * event): changed by sending, marking, receiving, delivering or cancelling.
- */
-const payLaterTag = (storeId: string) => ({ type: "Order" as const, id: `pay-later-${storeId}` });
 /**
  * What a change to one order refreshes: the board, its detail and "Pagar
  * depois" (any change may put it there or take it out); `kitchen` when the
@@ -188,20 +178,6 @@ export const orderApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_res, _err, { storeId, orderId }) => afterOrderChange(storeId, orderId, { kitchen: true }),
     }),
-
-    getKitchenQueue: build.query<ProductionBatch[], string>({
-      query: (storeId) => `stores/${storeId}/kitchen/queue`,
-      providesTags: (_res, _err, storeId) => [kitchenTag(storeId)],
-    }),
-
-    /** Marks units as made; negative quantities undo. */
-    prepareUnits: build.mutation<
-      void,
-      { storeId: string; units: { lineId: number; quantity: number }[] }
-    >({
-      query: ({ storeId, units }) => ({ url: `stores/${storeId}/kitchen/prepare`, method: "POST", body: { units } }),
-      invalidatesTags: (_res, _err, { storeId }) => [kitchenTag(storeId), ordersTag(storeId)],
-    }),
   }),
 });
 
@@ -221,6 +197,4 @@ export const {
   useCancelOrderMutation,
   useReceiveOrderPaymentMutation,
   useRefundOrderMutation,
-  useGetKitchenQueueQuery,
-  usePrepareUnitsMutation,
 } = orderApi;

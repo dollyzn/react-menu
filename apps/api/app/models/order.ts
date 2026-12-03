@@ -2,6 +2,7 @@ import { DateTime } from 'luxon'
 import { BaseModel, belongsTo, column, computed, hasMany } from '@adonisjs/lucid/orm'
 import type { BelongsTo, HasMany } from '@adonisjs/lucid/types/relations'
 import type OrderChannel from '#enums/order_channel'
+import CancelRequestStatus from '#enums/cancel_request_status'
 import type OrderStatus from '#enums/order_status'
 import type PaymentMethod from '#enums/payment_method'
 import type CounterPaymentMethod from '#enums/counter_payment_method'
@@ -170,7 +171,9 @@ export default class Order extends BaseModel {
   @computed()
   get cancelRequest() {
     if (!this.$preloaded.cancelRequests) return undefined
-    const pending = this.cancelRequests.find((request) => request.status === 'pending')
+    const pending = this.cancelRequests.find(
+      (request) => request.status === CancelRequestStatus.PENDING
+    )
     return pending ? pending.present() : null
   }
 

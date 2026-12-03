@@ -10,6 +10,7 @@ import type {
   AssistantStatus,
 } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
+import { kitchenTag, ordersTag } from "@/redux/features/order/orderTags";
 import { storeApi } from "@/redux/features/store/storeApi";
 
 const statusTag = (storeId: string) => ({ type: "Assistant" as const, id: `status-${storeId}` });
@@ -98,11 +99,11 @@ export const panelTagsAfterWrite = (storeId: string) => [
   { type: "Item" as const, id: "PUBLIC_MENU" },
   { type: "Category" as const, id: `store-${storeId}` },
   { type: "Ingredient" as const, id: `store-${storeId}` },
-  { type: "Order" as const, id: `store-${storeId}` },
+  ordersTag(storeId),
   // Partners (ADR 0024): a settlement, a cancellation answered.
   { type: "Partner" as const, id: `sales-${storeId}` },
   { type: "Partner" as const, id: `requests-${storeId}` },
-  { type: "Kitchen" as const, id: storeId },
+  kitchenTag(storeId),
   // WhatsApp (ADR 0025): the notices turned on or off, as the tab shows them.
   { type: "WhatsApp" as const, id: storeId },
 ];

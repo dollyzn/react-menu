@@ -5,26 +5,18 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
 import { ReceiptText } from "lucide-react";
-import type { CounterPaymentMethod, Order, PointCharge, PublicMenuItem } from "@react-menu/contracts";
+import type { Order, PointCharge, PublicMenuItem } from "@react-menu/contracts";
 import { ReceivePaymentDialog } from "@/components/app/payments/receive-payment-dialog";
-import { SendUnpaidDialog, type UnpaidConfirm } from "@/components/app/payments/send-unpaid-dialog";
-import { paidWith } from "@/components/app/payments/counter-methods";
+import { SendUnpaidDialog } from "@/components/app/payments/send-unpaid-dialog";
 import { ItemCustomizer } from "@/app/(menu)/_components/item-detail";
 import { AnimatedPrice } from "@/components/app/animated-price";
 import { ResponsiveModal } from "@/components/app/responsive-modal";
 import { SearchInput } from "@/components/app/search-input";
 import { Button } from "@/components/ui/button";
 import { useGetPublicMenuQuery } from "@/redux/features/public/publicApi";
-import {
-  useAddOrderItemsMutation,
-  useCreatePosOrderMutation,
-  useGetOrdersQuery,
-  useMarkPayLaterMutation,
-} from "@/redux/features/order/orderApi";
+import { useGetOrdersQuery } from "@/redux/features/order/orderApi";
 import { useGetStoreByIdQuery } from "@/redux/features/store/storeApi";
 import { formatCurrencyBRL, formatPhoneBR, normalizeSearch } from "@/utils/string";
-import { errorCode, getErrorMessage, isConnectionError } from "@/utils/get-error-message";
-import { releaseIdempotencyKey, stableIdempotencyKey } from "@/lib/idempotency";
 import { useLastValue } from "@/hooks/use-last-value";
 import { PointChargeDialog } from "@/components/app/point/point-charge-dialog";
 import { PendingChargesBar } from "@/components/app/point/pending-charges-bar";
@@ -33,8 +25,9 @@ import { useGetPointConfigQuery } from "@/redux/features/point/pointApi";
 import { CategoryFilter } from "@/components/app/pos/category-filter";
 import { ProductGrid } from "./components/product-grid";
 import { Ticket } from "./components/ticket";
-import { linesInput, POS_TOAST, ticketTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
+import { POS_TOAST, ticketTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
 import { usePosTicket } from "./components/use-pos-ticket";
+import { usePosSend } from "./components/use-pos-send";
 
 /** Point of sale: staff build an order fast and send it to the kitchen. */
 export default function PosPage() {
@@ -44,10 +37,6 @@ export default function PosPage() {
     { slug: store?.slug, preview: true },
     { skip: !store }
   );
-  const [createOrder, { isLoading: creating }] = useCreatePosOrderMutation();
-  const [addItems, { isLoading: adding }] = useAddOrderItemsMutation();
-  const sending = creating || adding;
-
   /**
    * "Adicionar itens" on the orders board opens the POS on an order still in
    * the queue (`?pedido=`): the ticket then adds to it instead of creating
@@ -92,6 +81,7 @@ export default function PosPage() {
     addToTicket,
     saveLine,
     changeQuantity,
+    emptyTicket,
   } = usePosTicket({ storeId, menu, addingToId: addingTo });
   const [ticketOpen, setTicketOpen] = useState(false);
   // Mercado Pago Point: a machine on lets the ticket be charged right after it is sent.
@@ -125,9 +115,6 @@ export default function PosPage() {
     picking ? unitsElsewhere(picking.item.id, picking.line?.key) : 0,
     () => picking !== null
   );
-
-  /** Adding to an order: the ticket plus whatever the order still owed (paid now, it all goes). */
-  const toCollect = (order: Order) => Math.round((total + order.amountDue) * 100) / 100;
 
   const quickAdd = (item: PublicMenuItem) => {
     if (item.addons.length > 0 || item.optionGroups.length > 0) return openCustomizer(item);
@@ -170,244 +157,34 @@ export default function PosPage() {
     setQuery("");
   };
 
-  /**
-   * The ticket becomes an order (it goes to the kitchen) and the ticket
-   * empties. Re-sending after a dropped connection never creates a second.
-   */
-  const createFromTicket = async (
-    counterMethod?: CounterPaymentMethod,
-    {
-      payOnMachine = false,
-      payLater = false,
-      who,
-    }: { payOnMachine?: boolean; payLater?: boolean; who?: { name: string; phone: string } } = {}
-  ) => {
-    const input = {
-      // "Pagar depois" asks who to charge in its dialog.
-      customer: who ?? { name: customerName.trim() || "Balcão", phone: customerPhone || undefined },
-      // Paid as it was sent (cash, Pix, credit, debit); left out: received later.
-      ...(counterMethod ? { counterMethod } : {}),
-      // Charged on the card machine next: the store may hold it from the kitchen until approved.
-      ...(payOnMachine ? { payOnMachine } : {}),
-      // "Pagar depois" (fiado): handed over unpaid, settled another day.
-      ...(payLater ? { payLater } : {}),
-      lines: linesInput(lines),
-    };
-    const keyScope = `pos:${storeId}`;
-    const order = await createOrder({
-      storeId,
-      input,
-      // The key follows the ticket, not how it was paid: resending after a lost
-      // response with another method (or "receber depois") finds the same order.
-      // The phone stays out: "Pagar depois" asks it after an attempt that may have gone.
-      idempotencyKey: stableIdempotencyKey(keyScope, { customer: { name: input.customer.name }, lines: input.lines }),
-    }).unwrap();
-    releaseIdempotencyKey(keyScope);
-    setLines([]);
-    setCustomerName("");
-    setCustomerPhone("");
-    setTicketOpen(false);
-    return order;
-  };
-
-  /**
-   * The ticket goes into the order being added to; the ticket empties. Paid
-   * now, it takes all that is due (`amount`, checked by the API: someone
-   * else may have changed it meanwhile).
-   */
-  const addFromTicket = async (order: Order, counterMethod?: CounterPaymentMethod, amount?: number) => {
-    const input = { lines: linesInput(lines), ...(counterMethod ? { counterMethod, amount } : {}) };
-    const keyScope = `pos-add:${order.id}`;
-    const updated = await addItems({
-      storeId,
-      orderId: order.id,
-      input,
-      // Like a new order: resending the same ticket never adds it twice.
-      idempotencyKey: stableIdempotencyKey(keyScope, { lines: input.lines }),
-    }).unwrap();
-    releaseIdempotencyKey(keyScope);
-    setLines([]);
-    setTicketOpen(false);
-    return updated;
-  };
-
   /** Leaves "adding": the ticket stays, as a new order to the same customer. */
   const startNew = (order: Order | null) => {
     if (order) {
       setCustomerName(order.customerName);
-      setCustomerPhone(order.customerPhone ? formatPhoneBR(order.customerPhone.replace(/^55/, "")) : "");
+      setCustomerPhone(order.customerPhone ? formatPhoneBR(order.customerPhone) : "");
     }
     leaveAdding();
   };
 
-  /**
-   * The kitchen started the order while the items were picked: they can't
-   * join it anymore. The ticket stays, for a new order to the same customer.
-   */
-  const addRefused = (error: unknown, order: Order) => {
-    if (errorCode(error) !== "E_ORDER_STARTED" && errorCode(error) !== "E_ORDER_OVER") return false;
-    setPaying(null);
-    toast.error(`O pedido #${order.number} já entrou em preparo.`, {
-      ...POS_TOAST,
-      description: "Lance o que faltou como um pedido novo.",
-      action: { label: "Pedido novo", onClick: () => startNew(order) },
-    });
-    return true;
-  };
-
-  /** Empties the ticket after it went (or turned out to have gone already). */
-  const resetTicket = () => {
-    setLines([]);
-    setCustomerName("");
-    setCustomerPhone("");
-    setTicketOpen(false);
-    setPaying(null);
-    setSendingUnpaid(false);
-  };
-
-  /**
-   * A send that failed, told the same way for a new order and for items
-   * added to one. Resent after a lost response with another method: the
-   * first send went through (same ticket, same key), so it says so.
-   */
-  const sendFailed = (error: unknown, { scope, adding }: { scope: string; adding: boolean }) => {
-    if (errorCode(error) === "E_IDEMPOTENCY_KEY_REUSED") {
-      releaseIdempotencyKey(scope);
-      resetTicket();
-      toast.warning(
-        adding
-          ? "Estes itens já tinham sido adicionados. Confira o pagamento no quadro de pedidos."
-          : "Este pedido já tinha sido enviado. Confira a forma de pagamento no quadro de pedidos.",
-        POS_TOAST
-      );
-      return;
-    }
-    toast.error(
-      isConnectionError(error)
-        ? `Sem confirmação do servidor. Envie de novo: ${adding ? "os itens não serão duplicados" : "o pedido não será duplicado"}.`
-        : getErrorMessage(
-            error as { data?: { error?: string } },
-            adding ? "Não foi possível adicionar os itens." : "Não foi possível criar o pedido."
-          ),
-      POS_TOAST
-    );
-  };
-
-  const sendAdding = async (order: Order, counterMethod?: CounterPaymentMethod) => {
-    try {
-      // Paid now: what the cashier was shown (the ticket plus anything already due).
-      await addFromTicket(order, counterMethod, counterMethod ? toCollect(order) : undefined);
-      setPaying(null);
-      toast.success(
-        `Adicionado ao pedido #${order.number} · ${counterMethod ? `pago ${paidWith(counterMethod)}` : "receber depois"}`,
-        POS_TOAST
-      );
-      router.push(`/app/stores/${storeId}/orders`);
-    } catch (error) {
-      if (addRefused(error, order)) return;
-      // Someone else changed what is due: the dialog shows the new amount.
-      if (errorCode(error) === "E_AMOUNT_CHANGED") void refetchTodays();
-      sendFailed(error, { scope: `pos-add:${order.id}`, adding: true });
-    }
-  };
-
-  const send = async (counterMethod?: CounterPaymentMethod) => {
-    if (blocked) return;
-    if (addTo) return sendAdding(addTo, counterMethod);
-    try {
-      const order = await createFromTicket(counterMethod);
-      setPaying(null);
-      setSendingUnpaid(false);
-      toast.success(
-        `Pedido #${order.number} enviado · ${counterMethod ? `pago ${paidWith(counterMethod)}` : "receber depois"}`,
-        POS_TOAST
-      );
-    } catch (error) {
-      sendFailed(error, { scope: `pos:${storeId}`, adding: false });
-    }
-  };
-
-  /**
-   * "Enviar e receber depois": confirmed like the other methods, choosing
-   * when the customer pays: at pickup, or another day ("Pagar depois",
-   * fiado, which asks who to charge).
-   */
-  const [sendingUnpaid, setSendingUnpaid] = useState(false);
-  const [unpaidError, setUnpaidError] = useState<string | null>(null);
-  const unpaidTotal = useLastValue(total, () => sendingUnpaid);
-  const unpaidCount = useLastValue(count, () => sendingUnpaid);
-  const [markPayLater] = useMarkPayLaterMutation();
-  const sendUnpaid = async (confirm: UnpaidConfirm) => {
-    setUnpaidError(null);
-    if (blocked) {
-      setUnpaidError("Este pedido não pode ser enviado agora.");
-      return;
-    }
-    // At pickup: as before the dialog, it goes from the ticket (the button spins).
-    if (confirm.kind === "pickup") {
-      setSendingUnpaid(false);
-      return send();
-    }
-    const who = { name: confirm.name, phone: confirm.phone };
-    try {
-      let order = await createFromTicket(undefined, { payLater: true, who });
-      // The same ticket sent before another way (its answer lost): the API
-      // gave that order back, so it becomes "pagar depois" now.
-      if (!order.payLaterAt) order = await markPayLater({ storeId, orderId: order.id, ...who }).unwrap();
-      setSendingUnpaid(false);
-      toast.success(`Pedido #${order.number} enviado · pagar depois`, POS_TOAST);
-    } catch (error) {
-      if (errorCode(error) === "E_IDEMPOTENCY_KEY_REUSED" || isConnectionError(error)) {
-        setSendingUnpaid(false);
-        sendFailed(error, { scope: `pos:${storeId}`, adding: false });
-        return;
-      }
-      setUnpaidError(getErrorMessage(error as { data?: { error?: string } }, "Não foi possível enviar o pedido."));
-    }
-  };
-
-  /**
-   * "Enviar e cobrar na maquininha": the dialog opens on the ticket as it
-   * is; the order is created only when the charge is sent, so closing the
-   * dialog before that leaves the ticket untouched.
-   */
-  const [chargingTicket, setChargingTicket] = useState<{
-    total: number;
-    create: () => Promise<{ id: string; number: number; total: number; status: Order["status"] }>;
-  } | null>(null);
-  /**
-   * "Enviar pago em": the method can't be changed once the order goes, so a
-   * tap opens the confirmation with it chosen (and, in cash, the change).
-   */
-  const [paying, setPaying] = useState<CounterPaymentMethod | null>(null);
-  const payingShown = useLastValue(paying);
-  // Sending empties the ticket: the dialog keeps its amount while it closes.
-  const payingTotal = useLastValue(addTo ? toCollect(addTo) : total, () => paying !== null);
-  const payingOwed = useLastValue(addTo?.amountDue ?? 0, () => paying !== null);
-  const payingCount = useLastValue(count, () => paying !== null);
-
-  const sendAndCharge = () =>
-    setChargingTicket({
-      // Adding: the machine charges all that is due, shown before it is sent.
-      total: addTo ? toCollect(addTo) : total,
-      create: async () => {
-        if (addTo) {
-          // Added only when the charge is sent; the machine charges what is due.
-          try {
-            const order = await addFromTicket(addTo);
-            // The ticket went into the order: the next customer starts a new one.
-            leaveAdding();
-            return { id: order.id, number: order.number, total: order.amountDue, status: order.status };
-          } catch (error) {
-            if (addRefused(error, addTo)) setChargingTicket(null);
-            throw error;
-          }
-        }
-        const order = await createFromTicket(undefined, { payOnMachine: true });
-        // The status says whether the store held it from the kitchen until paid.
-        return { id: order.id, number: order.number, total: order.total, status: order.status };
-      },
-    });
+  const {
+    sending,
+    send,
+    onSend,
+    sendAndCharge,
+    paying,
+    unpaid,
+    chargingTicket,
+    closeChargingTicket,
+  } = usePosSend({
+    storeId,
+    ticket: { lines, customerName, customerPhone, total, count, emptyTicket, clearLines: () => setLines([]) },
+    addTo,
+    blocked,
+    leaveAdding,
+    startNew,
+    refetchTodays,
+    closeTicket: () => setTicketOpen(false),
+  });
 
   // The drawer keeps showing the ticket while it slides down after "Limpar"
   // or "Enviar" (both empty it at once).
@@ -428,13 +205,7 @@ export default function PosPage() {
     onEdit: editLine,
     canIncrease: (itemId: string) => leftFor(itemId) !== 0,
     onClear: clearTicket,
-    // Unpaid: adding to an order goes at once; a new order asks when it is paid.
-    onSend: (method?: CounterPaymentMethod) => {
-      if (method) return setPaying(method);
-      if (addTo) return void send();
-      setUnpaidError(null);
-      setSendingUnpaid(true);
-    },
+    onSend,
     onSendAndCharge: canCharge ? sendAndCharge : undefined,
     // The store sends a machine order to the kitchen only once it is approved.
     chargeFirst: Boolean(point?.kitchenAfterPayment) && !addTo,
@@ -560,26 +331,26 @@ export default function PosPage() {
 
       <SendUnpaidDialog
         storeId={storeId}
-        open={sendingUnpaid}
-        onClose={() => setSendingUnpaid(false)}
-        badge={`Novo pedido · ${unpaidCount} ${unpaidCount === 1 ? "item" : "itens"}`}
-        total={unpaidTotal}
+        open={unpaid.open}
+        onClose={unpaid.close}
+        badge={`Novo pedido · ${unpaid.count} ${unpaid.count === 1 ? "item" : "itens"}`}
+        total={unpaid.total}
         name={customerName}
         phone={customerPhone || null}
         busy={sending}
-        error={unpaidError}
-        onConfirm={(confirm) => void sendUnpaid(confirm)}
+        error={unpaid.error}
+        onConfirm={(confirm) => void unpaid.confirm(confirm)}
       />
 
       <ReceivePaymentDialog
-        open={paying !== null}
-        onClose={() => setPaying(null)}
+        open={paying.open}
+        onClose={paying.close}
         title={addTo ? `Adicionar ao pedido #${addTo.number}` : "Enviar o pedido pago"}
-        badge={`${addTo ? `Pedido #${addTo.number} · ${addTo.customerName}` : "Novo pedido"} · ${payingCount} ${payingCount === 1 ? "item" : "itens"}${payingOwed > 0 ? ` · inclui ${formatCurrencyBRL(payingOwed)} que faltava` : ""}`}
-        total={payingTotal}
+        badge={`${addTo ? `Pedido #${addTo.number} · ${addTo.customerName}` : "Novo pedido"} · ${paying.count} ${paying.count === 1 ? "item" : "itens"}${paying.owed > 0 ? ` · inclui ${formatCurrencyBRL(paying.owed)} que faltava` : ""}`}
+        total={paying.total}
         verb={addTo ? "Adicionar" : "Enviar"}
         canCharge={false}
-        initial={payingShown}
+        initial={paying.method}
         busy={sending}
         error={null}
         onConfirm={(choice) => choice !== "machine" && void send(choice)}
@@ -592,7 +363,7 @@ export default function PosPage() {
         resume={resuming}
         onClose={() => {
           setCharging(null);
-          setChargingTicket(null);
+          closeChargingTicket();
           setResuming(null);
         }}
       />
