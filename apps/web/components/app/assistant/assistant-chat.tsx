@@ -237,7 +237,7 @@ export function AssistantChat({
   effort: AssistantEffort;
   onEffortChange: (effort: AssistantEffort) => void;
   /** After each answer: the conversation exists and is the one to come back to. */
-  onAnswered?: () => void;
+  onAnswered?: (ok: boolean) => void;
   /** Pipo's face in the panel's header follows the chat. */
   onMoodChange?: (mood: PipoMood) => void;
   /** The header's spot, where Pipo flies to once the conversation starts. */
@@ -279,7 +279,7 @@ export function AssistantChat({
         // A change the assistant made: the panel's screens behind the sheet refetch.
         const wrote = changedData(message);
         dispatch(baseApi.util.invalidateTags([...assistantTagsAfterAnswer(storeId), ...(wrote ? panelTagsAfterWrite(storeId) : [])]));
-        onAnswered?.();
+        onAnswered?.(!isAbort && !isError);
       },
     });
 
@@ -310,6 +310,8 @@ export function AssistantChat({
     answered,
   });
   useEffect(() => onMoodChange?.(mood), [mood, onMoodChange]);
+  // Gone (another store, the assistant turned off): the button must not keep his last face.
+  useEffect(() => () => onMoodChange?.("idle"), [onMoodChange]);
   const reduce = useReducedMotion();
   const enter = (delay: number) =>
     reduce
@@ -331,7 +333,7 @@ export function AssistantChat({
   return (
     // Someone's there: Pipo wakes up (he dozes after a while alone).
     <div className="flex min-h-0 flex-1 flex-col" onPointerMove={wake} onPointerDown={wake} onKeyDown={wake}>
-      {messages.length > 0 && corner && createPortal(<PipoFigure size={PIPO_CORNER} mood={mood} paused={!open} />, corner)}
+      {messages.length > 0 && corner && createPortal(<PipoFigure size={PIPO_CORNER} mood={mood} paused={!open} interactive />, corner)}
       <div className="min-h-0 flex-1">
         {messages.length === 0 ? (
           <Empty className="h-full justify-center gap-4 border-0 px-4">

@@ -65,6 +65,13 @@ export function AssistantPanel() {
   // answer that arrived with the sheet closed waits to be seen.
   const [mood, setMood] = useState<PipoMood>("idle");
   const [unseen, setUnseen] = useState(false);
+  // Another store: nothing of the last one's chat on the button.
+  const [moodStore, setMoodStore] = useState(storeId);
+  if (storeId !== moodStore) {
+    setMoodStore(storeId);
+    setMood("idle");
+    setUnseen(false);
+  }
   const openRef = useRef(open);
   useEffect(() => {
     openRef.current = open;
@@ -172,7 +179,7 @@ function AssistantSheet({
   /** Pipo's face in the chat (kept by the panel: the header's button shows it too). */
   mood: PipoMood;
   onMoodChange: (mood: PipoMood) => void;
-  /** An answer ended (the button marks it when the sheet is closed). */
+  /** An answer ended well (the button marks it when the sheet is closed). */
   onAnswered: () => void;
   /** Going to the settings closes the sheet (the page is behind it). */
   onClose: () => void;
@@ -265,7 +272,12 @@ function AssistantSheet({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex items-center gap-2 border-b px-4 py-3">
-        <span ref={setCorner} className="flex shrink-0" style={{ width: PIPO_CORNER, height: PIPO_CORNER }}>
+        {/* Pipo's spot: closed while he is on the stage, it opens as he lands
+            and the title slides aside (and back as he leaves). */}
+        <span
+          ref={setCorner}
+          className="-mr-2 flex h-10 w-0 shrink-0 transition-[width,margin] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] has-[*]:mr-0 has-[*]:w-10 motion-reduce:transition-none"
+        >
           {loadingChat && <PipoFigure size={PIPO_CORNER} mood={mood} paused={!open} />}
         </span>
         <div className="flex min-w-0 flex-1 flex-col">
@@ -390,9 +402,9 @@ function AssistantSheet({
           onModelChange={setChosenModel}
           effort={effort}
           onEffortChange={setEffort}
-          onAnswered={() => {
+          onAnswered={(ok) => {
             writeAssistantPrefs(prefsScope, { conversationId: conversation.id });
-            onAnswered();
+            if (ok) onAnswered();
           }}
           onMoodChange={onMoodChange}
           corner={corner}

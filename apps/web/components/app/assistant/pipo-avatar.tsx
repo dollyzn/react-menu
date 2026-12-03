@@ -12,16 +12,16 @@ const FALLBACK: Palette = { color: "#c2661f", trimColor: "#e3b48f", screenColor:
 const SCREEN = "#fff6ec";
 
 let probe: CanvasRenderingContext2D | null | undefined;
-let cached: { raw: string; palette: Palette } | null = null;
+/** Read once, then again only when the theme changes (React asks for it on every render). */
+let current: Palette | null = null;
 
 /**
  * The shell in the theme's `--primary`. robot-heads reads only hex and
  * rgb(), and the tokens are oklch: a 1×1 canvas turns any CSS color into
  * its sRGB pixel. The trim is the same color halfway to white.
  */
-function readPalette(): Palette {
+function computePalette(): Palette {
   const raw = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim();
-  if (cached?.raw === raw) return cached.palette;
   probe ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   let palette = FALLBACK;
   if (probe && raw) {
@@ -33,13 +33,19 @@ function readPalette(): Palette {
     const mix = (value: number) => Math.round(value + (255 - value) * 0.5);
     palette = { color: `rgb(${r}, ${g}, ${b})`, trimColor: `rgb(${mix(r)}, ${mix(g)}, ${mix(b)})`, screenColor: SCREEN };
   }
-  cached = { raw, palette };
   return palette;
 }
 
+const readPalette = () => (current ??= computePalette());
+
 /** The theme lives in `<html>`'s class and style: a change there may change `--primary`. */
 function subscribe(onChange: () => void) {
-  const observer = new MutationObserver(onChange);
+  const observer = new MutationObserver(() => {
+    const next = computePalette();
+    if (current && next.color === current.color) return;
+    current = next;
+    onChange();
+  });
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
   return () => observer.disconnect();
 }
@@ -75,8 +81,8 @@ export function PipoAvatar({
       {...palette}
       paused={paused}
       interactive={interactive}
-      // Under ~48px the antenna's stem leaves the face too small to read.
-      antenna={size >= 48}
+      // Kept small too: in the header he is the stage's drawing scaled
+      // down, and dropping the antenna would make the head jump as he lands.
       floorShadow={floorShadow}
       aria-hidden
       className={className}
@@ -86,7 +92,7 @@ export function PipoAvatar({
 
 /** Pipo's size on the empty chat's stage; in the header he is the same drawing, scaled down. */
 export const PIPO_STAGE = 112;
-/** The header's spot. */
+/** The header's spot (the panel's slot opens to `w-10`/`h-10`: keep them equal). */
 export const PIPO_CORNER = 40;
 /** The same spring as a shared logo flying to its header (soft, no bounce to speak of). */
 const FLIGHT = { type: "spring" as const, stiffness: 200, damping: 30 };
@@ -115,6 +121,9 @@ export function PipoFigure({
     <motion.div
       layoutId="assistant-pipo"
       transition={reduce ? { duration: 0 } : FLIGHT}
+      // Only the stage/corner switch flies him: re-renders (the sheet
+      // opening or sliding, his mood) never re-measure him.
+      layoutDependency={size}
       className="relative shrink-0"
       style={{ width: size, height: size }}
     >
