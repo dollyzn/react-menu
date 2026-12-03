@@ -3,6 +3,7 @@ import type { JSONSchema7 } from 'ai'
 import { DateTime } from 'luxon'
 import type { AssistantApprovalPreview } from '@react-menu/contracts'
 import OrderStatus from '#enums/order_status'
+import CancelRequestStatus from '#enums/cancel_request_status'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import Order from '#models/order'
@@ -105,7 +106,7 @@ export async function orderByNumber(ctx: ToolContext, number: number, date?: str
     .preload('items', (items) => items.preload('addons').orderBy('id'))
     .preload('history', (history) => history.orderBy('id'))
     .preload('partner')
-    .preload('cancelRequests', (requests) => requests.where('status', 'pending'))
+    .preload('cancelRequests', (requests) => requests.where('status', CancelRequestStatus.PENDING))
     .first()
   if (!order) throw new ToolError(`Não achei o pedido #${number} de ${day}.`)
   return order
