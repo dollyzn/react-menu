@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
@@ -38,6 +38,14 @@ type FollowUps = { messageId: string; suggestions: string[] };
 
 /** How an answer ended. */
 export type AnswerOutcome = "answered" | "failed" | "stopped";
+
+/** The answer's text, for a preview outside the chat (the header's bubble). */
+const answerText = (message: AssistantUIMessage) =>
+  message.parts
+    .filter((part) => part.type === "text")
+    .map((part) => part.text)
+    .join(" ")
+    .trim();
 
 /**
  * The chat's connection to the API. The API keeps the conversation, so only
@@ -226,6 +234,7 @@ export function AssistantChat({
   onMoodChange,
   corner,
   open,
+  question,
 }: {
   storeId: string;
   conversationId: string;
@@ -240,13 +249,15 @@ export function AssistantChat({
   effort: AssistantEffort;
   onEffortChange: (effort: AssistantEffort) => void;
   /** After each answer: the conversation exists and is the one to come back to. */
-  onAnswered?: (outcome: AnswerOutcome) => void;
+  onAnswered?: (outcome: AnswerOutcome, text: string) => void;
   /** Pipo's face in the panel's header follows the chat. */
   onMoodChange?: (mood: PipoMood, answering: boolean) => void;
   /** The header's spot, where Pipo flies to once the conversation starts. */
   corner: HTMLElement | null;
   /** The sheet is on screen (closed, Pipo holds still). */
   open: boolean;
+  /** Asked as soon as the chat is up ("Perguntar ao Pipo" on a chart, the morning brief). */
+  question?: string;
 }) {
   const dispatch = useAppDispatch();
   // One transport per conversation (the chat is keyed by it); what it sends
@@ -285,7 +296,7 @@ export function AssistantChat({
         // A change the assistant made: the panel's screens behind the sheet refetch.
         const wrote = changedData(message);
         dispatch(baseApi.util.invalidateTags([...assistantTagsAfterAnswer(storeId), ...(wrote ? panelTagsAfterWrite(storeId) : [])]));
-        onAnswered?.(isAbort ? "stopped" : isError ? "failed" : "answered");
+        onAnswered?.(isAbort ? "stopped" : isError ? "failed" : "answered", answerText(message));
       },
     });
 
@@ -339,12 +350,30 @@ export function AssistantChat({
     });
   };
 
+  // Once, and not past the day's limit. A tick later: useChat stops its chat
+  // when unmounted, and development's double effects unmount once right away
+  // (a message sent at mount would be aborted there).
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!question || asked.current || limitReached) return;
+    const timer = setTimeout(() => {
+      asked.current = true;
+      void sendMessage({ text: question });
+    });
+    return () => clearTimeout(timer);
+  }, [question, limitReached, sendMessage]);
+
+  // On the stage only when nothing was said and nothing is about to be: a
+  // question from elsewhere starts in the thread, Pipo already in the corner
+  // (no flight while the sheet slides in).
+  const staged = messages.length === 0 && (!question || limitReached);
+
   return (
     // Someone's there: Pipo wakes up (he dozes after a while alone).
     <div className="flex min-h-0 flex-1 flex-col" onPointerMove={wake} onPointerDown={wake} onKeyDown={wake}>
-      {messages.length > 0 && corner && createPortal(<PipoFigure size={PIPO_CORNER} mood={mood} paused={!open} interactive />, corner)}
+      {!staged && corner && createPortal(<PipoFigure size={PIPO_CORNER} mood={mood} paused={!open} interactive />, corner)}
       <div className="min-h-0 flex-1">
-        {messages.length === 0 ? (
+        {staged ? (
           <Empty className="h-full justify-center gap-4 border-0 px-4">
             <EmptyHeader>
               <EmptyMedia className="relative isolate mb-4">

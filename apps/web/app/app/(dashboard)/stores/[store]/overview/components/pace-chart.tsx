@@ -1,8 +1,9 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import type { DashboardToday } from "@react-menu/contracts";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { formatCurrencyBRL } from "@/utils/string";
 
@@ -48,7 +49,7 @@ function LineKey({ color, muted }: { color: string; muted?: boolean }) {
   return <span aria-hidden className="h-0.5 w-3.5 rounded-full" style={{ background: color, opacity: muted ? 0.6 : 1 }} />;
 }
 
-export function PaceChart({ data }: { data: DashboardToday }) {
+export function PaceChart({ data, action }: { data: DashboardToday; action?: ReactNode }) {
   const points = window(data.pace);
   const { label: lastWeekLabel, on: onLastWeek } = sameDayLastWeek(data.date);
   const nowHour = data.pace.findLastIndex((point) => point.today !== null);
@@ -62,6 +63,7 @@ export function PaceChart({ data }: { data: DashboardToday }) {
           Faturamento acumulado: {formatCurrencyBRL(data.sales.revenue)} até agora,{" "}
           {formatCurrencyBRL(lastWeekNow)} {onLastWeek} a esta hora
         </CardDescription>
+        {action && <CardAction>{action}</CardAction>}
         <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 text-xs text-muted-foreground" aria-hidden>
           <span className="inline-flex items-center gap-1.5">
             <LineKey color="var(--primary)" />

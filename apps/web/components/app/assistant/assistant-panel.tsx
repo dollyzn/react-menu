@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { History, RotateCw, Settings2, SquarePen, Trash2, X } from "lucide-react";
@@ -37,24 +37,69 @@ import {
   useLazyGetAssistantConversationQuery,
 } from "@/redux/features/assistant/assistantApi";
 import { ASSISTANT_NAME, PIPO_MOOD_LABELS, type PipoMood } from "@/lib/pipo";
+import { onPipoAsk } from "@/lib/pipo-ask";
+import { BRIEF_QUESTION } from "@/lib/pipo-news";
+import { cn } from "@/lib/utils";
+import { usePipoAvailable } from "./ask-pipo";
 import { type AnswerOutcome, AssistantChat } from "./assistant-chat";
-import { PIPO_CORNER, PIPO_STAGE, PipoFigure } from "./pipo-avatar";
+import { PIPO_CORNER, PIPO_STAGE, PipoFigure, pipoPartyColors } from "./pipo-avatar";
+import { PipoBubble, type PipoBubbleContent } from "./pipo-bubble";
 import { PipoGlyph } from "./pipo-glyph";
+import { RollingLabel } from "./rolling-label";
+import { type PipoNews, usePipoNews } from "./use-pipo-news";
 
-type Conversation = { id: string; messages: AssistantUIMessage[] };
+type Conversation = { id: string; messages: AssistantUIMessage[]; question?: string };
 
-const newConversation = (): Conversation => ({ id: randomId(), messages: [] });
+const newConversation = (question?: string): Conversation => ({ id: randomId(), messages: [], question });
+
+/** A question for the sheet ("Perguntar ao Pipo"): a new id is a new question. */
+type Ask = { id: number; text: string };
+
+/** What the button says while an answer comes in with the sheet closed (other faces: "Pensando…"). */
+const BUSY_LABELS: Partial<Record<PipoMood, string>> = {
+  searching: "Consultando…",
+  speaking: "Escrevendo…",
+  working: "Alterando…",
+};
+/** Faces that read as something he is doing (a passing face, like a failed tool's, doesn't). */
+const DOING: PipoMood[] = ["thinking", "searching", "speaking", "working"];
+
+/** An answer's start, as plain text (the bubble shows a few lines). */
+const preview = (text: string) =>
+  text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`#>|]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** Confetti popping around Pipo's face, in his colors (none with reduced motion). */
+async function throwParty(face: HTMLElement | null) {
+  if (!face || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const { default: confetti } = await import("canvas-confetti");
+  const rect = face.getBoundingClientRect();
+  const origin = { x: (rect.left + rect.width / 2) / window.innerWidth, y: (rect.top + rect.height / 2) / window.innerHeight };
+  const colors = pipoPartyColors();
+  const burst = { origin, colors, zIndex: 60, disableForReducedMotion: true, scalar: 0.85, ticks: 200, gravity: 0.8 };
+  void confetti({ ...burst, particleCount: 70, spread: 360, startVelocity: 22 });
+  setTimeout(() => void confetti({ ...burst, particleCount: 40, angle: 300, spread: 100, startVelocity: 30 }), 160);
+}
 
 /**
  * The store assistant in the panel header: a button (and Ctrl/⌘ + J) that
  * opens it in a side sheet, for managers and attendants. The conversation
  * stays while the sheet is closed; the history menu reopens older ones.
+ * The button also speaks for him when the sheet is closed: what he is
+ * doing, an answer that arrived (a bubble with its start), and for
+ * managers the day's milestones (confetti) and the morning brief.
+ * "Perguntar ao Pipo" anywhere in the panel (`askPipo`) comes here.
  */
 export function AssistantPanel() {
   const params = useParams<{ store?: string }>();
   const storeId = params.store ?? null;
   const role = useStoreRole(storeId ?? "");
   const userId = useAppSelector((state) => state.auth.user?.id);
+  const firstName = useAppSelector((state) => state.auth.user?.name?.split(" ")[0]);
   const allowed = storeId !== null && (role === "manager" || role === "attendant");
   const [open, setOpenState] = useState(false);
   // Mounted on the first open, then kept (closing the sheet keeps the
@@ -69,75 +114,232 @@ export function AssistantPanel() {
     (mood: PipoMood, busy: boolean) => setPipo((current) => (current.mood === mood && current.busy === busy ? current : { mood, busy })),
     []
   );
-  /** An answer that ended with the sheet closed: answered, or failed. */
-  const [unseen, setUnseen] = useState<"answered" | "failed" | null>(null);
+  /** An answer that ended with the sheet closed: answered, or failed (with its text). */
+  const [unseen, setUnseen] = useState<{ outcome: "answered" | "failed"; text: string } | null>(null);
+  /** Its bubble is up (it goes after a while; the dot stays until the sheet opens). */
+  const [peek, setPeek] = useState(false);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const news = usePipoNews({ storeId, userId, manager: allowed && role === "manager" });
+  // Asked only for the brief's "Conversar sobre isso" (the sheet asks it when it opens).
+  const available = usePipoAvailable(news.news?.kind === "brief");
+  /** A milestone being celebrated (told once: kept here while its bubble is up). */
+  const [party, setParty] = useState<Extract<PipoNews, { kind: "celebrate" }> | null>(null);
+  /** Each new thing for the person makes him hop on the button. */
+  const [hops, setHops] = useState(0);
   // Another store: nothing of the last one's chat on the button.
   const [moodStore, setMoodStore] = useState(storeId);
   if (storeId !== moodStore) {
     setMoodStore(storeId);
     setPipo({ mood: "idle", busy: false });
     setUnseen(null);
+    setPeek(false);
+    setParty(null);
   }
   const openRef = useRef(open);
+  const busyRef = useRef(pipo.busy);
   useEffect(() => {
     openRef.current = open;
-  }, [open]);
-  const setOpen = (value: boolean | ((current: boolean) => boolean)) => {
+    busyRef.current = pipo.busy;
+  }, [open, pipo.busy]);
+  const setOpen = useCallback((value: boolean | ((current: boolean) => boolean)) => {
     setOpenState(value);
     setUnseen(null);
-  };
+    setPeek(false);
+    // A party seen with the sheet open is over (and never thrown twice).
+    setParty(null);
+  }, []);
   const busy = pipo.busy;
-  const news = unseen === "failed" ? " (não conseguiu responder)" : unseen ? " (resposta nova)" : busy ? " (respondendo)" : "";
+  const buttonNews = unseen?.outcome === "failed" ? " (não conseguiu responder)" : unseen ? " (resposta nova)" : busy ? " (respondendo)" : "";
 
   useEffect(() => {
     if (!allowed) return;
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "j") {
         event.preventDefault();
-        setOpenState((value) => !value);
-        setUnseen(null);
+        setOpen((value) => !value);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [allowed]);
+  }, [allowed, setOpen]);
+
+  // "Perguntar ao Pipo": the sheet opens and asks it in a new conversation;
+  // an answer still coming in isn't cut short for it.
+  const askNow = useCallback(
+    (text: string) => {
+      setOpen(true);
+      if (busyRef.current) {
+        toast.info(`O ${ASSISTANT_NAME} está terminando uma resposta. Pergunte de novo quando ele acabar.`);
+        return;
+      }
+      setAsk((current) => ({ id: (current?.id ?? 0) + 1, text }));
+    },
+    [setOpen]
+  );
+  useEffect(() => (allowed ? onPipoAsk(askNow) : undefined), [allowed, askNow]);
+
+  // A milestone reached: told now, once (the news remembers it), with a party.
+  if (!open && !peek && !party && news.news?.kind === "celebrate") {
+    setParty(news.news);
+    setHops(hops + 1);
+  }
+  const faceRef = useRef<HTMLSpanElement>(null);
+  const { done } = news;
+  const celebrate = useEffectEvent((told: string[]) => {
+    done(told);
+  });
+  useEffect(() => {
+    if (!party) return;
+    celebrate(party.all);
+    // From his face once the bubble has landed (it springs in from the button).
+    const timer = setTimeout(() => void throwParty(faceRef.current), 260);
+    return () => clearTimeout(timer);
+  }, [party]);
+
+  // What he says from the button, one thing at a time: the answer, a party, the brief.
+  let bubble: PipoBubbleContent | null = null;
+  let closeBubble: (timedOut: boolean) => void = () => undefined;
+  if (!open && unseen && peek) {
+    const text = preview(unseen.text);
+    bubble =
+      unseen.outcome === "failed"
+        ? {
+            key: "answer-failed",
+            mood: "error",
+            title: "Não consegui responder",
+            body: "Algo deu errado no meio do caminho. Abra para tentar de novo.",
+            actions: <Button size="sm" onClick={() => setOpen(true)}>Ver o que houve</Button>,
+            autoHideMs: 10_000,
+          }
+        : {
+            key: "answer",
+            mood: "happy",
+            title: `${ASSISTANT_NAME} respondeu`,
+            body: text ? <span className="line-clamp-3">{text}</span> : "Sua resposta está pronta.",
+            actions: <Button size="sm" onClick={() => setOpen(true)}>Ver resposta</Button>,
+            autoHideMs: 10_000,
+          };
+    closeBubble = () => setPeek(false);
+  } else if (!open && party) {
+    bubble = { key: `party:${party.key}`, mood: "happy", title: party.milestone.title, body: party.milestone.text, autoHideMs: 9_000 };
+    closeBubble = () => setParty(null);
+  } else if (!open && news.news?.kind === "brief") {
+    const brief = news.news;
+    bubble = {
+      key: "brief",
+      mood: "speaking",
+      title: `${brief.greeting}${firstName ? `, ${firstName}` : ""}! O resumo de hoje:`,
+      body: (
+        <ul className="grid gap-1">
+          {brief.lines.map((line) => (
+            <li key={line} className="flex gap-2">
+              <span aria-hidden className="mt-2 size-1 shrink-0 rounded-full bg-primary" />
+              {line}
+            </li>
+          ))}
+        </ul>
+      ),
+      footer: (
+        <>
+          <Button
+            size="xs"
+            variant="link"
+            className="px-0 text-muted-foreground"
+            onClick={() => {
+              news.silence();
+              done(["brief"]);
+              toast.success(`Combinado: o ${ASSISTANT_NAME} não manda mais resumos e comemorações neste navegador.`);
+            }}
+          >
+            Não mostrar mais
+          </Button>
+          {available ? (
+            <Button
+              size="sm"
+              onClick={() => {
+                done(["brief"]);
+                askNow(BRIEF_QUESTION);
+              }}
+            >
+              Conversar sobre isso
+            </Button>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => done(["brief"])}>
+              Entendi
+            </Button>
+          )}
+        </>
+      ),
+    };
+    closeBubble = () => done(["brief"]);
+  }
+  // The brief's arrival makes him hop too (the answer's does, in onAnswered).
+  const [hopFor, setHopFor] = useState<string | null>(null);
+  if (bubble?.key === "brief" && hopFor !== "brief") {
+    setHopFor("brief");
+    setHops(hops + 1);
+  }
+  // Stable for the bubble's timer; the latest close is read when it runs.
+  const closeRef = useRef(closeBubble);
+  useEffect(() => {
+    closeRef.current = closeBubble;
+  });
+  const onCloseBubble = useCallback((timedOut: boolean) => closeRef.current(timedOut), []);
+
+  const label = unseen?.outcome === "failed" ? "Não deu certo" : unseen ? "Respondeu!" : busy && !open ? (BUSY_LABELS[pipo.mood] ?? "Pensando…") : ASSISTANT_NAME;
 
   if (!allowed) return null;
   return (
     <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={`Abrir o ${ASSISTANT_NAME}, o assistente${news}`}
-              className="group/pipo relative text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"
-              onClick={() => setOpen(true)}
-            />
-          }
-        >
-          <PipoGlyph busy={busy} unseen={unseen !== null} />
-          <span className="max-sm:hidden">{ASSISTANT_NAME}</span>
-          {unseen && (
-            <span aria-hidden className="absolute top-1 right-1 flex size-2">
-              <span className="absolute inset-0 animate-ping rounded-full bg-primary-foreground opacity-75 motion-reduce:animate-none" />
-              <span className="relative size-2 rounded-full bg-primary-foreground" />
+      <div className="relative">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`Abrir o ${ASSISTANT_NAME}, o assistente${buttonNews}`}
+                className={cn(
+                  "group/pipo relative text-primary-foreground transition-[background-color,color,box-shadow] duration-300 hover:bg-primary-foreground/10 hover:text-primary-foreground",
+                  // Something to see: the button turns to the bar's light color.
+                  unseen && "rounded-full bg-primary-foreground text-primary shadow-sm hover:bg-primary-foreground/90 hover:text-primary",
+                  busy && !open && !unseen && "bg-primary-foreground/10"
+                )}
+                onClick={() => setOpen(true)}
+              />
+            }
+          >
+            <span key={hops} className={cn("inline-flex", hops > 0 && "animate-pipo-hop motion-reduce:animate-none")}>
+              <PipoGlyph busy={busy} unseen={unseen !== null} />
             </span>
-          )}
-        </TooltipTrigger>
-        <TooltipContent className="flex items-center gap-2">
-          {unseen === "failed"
-            ? `${ASSISTANT_NAME} não conseguiu responder`
-            : unseen
-              ? `${ASSISTANT_NAME} respondeu`
-              : busy ? `${ASSISTANT_NAME} está respondendo…` : `${ASSISTANT_NAME}, o assistente`}
-          <KbdGroup>
-            <Kbd>Ctrl</Kbd>
-            <Kbd>J</Kbd>
-          </KbdGroup>
-        </TooltipContent>
-      </Tooltip>
+            <RollingLabel text={label} className="max-sm:hidden" />
+            {unseen && (
+              <span aria-hidden className="absolute -top-0.5 -right-0.5 flex size-2.5">
+                <span className="absolute inset-0 animate-ping rounded-full bg-primary-foreground opacity-75 motion-reduce:animate-none" />
+                <span className={cn("relative size-2.5 rounded-full ring-2 ring-primary", unseen.outcome === "failed" ? "bg-destructive" : "bg-primary-foreground")} />
+              </span>
+            )}
+          </TooltipTrigger>
+          <TooltipContent className="flex items-center gap-2">
+            {unseen?.outcome === "failed"
+              ? `${ASSISTANT_NAME} não conseguiu responder`
+              : unseen
+                ? `${ASSISTANT_NAME} respondeu`
+                : busy
+                  ? `${ASSISTANT_NAME} está ${DOING.includes(pipo.mood) ? PIPO_MOOD_LABELS[pipo.mood] : "respondendo"}…`
+                  : `${ASSISTANT_NAME}, o assistente`}
+            <KbdGroup>
+              <Kbd>Ctrl</Kbd>
+              <Kbd>J</Kbd>
+            </KbdGroup>
+          </TooltipContent>
+        </Tooltip>
+        <PipoBubble bubble={bubble} onClose={onCloseBubble} faceRef={faceRef} />
+      </div>
+      {/* What the bubble says, for screen readers (it comes without focus). */}
+      <span role="status" className="sr-only">
+        {bubble ? `${ASSISTANT_NAME}: ${bubble.title}` : ""}
+      </span>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent
           keepMounted
@@ -160,10 +362,16 @@ export function AssistantPanel() {
                 storeId={storeId}
                 role={role}
                 open={open}
+                ask={ask}
                 mood={pipo.mood}
                 onMoodChange={reportPipo}
-                // Stopped by the person: nothing to tell them.
-                onAnswered={(outcome) => outcome !== "stopped" && !openRef.current && setUnseen(outcome)}
+                onAnswered={(outcome, text) => {
+                  // Stopped by the person, or seen as it came: nothing to tell them.
+                  if (outcome === "stopped" || openRef.current) return;
+                  setUnseen({ outcome, text });
+                  setPeek(true);
+                  setHops((value) => value + 1);
+                }}
                 onClose={() => setOpen(false)}
               />
             )}
@@ -178,6 +386,7 @@ function AssistantSheet({
   storeId,
   role,
   open,
+  ask,
   mood: chatMood,
   onMoodChange,
   onAnswered,
@@ -187,11 +396,13 @@ function AssistantSheet({
   role: "manager" | "attendant" | "kitchen" | null;
   /** The sheet is on screen (closed, it stays mounted: Pipo stops moving). */
   open: boolean;
+  /** The newest "Perguntar ao Pipo": asked in a new conversation once the chat is up. */
+  ask: Ask | null;
   /** Pipo's face in the chat (kept by the panel: the header's button shows it too). */
   mood: PipoMood;
   onMoodChange: (mood: PipoMood, answering: boolean) => void;
   /** An answer ended (the button marks it when the sheet is closed). */
-  onAnswered: (outcome: AnswerOutcome) => void;
+  onAnswered: (outcome: AnswerOutcome, text: string) => void;
   /** Going to the settings closes the sheet (the page is behind it). */
   onClose: () => void;
 }) {
@@ -248,6 +459,13 @@ function AssistantSheet({
   const off = Boolean(status.data && !status.data.enabled);
   const loadingChat = status.isLoading || restoring;
   const mood: PipoMood = status.isError && !status.data ? "error" : off ? "sleeping" : loadingChat ? "searching" : chatMood;
+  // A question from elsewhere in the panel: a new conversation once the chat
+  // can take it (after a remembered one is restored, not replaced by it).
+  const [askedId, setAskedId] = useState(0);
+  if (ask && ask.id !== askedId && !loadingChat && status.data?.enabled) {
+    setAskedId(ask.id);
+    setConversation(newConversation(ask.text));
+  }
   // The header's spot for Pipo: the chat puts him there (a portal) once the
   // conversation starts; while it loads he waits there himself.
   const [corner, setCorner] = useState<HTMLElement | null>(null);
@@ -430,13 +648,14 @@ function AssistantSheet({
           onModelChange={setChosenModel}
           effort={effort}
           onEffortChange={setEffort}
-          onAnswered={(outcome) => {
+          onAnswered={(outcome, text) => {
             writeAssistantPrefs(prefsScope, { conversationId: conversation.id });
-            onAnswered(outcome);
+            onAnswered(outcome, text);
           }}
           onMoodChange={onMoodChange}
           corner={corner}
           open={open}
+          question={conversation.question}
         />
       )}
       <AlertDialogDestructive
