@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatStatus } from "ai";
 import type { AssistantUIMessage } from "@/lib/assistant";
-import { DOZE_MS, failedTools, FLASH_MS, pipoMood, type PipoMood, WORKING_MIN_MS } from "@/lib/pipo";
+import { awaitingApproval, DOZE_MS, failedTools, FLASH_MS, HOLD_MS, pipoMood, type PipoMood } from "@/lib/pipo";
 
 type Flash = { mood: PipoMood; id: number };
 
@@ -21,6 +21,7 @@ export function usePipoMood({
   exhausted,
   suggesting,
   answered,
+  stopped,
 }: {
   status: ChatStatus;
   message: AssistantUIMessage | undefined;
@@ -30,6 +31,8 @@ export function usePipoMood({
   suggesting: boolean;
   /** Answers that ended well so far: each new one is a moment of happy face. */
   answered: number;
+  /** Answers the person stopped so far. */
+  stopped: number;
 }) {
   const [flash, setFlash] = useState<Flash | null>(null);
 
@@ -47,18 +50,30 @@ export function usePipoMood({
     setFlash({ mood: "happy", id: answered });
   }
 
-  // A change shows its face long enough to be seen; the happy face at the
-  // end waits for it (a failed tool's face doesn't).
+  // A tool shows its face long enough to be seen (reading the system, making
+  // a change); the happy face at the end waits for it (a failed tool's
+  // face doesn't). A read right after a change doesn't cut the change short.
   const live = pipoMood({ status, message, error, flash: null, drafting, exhausted, suggesting, dozing: false });
   const [hold, setHold] = useState<Flash | null>(null);
   const [holds, setHolds] = useState(0);
-  if (live === "working" && hold?.mood !== "working") {
-    setHolds(holds + 1);
-    setHold({ mood: "working", id: holds + 1 });
+  // Held from the moment he takes the face, once: a long read isn't held again after it ends.
+  const [lastLive, setLastLive] = useState(live);
+  if (live !== lastLive) {
+    setLastLive(live);
+    if (HOLD_MS[live] && hold?.mood !== "working") {
+      setHolds(holds + 1);
+      setHold({ mood: live, id: holds + 1 });
+    }
   }
+  // Reading ends at once when the person has something to do or stopped it:
+  // a change's card waiting (its input streamed in looked like a read).
+  const [seenStopped, setSeenStopped] = useState(stopped);
+  const stoppedNow = stopped !== seenStopped;
+  if (stoppedNow) setSeenStopped(stopped);
+  if (hold?.mood === "searching" && (stoppedNow || (status === "ready" && awaitingApproval(message)))) setHold(null);
   useEffect(() => {
     if (!hold) return;
-    const timer = setTimeout(() => setHold((current) => (current?.id === hold.id ? null : current)), WORKING_MIN_MS);
+    const timer = setTimeout(() => setHold((current) => (current?.id === hold.id ? null : current)), HOLD_MS[hold.mood]);
     return () => clearTimeout(timer);
   }, [hold]);
 

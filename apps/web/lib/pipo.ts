@@ -12,10 +12,10 @@ export type PipoMood = "idle" | "thinking" | "searching" | "listening" | "speaki
 export const FLASH_MS: Partial<Record<PipoMood, number>> = { error: 2600, happy: 1800 };
 
 /**
- * A change runs in a blink: its face stays at least this long so it is
- * seen (the end of the answer waits for it).
+ * Tools run in a blink: their faces stay at least this long so they are
+ * seen (what comes next waits, the happy face at the end too).
  */
-export const WORKING_MIN_MS = 1600;
+export const HOLD_MS: Partial<Record<PipoMood, number>> = { working: 1600, searching: 1200 };
 
 /** Pipo dozes off after this long with nothing going on (any touch wakes him). */
 export const DOZE_MS = 45_000;
@@ -23,6 +23,10 @@ export const DOZE_MS = 45_000;
 /** Tools that failed in a message (Pipo makes a face for each new one). */
 export const failedTools = (message: AssistantUIMessage | undefined) =>
   message?.role === "assistant" ? message.parts.filter((part) => isToolPart(part) && part.state === "output-error").length : 0;
+
+/** A change waits for the person's Aprovar/Recusar on its card. */
+export const awaitingApproval = (message: AssistantUIMessage | undefined) =>
+  message?.role === "assistant" && message.parts.some((part) => isToolPart(part) && part.state === "approval-requested");
 
 /** An approved change being made: from the approval (the chat sends it) to its result. */
 const changing = (message: AssistantUIMessage | undefined) =>
@@ -89,8 +93,7 @@ export function pipoMood({
   if (status === "streaming") return streamingMood(message);
   if (exhausted) return "sleeping";
   if (suggesting) return "thinking";
-  const waiting = message?.role === "assistant" && message.parts.some((part) => isToolPart(part) && part.state === "approval-requested");
-  if (waiting || drafting) return "listening";
+  if (awaitingApproval(message) || drafting) return "listening";
   return dozing ? "sleeping" : "idle";
 }
 

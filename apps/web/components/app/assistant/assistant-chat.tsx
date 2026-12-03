@@ -261,6 +261,8 @@ export function AssistantChat({
   const [drafting, setDrafting] = useState(false);
   /** Answers that ended well (each one a moment of happy face). */
   const [answered, setAnswered] = useState(0);
+  /** Answers the person stopped (a face held for a tool ends with them). */
+  const [stopped, setStopped] = useState(0);
   const { messages, sendMessage, status, stop, error, regenerate, addToolApprovalResponse, clearError } =
     useChat<AssistantUIMessage>({
       id: conversationId,
@@ -270,6 +272,7 @@ export function AssistantChat({
       onFinish: ({ message, isAbort, isError }) => {
         // Next questions written for this answer; not while a change waits (the card is the next step).
         const waiting = message.parts.some((part) => isToolPart(part) && part.state === "approval-requested");
+        if (isAbort) setStopped((count) => count + 1);
         if (!isAbort && !isError && !waiting) {
           setAnswered((count) => count + 1);
           setSuggesting(message.id);
@@ -311,6 +314,7 @@ export function AssistantChat({
     exhausted: limitReached,
     suggesting: loadingFollowUps,
     answered,
+    stopped,
   });
   // The panel's button shows him too; "answering" is the request itself (writing
   // the next questions looks like thinking, but nothing is being answered).
