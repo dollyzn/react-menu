@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
 import { ChevronLeft, ChevronRight, RotateCw, Sparkles, TriangleAlert } from "lucide-react";
@@ -26,6 +27,12 @@ import { assistantTagsAfterAnswer, panelTagsAfterWrite, useSuggestAssistantQuest
 import { useAppDispatch } from "@/redux/hooks";
 import { AssistantMessage, changedData, UserMessage } from "./assistant-message";
 import { PromptInput, type PromptPhoto, type SessionContext } from "./prompt-input";
+import { PIPO_CORNER, PIPO_STAGE, PipoFigure } from "./pipo-avatar";
+import { usePipoMood } from "./use-pipo-mood";
+import { ASSISTANT_NAME, type PipoMood } from "@/lib/pipo";
+
+/** The stage's entrances: a long, soft ease-out. */
+const EASE = [0.16, 1, 0.3, 1] as const;
 
 type FollowUps = { messageId: string; suggestions: string[] };
 
@@ -213,6 +220,9 @@ export function AssistantChat({
   effort,
   onEffortChange,
   onAnswered,
+  onMoodChange,
+  corner,
+  open,
 }: {
   storeId: string;
   conversationId: string;
@@ -228,6 +238,12 @@ export function AssistantChat({
   onEffortChange: (effort: AssistantEffort) => void;
   /** After each answer: the conversation exists and is the one to come back to. */
   onAnswered?: () => void;
+  /** Pipo's face in the panel's header follows the chat. */
+  onMoodChange?: (mood: PipoMood) => void;
+  /** The header's spot, where Pipo flies to once the conversation starts. */
+  corner: HTMLElement | null;
+  /** The sheet is on screen (closed, Pipo holds still). */
+  open: boolean;
 }) {
   const dispatch = useAppDispatch();
   // One transport per conversation (the chat is keyed by it); what it sends
@@ -239,6 +255,9 @@ export function AssistantChat({
   const [followUps, setFollowUps] = useState<FollowUps | null>(null);
   /** The answer whose next questions are being written (the strip shows it). */
   const [suggesting, setSuggesting] = useState<string | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  /** Answers that ended well (each one a moment of happy face). */
+  const [answered, setAnswered] = useState(0);
   const { messages, sendMessage, status, stop, error, regenerate, addToolApprovalResponse, clearError } =
     useChat<AssistantUIMessage>({
       id: conversationId,
@@ -249,6 +268,7 @@ export function AssistantChat({
         // Next questions written for this answer; not while a change waits (the card is the next step).
         const waiting = message.parts.some((part) => isToolPart(part) && part.state === "approval-requested");
         if (!isAbort && !isError && !waiting) {
+          setAnswered((count) => count + 1);
           setSuggesting(message.id);
           void suggest({ storeId, id: conversationId, model })
             .unwrap()
@@ -280,6 +300,25 @@ export function AssistantChat({
   const session = sessionOf(messages, models, model);
   const lastMessage = messages.at(-1);
   const lastChanged = lastMessage?.role === "assistant" && changedData(lastMessage);
+  const { mood, wake } = usePipoMood({
+    status,
+    message: lastMessage,
+    error: Boolean(errorText),
+    drafting,
+    exhausted: limitReached,
+    suggesting: loadingFollowUps,
+    answered,
+  });
+  useEffect(() => onMoodChange?.(mood), [mood, onMoodChange]);
+  const reduce = useReducedMotion();
+  const enter = (delay: number) =>
+    reduce
+      ? {}
+      : {
+          initial: { opacity: 0, y: 8, filter: "blur(6px)" },
+          animate: { opacity: 1, y: 0, filter: "blur(0px)" },
+          transition: { duration: 0.5, delay, ease: EASE },
+        };
 
   const send = (text: string, photos: PromptPhoto[] = []) => {
     clearError();
@@ -290,32 +329,55 @@ export function AssistantChat({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    // Someone's there: Pipo wakes up (he dozes after a while alone).
+    <div className="flex min-h-0 flex-1 flex-col" onPointerMove={wake} onPointerDown={wake} onKeyDown={wake}>
+      {messages.length > 0 && corner && createPortal(<PipoFigure size={PIPO_CORNER} mood={mood} paused={!open} />, corner)}
       <div className="min-h-0 flex-1">
         {messages.length === 0 ? (
           <Empty className="h-full justify-center gap-4 border-0 px-4">
             <EmptyHeader>
-              <EmptyMedia variant="icon" className="bg-primary/10 text-primary">
-                <Sparkles />
+              <EmptyMedia className="relative isolate mb-4">
+                {/* A soft glow comes up behind him on the stage. */}
+                <motion.span
+                  aria-hidden
+                  className="absolute inset-[-25%] -z-10 rounded-full bg-[radial-gradient(circle,color-mix(in_oklab,var(--primary)_28%,transparent),transparent_68%)] blur-xl"
+                  initial={reduce ? false : { opacity: 0, scale: 0.8 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ duration: 0.8, ease: EASE }}
+                />
+                <PipoFigure size={PIPO_STAGE} mood={mood} paused={!open} interactive />
               </EmptyMedia>
-              <EmptyTitle>Como posso ajudar?</EmptyTitle>
+              <motion.div {...enter(0.15)}>
+                <EmptyTitle>Oi, eu sou o {ASSISTANT_NAME}! Como posso ajudar?</EmptyTitle>
+              </motion.div>
+              <motion.div {...enter(0.25)}>
               <EmptyDescription>
                 {role === "manager"
                   ? "Eu consulto o sistema por você: vendas, estoque, pedidos, fiado, cardápio e grupos de escolha. Antes de mudar qualquer coisa, mostro o que vai mudar e espero você aprovar."
                   : "Eu consulto por você os pedidos de agora, o cardápio e se a loja está aberta."}
               </EmptyDescription>
+              </motion.div>
             </EmptyHeader>
             <EmptyContent className="w-full max-w-sm">
               <div className="flex w-full flex-col gap-2">
-                {suggestions.slice(0, 4).map((text) => (
-                  <Button key={text} variant="outline" className="h-auto justify-start py-2 text-left font-normal whitespace-normal" disabled={limitReached} onClick={() => send(text)}>
-                    {text}
-                  </Button>
+                {suggestions.slice(0, 4).map((text, index) => (
+                  <motion.div
+                    key={text}
+                    initial={reduce ? false : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.4, delay: 0.35 + index * 0.06, ease: EASE }}
+                  >
+                    <Button variant="outline" className="h-auto w-full justify-start py-2 text-left font-normal whitespace-normal" disabled={limitReached} onClick={() => send(text)}>
+                      {text}
+                    </Button>
+                  </motion.div>
                 ))}
               </div>
             </EmptyContent>
           </Empty>
         ) : (
+          // The thread fades in while Pipo flies to the corner.
+          <motion.div className="h-full" initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.35, ease: EASE }}>
           <MessageScrollerProvider autoScroll>
             <MessageScroller>
               <MessageScrollerViewport>
@@ -352,6 +414,7 @@ export function AssistantChat({
               <MessageScrollerButton aria-label="Ir para o fim da conversa" />
             </MessageScroller>
           </MessageScrollerProvider>
+          </motion.div>
         )}
       </div>
 
@@ -396,6 +459,7 @@ export function AssistantChat({
           onEffortChange={onEffortChange}
           onSubmit={send}
           onStop={() => void stop()}
+          onDraftChange={setDrafting}
         />
       </div>
     </div>

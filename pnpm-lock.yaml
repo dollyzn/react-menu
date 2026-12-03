@@ -176,6 +176,9 @@ overrides:
   '@types/react': 19.3.0
   '@types/react-dom': 19.3.0
 
+patchedDependencies:
+  robot-heads@0.4.0: 7dcfc9fa39c93a12a7eb7468521d7cfcf43b7daa29a5eafd83ac974365d311e7
+
 importers:
 
   .:
@@ -487,6 +490,9 @@ importers:
       redux-persist-indexeddb-storage:
         specifier: ^1.0.4
         version: 1.0.4
+      robot-heads:
+        specifier: 0.4.0
+        version: 0.4.0(patch_hash=7dcfc9fa39c93a12a7eb7468521d7cfcf43b7daa29a5eafd83ac974365d311e7)(react@19.3.1)
       server-only:
         specifier: ^0.0.1
         version: 0.0.1
@@ -6949,6 +6955,11 @@ packages:
   rimraf@5.0.10:
     resolution: {integrity: sha512-l0OE8wL34P4nJH/H2ffoaniAokM2qSmrtXHmlpvYr5AVVX8msAyW0l8NVJFDxlSK4u3Uh/f41cQheDVdnYijwQ==}
     hasBin: true
+
+  robot-heads@0.4.0:
+    resolution: {integrity: sha512-fkEPzu+QcWfblGHO7rPtZmJZRZYNX4lfHhWWWVa1TcDGZ7iKrIJFY95XKlcS2yeDJF4un+CX/sKXbsxM8nYAWg==}
+    peerDependencies:
+      react: '>=18.0.0'
 
   run-applescript@7.1.0:
     resolution: {integrity: sha512-DPe5pVFaAsinSaV6QjQ6gdiedWDcRCbUuiQfQa2wmWV7+xC9bGulGI8+TdRmoFkAPaBXk8CrAbnlY2ISniJ47Q==}
@@ -15005,6 +15016,10 @@ snapshots:
   rimraf@5.0.10:
     dependencies:
       glob: 10.5.0
+
+  robot-heads@0.4.0(patch_hash=7dcfc9fa39c93a12a7eb7468521d7cfcf43b7daa29a5eafd83ac974365d311e7)(react@19.3.1):
+    dependencies:
+      react: 19.3.1
 
   run-applescript@7.1.0: {}
 

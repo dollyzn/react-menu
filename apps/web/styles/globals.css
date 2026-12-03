@@ -86,6 +86,58 @@
   --color-selection: var(--selection);
   --color-selection-foreground: var(--selection-foreground);
   --animate-progress: progress 1.5s infinite linear 0.5s;
+  /* Pipo's icon on the header's button (components/app/assistant/pipo-glyph.tsx). */
+  --animate-pipo-blink: pipo-blink 5s infinite;
+  --animate-pipo-dart: pipo-dart 1.6s ease-in-out infinite;
+  --animate-pipo-wiggle: pipo-wiggle 0.7s ease-in-out;
+  --animate-pipo-glow: pipo-glow 1.2s ease-in-out infinite;
+
+  @keyframes pipo-blink {
+    0%,
+    93%,
+    100% {
+      transform: scaleY(1);
+    }
+    96% {
+      transform: scaleY(0.1);
+    }
+  }
+  @keyframes pipo-dart {
+    0%,
+    100% {
+      transform: translateX(0);
+    }
+    25% {
+      transform: translateX(-1.25px);
+    }
+    75% {
+      transform: translateX(1.25px);
+    }
+  }
+  @keyframes pipo-wiggle {
+    0%,
+    100% {
+      transform: rotate(0);
+    }
+    25% {
+      transform: rotate(-16deg);
+    }
+    55% {
+      transform: rotate(11deg);
+    }
+    80% {
+      transform: rotate(-5deg);
+    }
+  }
+  @keyframes pipo-glow {
+    0%,
+    100% {
+      opacity: 0.3;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
 
   @keyframes progress {
     0% {

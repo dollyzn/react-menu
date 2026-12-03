@@ -267,6 +267,7 @@ export function PromptInput({
   onEffortChange,
   onSubmit,
   onStop,
+  onDraftChange,
 }: {
   busy: boolean;
   disabled?: boolean;
@@ -279,6 +280,8 @@ export function PromptInput({
   onEffortChange: (effort: AssistantEffort) => void;
   onSubmit: (text: string, photos: PromptPhoto[]) => void;
   onStop: () => void;
+  /** The field went from empty to written, or back (Pipo listens while it is written). */
+  onDraftChange?: (drafting: boolean) => void;
 }) {
   const [text, setText] = useState("");
   const [photos, setPhotos] = useState<PromptPhoto[]>([]);
@@ -310,6 +313,7 @@ export function PromptInput({
     if (!canSend) return;
     onSubmit(text.trim(), photos);
     setText("");
+    onDraftChange?.(false);
     setPhotos([]);
   };
 
@@ -346,7 +350,11 @@ export function PromptInput({
         )}
         <InputGroupTextarea
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (Boolean(next.trim()) !== Boolean(text.trim())) onDraftChange?.(Boolean(next.trim()));
+            setText(next);
+          }}
           onPaste={(event) => {
             const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/"));
             if (files.length) {

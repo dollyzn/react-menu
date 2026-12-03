@@ -1,0 +1,13 @@
+diff --git a/dist/index.js b/dist/index.js
+index 6ac7c1f06c8d8a49f29acb81d87981eb27e8e688..508dbd518d14a85037f89aec49e9ea93fca0a762 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -900,7 +900,7 @@ const es = vn(function({
+       const L = k.current, I = p.current;
+       if (I && V.current && Number.isFinite(ct.x)) {
+         const R = I.getBoundingClientRect(), F = Z.current, N = ct.x - (R.left + R.width / 2), G = ct.y - (R.top + F.cy - F.padTop);
+-        L.pointer = Math.hypot(N, G) < 700 ? { x: N, y: G } : null;
++        L.pointer = Math.hypot(N, G) < 2400 ? { x: N, y: G } : null;
+       } else L.pointer = null;
+       L.update(g * _.current), Y(!0);
+     });

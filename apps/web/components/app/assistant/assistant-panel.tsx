@@ -1,9 +1,9 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, usePathname, useSearchParams } from "next/navigation";
-import { History, MessageSquareDashed, Settings2, Sparkles, SquarePen, Trash2, X } from "lucide-react";
+import { History, Settings2, SquarePen, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -36,7 +36,10 @@ import {
   useGetAssistantStatusQuery,
   useLazyGetAssistantConversationQuery,
 } from "@/redux/features/assistant/assistantApi";
+import { ASSISTANT_NAME, BUSY_MOODS, PIPO_MOOD_LABELS, type PipoMood } from "@/lib/pipo";
 import { AssistantChat } from "./assistant-chat";
+import { PIPO_CORNER, PIPO_STAGE, PipoFigure } from "./pipo-avatar";
+import { PipoGlyph } from "./pipo-glyph";
 
 type Conversation = { id: string; messages: AssistantUIMessage[] };
 
@@ -53,18 +56,33 @@ export function AssistantPanel() {
   const role = useStoreRole(storeId ?? "");
   const userId = useAppSelector((state) => state.auth.user?.id);
   const allowed = storeId !== null && (role === "manager" || role === "attendant");
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(false);
   // Mounted on the first open, then kept (closing the sheet keeps the
   // conversation, and an answer still arriving goes on arriving).
   const [opened, setOpened] = useState(false);
   if (open && !opened) setOpened(true);
+  // Pipo's face, for the button too: busy while an answer comes in, and an
+  // answer that arrived with the sheet closed waits to be seen.
+  const [mood, setMood] = useState<PipoMood>("idle");
+  const [unseen, setUnseen] = useState(false);
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
+  const setOpen = (value: boolean | ((current: boolean) => boolean)) => {
+    setOpenState(value);
+    setUnseen(false);
+  };
+  const busy = BUSY_MOODS.has(mood);
+  const news = unseen ? " (resposta nova)" : busy ? " (respondendo)" : "";
 
   useEffect(() => {
     if (!allowed) return;
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "j") {
         event.preventDefault();
-        setOpen((value) => !value);
+        setOpenState((value) => !value);
+        setUnseen(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -80,17 +98,23 @@ export function AssistantPanel() {
             <Button
               variant="ghost"
               size="sm"
-              aria-label="Abrir o assistente"
-              className="text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"
+              aria-label={`Abrir o ${ASSISTANT_NAME}, o assistente${news}`}
+              className="group/pipo relative text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"
               onClick={() => setOpen(true)}
             />
           }
         >
-          <Sparkles />
-          <span className="max-sm:hidden">Assistente</span>
+          <PipoGlyph busy={busy} unseen={unseen} />
+          <span className="max-sm:hidden">{ASSISTANT_NAME}</span>
+          {unseen && (
+            <span aria-hidden className="absolute top-1 right-1 flex size-2">
+              <span className="absolute inset-0 animate-ping rounded-full bg-primary-foreground opacity-75 motion-reduce:animate-none" />
+              <span className="relative size-2 rounded-full bg-primary-foreground" />
+            </span>
+          )}
         </TooltipTrigger>
         <TooltipContent className="flex items-center gap-2">
-          Assistente
+          {unseen ? `${ASSISTANT_NAME} respondeu` : busy ? `${ASSISTANT_NAME} está respondendo…` : `${ASSISTANT_NAME}, o assistente`}
           <KbdGroup>
             <Kbd>Ctrl</Kbd>
             <Kbd>J</Kbd>
@@ -113,7 +137,18 @@ export function AssistantPanel() {
         >
           {/* useSearchParams (the store page's tab) needs a Suspense boundary. */}
           <Suspense>
-            {opened && <AssistantSheet key={`${userId}:${storeId}`} storeId={storeId} role={role} onClose={() => setOpen(false)} />}
+            {opened && (
+              <AssistantSheet
+                key={`${userId}:${storeId}`}
+                storeId={storeId}
+                role={role}
+                open={open}
+                mood={mood}
+                onMoodChange={setMood}
+                onAnswered={() => !openRef.current && setUnseen(true)}
+                onClose={() => setOpen(false)}
+              />
+            )}
           </Suspense>
         </SheetContent>
       </Sheet>
@@ -124,10 +159,21 @@ export function AssistantPanel() {
 function AssistantSheet({
   storeId,
   role,
+  open,
+  mood: chatMood,
+  onMoodChange,
+  onAnswered,
   onClose,
 }: {
   storeId: string;
   role: "manager" | "attendant" | "kitchen" | null;
+  /** The sheet is on screen (closed, it stays mounted: Pipo stops moving). */
+  open: boolean;
+  /** Pipo's face in the chat (kept by the panel: the header's button shows it too). */
+  mood: PipoMood;
+  onMoodChange: (mood: PipoMood) => void;
+  /** An answer ended (the button marks it when the sheet is closed). */
+  onAnswered: () => void;
   /** Going to the settings closes the sheet (the page is behind it). */
   onClose: () => void;
 }) {
@@ -181,6 +227,12 @@ function AssistantSheet({
   const models = status.data?.models ?? [];
   const model = models.some((item) => item.id === chosenModel) ? chosenModel : (status.data?.defaultModel ?? null);
   const manager = role === "manager";
+  const off = Boolean(status.data && !status.data.enabled);
+  const loadingChat = status.isLoading || restoring;
+  const mood: PipoMood = off ? "sleeping" : loadingChat ? "searching" : chatMood;
+  // The header's spot for Pipo: the chat puts him there (a portal) once the
+  // conversation starts; while it loads he waits there himself.
+  const [corner, setCorner] = useState<HTMLElement | null>(null);
 
   const openConversation = async (id: string) => {
     try {
@@ -213,12 +265,13 @@ function AssistantSheet({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex items-center gap-2 border-b px-4 py-3">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-          <Sparkles className="size-4" />
+        <span ref={setCorner} className="flex shrink-0" style={{ width: PIPO_CORNER, height: PIPO_CORNER }}>
+          {loadingChat && <PipoFigure size={PIPO_CORNER} mood={mood} paused={!open} />}
         </span>
         <div className="flex min-w-0 flex-1 flex-col">
           <SheetTitle className="flex items-center gap-2 text-base">
-            Assistente
+            {ASSISTANT_NAME}
+            <span className="sr-only">, o assistente da loja ({PIPO_MOOD_LABELS[mood]})</span>
             <Badge variant="secondary" className="max-sm:hidden">
               Beta
             </Badge>
@@ -304,13 +357,13 @@ function AssistantSheet({
       ) : !status.data?.enabled ? (
         <Empty className="flex-1 border-0">
           <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <MessageSquareDashed />
+            <EmptyMedia className="mb-4">
+              <PipoFigure size={PIPO_STAGE} mood="sleeping" paused={!open} interactive />
             </EmptyMedia>
-            <EmptyTitle>O assistente ainda não está ligado</EmptyTitle>
+            <EmptyTitle>O {ASSISTANT_NAME} ainda está dormindo</EmptyTitle>
             <EmptyDescription>
               {manager
-                ? "Escolha o provedor (Claude, ChatGPT ou Gemini), o modelo e cole a chave da API da loja."
+                ? "Para ligar o assistente, escolha o provedor (Claude, ChatGPT ou Gemini), o modelo e cole a chave da API da loja."
                 : "Peça a um gerente da loja para ligar o assistente nas configurações."}
             </EmptyDescription>
           </EmptyHeader>
@@ -337,7 +390,13 @@ function AssistantSheet({
           onModelChange={setChosenModel}
           effort={effort}
           onEffortChange={setEffort}
-          onAnswered={() => writeAssistantPrefs(prefsScope, { conversationId: conversation.id })}
+          onAnswered={() => {
+            writeAssistantPrefs(prefsScope, { conversationId: conversation.id });
+            onAnswered();
+          }}
+          onMoodChange={onMoodChange}
+          corner={corner}
+          open={open}
         />
       )}
       <AlertDialogDestructive
