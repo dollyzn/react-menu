@@ -116,13 +116,14 @@ export function AssistantPanel() {
     []
   );
   /** An answer that ended with the sheet closed: answered, or failed (with its text). */
-  const [unseen, setUnseen] = useState<{ outcome: "answered" | "failed"; text: string } | null>(null);
+  const [unseen, setUnseen] = useState<{ outcome: "answered" | "failed"; text: string; id: number } | null>(null);
   /** Its bubble is up (it goes after a while; the dot stays until the sheet opens). */
   const [peek, setPeek] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
   const news = usePipoNews({ storeId, userId, manager: allowed && role === "manager" });
-  // Asked only for the brief's "Conversar sobre isso" (the sheet asks it when it opens).
-  const available = usePipoAvailable(news.news?.kind === "brief");
+  // For the brief's "Conversar sobre isso": asked up front for managers, so the
+  // button is the right one the moment the brief shows (the sheet asks it too).
+  const available = usePipoAvailable(allowed && role === "manager");
   /** A milestone being celebrated (told once: kept here while its bubble is up). */
   const [party, setParty] = useState<Extract<PipoNews, { kind: "celebrate" }> | null>(null);
   /** Each new thing for the person makes him hop on the button. */
@@ -209,7 +210,7 @@ export function AssistantPanel() {
     bubble =
       unseen.outcome === "failed"
         ? {
-            key: "answer-failed",
+            key: `answer-failed:${unseen.id}`,
             mood: "error",
             title: "Não consegui responder",
             body: "Algo deu errado no meio do caminho. Abra para tentar de novo.",
@@ -217,7 +218,7 @@ export function AssistantPanel() {
             autoHideMs: 10_000,
           }
         : {
-            key: "answer",
+            key: `answer:${unseen.id}`,
             mood: "happy",
             title: `${ASSISTANT_NAME} respondeu`,
             body: text ? <span className="line-clamp-3">{text}</span> : "Sua resposta está pronta.",
@@ -372,7 +373,8 @@ export function AssistantPanel() {
                 onAnswered={(outcome, text) => {
                   // Stopped by the person, or seen as it came: nothing to tell them.
                   if (outcome === "stopped" || openRef.current) return;
-                  setUnseen({ outcome, text });
+                  // A new id per answer: its bubble comes in again, with its own time.
+                  setUnseen((current) => ({ outcome, text, id: (current?.id ?? 0) + 1 }));
                   setPeek(true);
                   setHops((value) => value + 1);
                 }}
@@ -466,6 +468,7 @@ function AssistantSheet({
   // A question from elsewhere in the panel: a new conversation once the chat
   // can take it (after a remembered one is restored, not replaced by it).
   const [askedId, setAskedId] = useState(0);
+  const forgetQuestion = useCallback(() => setConversation((current) => ({ ...current, question: undefined })), []);
   if (ask && ask.id !== askedId && !loadingChat && status.data?.enabled) {
     setAskedId(ask.id);
     setConversation(newConversation(ask.text));
@@ -660,6 +663,7 @@ function AssistantSheet({
           corner={corner}
           open={open}
           question={conversation.question}
+          onQuestionDone={forgetQuestion}
         />
       )}
       <AlertDialogDestructive

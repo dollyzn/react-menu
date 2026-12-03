@@ -235,6 +235,7 @@ export function AssistantChat({
   corner,
   open,
   question,
+  onQuestionDone,
 }: {
   storeId: string;
   conversationId: string;
@@ -258,6 +259,8 @@ export function AssistantChat({
   open: boolean;
   /** Asked as soon as the chat is up ("Perguntar ao Pipo" on a chart, the morning brief). */
   question?: string;
+  /** The question was sent (or dropped over the day's limit): the conversation can forget it. */
+  onQuestionDone?: () => void;
 }) {
   const dispatch = useAppDispatch();
   // One transport per conversation (the chat is keyed by it); what it sends
@@ -353,15 +356,23 @@ export function AssistantChat({
   // Once, and not past the day's limit. A tick later: useChat stops its chat
   // when unmounted, and development's double effects unmount once right away
   // (a message sent at mount would be aborted there).
+  // The conversation then forgets it (`onQuestionDone`): asked once, never later
+  // by itself (a remount, the limit freeing up the next day).
   const asked = useRef(false);
   useEffect(() => {
-    if (!question || asked.current || limitReached) return;
+    if (!question || asked.current) return;
+    if (limitReached) {
+      asked.current = true;
+      onQuestionDone?.();
+      return;
+    }
     const timer = setTimeout(() => {
       asked.current = true;
       void sendMessage({ text: question });
+      onQuestionDone?.();
     });
     return () => clearTimeout(timer);
-  }, [question, limitReached, sendMessage]);
+  }, [question, limitReached, sendMessage, onQuestionDone]);
 
   // On the stage only when nothing was said and nothing is about to be: a
   // question from elsewhere starts in the thread, Pipo already in the corner

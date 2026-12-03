@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { BUSINESS_TIMEZONE } from "@/lib/opening-hours";
 import { briefLines, greetingAt, milestonesOf, type Milestone } from "@/lib/pipo-news";
@@ -73,10 +73,22 @@ export function usePipoNews({ storeId, userId, manager }: { storeId: string | nu
   const lastDay = useGetSalesReportQuery({ storeId: id, from: yesterday, to: yesterday }, { skip: !briefDue });
   const payLater = useGetPayLaterSummaryQuery(id, { skip: !briefDue });
 
+  // Merged with what another tab may have saved meanwhile (it told something, or silenced him).
   const keep = (next: Told) => {
-    save(next);
-    setTold(next);
+    const stored = readTold(next.scope, next.date);
+    const merged = { ...next, keys: [...new Set([...stored.keys, ...next.keys])], quiet: stored.quiet || next.quiet };
+    save(merged);
+    setTold(merged);
   };
+  // Another tab told something or silenced him: this one knows at once.
+  useEffect(() => {
+    if (!live) return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === toldKey(scope) || event.key === QUIET_KEY) setTold(readTold(scope, today));
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [live, scope, today]);
   /** Told: not again today (`keys`: the news' and, for a milestone, the lower ones reached with it). */
   const done = (keys: string[]) => told && keep({ ...told, keys: [...new Set([...told.keys, ...keys])] });
   /** No more news on this browser (the brief that asked it is told, in the same update). */

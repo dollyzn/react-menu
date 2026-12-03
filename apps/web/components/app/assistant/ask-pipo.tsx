@@ -46,7 +46,7 @@ export function AskPipo({ questions, about }: { questions: string[]; about: stri
           />
         }
       >
-        <PipoGlyph className="size-4" />
+        <PipoGlyph />
         <span className="max-sm:hidden">Perguntar</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-72 max-w-80">
