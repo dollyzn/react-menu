@@ -58,7 +58,7 @@ export function RouteError({ error, retry, home, pipo = false, className }: Rout
     <StatusScreen
       className={className}
       icon={online ? TriangleAlert : WifiOff}
-      media={pipo ? <PipoStatus mood={online ? "error" : "sleeping"} /> : undefined}
+      media={pipo ? <PipoStatus mood={online ? "error" : "sleeping"} icon={online ? <TriangleAlert className="size-8" aria-hidden /> : <WifiOff className="size-8" aria-hidden />} /> : undefined}
       title={online ? "Algo deu errado" : "Você está sem conexão"}
       description={
         online

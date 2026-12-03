@@ -44,9 +44,12 @@ export function AskPipo({
   about,
   managers = false,
   className,
+  onAsk,
 }: {
   questions: string[];
   about: string;
+  /** After a question is picked (a sheet it sits in gets out of Pipo's way). */
+  onAsk?: () => void;
   /** Only managers' tools answer these (orders' details, "Pagar depois", partners). */
   managers?: boolean;
   className?: string;
@@ -72,7 +75,14 @@ export function AskPipo({
         <DropdownMenuGroup>
           <DropdownMenuLabel>Perguntar ao {ASSISTANT_NAME}</DropdownMenuLabel>
           {questions.map((question) => (
-            <DropdownMenuItem key={question} className="whitespace-normal" onClick={() => askPipo(question)}>
+            <DropdownMenuItem
+              key={question}
+              className="whitespace-normal"
+              onClick={() => {
+                onAsk?.();
+                askPipo(question);
+              }}
+            >
               {question}
             </DropdownMenuItem>
           ))}

@@ -286,8 +286,9 @@ test("an answer is copied as an image with its question", async ({ page, context
     const bitmap = await createImageBitmap(blob);
     return { type: blob.type, width: bitmap.width, height: bitmap.height };
   });
-  // The 480px card at 2x.
-  expect(image).toMatchObject({ type: "image/png", width: 960 });
+  // The answer at its width in the sheet, framed, at 2x.
+  expect(image.type).toBe("image/png");
+  expect(image.width).toBeGreaterThan(900);
   expect(image.height).toBeGreaterThan(400);
 });
 

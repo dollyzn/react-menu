@@ -260,7 +260,7 @@ export function StockCard({ data }: { data: AssistantStockForecast }) {
         </TableBody>
       </Table>
       {attention.length > 0 && attention.length < data.ingredients.length && (
-        <Button variant="ghost" size="sm" className="self-start" onClick={() => setAll((value) => !value)}>
+        <Button data-share-skip variant="ghost" size="sm" className="self-start" onClick={() => setAll((value) => !value)}>
           {all ? "Só os que pedem atenção" : `Ver todos os ${data.ingredients.length}`}
         </Button>
       )}
@@ -404,7 +404,7 @@ export function MenuItemsCard({ data }: { data: AssistantMenuItems }) {
         </TableBody>
       </Table>
       {data.items.length > 8 && (
-        <Button variant="ghost" size="sm" className="self-start" onClick={() => setAll((value) => !value)}>
+        <Button data-share-skip variant="ghost" size="sm" className="self-start" onClick={() => setAll((value) => !value)}>
           {all ? "Mostrar menos" : `Ver todos os ${data.items.length}`}
         </Button>
       )}
@@ -439,7 +439,7 @@ export function OptionGroupsCard({ data }: { data: AssistantOptionGroups }) {
         ))}
       </ItemGroup>
       {data.groups.length > 6 && (
-        <Button variant="ghost" size="sm" className="self-start" onClick={() => setAll((value) => !value)}>
+        <Button data-share-skip variant="ghost" size="sm" className="self-start" onClick={() => setAll((value) => !value)}>
           {all ? "Mostrar menos" : `Ver todos os ${data.groups.length}`}
         </Button>
       )}

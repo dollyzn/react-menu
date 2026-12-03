@@ -417,7 +417,10 @@ export function AssistantMessage({
         {!streaming && text && (
           <MessageFooter data-share-skip className={cn("gap-0.5 px-0")}>
             <CopyButton text={text} />
-            <ShareAnswerButton question={question} source={() => content.current} />
+            {/* Not with a change waiting: its Recusar/Aprovar would go in the picture. */}
+            {!message.parts.some((part) => isToolPart(part) && part.state === "approval-requested") && (
+              <ShareAnswerButton question={question} source={() => content.current} />
+            )}
             {onRetry && (
               <Tooltip>
                 <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Gerar de novo" disabled={busy} onClick={onRetry} />}>

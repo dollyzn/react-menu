@@ -84,6 +84,8 @@ export function OrderDetailSheet({
                   managers
                   about={`o pedido #${show.number}`}
                   className="mr-8 ml-auto"
+                  // This sheet would stay over Pipo's (modal, opened later).
+                  onAsk={onClose}
                   questions={[
                     `O que aconteceu com o pedido #${show.number}?`,
                     `Quanto tempo o pedido #${show.number} levou para ficar pronto?`,
