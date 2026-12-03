@@ -63,6 +63,7 @@
     "redux": "^5.0.1",
     "redux-persist": "^6.0.0",
     "redux-persist-indexeddb-storage": "^1.0.4",
+    "robot-heads": "0.4.0",
     "server-only": "^0.0.1",
     "shadcn": "^4.23.1",
     "sharp": "^0.35.6",

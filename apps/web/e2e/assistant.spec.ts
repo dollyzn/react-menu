@@ -12,8 +12,8 @@ test("the assistant answers with cards and asks before changing the menu", async
   await signIn(page);
   await page.goto(`/app/stores/${storeId}/reports`);
 
-  await page.getByRole("button", { name: "Abrir o assistente" }).click();
-  const sheet = page.getByRole("dialog", { name: /Assistente/ });
+  await page.getByRole("button", { name: "Abrir o Pipo" }).click();
+  const sheet = page.getByRole("dialog", { name: /Pipo/ });
   await expect(sheet.getByText("Como posso ajudar?")).toBeVisible();
 
   // The next questions come a moment after the answer: held here, to see the wait.
@@ -186,8 +186,8 @@ test("on the WhatsApp tab the assistant reads the connection and turns a notice 
     const retirado = page.getByRole("switch", { name: 'Enviar "Retirado"' });
     await expect(retirado).not.toBeChecked();
 
-    await page.getByRole("button", { name: "Abrir o assistente" }).click();
-    const sheet = page.getByRole("dialog", { name: /Assistente/ });
+    await page.getByRole("button", { name: "Abrir o Pipo" }).click();
+    const sheet = page.getByRole("dialog", { name: /Pipo/ });
     // The tab's own questions come first: three of its four, so at least two
     // of the three only this tab has (the fourth every manager screen may show).
     await expect(
