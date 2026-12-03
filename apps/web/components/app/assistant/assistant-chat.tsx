@@ -36,6 +36,9 @@ const EASE = [0.16, 1, 0.3, 1] as const;
 
 type FollowUps = { messageId: string; suggestions: string[] };
 
+/** How an answer ended. */
+export type AnswerOutcome = "answered" | "failed" | "stopped";
+
 /**
  * The chat's connection to the API. The API keeps the conversation, so only
  * the newest message goes, with how hard to think and the screen the person
@@ -237,9 +240,9 @@ export function AssistantChat({
   effort: AssistantEffort;
   onEffortChange: (effort: AssistantEffort) => void;
   /** After each answer: the conversation exists and is the one to come back to. */
-  onAnswered?: (ok: boolean) => void;
+  onAnswered?: (outcome: AnswerOutcome) => void;
   /** Pipo's face in the panel's header follows the chat. */
-  onMoodChange?: (mood: PipoMood) => void;
+  onMoodChange?: (mood: PipoMood, answering: boolean) => void;
   /** The header's spot, where Pipo flies to once the conversation starts. */
   corner: HTMLElement | null;
   /** The sheet is on screen (closed, Pipo holds still). */
@@ -279,7 +282,7 @@ export function AssistantChat({
         // A change the assistant made: the panel's screens behind the sheet refetch.
         const wrote = changedData(message);
         dispatch(baseApi.util.invalidateTags([...assistantTagsAfterAnswer(storeId), ...(wrote ? panelTagsAfterWrite(storeId) : [])]));
-        onAnswered?.(!isAbort && !isError);
+        onAnswered?.(isAbort ? "stopped" : isError ? "failed" : "answered");
       },
     });
 
@@ -309,9 +312,11 @@ export function AssistantChat({
     suggesting: loadingFollowUps,
     answered,
   });
-  useEffect(() => onMoodChange?.(mood), [mood, onMoodChange]);
+  // The panel's button shows him too; "answering" is the request itself (writing
+  // the next questions looks like thinking, but nothing is being answered).
+  useEffect(() => onMoodChange?.(mood, busy), [mood, busy, onMoodChange]);
   // Gone (another store, the assistant turned off): the button must not keep his last face.
-  useEffect(() => () => onMoodChange?.("idle"), [onMoodChange]);
+  useEffect(() => () => onMoodChange?.("idle", false), [onMoodChange]);
   const reduce = useReducedMotion();
   const enter = (delay: number) =>
     reduce

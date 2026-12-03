@@ -81,8 +81,9 @@ export function PipoAvatar({
       {...palette}
       paused={paused}
       interactive={interactive}
-      // Kept small too: in the header he is the stage's drawing scaled
-      // down, and dropping the antenna would make the head jump as he lands.
+      // The antenna stays at every size (the library's default): in the
+      // header he is the stage's drawing scaled down, and dropping it would
+      // make the head jump as he lands.
       floorShadow={floorShadow}
       aria-hidden
       className={className}

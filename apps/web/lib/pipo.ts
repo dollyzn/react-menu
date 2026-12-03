@@ -8,9 +8,6 @@ export const ASSISTANT_NAME = "Pipo";
 /** What Pipo's face shows: robot-heads' states. */
 export type PipoMood = "idle" | "thinking" | "searching" | "listening" | "speaking" | "working" | "happy" | "error" | "sleeping";
 
-/** Moods that mean an answer is on its way (the header button shows it too). */
-export const BUSY_MOODS: ReadonlySet<PipoMood> = new Set(["thinking", "searching", "working", "speaking"]);
-
 /** How long a passing face lasts: a tool that failed, an answer that ended well. */
 export const FLASH_MS: Partial<Record<PipoMood, number>> = { error: 2600, happy: 1800 };
 

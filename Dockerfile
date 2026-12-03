@@ -18,6 +18,8 @@ RUN corepack enable && corepack install
 # ---- dependencies (cached until a manifest or the lockfile changes) ----
 FROM base AS deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# pnpm applies these on install (patchedDependencies in pnpm-workspace.yaml).
+COPY patches patches
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY packages/contracts/package.json packages/contracts/
@@ -32,6 +34,7 @@ RUN pnpm --filter @react-menu/api build
 FROM base AS api
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3333
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches patches
 COPY apps/api/package.json apps/api/
 COPY packages/contracts/package.json packages/contracts/
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \

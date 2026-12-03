@@ -1,9 +1,9 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, usePathname, useSearchParams } from "next/navigation";
-import { History, Settings2, SquarePen, Trash2, X } from "lucide-react";
+import { History, RotateCw, Settings2, SquarePen, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -36,8 +36,8 @@ import {
   useGetAssistantStatusQuery,
   useLazyGetAssistantConversationQuery,
 } from "@/redux/features/assistant/assistantApi";
-import { ASSISTANT_NAME, BUSY_MOODS, PIPO_MOOD_LABELS, type PipoMood } from "@/lib/pipo";
-import { AssistantChat } from "./assistant-chat";
+import { ASSISTANT_NAME, PIPO_MOOD_LABELS, type PipoMood } from "@/lib/pipo";
+import { type AnswerOutcome, AssistantChat } from "./assistant-chat";
 import { PIPO_CORNER, PIPO_STAGE, PipoFigure } from "./pipo-avatar";
 import { PipoGlyph } from "./pipo-glyph";
 
@@ -63,14 +63,20 @@ export function AssistantPanel() {
   if (open && !opened) setOpened(true);
   // Pipo's face, for the button too: busy while an answer comes in, and an
   // answer that arrived with the sheet closed waits to be seen.
-  const [mood, setMood] = useState<PipoMood>("idle");
-  const [unseen, setUnseen] = useState(false);
+  const [pipo, setPipo] = useState<{ mood: PipoMood; busy: boolean }>({ mood: "idle", busy: false });
+  // Stable, so the chat's effect doesn't run on every render of the panel.
+  const reportPipo = useCallback(
+    (mood: PipoMood, busy: boolean) => setPipo((current) => (current.mood === mood && current.busy === busy ? current : { mood, busy })),
+    []
+  );
+  /** An answer that ended with the sheet closed: answered, or failed. */
+  const [unseen, setUnseen] = useState<"answered" | "failed" | null>(null);
   // Another store: nothing of the last one's chat on the button.
   const [moodStore, setMoodStore] = useState(storeId);
   if (storeId !== moodStore) {
     setMoodStore(storeId);
-    setMood("idle");
-    setUnseen(false);
+    setPipo({ mood: "idle", busy: false });
+    setUnseen(null);
   }
   const openRef = useRef(open);
   useEffect(() => {
@@ -78,10 +84,10 @@ export function AssistantPanel() {
   }, [open]);
   const setOpen = (value: boolean | ((current: boolean) => boolean)) => {
     setOpenState(value);
-    setUnseen(false);
+    setUnseen(null);
   };
-  const busy = BUSY_MOODS.has(mood);
-  const news = unseen ? " (resposta nova)" : busy ? " (respondendo)" : "";
+  const busy = pipo.busy;
+  const news = unseen === "failed" ? " (não conseguiu responder)" : unseen ? " (resposta nova)" : busy ? " (respondendo)" : "";
 
   useEffect(() => {
     if (!allowed) return;
@@ -89,7 +95,7 @@ export function AssistantPanel() {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "j") {
         event.preventDefault();
         setOpenState((value) => !value);
-        setUnseen(false);
+        setUnseen(null);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -111,7 +117,7 @@ export function AssistantPanel() {
             />
           }
         >
-          <PipoGlyph busy={busy} unseen={unseen} />
+          <PipoGlyph busy={busy} unseen={unseen !== null} />
           <span className="max-sm:hidden">{ASSISTANT_NAME}</span>
           {unseen && (
             <span aria-hidden className="absolute top-1 right-1 flex size-2">
@@ -121,7 +127,11 @@ export function AssistantPanel() {
           )}
         </TooltipTrigger>
         <TooltipContent className="flex items-center gap-2">
-          {unseen ? `${ASSISTANT_NAME} respondeu` : busy ? `${ASSISTANT_NAME} está respondendo…` : `${ASSISTANT_NAME}, o assistente`}
+          {unseen === "failed"
+            ? `${ASSISTANT_NAME} não conseguiu responder`
+            : unseen
+              ? `${ASSISTANT_NAME} respondeu`
+              : busy ? `${ASSISTANT_NAME} está respondendo…` : `${ASSISTANT_NAME}, o assistente`}
           <KbdGroup>
             <Kbd>Ctrl</Kbd>
             <Kbd>J</Kbd>
@@ -150,9 +160,10 @@ export function AssistantPanel() {
                 storeId={storeId}
                 role={role}
                 open={open}
-                mood={mood}
-                onMoodChange={setMood}
-                onAnswered={() => !openRef.current && setUnseen(true)}
+                mood={pipo.mood}
+                onMoodChange={reportPipo}
+                // Stopped by the person: nothing to tell them.
+                onAnswered={(outcome) => outcome !== "stopped" && !openRef.current && setUnseen(outcome)}
                 onClose={() => setOpen(false)}
               />
             )}
@@ -178,9 +189,9 @@ function AssistantSheet({
   open: boolean;
   /** Pipo's face in the chat (kept by the panel: the header's button shows it too). */
   mood: PipoMood;
-  onMoodChange: (mood: PipoMood) => void;
-  /** An answer ended well (the button marks it when the sheet is closed). */
-  onAnswered: () => void;
+  onMoodChange: (mood: PipoMood, answering: boolean) => void;
+  /** An answer ended (the button marks it when the sheet is closed). */
+  onAnswered: (outcome: AnswerOutcome) => void;
   /** Going to the settings closes the sheet (the page is behind it). */
   onClose: () => void;
 }) {
@@ -236,7 +247,7 @@ function AssistantSheet({
   const manager = role === "manager";
   const off = Boolean(status.data && !status.data.enabled);
   const loadingChat = status.isLoading || restoring;
-  const mood: PipoMood = off ? "sleeping" : loadingChat ? "searching" : chatMood;
+  const mood: PipoMood = status.isError && !status.data ? "error" : off ? "sleeping" : loadingChat ? "searching" : chatMood;
   // The header's spot for Pipo: the chat puts him there (a portal) once the
   // conversation starts; while it loads he waits there himself.
   const [corner, setCorner] = useState<HTMLElement | null>(null);
@@ -366,6 +377,23 @@ function AssistantSheet({
           <Skeleton className="h-16 w-3/4 self-end" />
           <Skeleton className="h-24 w-full" />
         </div>
+      ) : status.isError && !status.data ? (
+        // Unreachable is not "off": the managers would go change settings that are right.
+        <Empty className="flex-1 border-0">
+          <EmptyHeader>
+            <EmptyMedia className="mb-4">
+              <PipoFigure size={PIPO_STAGE} mood="error" paused={!open} interactive />
+            </EmptyMedia>
+            <EmptyTitle>Não consegui falar com o {ASSISTANT_NAME}</EmptyTitle>
+            <EmptyDescription>Verifique a internet e tente de novo.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" loading={status.isFetching} onClick={() => void status.refetch()}>
+              <RotateCw data-icon="inline-start" />
+              Tentar de novo
+            </Button>
+          </EmptyContent>
+        </Empty>
       ) : !status.data?.enabled ? (
         <Empty className="flex-1 border-0">
           <EmptyHeader>
@@ -402,9 +430,9 @@ function AssistantSheet({
           onModelChange={setChosenModel}
           effort={effort}
           onEffortChange={setEffort}
-          onAnswered={(ok) => {
+          onAnswered={(outcome) => {
             writeAssistantPrefs(prefsScope, { conversationId: conversation.id });
-            if (ok) onAnswered();
+            onAnswered(outcome);
           }}
           onMoodChange={onMoodChange}
           corner={corner}
