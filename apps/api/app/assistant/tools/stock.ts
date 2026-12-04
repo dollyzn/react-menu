@@ -6,6 +6,8 @@ import type { AssistantStockForecast, AssistantStockStatus } from '@react-menu/c
 import StockMovementType from '#enums/stock_movement_type'
 import Ingredient from '#models/ingredient'
 import InventoryService from '#services/inventory_service'
+import IngredientRepository from '#repositories/ingredient_repository'
+import { assertOneEntryPerIngredient, stockAfter } from '#inventory/movements'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import {
   type ToolDefinition,
@@ -125,17 +127,6 @@ const recordStockInput = vine.create(
   })
 )
 
-type StockEntry = Infer<typeof recordStockInput>['movements'][number]
-
-const afterEntry = (before: number, entry: StockEntry) =>
-  round3(
-    entry.type === StockMovementType.PURCHASE
-      ? before + entry.quantity
-      : entry.type === StockMovementType.WASTE
-        ? before - entry.quantity
-        : entry.quantity
-  )
-
 export const recordStock: ToolDefinition = {
   name: 'record_stock',
   description:
@@ -161,11 +152,10 @@ export const recordStock: ToolDefinition = {
   roles: managers,
   approval: {
     async preview(input: Infer<typeof recordStockInput>, ctx, toolCallId) {
+      assertOneEntryPerIngredient(input.movements)
       const ids = input.movements.map((entry) => entry.ingredientId)
-      if (new Set(ids).size !== ids.length) {
-        throw new ToolError('Um insumo apareceu duas vezes: junte numa movimentação só.')
-      }
-      const ingredients = await Ingredient.query().where('storeId', ctx.store.id).whereIn('id', ids)
+      const repo = await app.container.make(IngredientRepository)
+      const ingredients = await repo.findManyInStore(ctx.store.id, ids)
       const byId = new Map(ingredients.map((ingredient) => [ingredient.id, ingredient]))
       const missing = ids.filter((id) => !byId.has(id))
       if (missing.length) {
@@ -184,7 +174,7 @@ export const recordStock: ToolDefinition = {
               type: entry.type,
               quantity: entry.quantity,
               before: ingredient.stockQuantity,
-              after: afterEntry(ingredient.stockQuantity, entry),
+              after: stockAfter(entry.type, entry.quantity, ingredient.stockQuantity),
               note: entry.note ?? null,
             }
           }),

@@ -21,8 +21,8 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import { useCopied } from "@/hooks/use-copied";
+import { seconds, type StepPart, traceSummary } from "./trace-summary";
 import {
-  type AssistantPart,
   type AssistantToolPart,
   type AssistantUIMessage,
   isToolPart,
@@ -49,11 +49,6 @@ export const Markdown = memo(function Markdown({ children, streaming }: { childr
   );
 });
 
-/** "4s", "1min 12s". */
-const seconds = (ms: number) => {
-  const total = Math.max(1, Math.round(ms / 1000));
-  return total < 60 ? `${total}s` : `${Math.floor(total / 60)}min ${total % 60}s`;
-};
 
 const textOf = (message: AssistantUIMessage) =>
   message.parts
@@ -91,7 +86,6 @@ const ReasoningStep = memo(function ReasoningStep({ text, running, ms }: { text:
   );
 });
 
-type StepPart = (AssistantPart & { type: "reasoning" }) | AssistantToolPart;
 
 /**
  * The steps of a turn (Chain of Thought pattern): one summary line, "Pensou
@@ -118,7 +112,6 @@ function ChainOfThought({
 }) {
   const [open, setOpen] = useState<boolean>();
   const steps = parts.filter((part) => part.type !== "reasoning" || part.text.trim() || (streaming && part.state === "streaming"));
-  const thoughts = steps.filter((part) => part.type === "reasoning").length;
   const rows = steps.map((part, index) =>
     part.type === "reasoning" ? (
       <ReasoningStep key={index} text={part.text} running={streaming && part.state === "streaming"} ms={timeOf(part)} />
@@ -127,16 +120,10 @@ function ChainOfThought({
     )
   );
 
-  const waiting = steps.some((part) => part.type !== "reasoning" && part.state === "approval-requested");
-  // Waiting for an approval isn't thinking: the card below asks.
-  const running = active && !waiting;
-  const thinking = steps.reduce((sum, part) => sum + (part.type === "reasoning" ? (timeOf(part) ?? 0) : 0), 0);
-  const count = `${steps.length} ${steps.length === 1 ? "passo" : "passos"}`;
-  const title = running ? "Pensando" : thinking > 0 ? `Pensou por ${seconds(thinking)}` : `Pensou em ${count}`;
-  const summary = thoughts > 0;
+  const { summary, running, openByDefault, title, detail } = traceSummary(steps, active, timeOf);
   return (
     <Trace>
-      <TraceCollapsible open={summary ? (open ?? (running || waiting)) : true} onOpenChange={setOpen}>
+      <TraceCollapsible open={summary ? (open ?? openByDefault) : true} onOpenChange={setOpen}>
         {summary && (
           <TraceCollapsibleTrigger>
             <TraceLine status={running ? "running" : undefined}>
@@ -144,7 +131,7 @@ function ChainOfThought({
                 <Sparkles />
               </TraceIcon>
               <TraceTitle>{title}</TraceTitle>
-              {!running && thinking > 0 && <TraceDescription>{count}</TraceDescription>}
+              {detail && <TraceDescription>{detail}</TraceDescription>}
             </TraceLine>
           </TraceCollapsibleTrigger>
         )}

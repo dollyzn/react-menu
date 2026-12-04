@@ -700,6 +700,70 @@ test.group('Store assistant', (group) => {
     assert.lengthOf(carnes, 1)
   })
 
+  test("stock entries never reach another store's ingredients, nor name one twice", async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, turns } = await setup()
+    const other = await createMenuStore()
+    const theirs = await Ingredient.create({
+      storeId: other.store.id,
+      name: 'Queijo',
+      unit: 'g',
+      stockQuantity: 0,
+      minStock: 0,
+    })
+    const ours = await Ingredient.create({
+      storeId: store.id,
+      name: 'Massa',
+      unit: 'un',
+      stockQuantity: 0,
+      minStock: 0,
+    })
+    turns.push([
+      ...say.tool('record_stock', {
+        movements: [
+          { ingredientId: ours.id, type: 'purchase', quantity: 10 },
+          { ingredientId: theirs.id, type: 'purchase', quantity: 1000 },
+        ],
+      }),
+    ])
+    const foreign = await streamOf(
+      client
+        .post(`/api/v1/stores/${store.id}/assistant/chat`)
+        .json(ask('Repõe massa e queijo'))
+        .loginAs(manager)
+    )
+    assert.isUndefined(foreign.find((chunk) => chunk.type === 'data-approval'))
+    assert.include(
+      foreign.find((chunk) => chunk.type === 'tool-output-error')?.errorText,
+      'não encontrados nesta loja'
+    )
+
+    turns.push([
+      ...say.tool('record_stock', {
+        movements: [
+          { ingredientId: ours.id, type: 'purchase', quantity: 10 },
+          { ingredientId: ours.id, type: 'waste', quantity: 2 },
+        ],
+      }),
+    ])
+    const twice = await streamOf(
+      client
+        .post(`/api/v1/stores/${store.id}/assistant/chat`)
+        .json(ask('Compra 10 e perde 2 de massa'))
+        .loginAs(manager)
+    )
+    assert.include(
+      twice.find((chunk) => chunk.type === 'tool-output-error')?.errorText,
+      'apareceu duas vezes'
+    )
+    await theirs.refresh()
+    await ours.refresh()
+    assert.equal(theirs.stockQuantity, 0)
+    assert.equal(ours.stockQuantity, 0)
+  })
+
   test('store, day and order tools: read, and approved writes', async ({ client, assert }) => {
     const { store, manager, attendant, carne, turns } = await setup()
     store.merge({ status: 'open', pickupEtaMinutes: 15 })

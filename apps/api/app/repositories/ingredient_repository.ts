@@ -74,6 +74,12 @@ export default class IngredientRepository {
     return ingredient
   }
 
+  /** Those of `ids` that belong to the store (others are left out). */
+  async findManyInStore(storeId: string, ids: number[]) {
+    if (ids.length === 0) return []
+    return await this.query().where('storeId', storeId).whereIn('id', ids)
+  }
+
   /** Ids of `ids` that belong to the store. */
   async idsInStore(storeId: string, ids: number[], trx?: TransactionClientContract) {
     if (ids.length === 0) return []

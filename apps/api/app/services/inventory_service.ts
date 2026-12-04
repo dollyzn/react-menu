@@ -7,6 +7,7 @@ import AppException from '#exceptions/app_exception'
 import StockMovementType from '#enums/stock_movement_type'
 import Addon from '#models/addon'
 import Ingredient from '#models/ingredient'
+import { assertOneEntryPerIngredient, movementDelta, roundQuantity } from '#inventory/movements'
 import Item from '#models/item'
 import type Order from '#models/order'
 import StockMovement from '#models/stock_movement'
@@ -22,7 +23,6 @@ type RecipeLine = { ingredientId: number; quantity: number }
 export type StockLine = { itemId: string | null; addonIds: string[]; quantity: number }
 
 /** Rounds to the 3 decimals stored in the database. */
-const round3 = (value: number) => Math.round(value * 1000) / 1000
 
 /** After the commit: menus open in the panel read availability again (realtime is a hint). */
 function stockChanged(storeId: string) {
@@ -144,17 +144,13 @@ export default class InventoryService {
     entries: { ingredientId: number; type: StockMovementType; quantity: number; note?: string }[],
     userId: string
   ) {
+    assertOneEntryPerIngredient(entries)
     const changed = await db.transaction(async (trx) => {
       const ingredients: Ingredient[] = []
       for (const entry of entries) {
         const ingredient = await this.repo.findInStore(storeId, entry.ingredientId, trx)
         await ingredient.useTransaction(trx).refresh()
-        const delta =
-          entry.type === StockMovementType.PURCHASE
-            ? entry.quantity
-            : entry.type === StockMovementType.WASTE
-              ? -entry.quantity
-              : entry.quantity - ingredient.stockQuantity
+        const delta = movementDelta(entry.type, entry.quantity, ingredient.stockQuantity)
         await this.move(ingredient, entry.type, delta, trx, { userId, note: entry.note })
         await ingredient.refresh()
         ingredients.push(ingredient)
@@ -243,7 +239,7 @@ export default class InventoryService {
 
     const add = (ingredientId: number, quantity: number, itemId: string | null) => {
       const need = needs.get(ingredientId) ?? { quantity: 0, itemIds: new Set<string>() }
-      need.quantity = round3(need.quantity + quantity)
+      need.quantity = roundQuantity(need.quantity + quantity)
       if (itemId) need.itemIds.add(itemId)
       needs.set(ingredientId, need)
     }
@@ -375,7 +371,7 @@ export default class InventoryService {
     trx: TransactionClientContract,
     meta: { userId?: string; orderId?: string; note?: string } = {}
   ) {
-    const quantity = round3(delta)
+    const quantity = roundQuantity(delta)
     if (quantity === 0) return
 
     // Atomic in SQL so concurrent orders never overwrite each other.
@@ -403,7 +399,7 @@ export default class InventoryService {
       throw new AppException('Ingrediente não encontrado nesta loja', 422)
     }
     return Object.fromEntries(
-      lines.map((line) => [line.ingredientId, { quantity: round3(line.quantity) }])
+      lines.map((line) => [line.ingredientId, { quantity: roundQuantity(line.quantity) }])
     )
   }
 }
