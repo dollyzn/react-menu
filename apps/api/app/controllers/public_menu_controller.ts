@@ -1,5 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import { inject } from '@adonisjs/core'
+import { itemQuantityPairs } from '#helpers/query_string_parser'
 import OrderChannel from '#enums/order_channel'
 import PaymentService from '#services/payment_service'
 import { messageOnly, noStore, ok } from '#helpers/api_response'
@@ -53,14 +54,9 @@ export default class PublicMenuController {
    * `?lines=<itemId>:<quantity>,…` for a bag (its pastries, not one).
    */
   async wait({ params, request }: HttpContext) {
-    const lines = [request.qs().lines]
-      .flat()
-      .flatMap((value) => (typeof value === 'string' ? value.split(',') : []))
-      .map((pair) => {
-        const [itemId, quantity] = pair.split(':')
-        return { itemId, quantity: Number(quantity) }
-      })
-    const input = await waitQueryValidator.validate({ lines })
+    const input = await waitQueryValidator.validate({
+      lines: itemQuantityPairs(request.qs().lines),
+    })
     return ok(await this.menus.wait(params.slug, input.lines))
   }
 

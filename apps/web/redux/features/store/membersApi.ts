@@ -1,5 +1,6 @@
 import type { PartnerInput, PartnerMemberRole, StoreMember, StoreRole } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
+import { listTag as partnersListTag } from "@/redux/features/partner/partnersApi";
 
 const tag = (storeId: string) => ({ type: "Member" as const, id: storeId });
 
@@ -26,7 +27,7 @@ export const membersApi = baseApi.injectEndpoints({
       }
     >({
       query: ({ storeId, data }) => ({ url: `stores/${storeId}/members`, method: "POST", body: data }),
-      invalidatesTags: (_res, _err, { storeId }) => [tag(storeId), { type: "Partner" as const, id: `list-${storeId}` }],
+      invalidatesTags: (_res, _err, { storeId }) => [tag(storeId), partnersListTag(storeId)],
     }),
     updateMemberRole: build.mutation<
       StoreMember,

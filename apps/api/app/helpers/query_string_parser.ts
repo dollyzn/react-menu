@@ -36,6 +36,21 @@ export function parsePositiveInt(value: string | string[] | undefined): number |
 }
 
 /**
+ * `?lines=<itemId>:<quantity>,…` (one value or repeated) as
+ * `{ itemId, quantity }` pairs, for a validator to check: a bag's lines in
+ * a GET. Anything that isn't text is left out.
+ */
+export function itemQuantityPairs(value: unknown) {
+  return [value]
+    .flat()
+    .flatMap((part) => (typeof part === 'string' ? part.split(',') : []))
+    .map((pair) => {
+      const [itemId, quantity] = pair.split(':')
+      return { itemId, quantity: Number(quantity) }
+    })
+}
+
+/**
  * A search typed with a comma ("Silva, Ana") arrives split into an array
  * (the query string parser's `comma: true`): joined back into the text.
  */

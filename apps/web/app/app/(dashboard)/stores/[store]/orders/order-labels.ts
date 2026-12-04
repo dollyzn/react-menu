@@ -91,3 +91,22 @@ export function paymentSummary(order: PaymentFields): { label: string; tone: str
   }
   return { label: "Aguardando pagamento", tone: "text-muted-foreground" };
 }
+
+/**
+ * Minutes an order in the queue or being made has gone without moving (no
+ * new status, no pastry of it made), when that reaches the store's limit;
+ * null otherwise or with the limit off. One still in the queue waits its
+ * turn while the kitchen moves others (a rush): it counts from the kitchen's
+ * last move (`kitchenMovedAt`, ms).
+ */
+export function stalledMinutes(
+  order: Pick<Order, "status" | "movedAt" | "createdAt">,
+  { now, stalledAfterMinutes, kitchenMovedAt }: { now: number; stalledAfterMinutes: number | null; kitchenMovedAt: number | null }
+) {
+  if (stalledAfterMinutes === null) return null;
+  if (order.status !== "received" && order.status !== "preparing") return null;
+  const movedAt = new Date(order.movedAt ?? order.createdAt).getTime();
+  const since = order.status === "received" && kitchenMovedAt !== null ? Math.max(movedAt, kitchenMovedAt) : movedAt;
+  const still = Math.max(0, Math.floor((now - since) / 60_000));
+  return still >= stalledAfterMinutes ? still : null;
+}
