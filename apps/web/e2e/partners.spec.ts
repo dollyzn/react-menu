@@ -274,9 +274,14 @@ test("partners: a manager deletes a partner that never sold", async ({ page, req
   await page.goto(`/app/stores/${storeId}/partners`);
   await page.getByRole("row", { name: new RegExp(name) }).getByRole("button", { name: `Ações de ${name}` }).click();
   await page.getByRole("menuitem", { name: "Excluir parceiro" }).click();
+  // The row would open by a client-side push, after the click returns: give it the time to.
+  const opened = page.waitForURL(new RegExp(`/partners/${partnerId}$`), { timeout: 2_000 }).then(
+    () => true,
+    () => false
+  );
   await page.getByRole("alertdialog", { name: `Excluir ${name}?` }).getByRole("button", { name: "Cancelar" }).click();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
-  await expect(page).toHaveURL(new RegExp(`/app/stores/${storeId}/partners$`));
+  expect(await opened).toBe(false);
 
   await page.goto(`/app/stores/${storeId}/partners/${partnerId}`);
   await page.getByRole("button", { name: `Ações de ${name}` }).click();
