@@ -1,15 +1,20 @@
 "use client";
 
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
+import Link from "next/link";
+import { useState } from "react";
 import { useParams } from "next/navigation";
-import { ChartNoAxesColumn, Handshake, Pause, Receipt, Settings2, SmartphoneNfc, Users } from "lucide-react";
+import { ArrowLeft, ChartNoAxesColumn, Handshake, Pause, RotateCw, Receipt, Settings2, SmartphoneNfc, Users } from "lucide-react";
 import type { StorePartner } from "@react-menu/contracts";
 import { AskPipo } from "@/components/app/assistant/ask-pipo";
 import { PageHeader } from "@/components/app/layout/page-header";
 import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useLastValue } from "@/hooks/use-last-value";
 import { useQueryParam } from "@/hooks/use-query-param";
 import { commissionRuleLabel } from "@/lib/partner-commission";
 import { useGetPartnerQuery } from "@/redux/features/partner/partnersApi";
@@ -35,14 +40,54 @@ const PANEL =
 /** One partner (ADR 0024; managers): the period at a glance, sales and settlements, rules and menu. */
 export default function PartnerPage() {
   const { store: storeId, partner: partnerId } = useParams<{ store: string; partner: string }>();
-  const { data: partner, isLoading } = useGetPartnerQuery({ storeId, partnerId });
+  // While it is being deleted here the partner isn't read (no "not found" on the way out, and
+  // the deletion drops its cache entry, so coming back reads it again).
+  const [leaving, setLeaving] = useState(false);
+  const { data, isLoading, error, refetch } = useGetPartnerQuery({ storeId, partnerId }, { skip: leaving });
+  const kept = useLastValue(data);
+  // Gone (deleted, or not this store's) even when an earlier read is still in the cache.
+  const gone = !leaving && (error as { status?: unknown } | undefined)?.status === 404;
+  const partner = gone || kept?.id !== partnerId ? undefined : kept;
   const [tabParam, setTabParam] = useQueryParam("aba");
   const tab: Tab = isTab(tabParam) ? tabParam : "visao-geral";
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:p-6">
       <PageHeader title="Parceiro" description="Vendas, comissão, regras e o que o parceiro pode vender." />
-      {isLoading || !partner ? (
+      {gone ? (
+        // Deleted, or a link from another store: the query is quiet, the page says it.
+        <Empty className="rounded-xl border border-dashed">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Handshake />
+            </EmptyMedia>
+            <EmptyTitle>Parceiro não encontrado</EmptyTitle>
+            <EmptyDescription>Ele foi excluído ou o link é de outra loja.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Link href={`/app/stores/${storeId}/partners`} className={buttonVariants({ variant: "outline" })}>
+              <ArrowLeft />
+              Ver os parceiros
+            </Link>
+          </EmptyContent>
+        </Empty>
+      ) : error && !partner ? (
+        <Empty className="rounded-xl border border-dashed">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Handshake />
+            </EmptyMedia>
+            <EmptyTitle>Não foi possível abrir o parceiro</EmptyTitle>
+            <EmptyDescription>Confira a sua conexão e tente de novo.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" onClick={() => void refetch()}>
+              <RotateCw />
+              Tentar de novo
+            </Button>
+          </EmptyContent>
+        </Empty>
+      ) : isLoading || !partner ? (
         <div className="flex flex-col gap-4">
           <Skeleton className="h-28 w-full rounded-xl" />
           <Skeleton className="h-10 w-80 rounded-lg" />
@@ -50,7 +95,7 @@ export default function PartnerPage() {
         </div>
       ) : (
         <>
-          <PartnerSummary partner={partner} />
+          <PartnerSummary partner={partner} onDeleting={setLeaving} />
           <Tabs value={tab} onValueChange={(value) => setTabParam(value === "visao-geral" ? null : String(value))} className="gap-4">
             {/* Scrolls sideways on narrow phones instead of squeezing the labels. */}
             <div className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0">
@@ -88,7 +133,7 @@ export default function PartnerPage() {
 }
 
 /** The partner at a glance, like the store page's summary: who, the rules, the machine, the people. */
-function PartnerSummary({ partner }: { partner: StorePartner }) {
+function PartnerSummary({ partner, onDeleting }: { partner: StorePartner; onDeleting: (deleting: boolean) => void }) {
   const facts = [
     { icon: Receipt, label: commissionRuleLabel({ type: partner.commissionType, value: partner.commissionValue }) },
     { icon: Settings2, label: `Cancela: ${CANCEL_POLICIES[partner.cancelPolicy].label.toLowerCase()}` },
@@ -138,7 +183,7 @@ function PartnerSummary({ partner }: { partner: StorePartner }) {
               `${partner.name} tem pedidos de cancelamento esperando?`,
             ]}
           />
-          <PartnerActions partner={partner} size="icon" showOpen={false} />
+          <PartnerActions partner={partner} size="icon" showOpen={false} onDeleting={onDeleting} />
         </div>
       </CardContent>
     </Card>

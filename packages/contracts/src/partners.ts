@@ -46,6 +46,8 @@ export type StorePartner = {
   membersCount: number;
   /** Card machines lent to it. */
   terminals: { terminalId: string; name: string }[];
+  /** It has orders: paused, never deleted (only one that never sold can be). */
+  hasSales: boolean;
   createdAt: string;
   updatedAt: string;
 };

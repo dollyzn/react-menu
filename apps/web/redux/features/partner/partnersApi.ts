@@ -46,6 +46,21 @@ export const partnersApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_res, _err, { storeId }) => [listTag(storeId), salesTag(storeId)],
     }),
+    /**
+     * Only a partner that never sold (`hasSales`); its people leave the
+     * store and its machines go back to it, so the team and machines refetch.
+     * Not its sales: the partner's page and its charts aren't asked about it
+     * again while they leave (the page stops reading the partner first).
+     * Refused (it sold meanwhile), the partner is read again, so `hasSales`
+     * takes the button away.
+     */
+    deletePartner: build.mutation<void, { storeId: string; partnerId: string }>({
+      query: ({ storeId, partnerId }) => ({ url: `stores/${storeId}/partners/${partnerId}`, method: "DELETE" }),
+      invalidatesTags: (_res, error, { storeId }) =>
+        error
+          ? [listTag(storeId)]
+          : [listTag(storeId), { type: "Member", id: storeId }, { type: "PointConfig", id: `terminals-${storeId}` }],
+    }),
     setPartnerCatalog: build.mutation<
       StorePartner,
       { storeId: string; partnerId: string; input: PartnerCatalogInput }
@@ -65,6 +80,8 @@ export const partnersApi = baseApi.injectEndpoints({
     getPartner: build.query<StorePartner, { storeId: string; partnerId: string }>({
       query: ({ storeId, partnerId }) => `stores/${storeId}/partners/${partnerId}`,
       providesTags: (_res, _err, { storeId }) => [listTag(storeId)],
+      // The page says it's gone (a link to a deleted partner, or its own deletion).
+      extraOptions: { quiet: true },
     }),
     /** The overview: the period against the one before, day by day. */
     getPartnerStats: build.query<PartnerStats, { storeId: string; partnerId: string; from: string; to: string }>({
@@ -125,6 +142,7 @@ export const {
   useCreatePartnerMutation,
   useUpdatePartnerMutation,
   usePausePartnerMutation,
+  useDeletePartnerMutation,
   useSetPartnerCatalogMutation,
   useGetPartnersPageQuery,
   useGetPartnerQuery,

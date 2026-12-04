@@ -17,6 +17,7 @@ import StorePartner from '#models/store_partner'
 import type User from '#models/user'
 import NotificationService from '#services/notification_service'
 import { money } from '#helpers/money'
+import { endSessionsIfNoStore } from '#helpers/membership'
 
 function assertRule(input: PartnerInput) {
   if (input.commissionType === PartnerCommissionType.PERCENT && input.commissionValue > 100) {
@@ -144,6 +145,44 @@ export default class PartnerService {
     return await this.show(storeId, partnerId)
   }
 
+  /**
+   * Deletes a partner that never sold (one made to try things out, or by
+   * mistake). One with orders or settlements is paused instead: its sales
+   * and commission stay in the history (409 `E_PARTNER_HAS_SALES`). Its
+   * people leave the store with it (their role only exists inside the
+   * partner; without another store their sessions end) and its machines go
+   * back to the store. Locked like a sale, so none slips in meanwhile.
+   */
+  async remove(storeId: string, partnerId: string) {
+    const people = await db.transaction(async (trx) => {
+      const partner = await this.findInStore(storeId, partnerId, trx, { lock: true })
+      const sold = await trx.from('orders').where('partner_id', partnerId).select('id').first()
+      const settled = await trx
+        .from('partner_settlements')
+        .where('partner_id', partnerId)
+        .select('id')
+        .first()
+      if (sold || settled) {
+        throw new AppException(
+          'Este parceiro já tem vendas. Pause as vendas dele em vez de excluir, assim o histórico e a comissão continuam.',
+          409,
+          'E_PARTNER_HAS_SALES'
+        )
+      }
+      const members = await trx
+        .from('store_user')
+        .where({ store_id: storeId, partner_id: partnerId })
+        .select('user_id')
+      await trx.from('store_user').where({ store_id: storeId, partner_id: partnerId }).delete()
+      for (const { user_id: userId } of members) await endSessionsIfNoStore(trx, userId)
+      await partner.useTransaction(trx).delete()
+      return members.length
+    })
+    // Its people's open screens learn it at once (their next request is refused).
+    broadcastPartnerEvent({ type: 'partner.commission.changed', storeId, partnerId })
+    return { people }
+  }
+
   /** What the partner may sell: the whole menu, or categories minus some items. */
   async setCatalog(storeId: string, partnerId: string, input: PartnerCatalogInput) {
     await db.transaction(async (trx) => {
@@ -267,6 +306,11 @@ export default class PartnerService {
       .whereIn('partner_id', ids)
       .orderBy('name')
       .select('partner_id', 'terminal_id', 'name')
+    const sold = await db
+      .from('orders')
+      .where('store_id', storeId)
+      .whereIn('partner_id', ids)
+      .distinct('partner_id')
 
     return partners.map((partner) => ({
       id: partner.id,
@@ -287,6 +331,7 @@ export default class PartnerService {
       terminals: terminals
         .filter((row) => row.partner_id === partner.id)
         .map((row) => ({ terminalId: row.terminal_id, name: row.name })),
+      hasSales: sold.some((row) => row.partner_id === partner.id),
       createdAt: partner.createdAt.toISO()!,
       updatedAt: partner.updatedAt.toISO()!,
     }))

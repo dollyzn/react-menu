@@ -24,6 +24,8 @@ test.describe("Not found pages", () => {
     const response = await page.goto(`${storePath}/secao-inexistente`);
     expect(response?.status()).toBe(404);
     await expect(page.getByRole("heading", { name: "Página não encontrada" })).toBeVisible();
+    // A manager knows Pipo: he searched (the catch-all has no `store` param, the URL says which).
+    await expect(page.getByText("O Pipo procurou")).toBeVisible();
 
     await page.getByRole("link", { name: "Voltar ao painel" }).click();
     await expect(page).toHaveURL(/\/app\/stores/);

@@ -255,3 +255,35 @@ test("partners: the order's detail shows a cancellation asked, live", async ({ p
     await seller.dispose();
   }
 });
+
+/** A partner made to try things out (never sold) is deleted from its page, which goes back to the list. */
+test("partners: a manager deletes a partner that never sold", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const menu = (await (await request.get(`${API_URL}/api/v1/public/menu`)).json()).data;
+  const storeId = menu.store.id as string;
+  await apiSignIn(request);
+  const name = `Teste ${Date.now().toString(36)}`;
+  const made = await request.post(`${API_URL}/api/v1/stores/${storeId}/partners`, {
+    data: { name, commissionType: "percent", commissionValue: 5, cancelPolicy: "until_kitchen" },
+  });
+  expect(made.ok()).toBeTruthy();
+  const partnerId = (await made.json()).data.id as string;
+
+  await signIn(page);
+  await page.goto(`/app/stores/${storeId}/partners/${partnerId}`);
+  await page.getByRole("button", { name: `Ações de ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Excluir parceiro" }).click();
+  const confirm = page.getByRole("alertdialog", { name: `Excluir ${name}?` });
+  await expect(confirm).toContainText("Não dá para desfazer.");
+  await confirm.getByRole("button", { name: "Excluir parceiro" }).click();
+
+  await expect(page).toHaveURL(new RegExp(`/app/stores/${storeId}/partners$`));
+  await expect(page.getByText(`${name} excluído`)).toBeVisible();
+  await expect(page.getByRole("row", { name: new RegExp(name) })).toHaveCount(0);
+  // Its page and charts weren't asked about it on the way out.
+  await expect(page.getByText("Parceiro não encontrado nesta loja.")).toHaveCount(0);
+
+  // Its old link says it's gone (no error toast).
+  await page.goto(`/app/stores/${storeId}/partners/${partnerId}`);
+  await expect(page.getByText("Parceiro não encontrado")).toBeVisible();
+});

@@ -25,7 +25,8 @@ pastries that are never collected.
   People join with the store role `partner`, and `store_user.partner_id`
   links them to one partner (a check constraint: role `partner` ⇔
   `partner_id`). They can be invited together with a new partner
-  (`newPartner` on `POST /members`). Partners are paused, never deleted.
+  (`newPartner` on `POST /members`). Partners that sold are paused, never
+  deleted; see "Deleting a partner that never sold" below.
 - **Roles inside a partner** (`store_user.partner_role`, required for role
   `partner`): its **manager** sells, follows the orders and sees the
   commission; an **attendant** sells and follows the orders only. For an
@@ -109,3 +110,18 @@ pastries that are never collected.
   system: the partner needs internet to sell.
 - Per-item commission (a value for some items) can come later, as a table
   overriding the general rule. Snapshots keep the past orders as they were.
+
+## Deleting a partner that never sold (2026-12-03)
+
+Managers made partners to try things out and had no way to remove them.
+`DELETE /stores/:storeId/partners/:partnerId` deletes a partner with no
+orders and no settlements; one that sold answers 409 `E_PARTNER_HAS_SALES`
+and is paused instead, so its sales and commission stay in the history (the
+foreign keys from `orders` and `partner_settlements` stay `RESTRICT`). The
+partner's row is locked like a sale locks it, so no order slips in while it
+is deleted. Its people leave the store with it (role `partner` only exists
+inside a partner; without another store their sessions end, as when a
+member is removed), its machines go back to the store (`SET NULL`) and its
+catalog rows cascade. The panel offers "Excluir parceiro" only when the
+partner's `hasSales` is false.
+

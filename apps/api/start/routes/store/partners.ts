@@ -7,7 +7,8 @@ const CancelRequestsController = () => import('#controllers/cancel_requests_cont
 
 /**
  * The managers' side of partners (ADR 0024): rules, what they may sell,
- * pausing. The partners' own routes are in `partner_area.ts`.
+ * pausing, deleting one that never sold. The partners' own routes are in
+ * `partner_area.ts`.
  */
 export default function registerStorePartnerRoutes() {
   router
@@ -16,6 +17,7 @@ export default function registerStorePartnerRoutes() {
       router.post('/partners', [PartnersController, 'store']).as('partners.store')
       router.get('/partners/:partnerId', [PartnersController, 'show']).as('partners.show')
       router.put('/partners/:partnerId', [PartnersController, 'update']).as('partners.update')
+      router.delete('/partners/:partnerId', [PartnersController, 'destroy']).as('partners.destroy')
       router.put('/partners/:partnerId/pause', [PartnersController, 'pause']).as('partners.pause')
       router
         .put('/partners/:partnerId/catalog', [PartnersController, 'catalog'])

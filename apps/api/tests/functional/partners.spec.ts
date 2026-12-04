@@ -7,6 +7,7 @@ import StoreRole from '#enums/store_role'
 import Customer from '#models/customer'
 import Notification from '#models/notification'
 import Order from '#models/order'
+import PointTerminal from '#models/point_terminal'
 import type Store from '#models/store'
 import StorePartner from '#models/store_partner'
 import type User from '#models/user'
@@ -282,6 +283,41 @@ test.group('Partners (ADR 0024)', (group) => {
       .loginAs(person)
     paused.assertStatus(409)
     paused.assertBodyContains({ code: 'E_PARTNER_PAUSED' })
+  })
+
+  test('a partner that never sold is deleted with its people; one that sold is paused instead', async ({
+    client,
+    assert,
+  }) => {
+    const menu = await partnerStore()
+    const { store, manager, attendant, person, partner } = menu
+    const trial = await addPartner(store, 'Parceiro de teste')
+    await lendMachine(client, menu, manager, trial.partner.id)
+    const base = `/api/v1/stores/${store.id}/partners`
+
+    const byAttendant = await client.delete(`${base}/${trial.partner.id}`).loginAs(attendant)
+    byAttendant.assertStatus(403)
+
+    const deleted = await client.delete(`${base}/${trial.partner.id}`).loginAs(manager)
+    deleted.assertStatus(200)
+    deleted.assertBodyContains({ message: 'Parceiro excluído' })
+    assert.isNull(await StorePartner.find(trial.partner.id))
+    // Its person left the store with it; its machine went back to the store.
+    const area = await client.get(`/api/v1/stores/${store.id}/partner/menu`).loginAs(trial.person)
+    area.assertStatus(403)
+    const machine = await PointTerminal.query()
+      .where({ storeId: store.id, terminalId: RESERVA })
+      .firstOrFail()
+    assert.isNull(machine.partnerId)
+    const again = await client.delete(`${base}/${trial.partner.id}`).loginAs(manager)
+    again.assertStatus(404)
+
+    // One that sold keeps its history: paused, never deleted.
+    await sell(client, menu, person)
+    const refused = await client.delete(`${base}/${partner.id}`).loginAs(manager)
+    refused.assertStatus(409)
+    refused.assertBodyContains({ code: 'E_PARTNER_HAS_SALES' })
+    assert.isNotNull(await StorePartner.find(partner.id))
   })
 
   test('sold, paid on the lent machine, made, handed over twice, commission settled', async ({
@@ -700,6 +736,7 @@ test.group('Partners (ADR 0024)', (group) => {
         .put(`${base}/partners/${partner.id}/catalog`)
         .json({ mode: 'all', categoryIds: [], excludedItemIds: [] }),
       client.put(`${base}/partners/${partner.id}/pause`).json({ paused: true }),
+      client.delete(`${base}/partners/${partner.id}`),
       client.delete(`${base}/partners/${partner.id}/settlements/${partner.id}`),
       client.post(`${base}/orders/${partner.id}/cancel-requests/1/approve`).json({}),
       client.post(`${base}/orders/${partner.id}/cancel-requests/1/reject`).json({}),
