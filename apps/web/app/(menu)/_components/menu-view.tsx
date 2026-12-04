@@ -14,7 +14,7 @@ import { CategoryNav, categoryAnchor } from "./category-nav";
 import { MenuItemCard } from "./menu-item-card";
 import { ItemDetail } from "./item-detail";
 import { Cart } from "./cart";
-import { UsualOrder } from "./usual-order";
+import { OrderAgain } from "./order-again";
 import { InstallAppCard } from "@/components/app/pwa/install-app";
 import { countVisit } from "@/lib/install-prompt-storage";
 import { useAppSelector } from "@/redux/hooks";
@@ -94,7 +94,7 @@ export function MenuView({ menu }: { menu: PublicMenu }) {
           )}
         </AnimatePresence>
 
-        {!query && <UsualOrder storeSlug={menu.store.slug} />}
+        {!query && <OrderAgain storeSlug={menu.store.slug} categories={menu.categories} />}
 
         {!query && (
           <InstallAppCard

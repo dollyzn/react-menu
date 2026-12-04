@@ -193,7 +193,7 @@ test.describe("Customer menu", () => {
     await expect(card.getByText("Mais pedido hoje")).toBeVisible();
   });
 
-  test("a device that ordered the same thing twice gets “O de sempre” in one tap", async ({ page }) => {
+  test("a device that ordered the same thing twice gets it first in “Peça novamente”, in one tap", async ({ page }) => {
     test.slow();
     const api = await playwrightRequest.newContext({ baseURL: API_URL });
     const menu = (await (await api.get("/api/v1/public/menu")).json()).data as PublicMenu;
@@ -221,7 +221,7 @@ test.describe("Customer menu", () => {
     // Not delivered yet: nothing to repeat.
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "JJ Pastéis", level: 1 })).toBeVisible();
-    await expect(page.getByRole("region", { name: "O de sempre" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Peça novamente" })).toHaveCount(0);
 
     // The counter takes the money and hands both over.
     await apiSignIn(api, E2E_ADMIN);
@@ -240,10 +240,12 @@ test.describe("Customer menu", () => {
     await api.dispose();
 
     await page.reload();
-    const usual = page.getByRole("region", { name: "O de sempre" });
-    await expect(usual).toContainText(`1× ${drink.name}`);
-    await expect(usual).toContainText("pedido 2 vezes");
-    await usual.getByRole("button", { name: "Pedir de novo" }).click();
+    const usual = page
+      .getByRole("region", { name: "Peça novamente" })
+      .getByRole("article", { name: `Seu pedido de sempre: 1× ${drink.name}` });
+    await expect(usual).toContainText(drink.name);
+    await expect(usual).toContainText("O de sempre · 2 vezes");
+    await usual.getByRole("button", { name: /^Adicionar à sacola/ }).click();
     // Back in the bag, opened.
     await expect(page.getByRole("dialog").getByText(drink.name)).toBeVisible();
     await expect(page.getByRole("dialog").getByRole("button", { name: "Continuar" })).toBeVisible();
@@ -251,7 +253,7 @@ test.describe("Customer menu", () => {
     // Closed, a second tap on the same page opens it again (two of them now).
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await usual.getByRole("button", { name: "Pedir de novo" }).click();
+    await usual.getByRole("button", { name: /^Adicionar à sacola/ }).click();
     await expect(page.getByRole("dialog").getByRole("button", { name: "Continuar" })).toBeVisible();
   });
 });

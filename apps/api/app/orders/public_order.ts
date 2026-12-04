@@ -112,6 +112,7 @@ export function publicOrderSummary(order: Order, store: Pick<Store, 'name' | 'sl
     readyAt: order.readyAt?.toISO() ?? null,
     store: { name: store.name, slug: store.slug },
     items: order.items.map((line) => ({
+      itemId: line.itemId,
       name: line.name,
       quantity: line.quantity,
       // "Recheio extra: Carne", "Bacon": what makes two lines of one item differ.

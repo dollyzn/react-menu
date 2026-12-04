@@ -247,8 +247,11 @@ export type PublicOrderSummary = Pick<
   'publicToken' | 'number' | 'status' | 'paymentStatus' | 'total' | 'createdAt' | 'readyAt'
 > & {
   store: { name: string; slug: string };
-  /** `details`: its add-ons and picks ("Recheio extra: Carne"), in order. */
-  items: { name: string; quantity: number; details: string[] }[];
+  /**
+   * `itemId`: the menu item (null if deleted since; "Peça novamente" shows its
+   * photo from today's menu). `details`: its add-ons and picks ("Recheio extra: Carne").
+   */
+  items: { itemId: string | null; name: string; quantity: number; details: string[] }[];
 };
 
 /**

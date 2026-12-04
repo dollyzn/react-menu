@@ -118,7 +118,7 @@ test.group('Customer order history', (group) => {
     history.assertStatus(200)
     assert.lengthOf(history.body().data.orders, 2)
     assert.deepEqual(history.body().data.orders[0].items, [
-      { name: 'Pastel de Carne', quantity: 1, details: [] },
+      { itemId: carne.id, name: 'Pastel de Carne', quantity: 1, details: [] },
     ])
 
     const replies = await WhatsAppMessage.query().where('kind', 'login_reply')
@@ -423,7 +423,7 @@ test.group('Customer order history', (group) => {
     assert.equal(response.body().data[0].store.slug, store.slug)
     // The add-ons too ("o de sempre" tells orders apart by them).
     assert.deepEqual(response.body().data[0].items, [
-      { name: 'Pastel de Carne', quantity: 2, details: ['Catupiry'] },
+      { itemId: carne.id, name: 'Pastel de Carne', quantity: 2, details: ['Catupiry'] },
     ])
   })
 

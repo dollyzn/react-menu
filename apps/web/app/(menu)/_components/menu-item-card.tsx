@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "@/components/app/image";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import { Flame, ImageOff, Plus, Sparkles } from "lucide-react";
 import type { PublicMenuItem } from "@react-menu/contracts";
 import { formatCurrencyBRL } from "@/utils/string";
@@ -11,21 +11,6 @@ import { stockHint } from "@/lib/stock";
 interface MenuItemCardProps {
   item: PublicMenuItem;
   onSelect: (item: PublicMenuItem) => void;
-}
-
-/** The "Mais pedido hoje" flame, flickering from its base (still when motion is reduced). */
-function LiveFlame() {
-  const reduce = useReducedMotion();
-  return (
-    <motion.span
-      aria-hidden
-      className="inline-flex origin-bottom"
-      animate={reduce ? undefined : { scaleY: [1, 1.18, 0.94, 1.1, 1], scaleX: [1, 0.92, 1.05, 0.96, 1], rotate: [0, -6, 4, -3, 0] }}
-      transition={{ duration: 1.4, repeat: Infinity, ease: "easeInOut" }}
-    >
-      <Flame className="size-3 fill-current/30" />
-    </motion.span>
-  );
 }
 
 export function MenuItemCard({ item, onSelect }: MenuItemCardProps) {
@@ -63,7 +48,7 @@ export function MenuItemCard({ item, onSelect }: MenuItemCardProps) {
           <span className="font-semibold text-primary">{formatCurrencyBRL(item.price)}</span>
           {item.popularToday && !disabled && (
             <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-              <LiveFlame /> Mais pedido hoje
+              <Flame className="size-3 fill-current/30" aria-hidden /> Mais pedido hoje
             </span>
           )}
           {item.isNew && !disabled && (
