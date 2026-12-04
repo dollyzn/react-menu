@@ -47,7 +47,8 @@
     "#jobs/*": "./app/jobs/*.js",
     "#assistant/*": "./app/assistant/*.js",
     "#partners/*": "./app/partners/*.js",
-    "#whatsapp/*": "./app/whatsapp/*.js"
+    "#whatsapp/*": "./app/whatsapp/*.js",
+    "#menu/*": "./app/menu/*.js"
   },
   "devDependencies": {
     "@adonisjs/assembler": "^8.6.1",

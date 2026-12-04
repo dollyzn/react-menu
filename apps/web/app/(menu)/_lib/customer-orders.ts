@@ -33,7 +33,8 @@ export function useReorder() {
   const dispatch = useAppDispatch();
   const router = useRouter();
 
-  return async (publicToken: string, storeSlug: string) => {
+  /** `path`: the menu page to open the bag on (default the store's own; the menu's "o de sempre" stays where it is). */
+  return async (publicToken: string, storeSlug: string, path = `/${storeSlug}`) => {
     try {
       const [order, menu] = await Promise.all([
         dispatch(publicApi.endpoints.getPublicOrder.initiate(publicToken)).unwrap(),
@@ -101,7 +102,7 @@ export function useReorder() {
       if (skipped > 0) {
         toast.info(`${skipped} ${skipped === 1 ? "item não está disponível" : "itens não estão disponíveis"} agora e ficou de fora.`);
       }
-      router.push(`/${storeSlug}?sacola=1`);
+      router.push(`${path}?sacola=1`);
     } catch {
       // baseApi already showed the error.
     }

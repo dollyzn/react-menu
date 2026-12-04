@@ -1,4 +1,14 @@
-import { test, expect, slowClick } from "./fixtures";
+import { request as playwrightRequest } from "@playwright/test";
+import type { PublicMenu, PublicMenuItem } from "@react-menu/contracts";
+import { test, expect, slowClick, apiSignIn } from "./fixtures";
+import { API_URL, E2E_ADMIN } from "../playwright.config";
+
+/** An item on sale with nothing to choose (earlier specs may have used up the first ones' stock). */
+const ready = (item: PublicMenuItem) =>
+  item.isAvailable && (item.stockLeft ?? 99) > 4 && item.optionGroups.every((group) => group.minChoices === 0);
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 
 /** The demo seed makes JJ Pastéis the default store (served at "/"). */
 test.describe("Customer menu", () => {
@@ -121,5 +131,112 @@ test.describe("Customer menu", () => {
     const html = await (await page.request.get("/")).text();
     // next/image puts the API's tiny WebP (inside an SVG blur) as the image's background.
     expect(html).toMatch(/background-image:url\(&quot;data:image\/svg\+xml[^"]*data:image\/webp;base64/);
+  });
+  test("the search understands how customers ask: sem carne, doce, sem açúcar", async ({ page }) => {
+    await page.goto("/");
+    const search = page.getByRole("searchbox", { name: "Buscar no cardápio" });
+    const card = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}, R\\$`) });
+
+    await search.fill("sem carne");
+    await expect(page.getByText("Entendi:")).toBeVisible();
+    await expect(page.getByText("Sem carne, frango, embutidos ou frutos do mar")).toBeVisible();
+    await expect(card("Pastel de Brócolis")).toBeVisible();
+    await expect(card("Pastel de Carne")).toHaveCount(0);
+    await expect(card("Pastel de Salmão")).toHaveCount(0);
+    // It asks for food: no drinks.
+    await expect(card("Coca-Cola Original lata 350 ml")).toHaveCount(0);
+
+    await search.fill("doces");
+    await expect(card("Pastel de Nutella")).toBeVisible();
+    await expect(card("Pastel de Carne")).toHaveCount(0);
+
+    // What the menu itself says "sem": the zero-sugar drinks, not every item without sugar.
+    await search.fill("sem açúcar");
+    await expect(page.getByText("Sem açúcar", { exact: true })).toBeVisible();
+    await expect(card("Coca-Cola Zero lata 350 ml")).toBeVisible();
+    await expect(card("Coca-Cola Original lata 350 ml")).toHaveCount(0);
+    await expect(card("Pastel de Brócolis")).toHaveCount(0);
+
+    // Plurals and words in any order still work.
+    await search.fill("pastéis queijo carne");
+    await expect(card("Pastel de Carne com Queijo")).toBeVisible();
+    await expect(page.getByText("Entendi:")).toHaveCount(0);
+  });
+
+  test("today's best sellers say so on the menu", async ({ page }) => {
+    const api = await playwrightRequest.newContext({ baseURL: API_URL });
+    const menu = (await (await api.get("/api/v1/public/menu")).json()).data as PublicMenu;
+    const item = menu.categories.flatMap((category) => category.items).find(ready)!;
+    // Four units sold today: among the day's top three (or already there).
+    const placed = await api.post(`/api/v1/public/menu/${menu.store.slug}/orders`, {
+      data: { lines: [{ itemId: item.id, quantity: 4 }], customer: { name: `Selo ${Date.now()}`, phone: "11955554444" }, paymentMethod: "counter" },
+    });
+    expect(placed.ok(), await placed.text()).toBeTruthy();
+    const after = (await (await api.get("/api/v1/public/menu")).json()).data as PublicMenu;
+    await api.dispose();
+    const popular = after.categories.flatMap((category) => category.items).filter((candidate) => candidate.popularToday);
+    expect(popular.length).toBeGreaterThan(0);
+    expect(popular.length).toBeLessThanOrEqual(3);
+
+    await page.goto("/");
+    const card = page.getByRole("button", { name: new RegExp(`^${escape(popular[0].name)}, .*mais pedido hoje`) }).first();
+    await expect(card).toBeVisible();
+    await expect(card.getByText("Mais pedido hoje")).toBeVisible();
+  });
+
+  test("a device that ordered the same thing twice gets “O de sempre” in one tap", async ({ page }) => {
+    test.slow();
+    const api = await playwrightRequest.newContext({ baseURL: API_URL });
+    const menu = (await (await api.get("/api/v1/public/menu")).json()).data as PublicMenu;
+    // A drink: ready at once, so the staff can hand it over without the kitchen.
+    const drink = menu.categories.find((category) => category.name === "Bebidas")!.items.find(ready)!;
+    const name = `Sempre ${Date.now()}`;
+    const card = page.getByRole("button", { name: new RegExp(`^${escape(drink.name)}, R\\$`) }).first();
+
+    for (let time = 0; time < 2; time++) {
+      await page.goto("/");
+      await card.click();
+      await page.getByRole("dialog").getByRole("button", { name: /Adicionar/ }).click();
+      await page.getByRole("button", { name: /Ver sacola/ }).click();
+      await page.getByRole("button", { name: "Continuar" }).click();
+      if (time === 0) {
+        await page.getByLabel("Seu nome").fill(name);
+        await page.getByLabel("Celular (WhatsApp)").fill("11944443333");
+        await page.getByRole("button", { name: "Continuar" }).click();
+      }
+      await page.getByText("Pagar na retirada", { exact: true }).click();
+      await page.getByRole("button", { name: /Fazer pedido/ }).click();
+      await expect(page).toHaveURL(/\/pedido\//);
+    }
+
+    // Not delivered yet: nothing to repeat.
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "JJ Pastéis", level: 1 })).toBeVisible();
+    await expect(page.getByRole("region", { name: "O de sempre" })).toHaveCount(0);
+
+    // The counter takes the money and hands both over.
+    await apiSignIn(api, E2E_ADMIN);
+    const live = (await (await api.get(`/api/v1/stores/${menu.store.id}/orders`, { params: { customerName: name } })).json()).data as {
+      id: string;
+      customerName: string;
+    }[];
+    const mine = live.filter((order) => order.customerName === name);
+    expect(mine).toHaveLength(2);
+    for (const order of mine) {
+      const paid = await api.post(`/api/v1/stores/${menu.store.id}/orders/${order.id}/payment`, { data: { method: "cash" } });
+      expect(paid.ok(), await paid.text()).toBeTruthy();
+      const done = await api.post(`/api/v1/stores/${menu.store.id}/orders/${order.id}/complete`);
+      expect(done.ok(), await done.text()).toBeTruthy();
+    }
+    await api.dispose();
+
+    await page.reload();
+    const usual = page.getByRole("region", { name: "O de sempre" });
+    await expect(usual).toContainText(`1× ${drink.name}`);
+    await expect(usual).toContainText("pedido 2 vezes");
+    await usual.getByRole("button", { name: "Pedir de novo" }).click();
+    // Back in the bag, opened.
+    await expect(page.getByRole("dialog").getByText(drink.name)).toBeVisible();
+    await expect(page.getByRole("dialog").getByRole("button", { name: "Continuar" })).toBeVisible();
   });
 });

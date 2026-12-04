@@ -5,15 +5,16 @@ import { useRouter } from "next/navigation";
 import { formatWhen } from "@/lib/opening-hours";
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { SearchX, Store as StoreIcon, UtensilsCrossed } from "lucide-react";
+import { SearchX, Sparkles, Store as StoreIcon, UtensilsCrossed } from "lucide-react";
 import type { PublicMenu, PublicMenuItem } from "@react-menu/contracts";
-import { normalizeSearch } from "@/utils/string";
+import { searchMenu } from "@/lib/menu-search";
 import { MenuTopBar } from "./menu-top-bar";
 import { StoreHero } from "./store-hero";
 import { CategoryNav, categoryAnchor } from "./category-nav";
 import { MenuItemCard } from "./menu-item-card";
 import { ItemDetail } from "./item-detail";
 import { Cart } from "./cart";
+import { UsualOrder } from "./usual-order";
 import { InstallAppCard } from "@/components/app/pwa/install-app";
 import { countVisit } from "@/lib/install-prompt-storage";
 import { useAppSelector } from "@/redux/hooks";
@@ -67,18 +68,11 @@ export function MenuView({ menu }: { menu: PublicMenu }) {
     window.scrollTo({ top: 0 });
   };
 
-  const categories = useMemo(() => {
-    const term = normalizeSearch(query);
-    if (!term) return menu.categories;
-    return menu.categories
-      .map((category) => ({
-        ...category,
-        items: category.items.filter((item) =>
-          normalizeSearch(`${item.name} ${item.description ?? ""} ${category.name}`).includes(term)
-        ),
-      }))
-      .filter((category) => category.items.length > 0);
-  }, [menu.categories, query]);
+  // Words in any order, plurals, options, "sem carne", "doce"… (lib/menu-search.ts).
+  const { categories, understood } = useMemo(
+    () => (query.trim() ? searchMenu(menu.categories, query) : { categories: menu.categories, understood: [] }),
+    [menu.categories, query]
+  );
 
   return (
     <div className="min-h-svh bg-background">
@@ -96,6 +90,8 @@ export function MenuView({ menu }: { menu: PublicMenu }) {
             </motion.div>
           )}
         </AnimatePresence>
+
+        {!query && <UsualOrder storeSlug={menu.store.slug} />}
 
         {!query && (
           <InstallAppCard
@@ -118,6 +114,21 @@ export function MenuView({ menu }: { menu: PublicMenu }) {
           </div>
         )}
 
+        {/* Always there, so screen readers announce what the search understood. */}
+        <div aria-live="polite">
+          {understood.length > 0 && (
+            <p className="mt-4 flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+              <Sparkles className="size-4 text-primary" aria-hidden />
+              Entendi:
+              {understood.map((label) => (
+                <span key={label} className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                  {label}
+                </span>
+              ))}
+            </p>
+          )}
+        </div>
+
         {/* Direct child of <main>: a wrapper would stop it from sticking. */}
         <CategoryNav categories={categories} className="mt-4" />
 
@@ -132,7 +143,7 @@ export function MenuView({ menu }: { menu: PublicMenu }) {
           <div className="flex flex-col items-center gap-2 py-16 text-center text-muted-foreground">
             <SearchX className="size-10" />
             <p className="font-medium text-foreground">Nada encontrado para “{query}”</p>
-            <p className="text-sm">Tente outro nome ou ingrediente.</p>
+            <p className="text-sm">Tente outro nome ou ingrediente, ou algo como “sem carne” ou “doce”.</p>
           </div>
         ) : (
           <div className="mt-6 flex flex-col gap-10">
