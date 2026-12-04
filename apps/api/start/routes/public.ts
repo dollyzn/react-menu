@@ -16,6 +16,7 @@ export default function publicRoutes() {
       router.get('/stores', [PublicMenuController, 'stores']).as('public.stores')
       router.get('/menu', [PublicMenuController, 'show']).as('public.menu.default')
       router.get('/menu/:slug', [PublicMenuController, 'show']).as('public.menu')
+      router.get('/menu/:slug/wait', [PublicMenuController, 'wait']).as('public.menu.wait')
       router
         .post('/menu/:slug/orders', [PublicMenuController, 'placeOrder'])
         .as('public.orders.store')

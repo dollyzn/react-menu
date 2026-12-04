@@ -99,6 +99,9 @@ const updateValidator = vine.create(
       .optional(),
     description: vine.string().trim().maxLength(500).nullable().optional(),
     pickupEtaMinutes: vine.number().withoutDecimals().min(1).max(240).optional(),
+    fryMinutes: vine.number().withoutDecimals().min(0).max(60).optional(),
+    // null turns the board's stalled-order alert off.
+    stalledAfterMinutes: vine.number().withoutDecimals().min(3).max(240).nullable().optional(),
     inventoryEnabled: vine.boolean().optional(),
     counterPaymentEnabled: vine.boolean().optional(),
     kitchenBatchLookahead: vine

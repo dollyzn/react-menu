@@ -18,6 +18,7 @@ import type Store from '#models/store'
 import CustomerLoginService from '#services/customer_login_service'
 import { customerLoginClaimValidator, customerLoginStartValidator } from '#validators/whatsapp'
 import PushService from '#services/push_service'
+import WaitTimeService from '#services/wait_time_service'
 import AppException from '#exceptions/app_exception'
 import OrderStatus from '#enums/order_status'
 import ExpireUnpaidOrder from '#jobs/expire_unpaid_order'
@@ -31,7 +32,8 @@ export default class PublicMenuController {
     private orderRepo: OrderRepository,
     private payments: PaymentService,
     private login: CustomerLoginService,
-    private push: PushService
+    private push: PushService,
+    private waits: WaitTimeService
   ) {}
 
   /** `?preview=1` (staff screens such as the POS) is not counted as a customer visit. */
@@ -43,6 +45,11 @@ export default class PublicMenuController {
   async show({ params, request }: HttpContext) {
     const track = !request.input('preview')
     return ok(await this.menus.menu(params.slug, request.header('user-agent'), { track }))
+  }
+
+  /** "Pronto em ~N min agora" for an open menu (no visit counted). */
+  async wait({ params }: HttpContext) {
+    return ok(await this.menus.wait(params.slug))
   }
 
   async placeOrder({ params, request }: HttpContext) {
@@ -64,7 +71,7 @@ export default class PublicMenuController {
     if (order.status === OrderStatus.PENDING_PAYMENT) await ExpireUnpaidOrder.scheduleFor(order)
 
     await order.load('history')
-    return ok(publicOrder(order, store, await this.checkoutState(order, store)))
+    return ok(await this.present(order, store))
   }
 
   /**
@@ -141,7 +148,7 @@ export default class PublicMenuController {
 
   async trackOrder({ params }: HttpContext) {
     const order = await this.orderRepo.findByToken(params.token)
-    return ok(publicOrder(order, order.store, await this.checkoutState(order, order.store)))
+    return ok(await this.present(order, order.store))
   }
 
   /**
@@ -183,7 +190,7 @@ export default class PublicMenuController {
     })
 
     const fresh = await this.orderRepo.findByToken(params.token)
-    return ok(publicOrder(fresh, fresh.store, await this.checkoutState(fresh, fresh.store)))
+    return ok(await this.present(fresh, fresh.store))
   }
 
   /** The payer finished the bank's challenge: refresh the attempt from the gateway. */
@@ -192,7 +199,7 @@ export default class PublicMenuController {
     await this.payments.sync(order, order.store)
 
     const fresh = await this.orderRepo.findByToken(params.token)
-    return ok(publicOrder(fresh, fresh.store, await this.checkoutState(fresh, fresh.store)))
+    return ok(await this.present(fresh, fresh.store))
   }
 
   /** Development fake gateway: approves the pending Pix. */
@@ -201,7 +208,17 @@ export default class PublicMenuController {
     await this.payments.simulateApproval(order)
 
     const fresh = await this.orderRepo.findByToken(params.token)
-    return ok(publicOrder(fresh, fresh.store, await this.checkoutState(fresh, fresh.store)))
+    return ok(await this.present(fresh, fresh.store))
+  }
+
+  /** The order as its tracking page shows it: checkout state and its live wait. */
+  private async present(order: Order, store: Store) {
+    return publicOrder(
+      order,
+      store,
+      await this.checkoutState(order, store),
+      await this.waits.forOrder(order, store)
+    )
   }
 
   private async checkoutState(order: Order, store: Store) {

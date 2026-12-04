@@ -63,8 +63,17 @@ export default class Store extends BaseModel {
   @column()
   declare description: string | null
 
+  /** The fixed estimate, used until the kitchen has a pace (`#kitchen/wait_estimate`). */
   @column()
   declare pickupEtaMinutes: number
+
+  /** Minutes of frying after the kitchen marks a pastry done, added to every estimate. */
+  @column()
+  declare fryMinutes: number
+
+  /** An order in the queue or being made this long without moving stands out (null: off). */
+  @column()
+  declare stalledAfterMinutes: number | null
 
   @column()
   declare inventoryEnabled: boolean

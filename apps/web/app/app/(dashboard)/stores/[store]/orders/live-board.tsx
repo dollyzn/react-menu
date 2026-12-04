@@ -136,6 +136,7 @@ export function LiveBoard({
                       storeId={storeId}
                       now={now}
                       etaMinutes={store?.pickupEtaMinutes ?? 20}
+                      stalledAfterMinutes={store?.stalledAfterMinutes ?? null}
                       canOperate={canOperate}
                       onOpen={onOpen}
                     />

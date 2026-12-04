@@ -16,12 +16,15 @@ import WhatsAppAccountService from '#services/whatsapp_account_service'
 import OrderRepository from '#repositories/order_repository'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { isNewItem, openingMenuAt, popularToday } from '#menu/badges'
+import WaitTimeService from '#services/wait_time_service'
+import type { WaitEstimate } from '#kitchen/wait_estimate'
 
 /** Public store fields; never includes credentials or internal settings. */
 export function publicStore(
   store: Store,
   paymentMethods: PaymentMethod[],
-  whatsapp: PublicWhatsApp = { notifications: false, login: null }
+  whatsapp: PublicWhatsApp = { notifications: false, login: null },
+  wait: WaitEstimate = { minutes: store.pickupEtaMinutes, live: false }
 ) {
   return {
     id: store.id,
@@ -43,6 +46,8 @@ export function publicStore(
     photoUrl: store.photoUrl,
     photoBlur: store.photoBlur,
     pickupEtaMinutes: store.pickupEtaMinutes,
+    /** How long a new order takes now: the kitchen's queue and pace, plus frying (`live`), else the fixed estimate. */
+    wait,
     /** Served at "/" (its /<slug> page points there as canonical). */
     isDefault: store.isDefault,
     updatedAt: store.updatedAt.toISO()!,
@@ -63,7 +68,8 @@ export default class PublicMenuService {
     private inventory: InventoryService,
     private payments: PaymentService,
     private whatsapp: WhatsAppAccountService,
-    private orders: OrderRepository
+    private orders: OrderRepository,
+    private waits: WaitTimeService
   ) {}
 
   /** Menus a search engine may list (sitemap): every store not under maintenance. */
@@ -135,7 +141,8 @@ export default class PublicMenuService {
       store: publicStore(
         store,
         this.payments.checkoutMethods(store),
-        this.whatsapp.publicFeatures(await this.whatsapp.forStore(store.id))
+        this.whatsapp.publicFeatures(await this.whatsapp.forStore(store.id)),
+        await this.waits.forNewOrder(store)
       ),
       categories: store.categories
         .map((category) => ({ category, items: category.items.filter(include) }))
@@ -190,6 +197,11 @@ export default class PublicMenuService {
           }),
         })),
     }
+  }
+
+  /** The menu's "Pronto em ~N min agora", refreshed while it stays open. */
+  async wait(slug: string) {
+    return await this.waits.forNewOrder(await this.findBySlug(slug))
   }
 
   async findBySlug(slug: string) {

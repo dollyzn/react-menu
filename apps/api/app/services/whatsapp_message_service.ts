@@ -30,6 +30,8 @@ import OrderItem from '#models/order_item'
 import PaymentMethod from '#enums/payment_method'
 import PaymentStatus from '#enums/payment_status'
 import type { StatusUpdate } from '#whatsapp/webhook'
+import WaitTimeService from '#services/wait_time_service'
+import { waitPhrase } from '#kitchen/wait_estimate'
 
 /** Same as #services/order_service (it imports this service: no import back). */
 const BUSINESS_TIMEZONE = 'America/Sao_Paulo'
@@ -82,7 +84,8 @@ function paymentLabel(order: Order) {
 export default class WhatsAppMessageService {
   constructor(
     private client: WhatsAppClient,
-    private accounts: WhatsAppAccountService
+    private accounts: WhatsAppAccountService,
+    private waits: WaitTimeService
   ) {}
 
   /**
@@ -127,7 +130,8 @@ export default class WhatsAppMessageService {
       },
       pagamento: () => paymentLabel(order),
       total: () => brl(order.total),
-      previsao: () => `fica pronto em cerca de ${store.pickupEtaMinutes} minutos`,
+      // The live wait: the kitchen's queue and pace, plus frying.
+      previsao: async () => waitPhrase(await this.waits.forOrder(order, store)),
     }
     const params: Record<string, string> = {}
     for (const param of bodyParams(notice.body)) params[param] = await values[param]()

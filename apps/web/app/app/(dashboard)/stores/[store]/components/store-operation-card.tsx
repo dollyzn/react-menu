@@ -1,6 +1,6 @@
 "use client";
 
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
@@ -17,6 +17,9 @@ import { useSaveStore } from "./use-save-store";
 
 const Schema = z.object({
   pickupEtaMinutes: z.number({ message: "Informe os minutos." }).int().min(1, "Pelo menos 1 minuto.").max(240, "No máximo 240 minutos."),
+  fryMinutes: z.number({ message: "Informe os minutos." }).int().min(0, "Não pode ser negativo.").max(60, "No máximo 60 minutos."),
+  stalledAlert: z.boolean(),
+  stalledAfterMinutes: z.number({ message: "Informe os minutos." }).int().min(3, "Pelo menos 3 minutos.").max(240, "No máximo 240 minutos."),
   counterPaymentEnabled: z.boolean(),
   inventoryEnabled: z.boolean(),
   kitchenBatchLookahead: z.number().int().min(0).max(5),
@@ -30,21 +33,25 @@ const LOOKAHEAD_ITEMS = [
 
 const toForm = (store: Store): Values => ({
   pickupEtaMinutes: store.pickupEtaMinutes ?? 20,
+  fryMinutes: store.fryMinutes ?? 5,
+  stalledAlert: store.stalledAfterMinutes !== null,
+  stalledAfterMinutes: store.stalledAfterMinutes ?? 15,
   counterPaymentEnabled: store.counterPaymentEnabled ?? true,
   inventoryEnabled: store.inventoryEnabled ?? false,
   kitchenBatchLookahead: store.kitchenBatchLookahead ?? 3,
 });
 
-/** How orders flow: pickup time, paying at the counter, stock and the kitchen's batching. */
+/** How orders flow: pickup time and frying, stalled orders, paying at the counter, stock and the kitchen's batching. */
 export function StoreOperationCard({ store }: { store: Store }) {
   const [save, { isLoading }] = useSaveStore();
   const form = useForm<Values>({ resolver: zodResolver(Schema), defaultValues: toForm(store) });
   useFollowSaved(form, () => toForm(store), store.updatedAt);
   const busy = form.formState.isSubmitting || isLoading;
+  const stalledAlert = useWatch({ control: form.control, name: "stalledAlert" });
 
-  const submit = async (values: Values) => {
+  const submit = async ({ stalledAlert: alert, stalledAfterMinutes, ...values }: Values) => {
     try {
-      const saved = await save(store.id, values);
+      const saved = await save(store.id, { ...values, stalledAfterMinutes: alert ? stalledAfterMinutes : null });
       form.reset(toForm(saved));
       toast.success("Operação da loja salva");
     } catch (error) {
@@ -73,7 +80,8 @@ export function StoreOperationCard({ store }: { store: Store }) {
                   <FieldContent>
                     <FieldLabel htmlFor="store-eta">Tempo de retirada</FieldLabel>
                     <FieldDescription>
-                      Minutos que o cliente vê como previsão depois de pedir (em média, do pedido à retirada).
+                      A previsão que o cliente vê enquanto a cozinha ainda não tem histórico. Depois de alguns pedidos,
+                      o cardápio calcula pela fila e pelo ritmo da cozinha (“Pronto em ~12 min agora”).
                     </FieldDescription>
                     {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
                   </FieldContent>
@@ -91,6 +99,74 @@ export function StoreOperationCard({ store }: { store: Store }) {
                 </Field>
               )}
             />
+            <Controller
+              name="fryMinutes"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <Field orientation="responsive" data-invalid={fieldState.invalid}>
+                  <FieldContent>
+                    <FieldLabel htmlFor="store-fry">Tempo de fritura</FieldLabel>
+                    <FieldDescription>
+                      A cozinha marca o pastel como feito antes de fritar: estes minutos entram em toda previsão
+                      calculada pela fila.
+                    </FieldDescription>
+                    {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                  </FieldContent>
+                  <NumberStepper
+                    id="store-fry"
+                    label="minutos de fritura"
+                    min={0}
+                    max={60}
+                    value={field.value}
+                    onChange={field.onChange}
+                    disabled={busy}
+                    invalid={fieldState.invalid}
+                    className="max-w-44 shrink-0"
+                  />
+                </Field>
+              )}
+            />
+            <Controller
+              name="stalledAlert"
+              control={form.control}
+              render={({ field }) => (
+                <Field orientation="horizontal">
+                  <FieldContent>
+                    <FieldLabel htmlFor="store-stalled">Alerta de pedido parado</FieldLabel>
+                    <FieldDescription>
+                      No quadro de pedidos, um pedido na fila ou em preparo que passa do tempo abaixo sem andar pisca.
+                    </FieldDescription>
+                  </FieldContent>
+                  <Switch id="store-stalled" checked={field.value} onCheckedChange={field.onChange} disabled={busy} />
+                </Field>
+              )}
+            />
+            {stalledAlert && (
+              <Controller
+                name="stalledAfterMinutes"
+                control={form.control}
+                render={({ field, fieldState }) => (
+                  <Field orientation="responsive" data-invalid={fieldState.invalid}>
+                    <FieldContent>
+                      <FieldLabel htmlFor="store-stalled-minutes">Parado depois de</FieldLabel>
+                      <FieldDescription>Minutos sem mudar de etapa nem sair um pastel dele na cozinha.</FieldDescription>
+                      {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                    </FieldContent>
+                    <NumberStepper
+                      id="store-stalled-minutes"
+                      label="minutos parado"
+                      min={3}
+                      max={240}
+                      value={field.value}
+                      onChange={field.onChange}
+                      disabled={busy}
+                      invalid={fieldState.invalid}
+                      className="max-w-44 shrink-0"
+                    />
+                  </Field>
+                )}
+              />
+            )}
             <FieldSeparator />
             <Controller
               name="counterPaymentEnabled"

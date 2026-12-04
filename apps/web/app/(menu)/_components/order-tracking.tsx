@@ -57,7 +57,7 @@ export function OrderTracking({ token }: { token: string }) {
   const dispatch = useAppDispatch();
   const confettiRef = useRef<ConfettiRef>(null);
   const previousStatus = useRef<OrderStatus | null>(null);
-  const { data: order, isLoading, isError } = useGetPublicOrderQuery(token, {
+  const { data: order, isLoading, isError, fulfilledTimeStamp } = useGetPublicOrderQuery(token, {
     pollingInterval: 30_000,
     skipPollingIfUnfocused: true,
   });
@@ -117,13 +117,18 @@ export function OrderTracking({ token }: { token: string }) {
 
   const headline = HEADLINES[order.status];
   const at = (status: OrderStatus) => order.timeline.findLast((entry) => entry.status === status)?.at;
-  const eta =
-    order.status === "received" || order.status === "preparing"
-      ? format(
-          new Date(parseISO(at("received") ?? order.createdAt).getTime() + order.store.pickupEtaMinutes * 60_000),
-          "HH:mm"
-        )
-      : null;
+  // Live: from when it was read, the kitchen's queue ahead and its own pastries, fried.
+  // Otherwise the store's fixed estimate from when it reached the kitchen.
+  const inKitchen = order.status === "received" || order.status === "preparing";
+  const wait = inKitchen && order.wait?.live && fulfilledTimeStamp ? order.wait : null;
+  const eta = !inKitchen
+    ? null
+    : format(
+        wait
+          ? new Date(fulfilledTimeStamp! + wait.minutes * 60_000)
+          : new Date(parseISO(at("received") ?? order.createdAt).getTime() + order.store.pickupEtaMinutes * 60_000),
+        "HH:mm"
+      );
   const currentStep = STEPS.findIndex((step) => step.status === order.status);
   const isReady = order.status === "ready";
 
@@ -158,7 +163,10 @@ export function OrderTracking({ token }: { token: string }) {
 
         {eta && (
           <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-sm">
-            <Clock className="size-4 text-primary" /> Previsão: pronto por volta das <strong>{eta}</strong>
+            <Clock className="size-4 text-primary" />
+            {wait ? `Pronto em ~${wait.minutes} min · por volta das ` : "Previsão: pronto por volta das "}
+            {/* Read on the server and again in the browser: the minute may turn in between. */}
+            <strong suppressHydrationWarning>{eta}</strong>
           </p>
         )}
 

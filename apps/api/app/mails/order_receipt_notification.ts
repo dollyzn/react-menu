@@ -14,7 +14,8 @@ export default class OrderReceiptNotification extends BaseMail {
 
   constructor(
     private to: string,
-    private store: EmailBrand & { pickupEtaMinutes: number },
+    /** `waitMinutes`: the live wait when it was paid (null or 0: ready to pick up). */
+    private store: EmailBrand & { waitMinutes: number | null },
     private order: OrderEmailData
   ) {
     super()
@@ -37,7 +38,9 @@ export default class OrderReceiptNotification extends BaseMail {
         {
           type: 'callout',
           tone: 'success',
-          title: `Pronto em cerca de ${store.pickupEtaMinutes} minutos`,
+          title: store.waitMinutes
+            ? `Pronto em cerca de ${store.waitMinutes} ${store.waitMinutes === 1 ? 'minuto' : 'minutos'}`
+            : 'Já pode retirar no balcão',
           text: 'Acompanhe pela página do pedido: ela avisa quando estiver pronto.',
         },
         { type: 'items', lines: order.lines, totals: order.totals },

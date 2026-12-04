@@ -41,6 +41,11 @@ test("the store page: profile and operation saved from their tabs, menu order si
   const operation = page.getByText("Pedidos e cozinha").locator("xpath=ancestor::*[@data-slot='card']");
   await operation.getByRole("button", { name: "Aumentar minutos de retirada" }).click();
   await operation.getByRole("switch", { name: "Controlar estoque" }).click();
+  // Frying goes into the live wait; the stalled alert is on (15 min) until turned off.
+  await operation.getByRole("button", { name: "Aumentar minutos de fritura" }).click();
+  await expect(operation.getByLabel("minutos parado", { exact: true })).toBeVisible();
+  await operation.getByRole("switch", { name: "Alerta de pedido parado" }).click();
+  await expect(operation.getByLabel("minutos parado", { exact: true })).toBeHidden();
   // An unsaved change in the hours card below must survive this save.
   const schedule = page.getByRole("switch", { name: "Abrir e fechar sozinha pelo horário" });
   await schedule.click();
@@ -49,6 +54,7 @@ test("the store page: profile and operation saved from their tabs, menu order si
   await expect(schedule).toBeChecked();
   const saved = await read();
   expect([saved.pickupEtaMinutes, saved.inventoryEnabled]).toEqual([profile.pickupEtaMinutes + 1, !profile.inventoryEnabled]);
+  expect([saved.fryMinutes, saved.stalledAfterMinutes]).toEqual([profile.fryMinutes + 1, null]);
 
   // Cardápio: categories and their products side by side on a wide screen.
   await page.getByRole("tab", { name: "Cardápio" }).click();

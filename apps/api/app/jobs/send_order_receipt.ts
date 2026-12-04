@@ -10,6 +10,7 @@ import Payment from '#models/payment'
 import OrderReceiptNotification from '#mails/order_receipt_notification'
 import { storeBrand } from '#mails/layout'
 import { orderEmailData } from '#mails/order_email_data'
+import WaitTimeService from '#services/wait_time_service'
 
 type Payload = { paymentId: string }
 
@@ -42,10 +43,11 @@ export default class SendOrderReceipt extends AppJob<Payload> {
     // A late Pix on an expired order is refunded instead (the refund notice goes out).
     if (!order || order.status === OrderStatus.CANCELLED) return
 
+    const wait = await new WaitTimeService().forOrder(order, order.store)
     await mail.send(
       new OrderReceiptNotification(
         payment.payerEmail,
-        { ...storeBrand(order.store), pickupEtaMinutes: order.store.pickupEtaMinutes },
+        { ...storeBrand(order.store), waitMinutes: wait?.minutes ?? null },
         orderEmailData(order, payment.updatedAt, payment.fee)
       )
     )

@@ -11,6 +11,7 @@ import type {
   PublicOrder,
   PublicOrderSummary,
   PublicPaymentRequest,
+  WaitEstimate,
 } from "@react-menu/contracts";
 
 /** Header with the history session of a verified phone (see customer slice, ADR 0025). */
@@ -25,6 +26,11 @@ export const publicApi = baseApi.injectEndpoints({
         `${slug ? `public/menu/${slug}` : "public/menu"}${preview ? "?preview=1" : ""}`,
       // The POS reads this: editing items (e.g. "esgotar") refreshes it.
       providesTags: [{ type: "Item", id: "PUBLIC_MENU" }],
+    }),
+
+    /** "Pronto em ~N min agora" while the menu stays open (the menu's own `store.wait` comes first). */
+    getMenuWait: build.query<WaitEstimate, string>({
+      query: (slug) => `public/menu/${slug}/wait`,
     }),
 
     /** `idempotencyKey`: keep it across taps/reloads so a lost response never duplicates the order. */
@@ -197,6 +203,7 @@ export const publicApi = baseApi.injectEndpoints({
 
 export const {
   useGetPublicMenuQuery,
+  useGetMenuWaitQuery,
   usePlaceOrderMutation,
   useGetPublicOrderQuery,
   usePayOrderMutation,

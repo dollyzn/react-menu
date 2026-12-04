@@ -8,8 +8,10 @@ import type { PublicMenu } from "@react-menu/contracts";
 import { cn } from "@/lib/utils";
 import { formatWhen } from "@/lib/opening-hours";
 import { StoreHours } from "./store-hours";
+import { useMenuWait, waitLabel } from "../_lib/use-menu-wait";
 
 export function StoreHero({ store }: { store: PublicMenu["store"] }) {
+  const wait = useMenuWait(store);
   return (
     <section className="-mx-4 sm:mx-0" aria-labelledby="store-name">
       <div className="relative h-44 overflow-hidden sm:mt-4 sm:h-56 sm:rounded-2xl">
@@ -87,7 +89,7 @@ export function StoreHero({ store }: { store: PublicMenu["store"] }) {
                 </span>
               </span>
               <span className="inline-flex items-center gap-1 text-muted-foreground">
-                <Clock className="size-3.5" /> Retirada em ~{store.pickupEtaMinutes} min
+                <Clock className="size-3.5" /> {waitLabel(wait)}
               </span>
               <StoreHours store={store} />
               {/* Placeholder until a review system exists (see roadmap). */}

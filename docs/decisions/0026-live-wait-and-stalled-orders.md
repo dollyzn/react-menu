@@ -1,0 +1,73 @@
+# 0026. Live wait time from the kitchen's pace, and stalled orders
+
+- Status: Accepted
+- Date: 2026-12-04
+
+## Context
+
+Customers saw a fixed "Retirada em ~20 min" (`stores.pickup_eta_minutes`),
+the same at 3 p.m. with an empty kitchen and at 7 p.m. with thirty pastries
+in the queue. The kitchen display already knows the queue (units still to
+make per order), but nothing recorded how fast the kitchen works:
+`order_items.prepared_quantity` is a counter without timestamps.
+
+The kitchen marks a pastry done ("Fiz 1", "Fiz todos") when it is
+assembled, before frying, so the time a pastry takes to reach the counter is
+longer than what the kitchen's taps show.
+
+On the orders board, an order nobody touches (forgotten ticket, missed
+batch) looked like any other.
+
+## Decision
+
+- **Each tap is logged** in `kitchen_events` (store, units made, time), from
+  `OrderService.prepareUnits`; undoing a tap is not logged.
+- **The pace is learned, not configured** (`app/kitchen/wait_estimate.ts`,
+  pure): the gap before each tap divided by the units it marked, counting
+  only gaps of up to 10 minutes (a busy kitchen; longer gaps are a quiet
+  one), over the last 7 days. The median of those samples is the pace,
+  clamped to 0.2–10 minutes per pastry. It is used once there are 10
+  samples.
+- **The wait** is the pastries still to make ahead of the order (orders in
+  the queue or being made, in arrival order) plus its own, times the pace,
+  plus the store's **frying minutes** (`stores.fry_minutes`, default 5,
+  configurable 0–60 in "Pedidos e cozinha"). The frying time is a setting
+  rather than learned, because nothing in the system sees frying. Without a
+  pace yet, the store's fixed `pickup_eta_minutes` is used and the estimate
+  says it isn't live (`WaitEstimate.live`).
+- **Where it shows**: the menu (`store.wait`, refreshed every minute through
+  `GET /public/menu/:slug/wait`), the bag, the tracking page (`order.wait`,
+  as "Pronto em ~N min · por volta das HH:mm"), the payment receipt e-mail
+  and the WhatsApp notice (`previsao`). It is computed on each read and
+  never stored on the order.
+- **Stalled orders**: `orders.moved_at` is set on every status change and
+  on every kitchen progress of the order (backfilled from the status
+  history). On the board, an order in the queue or being made whose
+  `moved_at` is older than `stores.stalled_after_minutes` (default 15,
+  3–240, null turns it off) pulses and says "Parado há N min".
+
+## Alternatives considered
+
+- **A fixed minutes-per-pastry setting**: simple, but every store would have
+  to guess it, and it wouldn't follow the kitchen on a slow or a fast day.
+- **Average "received → ready" time of recent orders**: it already includes
+  the time spent waiting in the queue, so it grows with the queue it is
+  meant to predict and ignores how many pastries are ahead.
+- **Learning frying from the "ready → handed over" time**: that time is
+  mostly the customer arriving, not frying.
+- **Storing the estimate on the order**: it would go stale as the queue
+  moves; reading it live costs two small queries.
+
+## Consequences
+
+- The estimate only becomes live after the kitchen has used the display for
+  a while (10 taps close together); until then nothing changes for
+  customers.
+- Batching identical pastries (ADR 0009, `kitchenBatchLookahead`) can make an
+  order come out earlier than its place in the queue: the estimate is an
+  upper bound in that case, which is the safer error.
+- A kitchen that taps "Fiz todos" for a big batch long after making the
+  first ones still gives a fair pace (gap divided by units); one that taps
+  only at the end of a long rush (gap over 10 minutes) gives no sample.
+- `kitchen_events` grows by one row per tap; only the last 500 rows of the
+  last 7 days are read.
