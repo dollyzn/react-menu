@@ -15,7 +15,7 @@ import { cardFeePercents } from '#payments/card_fee'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 import OrderRepository from '#repositories/order_repository'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
-import { isNewItem, popularToday } from '#menu/badges'
+import { isNewItem, openingMenuAt, popularToday } from '#menu/badges'
 
 /** Public store fields; never includes credentials or internal settings. */
 export function publicStore(
@@ -127,12 +127,9 @@ export default class PublicMenuService {
     const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()!
     const popular = popularToday(await this.orders.unitsSoldInStore(store.id, today))
     const now = DateTime.now()
-    const firstItemAt = store.categories
-      .flatMap((category) => category.items)
-      .reduce<DateTime | null>(
-        (first, item) => (!first || item.createdAt < first ? item.createdAt : first),
-        null
-      )
+    const openedAt = openingMenuAt(
+      store.categories.flatMap((category) => category.items).map((item) => item.createdAt)
+    )
 
     return {
       store: publicStore(
@@ -186,7 +183,7 @@ export default class PublicMenuService {
               isAvailable: item.isAvailable && left.items.get(item.id) !== 0 && groupsOk,
               stockLeft: left.items.get(item.id) ?? null,
               popularToday: popular.has(item.id),
-              isNew: firstItemAt !== null && isNewItem(item.createdAt, firstItemAt, now),
+              isNew: openedAt !== null && isNewItem(item.createdAt, openedAt, now),
               addons: item.addons.map(addon),
               optionGroups,
             }

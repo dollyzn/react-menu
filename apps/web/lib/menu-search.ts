@@ -90,6 +90,13 @@ const STOP = new Set([
 /** Words that only look plural: "mais" isn't "mal", "três" isn't "tr". */
 const NOT_PLURAL = new Set(["mais", "tres", "gas", "ananas", "simples", "pires", "lapis", "atras", "depois", "pais", "jamais"]);
 
+/**
+ * What a menu says an item lacks when it lacks it ("Coca-Cola Zero … sem
+ * açúcar", "Água sem gás"): asking "sem" one of these keeps only the items
+ * that say so. Any other "sem X" leaves out what has X ("sem cebola").
+ */
+const SAID_WHEN_LACKING = new Set(["acucar", "gas", "gluten", "lactose", "alcool"]);
+
 /** What menus don't say: "sem glúten" can't be answered from the descriptions. */
 const NOT_LISTED = new Set(["gluten", "lactose"]);
 
@@ -107,15 +114,28 @@ function stem(word: string) {
 
 const words = (text: string) => text.split(/[^a-z0-9]+/).filter(Boolean).map(stem);
 
+/** Read once, kept for the next keystrokes (the menu's texts and the word lists don't change while typing). */
+function cached<T>(cache: Map<string, T>, key: string, make: () => T) {
+  let value = cache.get(key);
+  if (value === undefined) {
+    if (cache.size > 5000) cache.clear();
+    value = make();
+    cache.set(key, value);
+  }
+  return value;
+}
+const clauseCache = new Map<string, string[][]>();
+const phraseCache = new Map<string, string[]>();
+
 /** A whole word or phrase of `text` (both normalized), singular or plural, inside one field or clause. */
 function containsWord(text: string, phrase: string) {
-  const target = words(normalizeSearch(phrase));
+  const target = cached(phraseCache, phrase, () => words(normalizeSearch(phrase)));
   if (target.length === 0) return false;
   // "…e cebola" + "Pastéis" (the next field) is not "cebola pastel".
-  return text.split(/[\n.,;:!?()/|]+/).some((clause) => {
-    const source = words(clause);
-    return source.some((_, start) => target.every((word, offset) => source[start + offset] === word));
-  });
+  const clauses = cached(clauseCache, text, () => text.split(/[\n.,;:!?()/|]+/).map(words));
+  return clauses.some((source) =>
+    source.some((_, start) => target.every((word, offset) => source[start + offset] === word))
+  );
 }
 
 /** Without what the text says it lacks: "sem açúcar" is not sugar ("doce"), "sem carne" not meat. */
@@ -146,7 +166,7 @@ export type MenuQuery = {
   withoutLabels: string[];
   /** The rest (normalized): each group must have a word that starts a word of the item; "carne ou frango" is one group. */
   terms: string[][];
-  /** "sem" phrases some item says of itself ("sem açúcar", "sem gás"): only those are kept. */
+  /** "sem" phrases of `SAID_WHEN_LACKING` some item says of itself ("sem açúcar", "sem gás"): only those are kept. */
   declared?: Set<string>;
 };
 
@@ -154,6 +174,11 @@ export type MenuQuery = {
 const BREAKS = new Set(["sem", "com", "e", "ou"]);
 
 type Token = { raw: string; word: string };
+
+/** The concepts' phrases, stemmed, longest first (read once). */
+const ASKS = CONCEPTS.flatMap((concept) =>
+  concept.asks.map((ask) => ({ ask: ask.split(" ").map(stem), concept }))
+).sort((a, b) => b.ask.length - a.ask.length);
 
 /**
  * Reads what was typed, left to right. "sem" takes the longest phrase the
@@ -170,11 +195,9 @@ export function parseMenuQuery(query: string, inMenu: (phrase: string) => boolea
     .split(/[^\p{L}\p{M}\p{N}]+/u)
     .map((raw) => ({ raw, word: normalizeSearch(raw) }))
     .filter((token) => token.word);
-  const asks = CONCEPTS.flatMap((concept) => concept.asks.map((ask) => ({ ask: ask.split(" "), concept }))).sort(
-    (a, b) => b.ask.length - a.ask.length
-  );
+  // Singular or plural: "sem carnes" is "sem carne".
   const conceptAt = (at: number) =>
-    asks.find(({ ask }) => ask.every((word, offset) => tokens[at + offset]?.word === word));
+    ASKS.find(({ ask }) => ask.every((word, offset) => tokens[at + offset] && stem(tokens[at + offset].word) === word));
 
   const parsed: MenuQuery = { concepts: [], without: [], withoutLabels: [], terms: [] };
   const addConcept = (concept: Concept) => {
@@ -198,6 +221,8 @@ export function parseMenuQuery(query: string, inMenu: (phrase: string) => boolea
         const candidate = tokens.slice(first, first + size);
         if (!STOP.has(candidate.at(-1)!.word) && inMenu(candidate.map((token) => token.word).join(" "))) phrase = candidate;
       }
+      // "ou" joins plain words only: a concept or a "sem" in between ends it.
+      orNext = false;
       const concept = phrase.length === 0 ? conceptAt(index) : undefined;
       if (concept) {
         addConcept(concept.concept);
@@ -207,13 +232,18 @@ export function parseMenuQuery(query: string, inMenu: (phrase: string) => boolea
       // …else one word.
       if (phrase.length === 0 && first < tokens.length && !BREAKS.has(tokens[first].word)) phrase = [tokens[first]];
       if (phrase.length === 0) continue;
-      parsed.without.push(phrase.map((token) => token.word).join(" "));
-      parsed.withoutLabels.push(phrase.map((token) => token.raw).join(" "));
+      const without = phrase.map((token) => token.word).join(" ");
+      // Said twice, kept once.
+      if (!parsed.without.includes(without)) {
+        parsed.without.push(without);
+        parsed.withoutLabels.push(phrase.map((token) => token.raw).join(" "));
+      }
       index = first + phrase.length - 1;
       continue;
     }
     const concept = conceptAt(index);
     if (concept) {
+      orNext = false;
       addConcept(concept.concept);
       index += concept.ask.length - 1;
       continue;
@@ -264,8 +294,9 @@ const filterMenu = (categories: PublicMenuCategory[], keep: (item: PublicMenuIte
  * empty go). The items' own words first: "carne" finds the meat pastries, not
  * every one that offers meat as an extra filling. Only when that finds
  * nothing do the options count ("catupiry": the pastries that offer it).
- * "sem X" that some items say of themselves ("Coca-Cola Zero … sem açúcar",
- * "Água sem gás") keeps just those; otherwise it leaves out what has X.
+ * "sem açúcar"/"sem gás"… (`SAID_WHEN_LACKING`) that some items say of
+ * themselves keeps just those ("Coca-Cola Zero … sem açúcar"); any other
+ * "sem X" leaves out what has X.
  * "sem glúten"/"sem lactose" that no item states filter nothing: `unknown`
  * says the menu doesn't tell. `caveat`: a diet or a "sem", read only from
  * what the descriptions say.
@@ -275,7 +306,7 @@ export function searchMenu(categories: PublicMenuCategory[], query: string) {
   const full = categories.flatMap((category) => category.items.map((item) => fullText(item, category)));
   const parsed = parseMenuQuery(query, (phrase) => full.some((text) => containsWord(text, phrase)));
   const declaredBySome = (phrase: string) => own.some((text) => containsWord(text, `sem ${phrase}`));
-  parsed.declared = new Set(parsed.without.filter(declaredBySome));
+  parsed.declared = new Set(parsed.without.filter((phrase) => SAID_WHEN_LACKING.has(phrase) && declaredBySome(phrase)));
   // Not stated anywhere: no filter, and the line says so.
   const unknown = parsed.withoutLabels.filter((_, at) => NOT_LISTED.has(parsed.without[at]) && !parsed.declared!.has(parsed.without[at]));
   const keep = parsed.without.map((phrase) => !NOT_LISTED.has(phrase) || parsed.declared!.has(phrase));

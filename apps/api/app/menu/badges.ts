@@ -37,12 +37,24 @@ export function popularToday(sold: { itemId: string; units: number }[]): Set<str
 }
 
 /**
- * Added in the last two weeks, and not with the store's opening menu (a
- * store set up last week would otherwise show "Novo" everywhere).
+ * When the store's menu was set up: by when half of today's items existed
+ * (the median). Not the oldest item: one test item made weeks before the
+ * real menu would make the whole menu "Novo". Null without items.
  */
-export function isNewItem(createdAt: DateTime, firstItemAt: DateTime, now: DateTime) {
+export function openingMenuAt(createdAts: DateTime[]): DateTime | null {
+  if (createdAts.length === 0) return null
+  const sorted = [...createdAts].sort((a, b) => a.toMillis() - b.toMillis())
+  return sorted[Math.floor((sorted.length - 1) / 2)]
+}
+
+/**
+ * Added in the last two weeks, and not with the store's opening menu
+ * (`openingMenuAt`; a store set up last week would otherwise show "Novo"
+ * everywhere).
+ */
+export function isNewItem(createdAt: DateTime, openedAt: DateTime, now: DateTime) {
   return (
     createdAt > now.minus({ days: NEW_FOR_DAYS }) &&
-    createdAt > firstItemAt.plus({ days: OPENING_MENU_DAYS })
+    createdAt > openedAt.plus({ days: OPENING_MENU_DAYS })
   )
 }

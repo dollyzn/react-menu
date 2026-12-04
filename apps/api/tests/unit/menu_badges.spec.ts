@@ -1,6 +1,6 @@
 import { test } from '@japa/runner'
 import { DateTime } from 'luxon'
-import { isNewItem, popularToday } from '#menu/badges'
+import { isNewItem, openingMenuAt, popularToday } from '#menu/badges'
 
 test.group('Menu badges', () => {
   test("today's best sellers: the top three, each with at least three units", ({ assert }) => {
@@ -38,5 +38,17 @@ test.group('Menu badges', () => {
     const longOpen = DateTime.fromISO('2026-01-10T10:00:00-03:00')
     assert.isFalse(isNewItem(now.minus({ days: 20 }), longOpen, now))
     assert.isTrue(isNewItem(now.minus({ days: 13 }), longOpen, now))
+  })
+
+  test('the opening menu is when half of it existed, not its oldest item', ({ assert }) => {
+    const day = (n: number) => DateTime.fromISO('2026-11-01T10:00:00-03:00').plus({ days: n })
+    // A test item on day 0, the real menu (four items) on day 5.
+    const opened = openingMenuAt([day(0), day(5), day(5), day(5), day(5)])!
+    assert.equal(opened.toISODate(), day(5).toISODate())
+    // So the real menu isn't "Novo", and an item from day 12 is.
+    const now = day(13)
+    assert.isFalse(isNewItem(day(5), opened, now))
+    assert.isTrue(isNewItem(day(12), opened, now))
+    assert.isNull(openingMenuAt([]))
   })
 })

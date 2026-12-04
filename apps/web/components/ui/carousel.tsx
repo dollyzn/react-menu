@@ -8,7 +8,9 @@ import { Button } from "@/components/ui/button";
 
 /**
  * shadcn/ui's Carousel (Embla): dragged with a finger or the mouse, the
- * arrows and the keyboard. On our Button (Base UI), so no `asChild`.
+ * arrows and the keyboard. On our Button (Base UI), so no `asChild`; the
+ * arrows are placed with `inset-*` + `my-auto`, never a translate (the
+ * button's press effect replaces it, AGENTS.md).
  */
 
 type CarouselApi = UseEmblaCarouselType[1];
@@ -108,7 +110,7 @@ function Carousel({
         onKeyDownCapture={handleKeyDown}
         className={cn("relative", className)}
         role="region"
-        aria-roledescription="carousel"
+        aria-roledescription="carrossel"
         data-slot="carousel"
         {...props}
       >
@@ -132,7 +134,7 @@ function CarouselItem({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       role="group"
-      aria-roledescription="slide"
+      aria-roledescription="item"
       data-slot="carousel-item"
       className={cn("min-w-0 shrink-0 grow-0 basis-full", orientation === "horizontal" ? "pl-4" : "pt-4", className)}
       {...props}
@@ -154,7 +156,7 @@ function CarouselPrevious({
       size={size}
       className={cn(
         "absolute rounded-full",
-        orientation === "horizontal" ? "top-1/2 -left-12 -translate-y-1/2" : "-top-12 left-1/2 -translate-x-1/2 rotate-90",
+        orientation === "horizontal" ? "inset-y-0 -left-12 my-auto" : "inset-x-0 -top-12 mx-auto rotate-90",
         className
       )}
       disabled={!canScrollPrev}
@@ -181,7 +183,7 @@ function CarouselNext({
       size={size}
       className={cn(
         "absolute rounded-full",
-        orientation === "horizontal" ? "top-1/2 -right-12 -translate-y-1/2" : "-bottom-12 left-1/2 -translate-x-1/2 rotate-90",
+        orientation === "horizontal" ? "inset-y-0 -right-12 my-auto" : "inset-x-0 -bottom-12 mx-auto rotate-90",
         className
       )}
       disabled={!canScrollNext}

@@ -105,8 +105,8 @@ export function OrderAgain({ storeSlug, categories }: { storeSlug: string; categ
               </h2>
               {past.length > 1 && (
                 <div className="hidden gap-2 sm:flex">
-                  <CarouselPrevious className="static translate-y-0" />
-                  <CarouselNext className="static translate-y-0" />
+                  <CarouselPrevious className="static" />
+                  <CarouselNext className="static" />
                 </div>
               )}
             </div>
@@ -242,7 +242,7 @@ function PhotoGrid({ photos }: { photos: PublicMenuItem[] }) {
               className="object-cover"
             />
             {hidden > 0 && index === shown.length - 1 && (
-              <span className="absolute inset-0 flex items-center justify-center bg-black/50 text-sm font-semibold text-white">
+              <span className="absolute inset-0 flex items-center justify-center bg-foreground/60 text-sm font-semibold text-background">
                 +{hidden}
               </span>
             )}

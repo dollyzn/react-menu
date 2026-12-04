@@ -184,11 +184,14 @@ test.describe("Customer menu", () => {
     const after = (await (await api.get("/api/v1/public/menu")).json()).data as PublicMenu;
     await api.dispose();
     const popular = after.categories.flatMap((category) => category.items).filter((candidate) => candidate.popularToday);
+    // The top three, and those tied with the third (up to five).
     expect(popular.length).toBeGreaterThan(0);
-    expect(popular.length).toBeLessThanOrEqual(3);
+    expect(popular.length).toBeLessThanOrEqual(5);
+    // A sold-out card hides its badges: one still on sale, the one ordered here if it is among them.
+    const shown = popular.find((candidate) => candidate.id === item.id) ?? popular.find((candidate) => candidate.isAvailable)!;
 
     await page.goto("/");
-    const card = page.getByRole("button", { name: new RegExp(`^${escape(popular[0].name)}, .*mais pedido hoje`) }).first();
+    const card = page.getByRole("button", { name: new RegExp(`^${escape(shown.name)}, .*mais pedido hoje`) }).first();
     await expect(card).toBeVisible();
     await expect(card.getByText("Mais pedido hoje")).toBeVisible();
   });
