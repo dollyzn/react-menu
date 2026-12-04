@@ -38,7 +38,7 @@ import { useStoreRole } from "@/hooks/use-store-role";
 import { ReceivePayment } from "./receive-payment";
 import { CancelRequestBanner } from "./cancel-request-banner";
 import { CancelOrderDialog, isDiscard } from "./cancel-order-dialog";
-import { paymentSummary } from "./order-labels";
+import { paymentSummary, stalledMinutes } from "./order-labels";
 
 /** The card's "Pagar depois (fiado)": already sent, only who to charge is asked. */
 const PAY_LATER_ONLY = ["payLater" as const];
@@ -86,15 +86,8 @@ export function OrderCard({
   const waiting = Math.max(0, Math.floor((now - new Date(order.createdAt).getTime()) / 60_000));
   const late = waiting >= etaMinutes && order.status !== "ready";
   // "Parado": no new status and no pastry of it made for a while (the kitchen's taps count).
-  // One still in the queue is waiting its turn while the kitchen moves others (a rush):
-  // it counts from the kitchen's last move.
-  const movedAt = new Date(order.movedAt ?? order.createdAt).getTime();
-  const since = order.status === "received" && kitchenMovedAt !== null ? Math.max(movedAt, kitchenMovedAt) : movedAt;
-  const still = Math.max(0, Math.floor((now - since) / 60_000));
-  const stalled =
-    stalledAfterMinutes !== null &&
-    (order.status === "received" || order.status === "preparing") &&
-    still >= stalledAfterMinutes;
+  const still = stalledMinutes(order, { now, stalledAfterMinutes, kitchenMovedAt });
+  const stalled = still !== null;
   const prepLines = order.items.filter((line) => line.requiresPreparation);
   const totalUnits = prepLines.reduce((sum, line) => sum + line.quantity, 0);
   const doneUnits = prepLines.reduce((sum, line) => sum + line.preparedQuantity, 0);

@@ -1,5 +1,6 @@
 import { baseApi } from "@/redux/api/baseApi";
 import { kitchenTag, orderTag, ordersTag } from "@/redux/features/order/orderTags";
+import { terminalsTag } from "@/redux/features/point/pointTags";
 import type { PaginatedList } from "@/types/paginated-list";
 import { buildStoreListUrl, type StoreScopedListArg } from "@/redux/api/listQueryParams";
 import type {
@@ -59,7 +60,7 @@ export const partnersApi = baseApi.injectEndpoints({
       invalidatesTags: (_res, error, { storeId }) =>
         error
           ? [listTag(storeId)]
-          : [listTag(storeId), { type: "Member", id: storeId }, { type: "PointConfig", id: `terminals-${storeId}` }],
+          : [listTag(storeId), { type: "Member", id: storeId }, terminalsTag(storeId)],
     }),
     setPartnerCatalog: build.mutation<
       StorePartner,

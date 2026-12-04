@@ -3,6 +3,7 @@ import { IDEMPOTENCY_HEADER } from "@/lib/idempotency";
 import { orderTag, ordersTag } from "@/redux/features/order/orderTags";
 import { partnerTag } from "@/redux/features/partner/partnerAreaApi";
 import { listTag as partnersTag } from "@/redux/features/partner/partnersApi";
+import { configTag, terminalsTag } from "@/redux/features/point/pointTags";
 import type {
   PointCharge,
   PointChargeInput,
@@ -11,8 +12,6 @@ import type {
   PointTerminalListing,
 } from "@react-menu/contracts";
 
-const configTag = (storeId: string) => ({ type: "PointConfig" as const, id: storeId });
-const terminalsTag = (storeId: string) => ({ type: "PointConfig" as const, id: `terminals-${storeId}` });
 
 /**
  * Whose charges: the store's POS (default) or the partner area (ADR 0024),
