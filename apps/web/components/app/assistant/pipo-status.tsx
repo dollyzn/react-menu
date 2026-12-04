@@ -3,15 +3,27 @@
 import type { ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { useHydrated } from "@/hooks/use-hydrated";
-import { useStoreRole } from "@/hooks/use-store-role";
 import type { PipoMood } from "@/lib/pipo";
+import { useAppSelector } from "@/redux/hooks";
 import { PipoAvatar, PIPO_STAGE } from "./pipo-avatar";
 
-/** The person talks to Pipo in this store (managers and attendants); after hydration (the server renders the icon). */
+/**
+ * The person talks to Pipo (managers and attendants): in the URL's store,
+ * or in any of theirs where the URL names none of them (an unknown /app/*
+ * URL is the `[...missing]` catch-all, without a `store` param). After
+ * hydration (the server renders the icon).
+ */
 export function useKnowsPipo() {
-  const { store } = useParams<{ store?: string }>();
-  const role = useStoreRole(store ?? "");
-  return useHydrated() && Boolean(store) && (role === "manager" || role === "attendant");
+  const params = useParams<{ store?: string; missing?: string[] }>();
+  const storeId = params.store ?? (params.missing?.[0] === "stores" ? params.missing[1] : undefined);
+  const knows = useAppSelector((state) => {
+    const user = state.auth.user;
+    if (!user) return false;
+    if (user.superUser) return true;
+    const here = user.stores.filter((store) => store.id === storeId);
+    return (here.length > 0 ? here : user.stores).some((store) => store.role === "manager" || store.role === "attendant");
+  });
+  return useHydrated() && knows;
 }
 
 /**
