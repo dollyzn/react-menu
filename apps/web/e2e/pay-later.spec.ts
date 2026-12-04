@@ -1,4 +1,4 @@
-import { test, expect, signIn, apiSignIn, DEMO_STAFF } from "./fixtures";
+import { test, expect, signIn, apiSignIn, DEMO_STAFF, quietPipo } from "./fixtures";
 import { request as playwrightRequest } from "@playwright/test";
 import { API_URL, E2E_ADMIN } from "../playwright.config";
 
@@ -60,6 +60,7 @@ test("pagar depois: sent as fiado, handed over unpaid, received later from the m
 
   // The manager follows them in "Pagar depois", by customer, and receives both at once.
   const managerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await quietPipo(managerContext);
   const manager = await managerContext.newPage();
   await signIn(manager);
   await manager.goto(page.url());

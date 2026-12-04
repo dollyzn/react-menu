@@ -20,7 +20,12 @@ export const reportApi = baseApi.injectEndpoints({
         { type: "Store", id: storeId },
       ],
     }),
+    // The same numbers for Pipo's news in the header (milestones, the
+    // morning brief): polled, no tags, so orders don't refetch it on every screen.
+    getDashboardPulse: build.query<DashboardToday, string>({
+      query: (storeId) => `stores/${storeId}/dashboard/today`,
+    }),
   }),
 });
 
-export const { useGetSalesReportQuery, useGetDashboardTodayQuery } = reportApi;
+export const { useGetSalesReportQuery, useGetDashboardTodayQuery, useGetDashboardPulseQuery } = reportApi;

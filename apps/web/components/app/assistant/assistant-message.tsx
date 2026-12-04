@@ -1,10 +1,11 @@
 "use client";
 
-import { memo, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { Check, CircleX, Copy, Lightbulb, LoaderCircle, RefreshCw, ShieldQuestion, Sparkles } from "lucide-react";
 import { Streamdown } from "streamdown";
 import type { AssistantApprovalPreview } from "@react-menu/contracts";
 import { PhotoAttachment } from "./photo-attachment";
+import { ShareAnswerButton } from "./share-answer";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
@@ -336,6 +337,7 @@ export function AssistantMessage({
   busy,
   onRetry,
   onAnswer,
+  question,
 }: {
   message: AssistantUIMessage;
   /** The newest message: only its approvals can still be answered. */
@@ -346,7 +348,10 @@ export function AssistantMessage({
   /** Only on the last reply. */
   onRetry?: () => void;
   onAnswer: (approvalId: string, approved: boolean) => void;
+  /** What the person asked (it heads the answer's image). */
+  question?: string;
 }) {
+  const content = useRef<HTMLDivElement>(null);
   const segments = segmentsOf(message);
   const text = textOf(message);
   // The n-th reasoning part took reasoningMs[n].
@@ -366,7 +371,7 @@ export function AssistantMessage({
   }
   return (
     <Message>
-      <MessageContent className="gap-3">
+      <MessageContent ref={content} className="gap-3">
         {segments.map((segment, index) => {
           if (segment.kind === "text") {
             return <Markdown key={index} streaming={streaming && segment.last}>{segment.text}</Markdown>;
@@ -374,7 +379,9 @@ export function AssistantMessage({
           const tools = segment.parts.filter(isToolPart);
           return (
             <div key={index} className="flex min-w-0 flex-col gap-3">
-              <ChainOfThought parts={segment.parts} streaming={streaming} timeOf={timeOf} />
+              <div data-share-skip className="contents">
+                <ChainOfThought parts={segment.parts} streaming={streaming} timeOf={timeOf} />
+              </div>
               {tools.map((part) => {
                 const preview = previewOf(message, part.toolCallId);
                 if (preview && "approval" in part && part.approval) {
@@ -408,8 +415,12 @@ export function AssistantMessage({
           );
         })}
         {!streaming && text && (
-          <MessageFooter className={cn("gap-0.5 px-0")}>
+          <MessageFooter data-share-skip className={cn("gap-0.5 px-0")}>
             <CopyButton text={text} />
+            {/* Not with a change waiting: its Recusar/Aprovar would go in the picture. */}
+            {!message.parts.some((part) => isToolPart(part) && part.state === "approval-requested") && (
+              <ShareAnswerButton question={question} source={() => content.current} />
+            )}
             {onRetry && (
               <Tooltip>
                 <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Gerar de novo" disabled={busy} onClick={onRetry} />}>

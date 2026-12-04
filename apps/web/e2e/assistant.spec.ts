@@ -218,3 +218,112 @@ test("on the WhatsApp tab the assistant reads the connection and turns a notice 
     await expect(page.getByRole("button", { name: "Conectar número de teste" })).toBeVisible();
   }
 });
+
+test("Perguntar ao Pipo on a chart asks in a new conversation, and an answer that arrives closed pops up", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
+  const storeId = menu.data.store.id as string;
+  await signIn(page);
+  await page.goto(`/app/stores/${storeId}/overview`);
+
+  // The answer takes a moment, so the sheet can be closed before it comes.
+  await page.route("**/assistant/chat", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Perguntar ao Pipo sobre o ritmo de vendas" }).click();
+  await page.getByRole("menuitem", { name: "O que está vendendo mais hoje?" }).click();
+  const sheet = page.getByRole("dialog", { name: /Pipo/ });
+  await expect(sheet.getByText("O que está vendendo mais hoje?")).toBeVisible();
+
+  await sheet.getByRole("button", { name: "Fechar o assistente" }).click();
+  await expect(sheet).toBeHidden();
+  const button = page.getByRole("button", { name: /^Abrir o Pipo/ });
+  await expect(button).toHaveAccessibleName(/\(resposta nova\)/);
+  const bubble = page.getByRole("region", { name: "Aviso do Pipo: Pipo respondeu" });
+  await expect(bubble).toBeVisible();
+  await bubble.getByRole("button", { name: "Ver resposta" }).click();
+  await expect(sheet).toBeVisible();
+  await expect(bubble).toBeHidden();
+  await sheet.getByRole("button", { name: "Fechar o assistente" }).click();
+  await expect(button).toHaveAccessibleName("Abrir o Pipo, o assistente");
+});
+
+test("Perguntar ao Pipo in an item's actions asks about that item", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
+  const storeId = menu.data.store.id as string;
+  await signIn(page);
+  await page.goto(`/app/stores/${storeId}/items`);
+
+  const firstRow = page.getByRole("row").nth(1);
+  const name = (await firstRow.getByRole("cell").nth(1).textContent())!.trim();
+  await firstRow.getByRole("button", { name: "Abrir menu" }).click();
+  await page.getByRole("menuitem", { name: "Perguntar ao Pipo" }).click();
+  await page.getByRole("menuitem", { name: `Em que dias e horários ${name} vende mais?` }).click();
+  const sheet = page.getByRole("dialog", { name: /Pipo/ });
+  await expect(sheet.getByText(`Em que dias e horários ${name} vende mais?`)).toBeVisible();
+});
+
+test("an answer is copied as an image with its question", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
+  const storeId = menu.data.store.id as string;
+  await signIn(page);
+  await page.goto(`/app/stores/${storeId}/overview`);
+  await page.getByRole("button", { name: "Abrir o Pipo" }).click();
+  const sheet = page.getByRole("dialog", { name: /Pipo/ });
+  const field = sheet.getByLabel("Mensagem para o assistente");
+  await field.fill("Quanto vendi na última semana?");
+  await field.press("Enter");
+
+  await sheet.getByRole("button", { name: "Copiar como imagem" }).click();
+  await expect(page.getByText("Imagem copiada. É só colar na conversa.")).toBeVisible();
+  const image = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const blob = await item.getType("image/png");
+    const bitmap = await createImageBitmap(blob);
+    return { type: blob.type, width: bitmap.width, height: bitmap.height };
+  });
+  // The answer at its width in the sheet, framed, at 2x.
+  expect(image.type).toBe("image/png");
+  expect(image.width).toBeGreaterThan(900);
+  expect(image.height).toBeGreaterThan(400);
+});
+
+test.describe("Pipo's news", () => {
+  test.use({ pipoNews: true });
+
+  test("a milestone is celebrated once, then the morning brief comes until it is silenced", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
+    const storeId = menu.data.store.id as string;
+    await signIn(page);
+    // The day's pulse says 100 orders.
+    await page.route("**/dashboard/today", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.data.sales.orders = 104;
+      await route.fulfill({ response, json: body });
+    });
+    await page.goto(`/app/stores/${storeId}/items`);
+
+    const party = page.getByRole("region", { name: "Aviso do Pipo: 100 pedidos hoje!" });
+    await expect(party).toBeVisible();
+    await party.getByRole("button", { name: "Fechar o aviso" }).click();
+    const brief = page.getByRole("region", { name: /^Aviso do Pipo: (Bom dia|Boa tarde|Boa noite).*O resumo de hoje:$/ });
+    await expect(brief).toBeVisible();
+    await expect(brief.getByRole("listitem").first()).toBeVisible();
+
+    // Told today: not again after a reload, but the brief stays until it is answered.
+    await page.reload();
+    await expect(brief).toBeVisible();
+    await expect(party).toBeHidden();
+    await brief.getByRole("button", { name: "Não mostrar mais" }).click();
+    await expect(brief).toBeHidden();
+    await page.reload();
+    await expect(page.getByRole("button", { name: /^Abrir o Pipo/ })).toBeVisible();
+    await expect(page.getByRole("region", { name: /^Aviso do Pipo/ })).toHaveCount(0);
+  });
+});

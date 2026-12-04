@@ -5,7 +5,8 @@ import { ChartNoAxesColumn, Download, RotateCw } from "lucide-react";
 import type { SalesReport } from "@react-menu/contracts";
 import { PageHeader } from "@/components/app/layout/page-header";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AskPipo } from "@/components/app/assistant/ask-pipo";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,7 +16,7 @@ import {
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { downloadCsv } from "@/lib/csv";
-import { businessToday, customPeriod, formatPeriod, lastDays, type ReportPeriod } from "@/lib/report-period";
+import { businessToday, customPeriod, formatPeriod, formatWeekday, lastDays, type ReportPeriod } from "@/lib/report-period";
 import { cn } from "@/lib/utils";
 import { IngredientBadge } from "@/components/app/ingredient-badge";
 import { useGetSalesReportQuery } from "@/redux/features/report/reportApi";
@@ -130,17 +131,20 @@ function Section({
   description,
   children,
   className,
+  action,
 }: {
   title: string;
   description?: string;
   children: React.ReactNode;
   className?: string;
+  action?: React.ReactNode;
 }) {
   return (
     <Card className={className}>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
+        {action && <CardAction>{action}</CardAction>}
       </CardHeader>
       <CardContent>{children}</CardContent>
     </Card>
@@ -163,9 +167,41 @@ function ReportSkeleton() {
   );
 }
 
+/**
+ * "Perguntar ao Pipo" on each chart and list: questions about what it
+ * shows, with the period written out (the answer is about the same days).
+ */
+function questionsFor(report: SalesReport) {
+  const period = report.period.from === report.period.to ? `em ${formatPeriod(report.period)}` : `no período de ${formatPeriod(report.period)}`;
+  const asked = (questions: (string | null | undefined | false)[]) => questions.filter((question): question is string => !!question);
+  const best = report.daily.reduce<SalesReport["daily"][number] | null>((top, day) => (day.revenue > (top?.revenue ?? 0) ? day : top), null);
+  const peak = report.hourly.reduce<SalesReport["hourly"][number] | null>((top, hour) => (hour.orders > (top?.orders ?? 0) ? hour : top), null);
+  return {
+    daily: asked([
+      best && `Por que ${formatWeekday(best.date)} foi o melhor dia ${period}?`,
+      `Como as vendas ${period} se comparam com o período anterior?`,
+      `Quais dias da semana venderam mais ${period}?`,
+    ]),
+    hourly: asked([
+      `Em que horários vale reforçar a equipe, pelos pedidos ${period}?`,
+      peak && `O que mais sai entre ${peak.hour}h e ${peak.hour + 1}h ${period}?`,
+    ]),
+    items: asked([
+      `Quais itens venderam menos ${period}, e o que eu faço com eles?`,
+      report.items[0] && `Como foram as vendas de ${report.items[0].name} ${period}?`,
+      `Quais itens cresceram ${period}, em relação ao período anterior?`,
+    ]),
+    stock: [
+      "O que vai acabar no estoque nos próximos dias?",
+      `Quais ingredientes mais gastei ${period}?`,
+    ],
+  };
+}
+
 function Report({ report }: { report: SalesReport }) {
   const { summary } = report;
   const singleDay = report.period.days === 1;
+  const ask = questionsFor(report);
 
   if (summary.orders === 0) {
     return (
@@ -229,16 +265,20 @@ function Report({ report }: { report: SalesReport }) {
       <div className="grid gap-4 lg:grid-cols-5">
         {!singleDay && (
           <div className="min-w-0 lg:col-span-3">
-            <DailyRevenueChart daily={report.daily} />
+            <DailyRevenueChart daily={report.daily} action={<AskPipo about="o faturamento por dia" questions={ask.daily} />} />
           </div>
         )}
         <div className={cn("min-w-0", singleDay ? "lg:col-span-5" : "lg:col-span-2")}>
-          <HourlyOrdersChart hourly={report.hourly} />
+          <HourlyOrdersChart hourly={report.hourly} action={<AskPipo about="os pedidos por horário" questions={ask.hourly} />} />
         </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Section title="Mais vendidos" description="Unidades vendidas e o que renderam">
+        <Section
+          title="Mais vendidos"
+          description="Unidades vendidas e o que renderam"
+          action={<AskPipo about="os mais vendidos" questions={ask.items} />}
+        >
           <RankedList rows={items} label="Itens mais vendidos" empty="Nenhum item vendido." />
         </Section>
         <Section title="Adicionais e escolhas" description="Os mais pedidos junto com os itens">
@@ -261,7 +301,11 @@ function Report({ report }: { report: SalesReport }) {
             empty="Sem vendas."
           />
         </Section>
-        <Section title="Consumo de estoque" description="O que as vendas gastaram (descontados os cancelamentos)">
+        <Section
+          title="Consumo de estoque"
+          description="O que as vendas gastaram (descontados os cancelamentos)"
+          action={<AskPipo about="o consumo de estoque" questions={ask.stock} />}
+        >
           <RankedList
             rows={stock}
             bars={false}

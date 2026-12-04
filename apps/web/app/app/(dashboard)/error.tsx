@@ -10,6 +10,7 @@ export default function DashboardError({ error, retry }: { error: unknown; retry
       error={error}
       retry={retry}
       home={{ href: "/app/stores", label: "Voltar ao painel", icon: LayoutDashboard }}
+      pipo
       className="min-h-[calc(100dvh-4rem)]"
     />
   );

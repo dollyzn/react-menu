@@ -9,6 +9,7 @@ import { ptBR } from "date-fns/locale";
 import { AlertTriangle, Ban, Banknote, ExternalLink, Phone, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { AskPipo } from "@/components/app/assistant/ask-pipo";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useGetOrderQuery, useRefundOrderMutation } from "@/redux/features/order/orderApi";
@@ -78,6 +79,19 @@ export function OrderDetailSheet({
                 <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold", STATUS[show.status].tone)}>
                   {STATUS[show.status].label}
                 </span>
+                {/* Clear of the sheet's close button. */}
+                <AskPipo
+                  managers
+                  about={`o pedido #${show.number}`}
+                  className="mr-8 ml-auto"
+                  // This sheet would stay over Pipo's (modal, opened later).
+                  onAsk={onClose}
+                  questions={[
+                    `O que aconteceu com o pedido #${show.number}?`,
+                    `Quanto tempo o pedido #${show.number} levou para ficar pronto?`,
+                    `${show.customerName} já fez outros pedidos?`,
+                  ]}
+                />
               </div>
               <SheetDescription>
                 {format(parseISO(show.createdAt), "EEEE, dd/MM 'às' HH:mm", { locale: ptBR })}

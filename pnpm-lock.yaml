@@ -412,6 +412,9 @@ importers:
       '@wrksz/themes':
         specifier: 2.1.2
         version: 2.1.2(next@16.4.6(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.1)(@playwright/test@1.65.1)(@types/node@24.19.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@6.0.3)
+      '@zumer/snapdom':
+        specifier: ^3.9.0
+        version: 3.9.0
       ai:
         specifier: 7.0.184
         version: 7.0.184(zod@4.6.7)
@@ -3901,6 +3904,9 @@ packages:
     peerDependenciesMeta:
       next:
         optional: true
+
+  '@zumer/snapdom@3.9.0':
+    resolution: {integrity: sha512-HHYZUCNV2KZtfPtkKEPEE2/JA8XePMqUioDCNdEjntL4DGWtSDOAtX27O0SRx1oENaQpP90JXxgrNE5nxnY52Q==}
 
   abort-controller@3.0.0:
     resolution: {integrity: sha512-h8lQ8tacZYnR3vNQTgibj+tODHI5/+l06Au2Pcriv/Gmet0eaj4TwWH41sO9wnHDiQsEj19q0drzdWdeAHtweg==}
@@ -11528,6 +11534,8 @@ snapshots:
       typescript: 6.0.3
     optionalDependencies:
       next: 16.4.6(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.1)(@playwright/test@1.65.1)(@types/node@24.19.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+
+  '@zumer/snapdom@3.9.0': {}
 
   abort-controller@3.0.0:
     dependencies:

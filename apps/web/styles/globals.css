@@ -91,6 +91,8 @@
   --animate-pipo-dart: pipo-dart 1.6s ease-in-out infinite;
   --animate-pipo-wiggle: pipo-wiggle 0.7s ease-in-out;
   --animate-pipo-glow: pipo-glow 1.2s ease-in-out infinite;
+  /* Something new for the person (an answer, a milestone, the brief): two hops. */
+  --animate-pipo-hop: pipo-hop 0.9s cubic-bezier(0.34, 1.56, 0.64, 1);
 
   @keyframes pipo-blink {
     0%,
@@ -127,6 +129,24 @@
     }
     80% {
       transform: rotate(-5deg);
+    }
+  }
+  @keyframes pipo-hop {
+    0%,
+    100% {
+      transform: translateY(0) scale(1);
+    }
+    20% {
+      transform: translateY(-4px) scale(1.06, 0.96);
+    }
+    40% {
+      transform: translateY(0) scale(1.04, 0.94);
+    }
+    60% {
+      transform: translateY(-2px) scale(1);
+    }
+    80% {
+      transform: translateY(0);
     }
   }
   @keyframes pipo-glow {

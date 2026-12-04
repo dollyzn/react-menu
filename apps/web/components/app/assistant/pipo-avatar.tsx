@@ -38,6 +38,17 @@ function computePalette(): Palette {
 
 const readPalette = () => (current ??= computePalette());
 
+const hex = (rgb: string) =>
+  rgb.startsWith("#")
+    ? rgb
+    : `#${(rgb.match(/\d+/g) ?? []).slice(0, 3).map((value) => Number(value).toString(16).padStart(2, "0")).join("")}`;
+
+/** Pipo's colors as hex (canvas-confetti reads only hex), for his parties. */
+export function pipoPartyColors() {
+  const palette = readPalette();
+  return [hex(palette.color), hex(palette.trimColor), "#ffd166", "#ffffff"];
+}
+
 /** The theme lives in `<html>`'s class and style: a change there may change `--primary`. */
 function subscribe(onChange: () => void) {
   const observer = new MutationObserver(() => {

@@ -22,7 +22,8 @@ import { RankedList } from "@/components/app/ranked-list";
 import { Delta, StatTile, percent } from "@/components/app/stat-tile";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AskPipo } from "@/components/app/assistant/ask-pipo";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -226,6 +227,16 @@ function AttentionCard({ data, base }: { data: DashboardToday; base: string }) {
       <CardHeader>
         <CardTitle>Precisa de atenção</CardTitle>
         <CardDescription>Estoque baixo e itens que não vendem</CardDescription>
+        <CardAction>
+          <AskPipo
+            about="o que precisa de atenção"
+            questions={[
+              "O que vai acabar no estoque nos próximos dias?",
+              "Que ingredientes eu preciso comprar para amanhã?",
+              ...(menu.paused > 0 ? ["Quais itens estão pausados no cardápio, e por quê?"] : []),
+            ]}
+          />
+        </CardAction>
       </CardHeader>
       <CardContent className="grid content-start gap-4">
         {lowStock.length === 0 && alerts.length === 0 && (
@@ -338,7 +349,19 @@ export default function Overview() {
           <SalesTiles data={data} />
           <div className="grid gap-4 lg:grid-cols-5">
             <div className="min-w-0 lg:col-span-3">
-              <PaceChart data={data} />
+              <PaceChart
+                data={data}
+                action={
+                  <AskPipo
+                    about="o ritmo de vendas"
+                    questions={[
+                      `Como estão as vendas de hoje comparadas ${sameDayLastWeek(data.date).on.replace(/^n([oa]) /, "com $1 ")}?`,
+                      "O que está vendendo mais hoje?",
+                      "Qual foi o horário mais movimentado hoje?",
+                    ]}
+                  />
+                }
+              />
             </div>
             <div className="min-w-0 lg:col-span-2">
               <QueueCard data={data} base={base} />
@@ -350,6 +373,12 @@ export default function Overview() {
               <CardHeader>
                 <CardTitle>Mais pedidos hoje</CardTitle>
                 <CardDescription>Unidades vendidas</CardDescription>
+                <CardAction>
+                  <AskPipo
+                    about="os mais pedidos hoje"
+                    questions={["O que está vendendo mais hoje, comparado com a semana passada?", "Quais itens ainda não venderam hoje?"]}
+                  />
+                </CardAction>
               </CardHeader>
               <CardContent>
                 <RankedList

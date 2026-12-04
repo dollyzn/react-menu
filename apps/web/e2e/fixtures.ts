@@ -1,4 +1,4 @@
-import { test as base, expect, type APIRequestContext, type Cookie, type Locator, type Page } from "@playwright/test";
+import { test as base, expect, type APIRequestContext, type Cookie, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { API_URL, AUTH_COOKIE, E2E_ADMIN } from "../playwright.config";
 
 type ConsoleEntry = { type: string; text: string; url: string };
@@ -29,7 +29,13 @@ const REACT_DEV_MEASURE_BUG = /Failed to execute 'measure' on 'Performance': .* 
  * Every test fails if the browser logs a warning or error: runtime warnings
  * (React, Base UI, hydration) are treated as defects, not noise.
  */
-export const test = base.extend<{ consoleEntries: ConsoleEntry[] }>({
+export const test = base.extend<{ consoleEntries: ConsoleEntry[]; pipoNews: boolean; quietPipo: void }>({
+  /** Pipo's own news (milestones, the morning brief) pop up under the header: off unless a test asks for them. */
+  pipoNews: [false, { option: true }],
+  quietPipo: [async ({ context, pipoNews }, use) => {
+    if (!pipoNews) await quietPipo(context);
+    await use();
+  }, { auto: true }],
   consoleEntries: [async ({ page }, use) => {
     const entries: ConsoleEntry[] = [];
     page.on("console", (msg) => {
@@ -54,6 +60,11 @@ export const test = base.extend<{ consoleEntries: ConsoleEntry[] }>({
 });
 
 export { expect };
+
+/** Pipo's news off in a browser context (a test's own contexts need it too: the fixture covers only its context). */
+export async function quietPipo(context: BrowserContext) {
+  await context.addInitScript(() => window.localStorage.setItem("pipo:quiet", "1"));
+}
 
 /** Demo staff created by the API seeders (development). */
 export const DEMO_STAFF = {

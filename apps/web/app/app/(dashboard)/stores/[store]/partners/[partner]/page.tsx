@@ -4,6 +4,7 @@ import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { useParams } from "next/navigation";
 import { ChartNoAxesColumn, Handshake, Pause, Receipt, Settings2, SmartphoneNfc, Users } from "lucide-react";
 import type { StorePartner } from "@react-menu/contracts";
+import { AskPipo } from "@/components/app/assistant/ask-pipo";
 import { PageHeader } from "@/components/app/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -126,7 +127,17 @@ function PartnerSummary({ partner }: { partner: StorePartner }) {
             ))}
           </ul>
         </div>
-        <div className="flex shrink-0 gap-2 sm:self-start">
+        <div className="flex shrink-0 items-center gap-2 sm:self-start">
+          <AskPipo
+            managers
+            about={`o parceiro ${partner.name}`}
+            className="my-0"
+            questions={[
+              `Quanto ${partner.name} vendeu este mês?`,
+              `Quanto falta pagar de comissão para ${partner.name}?`,
+              `${partner.name} tem pedidos de cancelamento esperando?`,
+            ]}
+          />
           <PartnerActions partner={partner} size="icon" showOpen={false} />
         </div>
       </CardContent>

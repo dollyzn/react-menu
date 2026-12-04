@@ -1,6 +1,7 @@
 "use client";
 
 import { Icons } from "@/components/app/icons";
+import { AskPipo } from "@/components/app/assistant/ask-pipo";
 import { useState } from "react";
 import { format, formatDistanceToNowStrict, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -126,6 +127,16 @@ export function PayLaterCustomers({ storeId }: { storeId: string }) {
         <p className="ml-auto text-sm text-muted-foreground tabular-nums" aria-live="polite">
           {isLoading ? "" : `${total} ${total === 1 ? "cliente" : "clientes"}`}
         </p>
+        <AskPipo
+          managers
+          about="o Pagar depois"
+          className="my-0"
+          questions={[
+            "Quem deve há mais tempo no Pagar depois?",
+            "Quanto tenho a receber no total, e de quantos clientes?",
+            "Quais clientes devem mais de R$ 100?",
+          ]}
+        />
       </div>
 
       {isError && !data ? (

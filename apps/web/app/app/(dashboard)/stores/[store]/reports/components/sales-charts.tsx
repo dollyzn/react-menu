@@ -1,8 +1,9 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import type { SalesReport } from "@react-menu/contracts";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { formatDay, formatWeekday } from "@/lib/report-period";
 import { formatCurrencyBRL } from "@/utils/string";
@@ -43,12 +44,15 @@ export function DailyRevenueChart({
   title = "Faturamento por dia",
   caption = "Faturamento e pedidos por dia",
   detail,
+  action,
 }: {
   daily: Day[];
   title?: string;
   /** The screen-reader table's caption. */
   caption?: string;
   detail?: (day: Day) => string;
+  /** In the header's corner ("Perguntar ao Pipo"). */
+  action?: ReactNode;
 }) {
   const best = daily.reduce<Day | null>((top, day) => (day.revenue > (top?.revenue ?? 0) ? day : top), null);
   const asLine = daily.length > 45;
@@ -92,6 +96,7 @@ export function DailyRevenueChart({
         <CardDescription>
           {best ? `Melhor dia: ${formatWeekday(best.date)} · ${formatCurrencyBRL(best.revenue)}` : "Sem vendas no período"}
         </CardDescription>
+        {action && <CardAction>{action}</CardAction>}
       </CardHeader>
       <CardContent className="px-2 sm:px-6">
         <ChartContainer config={config} className="aspect-auto h-64 w-full">
@@ -149,7 +154,7 @@ function busyHours(hourly: Hour[]) {
   return hourly.slice(start, end + 1);
 }
 
-export function HourlyOrdersChart({ hourly }: { hourly: Hour[] }) {
+export function HourlyOrdersChart({ hourly, action }: { hourly: Hour[]; action?: ReactNode }) {
   const hours = busyHours(hourly);
   const peak = hourly.reduce<Hour | null>((top, hour) => (hour.orders > (top?.orders ?? 0) ? hour : top), null);
   return (
@@ -159,6 +164,7 @@ export function HourlyOrdersChart({ hourly }: { hourly: Hour[] }) {
         <CardDescription>
           {peak ? `Pico: ${peak.hour}h às ${peak.hour + 1}h · ${orders(peak.orders)}` : "Sem pedidos no período"}
         </CardDescription>
+        {action && <CardAction>{action}</CardAction>}
       </CardHeader>
       <CardContent className="px-2 sm:px-6">
         <ChartContainer config={config} className="aspect-auto h-64 w-full">

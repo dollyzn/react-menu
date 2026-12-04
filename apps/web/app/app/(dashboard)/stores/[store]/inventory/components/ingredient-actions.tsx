@@ -11,6 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { AskPipoSubmenu } from "@/components/app/assistant/ask-pipo";
 import { cn } from "@/lib/utils";
 import type { MovementKind } from "../movement-dialog";
 
@@ -47,6 +48,14 @@ export function IngredientMenu({ ingredient, size = "icon-sm" }: { ingredient: I
         <DropdownMenuItem onClick={() => actions.edit(ingredient)}>
           <Pencil /> Editar
         </DropdownMenuItem>
+        <AskPipoSubmenu
+          managers
+          questions={[
+            `Quando ${ingredient.name} vai acabar?`,
+            `Quanto ${ingredient.name} preciso comprar para a próxima semana?`,
+            `Quanto ${ingredient.name} foi gasto nos últimos 7 dias?`,
+          ]}
+        />
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onClick={() => actions.remove(ingredient)}>
           <Trash2 /> Excluir
