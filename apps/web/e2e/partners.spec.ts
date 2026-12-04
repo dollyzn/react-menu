@@ -280,6 +280,8 @@ test("partners: a manager deletes a partner that never sold", async ({ page, req
   await expect(page).toHaveURL(new RegExp(`/app/stores/${storeId}/partners$`));
   await expect(page.getByText(`${name} excluído`)).toBeVisible();
   await expect(page.getByRole("row", { name: new RegExp(name) })).toHaveCount(0);
+  // Its page and charts weren't asked about it on the way out.
+  await expect(page.getByText("Parceiro não encontrado nesta loja.")).toHaveCount(0);
 
   // Its old link says it's gone (no error toast).
   await page.goto(`/app/stores/${storeId}/partners/${partnerId}`);

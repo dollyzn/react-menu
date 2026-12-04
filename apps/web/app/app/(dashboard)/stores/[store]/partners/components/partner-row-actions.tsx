@@ -38,10 +38,13 @@ export function PartnerActions({
   partner,
   size = "icon",
   showOpen = true,
+  onDeleting,
 }: {
   partner: StorePartner;
   size?: VariantProps<typeof buttonVariants>["size"];
   showOpen?: boolean;
+  /** The partner's page: stops reading the partner while it is deleted (and again if refused). */
+  onDeleting?: (deleting: boolean) => void;
 }) {
   const { store } = useParams<{ store: string }>();
   const router = useRouter();
@@ -58,10 +61,14 @@ export function PartnerActions({
   };
 
   const destroy = async () => {
+    onDeleting?.(true);
     try {
       await remove({ storeId: store, partnerId: partner.id }).unwrap();
-    } catch {
-      return; // The API's reason is already on screen (it sold meanwhile: pause instead).
+    } catch (error) {
+      onDeleting?.(false);
+      // The API's reason is already on screen. It sold meanwhile: nothing to retry (pause instead).
+      if ((error as { status?: unknown }).status === 409) setDeleting(false);
+      return;
     }
     setDeleting(false);
     toast.success(`${partner.name} excluído`);
