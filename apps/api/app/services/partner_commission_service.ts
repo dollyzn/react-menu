@@ -1,6 +1,5 @@
 import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
-import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { RawQueryBindings } from '@adonisjs/lucid/types/querybuilder'
 import { DateTime } from 'luxon'
 import type {
@@ -20,12 +19,24 @@ import PartnerService from '#services/partner_service'
 import { containing } from '#helpers/like'
 import type { SortSpec } from '#helpers/query_string_parser'
 import { moneyOf as money } from '#helpers/money'
+import { addDays, asDay, daysBetween, period, previousPeriod } from '#partners/period'
 
-/** Where a sale's commission is: paid, to pay (handed over), or the order is still at the store. */
+/**
+ * Where a sale's commission is (ADR 0024): `paid` (in a settlement),
+ * `to_pay` (handed over, not settled) or `in_store` (paid, not handed over
+ * yet). The filter's and the table's names; the totals name them
+ * received / toReceive / inProgress.
+ */
 const SETTLEMENT_BUCKET = `case
   when o.partner_settlement_id is not null then 'paid'
-  when o.status = 'completed' then 'to_pay'
+  when o.status = '${OrderStatus.COMPLETED}' then 'to_pay'
   else 'in_store' end`
+
+const TOTALS_BUCKET = {
+  paid: 'received',
+  to_pay: 'toReceive',
+  in_store: 'inProgress',
+} as const satisfies Record<string, keyof PartnerCommissionTotals>
 
 type PartnerTableOptions = {
   page?: number
@@ -44,34 +55,24 @@ type SalesFilters = {
   customerName?: string | string[]
 }
 
-/** A "from~to" business-day period (either side may be empty), as the data tables send it. */
-function period(value?: string | string[]) {
-  const [from, to] = ([value ?? []].flat()[0] ?? '~').split('~')
-  // A real day only: anything else is no limit on that side (never a database error).
-  const day = (part?: string) =>
-    part && /^\d{4}-\d{2}-\d{2}$/.test(part) && DateTime.fromISO(part).isValid ? part : undefined
-  return { from: day(from), to: day(to) }
-}
-
-/** Calendar math on "YYYY-MM-DD" (UTC noon: no timezone or DST shifts). */
-function addDays(date: string, days: number) {
-  const value = new Date(`${date}T12:00:00Z`)
-  value.setUTCDate(value.getUTCDate() + days)
-  return value.toISOString().slice(0, 10)
-}
-
-function daysBetween(from: string, to: string) {
-  return (
-    Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000) + 1
-  )
-}
+type OrdersQuery = ReturnType<typeof db.from>
 
 /** Orders whose commission counts: paid, not cancelled (ADR 0024). */
-function earning(query: ReturnType<typeof db.from>, storeId: string) {
+function earning(query: OrdersQuery, storeId: string) {
   return query
     .where('o.store_id', storeId)
     .where('o.payment_status', PaymentStatus.PAID)
     .whereNot('o.status', OrderStatus.CANCELLED)
+}
+
+/** Of those, the ones whose commission is to pay: handed over, not settled yet. */
+function toPay(query: OrdersQuery) {
+  return query.where('o.status', OrderStatus.COMPLETED).whereNull('o.partner_settlement_id')
+}
+
+/** How many orders, how much sold and how much commission (`orders`, `sales`, `commission`). */
+function salesSums(query: OrdersQuery) {
+  return query.count('* as orders').sum('o.total as sales').sum('o.commission_amount as commission')
 }
 
 /**
@@ -98,18 +99,13 @@ export default class PartnerCommissionService {
     const rows = await earning(db.from('orders as o'), storeId)
       .whereIn('o.partner_id', partnerIds)
       .select('o.partner_id')
-      .select(
-        db.raw(`case
-          when o.partner_settlement_id is not null then 'received'
-          when o.status = 'completed' then 'toReceive'
-          else 'inProgress' end as bucket`)
-      )
+      .select(db.raw(`${SETTLEMENT_BUCKET} as bucket`))
       .count('* as orders')
       .sum('o.commission_amount as amount')
       .groupBy('o.partner_id', 'bucket')
     for (const row of rows) {
       const totals = result.get(row.partner_id)!
-      totals[row.bucket as keyof PartnerCommissionTotals] = {
+      totals[TOTALS_BUCKET[row.bucket as keyof typeof TOTALS_BUCKET]] = {
         orders: Number(row.orders),
         amount: money(row.amount),
       }
@@ -121,11 +117,7 @@ export default class PartnerCommissionService {
   async overview(storeId: string, partner: StorePartner) {
     const totals = await this.totals(storeId, [partner.id])
     return {
-      rule: {
-        type: partner.commissionType,
-        value: partner.commissionValue,
-        since: partner.commissionUpdatedAt.toISO()!,
-      },
+      rule: partner.commissionRule(),
       totals: totals.get(partner.id)!,
       settlements: await this.settlements(storeId, partner.id),
     }
@@ -137,67 +129,7 @@ export default class PartnerCommissionService {
    * them. `createdAt` is a business-day period ("from~to", either side open).
    */
   async table(storeId: string, options: PartnerTableOptions) {
-    return (await this.tableQuery(storeId, options)) as {
-      data: PartnerListRow[]
-      meta: Record<string, unknown>
-    }
-  }
-
-  /** How many partners each "Situação" option would show (the table's counts). */
-  async statusCounts(storeId: string, options: PartnerTableOptions) {
-    return (await this.tableQuery(storeId, options, 'status')) as Record<string, number>
-  }
-
-  private async tableQuery(storeId: string, options: PartnerTableOptions, except?: 'status') {
-    const { from, to } = period(options.filters.createdAt)
-    const statuses = [options.filters.status ?? []].flat()
-    const name = [options.filters.name ?? []].flat()[0]?.trim()
-
-    const inPeriod = earning(db.from('orders as o'), storeId)
-      .whereNotNull('o.partner_id')
-      .if(from, (query) => query.where('o.business_date', '>=', from!))
-      .if(to, (query) => query.where('o.business_date', '<=', to!))
-      .groupBy('o.partner_id')
-      .select('o.partner_id')
-      .count('* as orders')
-      .sum('o.total as sales')
-      .sum('o.commission_amount as commission')
-      .toSQL()
-    const toPay = earning(db.from('orders as o'), storeId)
-      .whereNotNull('o.partner_id')
-      .where('o.status', OrderStatus.COMPLETED)
-      .whereNull('o.partner_settlement_id')
-      .groupBy('o.partner_id')
-      .select('o.partner_id')
-      .count('* as orders')
-      .sum('o.commission_amount as amount')
-      .toSQL()
-
-    const query = db
-      .from('store_partners as p')
-      .joinRaw(
-        `left join (${inPeriod.sql}) as per on per.partner_id = p.id`,
-        inPeriod.bindings as unknown as RawQueryBindings
-      )
-      .joinRaw(
-        `left join (${toPay.sql}) as due on due.partner_id = p.id`,
-        toPay.bindings as unknown as RawQueryBindings
-      )
-      .where('p.store_id', storeId)
-      .if(name, (scope) => scope.whereILike('p.name', containing(name!)))
-      .if(except !== 'status' && statuses.length === 1, (scope) =>
-        statuses[0] === 'paused'
-          ? scope.whereNotNull('p.paused_at')
-          : scope.whereNull('p.paused_at')
-      )
-    if (except === 'status') {
-      const rows = await query
-        .select(db.raw(`case when p.paused_at is null then 'active' else 'paused' end as status`))
-        .count('* as total')
-        .groupByRaw('1')
-      return Object.fromEntries(rows.map((row) => [row.status, Number(row.total)]))
-    }
-
+    const query = this.partnersQuery(storeId, options)
     for (const { column, direction } of options.sort)
       query.orderByRaw(`${column} ${direction} nulls last`)
     const page = await query
@@ -232,19 +164,73 @@ export default class PartnerCommissionService {
     return { data, meta: page.getMeta() }
   }
 
+  /** How many partners each "Situação" option would show (the table's counts). */
+  async statusCounts(
+    storeId: string,
+    options: PartnerTableOptions
+  ): Promise<Record<string, number>> {
+    const rows = await this.partnersQuery(storeId, options, 'status')
+      .select(db.raw(`case when p.paused_at is null then 'active' else 'paused' end as status`))
+      .count('* as total')
+      .groupByRaw('1')
+    return Object.fromEntries(rows.map((row) => [row.status, Number(row.total)]))
+  }
+
+  /**
+   * The store's partners with the period's sales (`per`) and what is still
+   * to pay (`due`) joined, filtered by name and status; `except` leaves the
+   * status filter out (for its counts).
+   */
+  private partnersQuery(storeId: string, options: PartnerTableOptions, except?: 'status') {
+    const { from, to } = period(options.filters.createdAt)
+    const statuses = [options.filters.status ?? []].flat()
+    const name = [options.filters.name ?? []].flat()[0]?.trim()
+
+    const inPeriod = salesSums(
+      earning(db.from('orders as o'), storeId)
+        .whereNotNull('o.partner_id')
+        .if(from, (query) => query.where('o.business_date', '>=', from!))
+        .if(to, (query) => query.where('o.business_date', '<=', to!))
+        .groupBy('o.partner_id')
+        .select('o.partner_id')
+    ).toSQL()
+    const due = toPay(earning(db.from('orders as o'), storeId))
+      .whereNotNull('o.partner_id')
+      .groupBy('o.partner_id')
+      .select('o.partner_id')
+      .count('* as orders')
+      .sum('o.commission_amount as amount')
+      .toSQL()
+
+    return db
+      .from('store_partners as p')
+      .joinRaw(
+        `left join (${inPeriod.sql}) as per on per.partner_id = p.id`,
+        inPeriod.bindings as unknown as RawQueryBindings
+      )
+      .joinRaw(
+        `left join (${due.sql}) as due on due.partner_id = p.id`,
+        due.bindings as unknown as RawQueryBindings
+      )
+      .where('p.store_id', storeId)
+      .if(name, (scope) => scope.whereILike('p.name', containing(name!)))
+      .if(except !== 'status' && statuses.length === 1, (scope) =>
+        statuses[0] === 'paused'
+          ? scope.whereNotNull('p.paused_at')
+          : scope.whereNull('p.paused_at')
+      )
+  }
+
   /** One partner's numbers for a period, against the period before, with a daily series. */
   async stats(storeId: string, partnerId: string, range: { from: string; to: string }) {
     await this.partners.findInStore(storeId, partnerId)
     const days = daysBetween(range.from, range.to)
-    const previous = { from: addDays(range.from, -days), to: addDays(range.from, -1) }
     const sums = async ({ from, to }: { from: string; to: string }) => {
-      const row = await earning(db.from('orders as o'), storeId)
-        .where('o.partner_id', partnerId)
-        .whereBetween('o.business_date', [from, to])
-        .count('* as orders')
-        .sum('o.total as sales')
-        .sum('o.commission_amount as commission')
-        .first()
+      const row = await salesSums(
+        earning(db.from('orders as o'), storeId)
+          .where('o.partner_id', partnerId)
+          .whereBetween('o.business_date', [from, to])
+      ).first()
       const orders = Number(row?.orders ?? 0)
       const sales = money(row?.sales)
       return {
@@ -254,14 +240,13 @@ export default class PartnerCommissionService {
         averageTicket: orders ? money(sales / orders) : 0,
       }
     }
-    const daily = await earning(db.from('orders as o'), storeId)
-      .where('o.partner_id', partnerId)
-      .whereBetween('o.business_date', [range.from, range.to])
-      .groupBy('o.business_date')
-      .select('o.business_date')
-      .count('* as orders')
-      .sum('o.total as sales')
-      .sum('o.commission_amount as commission')
+    const daily = await salesSums(
+      earning(db.from('orders as o'), storeId)
+        .where('o.partner_id', partnerId)
+        .whereBetween('o.business_date', [range.from, range.to])
+        .groupBy('o.business_date')
+        .select('o.business_date')
+    )
     const byDay = new Map(
       daily.map((row) => [DateTime.fromJSDate(row.business_date).toISODate()!, row])
     )
@@ -269,7 +254,7 @@ export default class PartnerCommissionService {
     return {
       period: range,
       current: await sums(range),
-      previous: await sums(previous),
+      previous: await sums(previousPeriod(range)),
       daily: Array.from({ length: days }, (_, index) => {
         const date = addDays(range.from, index)
         const row = byDay.get(date)
@@ -400,14 +385,9 @@ export default class PartnerCommissionService {
   ) {
     const settlement = await db.transaction(async (trx) => {
       const partner = await this.partners.findInStore(storeId, partnerId, trx, { lock: true })
-      const until = input.until ? asDate(input.until) : null
-      const toReceive = (query: ReturnType<TransactionClientContract['from']>) =>
-        earning(query, storeId)
-          .where('o.partner_id', partner.id)
-          .where('o.status', OrderStatus.COMPLETED)
-          .whereNull('o.partner_settlement_id')
-
-      const orders = await toReceive(trx.from('orders as o'))
+      const until = input.until ? asDay(input.until) : null
+      const orders = await toPay(earning(trx.from('orders as o'), storeId))
+        .where('o.partner_id', partner.id)
         .if(until, (query) => query.where('o.business_date', '<=', until!))
         .if(input.orderIds?.length, (query) => query.whereIn('o.id', input.orderIds!))
         .forUpdate()
@@ -480,11 +460,4 @@ export default class PartnerCommissionService {
       paidBy: settlement.paidBy ? { id: settlement.paidBy.id, name: settlement.paidBy.name } : null,
     }
   }
-}
-
-/** A `YYYY-MM-DD` day as Vine gives it (a Date at local midnight) or as text. */
-function asDate(value: Date | string) {
-  if (typeof value === 'string') return value.slice(0, 10)
-  const pad = (part: number) => String(part).padStart(2, '0')
-  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`
 }

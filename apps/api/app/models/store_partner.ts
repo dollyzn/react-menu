@@ -72,4 +72,13 @@ export default class StorePartner extends BaseModel {
     pivotRelatedForeignKey: 'item_id',
   })
   declare excludedItems: ManyToMany<typeof Item>
+
+  /** The commission rule as the screens show it, with when it last changed. */
+  commissionRule() {
+    return {
+      type: this.commissionType,
+      value: this.commissionValue,
+      since: this.commissionUpdatedAt.toISO()!,
+    }
+  }
 }

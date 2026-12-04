@@ -1,3 +1,4 @@
+import AppException from '#exceptions/app_exception'
 import PartnerCommissionType from '#enums/partner_commission_type'
 
 /**
@@ -18,4 +19,14 @@ export function commissionFor(
       : order.units * rule.value
   // Half up to the cent, without floating point leftovers (10.005 → 10.01).
   return Math.round(Math.round(amount * 1000) / 10) / 100
+}
+
+/** A percentage goes up to 100 (a value per unit has no limit here). */
+export function assertCommissionRule(rule: {
+  commissionType: PartnerCommissionType
+  commissionValue: number
+}) {
+  if (rule.commissionType === PartnerCommissionType.PERCENT && rule.commissionValue > 100) {
+    throw new AppException('A porcentagem da comissão vai até 100.', 422, 'E_INVALID_COMMISSION')
+  }
 }

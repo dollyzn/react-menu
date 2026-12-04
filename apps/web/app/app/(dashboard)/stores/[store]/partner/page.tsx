@@ -6,31 +6,32 @@ import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
 import { Minus, Pause, Phone, Plus, ReceiptText, SearchX, SmartphoneNfc, Store, Trash2, User } from "lucide-react";
 import type { PointCharge, PublicMenuItem } from "@react-menu/contracts";
-import { ItemCustomizer, type CustomizedLine } from "@/app/(menu)/_components/item-detail";
+import { ItemCustomizer } from "@/app/(menu)/_components/item-detail";
 import { AnimatedPrice } from "@/components/app/animated-price";
 import { ResponsiveModal } from "@/components/app/responsive-modal";
 import { SearchInput } from "@/components/app/search-input";
 import { PointChargeDialog } from "@/components/app/point/point-charge-dialog";
 import { PendingChargesBar } from "@/components/app/point/pending-charges-bar";
-import { CATEGORY_ACCENTS, ProductCard } from "@/components/app/pos/product-card";
+import { ProductCard } from "@/components/app/pos/product-card";
 import { CategoryFilter } from "@/components/app/pos/category-filter";
-import { lineTotal, linesInput, POS_TOAST, ticketTotal, unitTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
+import { lineTotal, linesInput, POS_TOAST, unitTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
+import { groupProducts } from "@/components/app/pos/product-groups";
+import { useTicketLines } from "@/components/app/pos/use-ticket-lines";
 import { PartnerAreaGate } from "@/components/app/partner/partner-area-gate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useLastValue } from "@/hooks/use-last-value";
 import { addonLabels } from "@/lib/addon-label";
-import { randomId, releaseIdempotencyKey, stableIdempotencyKey } from "@/lib/idempotency";
+import { releaseIdempotencyKey, stableIdempotencyKey } from "@/lib/idempotency";
 import { commissionFor, commissionRuleLabel } from "@/lib/partner-commission";
-import { unitsLeft } from "@/lib/stock";
 import { cn } from "@/lib/utils";
 import {
   useCreatePartnerOrderMutation,
   useGetPartnerContextQuery,
   useGetPartnerMenuQuery,
 } from "@/redux/features/partner/partnerAreaApi";
-import { formatCurrencyBRL, formatPhoneBR, normalizeSearch } from "@/utils/string";
+import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 
 /**
  * The partner's point of sale (ADR 0024): what the store lets them sell,
@@ -53,7 +54,6 @@ function PartnerPos({ storeId }: { storeId: string }) {
 
   const [query, setQuery] = useState("");
   const [categoryId, setCategoryId] = useState<number | "all">("all");
-  const [lines, setLines] = useState<TicketLine[]>([]);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [nameMissing, setNameMissing] = useState(false);
@@ -65,32 +65,15 @@ function PartnerPos({ storeId }: { storeId: string }) {
   const [selling, setSelling] = useState<{ total: number; create: () => Promise<{ id: string; number: number; total: number; status: "pending_payment" }> } | null>(null);
 
   const categories = useMemo(() => menu?.categories ?? [], [menu]);
-  const groups = useMemo(() => {
-    const term = normalizeSearch(query);
-    return categories
-      .map((category, index) => ({
-        id: category.id,
-        name: category.name,
-        accent: CATEGORY_ACCENTS[index % CATEGORY_ACCENTS.length],
-        items: category.items.filter(
-          (item) => !term || normalizeSearch(`${item.name} ${item.description ?? ""}`).includes(term)
-        ),
-      }))
-      .filter((group) => (categoryId === "all" || group.id === categoryId) && group.items.length > 0);
-  }, [categories, query, categoryId]);
-  const inTicket = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const line of lines) counts.set(line.itemId, (counts.get(line.itemId) ?? 0) + line.quantity);
-    return counts;
-  }, [lines]);
+  const groups = useMemo(() => groupProducts(categories, query, categoryId), [categories, query, categoryId]);
   const stockOf = useMemo(
     () => new Map(categories.flatMap((category) => category.items).map((item) => [item.id, item.stockLeft])),
     [categories]
   );
-  const leftFor = (itemId: string) => unitsLeft(stockOf.get(itemId) ?? null, inTicket.get(itemId) ?? 0);
-
-  const total = ticketTotal(lines);
-  const count = lines.reduce((sum, line) => sum + line.quantity, 0);
+  const { lines, setLines, inTicket, leftFor, total, count, addToTicket, changeQuantity } = useTicketLines({
+    stockOf: (itemId) => stockOf.get(itemId) ?? null,
+    onLimit: (line) => toast.info(`A loja não tem mais ${line.name} agora.`, { ...POS_TOAST, id: "stock-limit" }),
+  });
   const rule = context?.partner.commission;
   // Null for the partner's attendants: only its managers see the commission.
   const commission = rule ? commissionFor(rule, { subtotal: total, units: count }) : null;
@@ -100,14 +83,6 @@ function PartnerPos({ storeId }: { storeId: string }) {
   const closed = context ? !context.store.isOpen : false;
   const cantSell = terminals.length === 0 || paused || closed || !context?.point.available;
 
-  const addToTicket = (line: CustomizedLine) =>
-    setLines((current) => {
-      const same = current.find(
-        (l) => l.itemId === line.itemId && !l.notes && !line.notes && l.addons.length === 0 && line.addons.length === 0
-      );
-      if (same) return current.map((l) => (l === same ? { ...l, quantity: l.quantity + line.quantity } : l));
-      return [...current, { ...line, key: randomId() }];
-    });
   const quickAdd = (item: PublicMenuItem) => {
     if (item.addons.length > 0 || item.optionGroups.length > 0) {
       setPicking((current) => ({ item, session: (current?.session ?? 0) + 1 }));
@@ -115,19 +90,6 @@ function PartnerPos({ storeId }: { storeId: string }) {
     }
     addToTicket({ itemId: item.id, name: item.name, photoUrl: item.photoUrl, unitPrice: item.price, addons: [], notes: "", quantity: 1 });
   };
-  const changeQuantity = (key: string, delta: number) => {
-    const line = lines.find((candidate) => candidate.key === key);
-    if (delta > 0 && line && leftFor(line.itemId) === 0) {
-      toast.info(`A loja não tem mais ${line.name} agora.`, { ...POS_TOAST, id: "stock-limit" });
-      return;
-    }
-    setLines((current) =>
-      current
-        .map((candidate) => (candidate.key === key ? { ...candidate, quantity: candidate.quantity + delta } : candidate))
-        .filter((candidate) => candidate.quantity > 0)
-    );
-  };
-
   /**
    * "Vender e cobrar na maquininha": the charge dialog creates the order
    * when the charge is sent (`prepare`), so closing it first sells nothing.

@@ -1,16 +1,10 @@
 import { SearchX } from "lucide-react";
 import type { PublicMenuItem } from "@react-menu/contracts";
-import { CATEGORY_ACCENTS, ProductCard } from "@/components/app/pos/product-card";
+import { ProductCard } from "@/components/app/pos/product-card";
+import type { ProductGroup } from "@/components/app/pos/product-groups";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-
-export type ProductGroup = {
-  id: number;
-  name: string;
-  accent: (typeof CATEGORY_ACCENTS)[number];
-  items: PublicMenuItem[];
-};
 
 /** The POS products: skeletons while the menu loads, the empty search, or the cards by category. */
 export function ProductGrid({

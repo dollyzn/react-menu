@@ -16,11 +16,11 @@ import { Button } from "@/components/ui/button";
 import { useGetPublicMenuQuery } from "@/redux/features/public/publicApi";
 import { useGetOrdersQuery } from "@/redux/features/order/orderApi";
 import { useGetStoreByIdQuery } from "@/redux/features/store/storeApi";
-import { formatCurrencyBRL, formatPhoneBR, normalizeSearch } from "@/utils/string";
+import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 import { useLastValue } from "@/hooks/use-last-value";
 import { PointChargeDialog } from "@/components/app/point/point-charge-dialog";
 import { PendingChargesBar } from "@/components/app/point/pending-charges-bar";
-import { CATEGORY_ACCENTS } from "@/components/app/pos/product-card";
+import { groupProducts } from "@/components/app/pos/product-groups";
 import { useGetPointConfigQuery } from "@/redux/features/point/pointApi";
 import { CategoryFilter } from "@/components/app/pos/category-filter";
 import { ProductGrid } from "./components/product-grid";
@@ -95,19 +95,7 @@ export default function PosPage() {
   const totalItems = categories.reduce((sum, category) => sum + category.items.length, 0);
 
   // Grouped by category, so "Tudo" reads as sections instead of one long grid.
-  const groups = useMemo(() => {
-    const term = normalizeSearch(query);
-    return (menu?.categories ?? [])
-      .map((category, index) => ({
-        id: category.id,
-        name: category.name,
-        accent: CATEGORY_ACCENTS[index % CATEGORY_ACCENTS.length],
-        items: category.items.filter(
-          (item) => !term || normalizeSearch(`${item.name} ${item.description ?? ""}`).includes(term)
-        ),
-      }))
-      .filter((group) => (categoryId === "all" || group.id === categoryId) && group.items.length > 0);
-  }, [menu, query, categoryId]);
+  const groups = useMemo(() => groupProducts(menu?.categories ?? [], query, categoryId), [menu, query, categoryId]);
   const items = groups.flatMap((group) => group.items);
 
   // Kept while the dialog closes: saving changes the ticket, the dialog shouldn't.

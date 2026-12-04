@@ -1,19 +1,12 @@
 import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
-import type {
-  CreatePartnerOrderInput,
-  PartnerOrder,
-  PartnerOrderStage,
-} from '@react-menu/contracts'
-import AppException from '#exceptions/app_exception'
+import type { CreatePartnerOrderInput, PartnerOrder } from '@react-menu/contracts'
 import CancelRequestStatus from '#enums/cancel_request_status'
 import OrderChannel from '#enums/order_channel'
 import OrderStatus from '#enums/order_status'
 import PaymentMethod from '#enums/payment_method'
-import PaymentStatus from '#enums/payment_status'
 import StoreRole from '#enums/store_role'
-import { broadcastPartnerEvent, broadcastStoreEvent } from '#helpers/realtime'
 import ExpireUnpaidOrder from '#jobs/expire_unpaid_order'
 import Order from '#models/order'
 import OrderCancelRequest from '#models/order_cancel_request'
@@ -21,34 +14,21 @@ import Payment from '#models/payment'
 import Store from '#models/store'
 import type StorePartner from '#models/store_partner'
 import type User from '#models/user'
-import { partnerCancelOption } from '#partners/cancel_policy'
+import { partnerActions, partnerStage } from '#partners/board'
+import {
+  assertPartnerMayAsk,
+  assertPartnerMayCancel,
+  partnerCancelOption,
+} from '#partners/cancel_policy'
+import { sellsItem } from '#partners/catalog'
 import NotificationService from '#services/notification_service'
 import OrderCancellationService from '#services/order_cancellation_service'
 import OrderService from '#services/order_service'
 import OrderRepository from '#repositories/order_repository'
-import PartnerService, { sellsItem } from '#services/partner_service'
+import OrderEventsService from '#services/order_events_service'
+import PartnerService from '#services/partner_service'
 import PointService from '#services/point_service'
 import PublicMenuService from '#services/public_menu_service'
-
-/** Where a partner's order is, for the partner's board. */
-export function partnerStage(order: {
-  status: OrderStatus
-  partnerDeliveredAt: DateTime | null
-}): PartnerOrderStage {
-  switch (order.status) {
-    case OrderStatus.PENDING_PAYMENT:
-      return 'awaiting_payment'
-    case OrderStatus.RECEIVED:
-    case OrderStatus.PREPARING:
-      return 'in_kitchen'
-    case OrderStatus.READY:
-      return 'ready'
-    case OrderStatus.COMPLETED:
-      return order.partnerDeliveredAt ? 'delivered' : 'with_partner'
-    case OrderStatus.CANCELLED:
-      return 'cancelled'
-  }
-}
 
 /**
  * The partner area (ADR 0024): what a signed-in partner sells and follows.
@@ -63,7 +43,8 @@ export default class PartnerOrderService {
     private cancellation: OrderCancellationService,
     private menus: PublicMenuService,
     private point: PointService,
-    private notifications: NotificationService
+    private notifications: NotificationService,
+    private events: OrderEventsService
   ) {}
 
   async context(storeId: string, partner: StorePartner) {
@@ -74,11 +55,7 @@ export default class PartnerOrderService {
       partner: {
         id: partner.id,
         name: partner.name,
-        commission: {
-          type: partner.commissionType,
-          value: partner.commissionValue,
-          since: partner.commissionUpdatedAt.toISO()!,
-        },
+        commission: partner.commissionRule(),
         cancelPolicy: partner.cancelPolicy,
         paused: Boolean(partner.pausedAt),
       },
@@ -147,28 +124,12 @@ export default class PartnerOrderService {
     await this.orderRepo.findForPartnerInStore(storeId, partner.id, orderId)
     await this.cancellation.cancel(storeId, orderId, actor, {
       guard: async (order, trx) => {
-        const option = partnerCancelOption(partner.cancelPolicy, order)
-        if (option === 'none') {
-          throw new AppException(
-            'Este pedido já foi entregue a você e não pode mais ser cancelado.',
-            409,
-            'E_NOT_CANCELLABLE'
-          )
-        }
-        if (option === 'request') {
-          throw new AppException(
-            'Este pedido já está com a loja. Peça o cancelamento a um gerente.',
-            409,
-            'E_CANCEL_REQUIRES_APPROVAL'
-          )
-        }
-        if (await Payment.waitingOnMachine(order.id, trx)) {
-          throw new AppException(
-            'A cobrança deste pedido ainda está na maquininha. Cancele a cobrança antes.',
-            409,
-            'E_CHARGE_WAITING'
-          )
-        }
+        assertPartnerMayCancel(partnerCancelOption(partner.cancelPolicy, order), order)
+        await Payment.assertNoChargeWaiting(
+          order.id,
+          trx,
+          'A cobrança deste pedido ainda está na maquininha. Cancele a cobrança antes.'
+        )
       },
     })
     return await this.show(storeId, partner, orderId)
@@ -184,27 +145,14 @@ export default class PartnerOrderService {
   ) {
     const order = await this.orderRepo.findForPartnerInStore(storeId, partner.id, orderId)
     const created = await db.transaction(async (trx) => {
-      await trx.from('orders').where('id', order.id).forUpdate().select('id').first()
-      await order.useTransaction(trx).refresh()
+      await this.orders.lock(order, trx)
       const waiting = await OrderCancelRequest.query({ client: trx })
         .where({ orderId: order.id, status: CancelRequestStatus.PENDING })
         .first()
       if (waiting) return null
-      const option = partnerCancelOption(partner.cancelPolicy, order)
-      if (option === 'none') {
-        throw new AppException(
-          order.status === OrderStatus.CANCELLED
-            ? 'Este pedido já foi cancelado.'
-            : 'Este pedido já foi entregue a você e não pode mais ser cancelado.',
-          409,
-          'E_NOT_CANCELLABLE'
-        )
-      }
       // Within the window the partner cancels (an unpaid one: after its
       // charge leaves the machine); a manager is asked only past it.
-      if (option === 'cancel') {
-        throw new AppException('Você mesmo pode cancelar este pedido.', 409, 'E_CAN_CANCEL')
-      }
+      assertPartnerMayAsk(partnerCancelOption(partner.cancelPolicy, order), order)
       return await OrderCancelRequest.create(
         {
           storeId,
@@ -218,18 +166,7 @@ export default class PartnerOrderService {
     })
 
     if (created) {
-      broadcastStoreEvent({
-        type: 'order.updated',
-        storeId,
-        orderId: order.id,
-        status: order.status,
-      })
-      broadcastPartnerEvent({
-        type: 'partner.orders.changed',
-        storeId,
-        partnerId: partner.id,
-        orderId: order.id,
-      })
+      this.events.boardsChanged(order)
       await this.notifications.notifyStoreMembers(
         storeId,
         'order.cancel_requested',
@@ -259,17 +196,7 @@ export default class PartnerOrderService {
     const settlements = settlementIds.length
       ? await db.from('partner_settlements').whereIn('id', settlementIds).select('id', 'paid_at')
       : []
-    const charges = orders.length
-      ? await Payment.query()
-          .whereIn(
-            'orderId',
-            orders.map((order) => order.id)
-          )
-          .where({ method: PaymentMethod.POINT, status: 'pending' })
-          .where('expiresAt', '>', DateTime.now().toSQL()!)
-          .select('orderId')
-      : []
-    const waiting = new Set(charges.map((payment) => payment.orderId))
+    const waiting = await Payment.ordersWithChargeWaiting(orders.map((order) => order.id))
 
     return orders.map((order) => {
       const requests = order.cancelRequests ?? []
@@ -299,15 +226,11 @@ export default class PartnerOrderService {
         createdAt: order.createdAt.toISO()!,
         items: order.items.map((item) => item.serialize()) as PartnerOrder['items'],
         cancelRequest: latest ? latest.present() : null,
-        can: {
-          cancel: option === 'cancel' && !waiting.has(order.id),
-          requestCancel: option !== 'none' && !pending && option === 'request',
-          charge:
-            order.status === OrderStatus.PENDING_PAYMENT &&
-            order.paymentStatus !== PaymentStatus.PAID &&
-            order.amountDue > 0,
-          deliver: order.status === OrderStatus.COMPLETED && !order.partnerDeliveredAt,
-        },
+        can: partnerActions(order, {
+          option,
+          chargeWaiting: waiting.has(order.id),
+          requestPending: Boolean(pending),
+        }),
       }
     })
   }

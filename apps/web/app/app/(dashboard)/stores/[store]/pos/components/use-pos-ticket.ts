@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { PublicMenu } from "@react-menu/contracts";
 import { rebuildLine, type CustomizedLine } from "@/app/(menu)/_components/item-detail";
 import { useHydrated } from "@/hooks/use-hydrated";
-import { randomId } from "@/lib/idempotency";
 import { readTicket, saveTicket } from "@/lib/pos-ticket-storage";
-import { unitsLeft } from "@/lib/stock";
-import { POS_TOAST, sameLine, ticketTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
+import { POS_TOAST, sameLine } from "@/components/app/pos/ticket-lines";
+import { useTicketLines } from "@/components/app/pos/use-ticket-lines";
 
 /**
  * The POS ticket's state: its lines and customer, kept per store across
@@ -22,26 +21,30 @@ export function usePosTicket({
   /** `?pedido=`: adding to an order, whose ticket is never saved nor restored. */
   addingToId: string | null;
 }) {
-  const [lines, setLines] = useState<TicketLine[]>([]);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
-  /** No lines, no customer: after the ticket went, or "Limpar". */
-  const emptyTicket = () => {
-    setLines([]);
-    setCustomerName("");
-    setCustomerPhone("");
-  };
-
-  const inTicket = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const line of lines) counts.set(line.itemId, (counts.get(line.itemId) ?? 0) + line.quantity);
-    return counts;
-  }, [lines]);
 
   const itemsById = useMemo(
     () => new Map((menu?.categories ?? []).flatMap((category) => category.items).map((item) => [item.id, item])),
     [menu]
   );
+  const { lines, setLines, inTicket, leftFor, total, count, addToTicket, changeQuantity } = useTicketLines({
+    stockOf: (itemId) => itemsById.get(itemId)?.stockLeft ?? null,
+    onLimit: (line, held) => {
+      // The stock may have dropped below what the ticket holds (a sale elsewhere).
+      const stock = itemsById.get(line.itemId)?.stockLeft ?? held;
+      toast.info(`Só tem ${stock} ${line.name} no estoque: a comanda já tem ${held > stock ? held : "todas"}.`, {
+        ...POS_TOAST,
+        id: "stock-limit",
+      });
+    },
+  });
+  /** No lines, no customer: after the ticket went, or "Limpar". */
+  const emptyTicket = useCallback(() => {
+    setLines([]);
+    setCustomerName("");
+    setCustomerPhone("");
+  }, [setLines]);
 
   /**
    * The ticket survives a reload or a trip to another screen: restored once
@@ -99,7 +102,7 @@ export function usePosTicket({
         (dropped > 0 ? ` · ${dropped} ${dropped === 1 ? "saiu" : "saíram"} (fora do cardápio agora)` : ""),
       action: { label: "Limpar", onClick: emptyTicket },
     });
-  }, [recovered]);
+  }, [recovered, emptyTicket]);
   useEffect(() => {
     // Not before restoring (the empty first render would erase what was
     // kept), and not while adding to an order (that ticket is the order's).
@@ -107,25 +110,9 @@ export function usePosTicket({
     saveTicket(storeId, { lines, customerName, customerPhone });
   }, [restoredFor, storeId, lines, customerName, customerPhone, addingToId, keptAside]);
 
-  /** Units the stock still allows for an item, after what the ticket holds (null = no limit). */
-  const leftFor = (itemId: string) => unitsLeft(itemsById.get(itemId)?.stockLeft ?? null, inTicket.get(itemId) ?? 0);
-
   /** Units of an item in the ticket, but for the line being edited (it doesn't count against itself). */
   const unitsElsewhere = (itemId: string, exceptKey?: string) =>
     lines.reduce((sum, line) => (line.itemId === itemId && line.key !== exceptKey ? sum + line.quantity : sum), 0);
-
-  const total = ticketTotal(lines);
-  const count = lines.reduce((sum, line) => sum + line.quantity, 0);
-
-  const addToTicket = (line: CustomizedLine) => {
-    setLines((current) => {
-      const same = current.find(
-        (l) => l.itemId === line.itemId && !l.notes && !line.notes && l.addons.length === 0 && line.addons.length === 0
-      );
-      if (same) return current.map((l) => (l === same ? { ...l, quantity: l.quantity + line.quantity } : l));
-      return [...current, { ...line, key: randomId() }];
-    });
-  };
 
   /**
    * The edited line takes its place; if it now matches another line (same
@@ -141,25 +128,6 @@ export function usePosTicket({
           candidate === twin ? { ...candidate, quantity: candidate.quantity + changed.quantity } : candidate
         );
     });
-
-  const changeQuantity = (key: string, delta: number) => {
-    const line = lines.find((candidate) => candidate.key === key);
-    if (delta > 0 && line && leftFor(line.itemId) === 0) {
-      const held = inTicket.get(line.itemId) ?? 0;
-      // The stock may have dropped below what the ticket holds (a sale elsewhere).
-      const stock = itemsById.get(line.itemId)?.stockLeft ?? held;
-      toast.info(
-        `Só tem ${stock} ${line.name} no estoque: a comanda já tem ${held > stock ? held : "todas"}.`,
-        { ...POS_TOAST, id: "stock-limit" }
-      );
-      return;
-    }
-    setLines((current) =>
-      current
-        .map((line) => (line.key === key ? { ...line, quantity: line.quantity + delta } : line))
-        .filter((line) => line.quantity > 0)
-    );
-  };
 
   return {
     lines,
