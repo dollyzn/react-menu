@@ -270,6 +270,14 @@ test("partners: a manager deletes a partner that never sold", async ({ page, req
   const partnerId = (await made.json()).data.id as string;
 
   await signIn(page);
+  // From the list, "Cancelar" only closes the dialog: the row behind it doesn't open.
+  await page.goto(`/app/stores/${storeId}/partners`);
+  await page.getByRole("row", { name: new RegExp(name) }).getByRole("button", { name: `Ações de ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Excluir parceiro" }).click();
+  await page.getByRole("alertdialog", { name: `Excluir ${name}?` }).getByRole("button", { name: "Cancelar" }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/app/stores/${storeId}/partners$`));
+
   await page.goto(`/app/stores/${storeId}/partners/${partnerId}`);
   await page.getByRole("button", { name: `Ações de ${name}` }).click();
   await page.getByRole("menuitem", { name: "Excluir parceiro" }).click();
