@@ -1,6 +1,7 @@
 import { optionPrice } from '#models/option_group'
 import { inject } from '@adonisjs/core'
 import Bowser from 'bowser'
+import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import StoreStatus from '#enums/store_status'
 import Store from '#models/store'
@@ -12,6 +13,9 @@ import PaymentService from '#services/payment_service'
 import PaymentMethod from '#enums/payment_method'
 import { cardFeePercents } from '#payments/card_fee'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
+import OrderRepository from '#repositories/order_repository'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import { isNewItem, openingMenuAt, popularToday } from '#menu/badges'
 
 /** Public store fields; never includes credentials or internal settings. */
 export function publicStore(
@@ -58,7 +62,8 @@ export default class PublicMenuService {
   constructor(
     private inventory: InventoryService,
     private payments: PaymentService,
-    private whatsapp: WhatsAppAccountService
+    private whatsapp: WhatsAppAccountService,
+    private orders: OrderRepository
   ) {}
 
   /** Menus a search engine may list (sitemap): every store not under maintenance. */
@@ -119,6 +124,12 @@ export default class PublicMenuService {
 
   private async present(store: Store, include: (item: Item) => boolean = () => true) {
     const left = await this.inventory.capacities(store)
+    const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()!
+    const popular = popularToday(await this.orders.unitsSoldInStore(store.id, today))
+    const now = DateTime.now()
+    const openedAt = openingMenuAt(
+      store.categories.flatMap((category) => category.items).map((item) => item.createdAt)
+    )
 
     return {
       store: publicStore(
@@ -171,6 +182,8 @@ export default class PublicMenuService {
               photoBlur: item.photoBlur,
               isAvailable: item.isAvailable && left.items.get(item.id) !== 0 && groupsOk,
               stockLeft: left.items.get(item.id) ?? null,
+              popularToday: popular.has(item.id),
+              isNew: openedAt !== null && isNewItem(item.createdAt, openedAt, now),
               addons: item.addons.map(addon),
               optionGroups,
             }

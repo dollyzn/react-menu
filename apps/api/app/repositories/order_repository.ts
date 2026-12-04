@@ -76,12 +76,30 @@ export default class OrderRepository {
     return order
   }
 
+  /**
+   * Units of each menu item sold on a business day ("Mais pedido hoje"):
+   * cancelled orders and unpaid online ones are not sales.
+   */
+  async unitsSoldInStore(storeId: string, businessDate: string) {
+    const rows = await db
+      .from('order_items as oi')
+      .join('orders as o', 'o.id', 'oi.order_id')
+      .where('o.store_id', storeId)
+      .where('o.business_date', businessDate)
+      .whereNotIn('o.status', [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED])
+      .whereNotNull('oi.item_id')
+      .groupBy('oi.item_id')
+      .select('oi.item_id')
+      .sum('oi.quantity as units')
+    return rows.map((row) => ({ itemId: row.item_id as string, units: Number(row.units) }))
+  }
+
   /** Orders of the given public tokens (a device's own history), newest first. */
   async findManyByToken(publicTokens: string[]) {
     if (publicTokens.length === 0) return []
     return await Order.query()
       .whereIn('publicToken', publicTokens)
-      .preload('items', (items) => items.orderBy('id'))
+      .preload('items', (items) => items.preload('addons').orderBy('id'))
       .preload('store')
       .orderBy('createdAt', 'desc')
   }

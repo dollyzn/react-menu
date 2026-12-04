@@ -2,7 +2,7 @@
 
 import Image from "@/components/app/image";
 import { motion } from "motion/react";
-import { ImageOff, Plus } from "lucide-react";
+import { Flame, ImageOff, Plus, Sparkles } from "lucide-react";
 import type { PublicMenuItem } from "@react-menu/contracts";
 import { formatCurrencyBRL } from "@/utils/string";
 import { cn } from "@/lib/utils";
@@ -16,6 +16,8 @@ interface MenuItemCardProps {
 export function MenuItemCard({ item, onSelect }: MenuItemCardProps) {
   const disabled = !item.isAvailable;
   const hint = disabled ? null : stockHint(item.stockLeft);
+  // From the store's own data (the API): today's best sellers, items added lately.
+  const badges = disabled ? [] : [item.popularToday && "Mais pedido hoje", item.isNew && "Novo"].filter(Boolean);
 
   return (
     <motion.button
@@ -24,7 +26,14 @@ export function MenuItemCard({ item, onSelect }: MenuItemCardProps) {
       whileTap={disabled ? undefined : { scale: 0.98 }}
       disabled={disabled}
       onClick={() => onSelect(item)}
-      aria-label={`${item.name}, ${formatCurrencyBRL(item.price)}${disabled ? ", esgotado" : hint ? `, ${hint.toLowerCase()}` : ""}`}
+      aria-label={[
+        item.name,
+        formatCurrencyBRL(item.price),
+        ...badges.map((badge) => String(badge).toLowerCase()),
+        disabled ? "esgotado" : hint?.toLowerCase(),
+      ]
+        .filter(Boolean)
+        .join(", ")}
       className={cn(
         "group flex w-full gap-3 rounded-2xl border bg-card p-3 text-left transition-shadow outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
         disabled ? "cursor-not-allowed opacity-60" : "hover:shadow-md"
@@ -37,6 +46,16 @@ export function MenuItemCard({ item, onSelect }: MenuItemCardProps) {
         )}
         <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
           <span className="font-semibold text-primary">{formatCurrencyBRL(item.price)}</span>
+          {item.popularToday && !disabled && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+              <Flame className="size-3 fill-current/30" aria-hidden /> Mais pedido hoje
+            </span>
+          )}
+          {item.isNew && !disabled && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-xs font-medium text-success">
+              <Sparkles className="size-3" aria-hidden /> Novo
+            </span>
+          )}
           {disabled && (
             <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
               Esgotado

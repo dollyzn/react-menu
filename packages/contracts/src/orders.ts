@@ -247,7 +247,11 @@ export type PublicOrderSummary = Pick<
   'publicToken' | 'number' | 'status' | 'paymentStatus' | 'total' | 'createdAt' | 'readyAt'
 > & {
   store: { name: string; slug: string };
-  items: { name: string; quantity: number }[];
+  /**
+   * `itemId`: the menu item (null if deleted since; "Peça novamente" shows its
+   * photo from today's menu). `details`: its add-ons and picks ("Recheio extra: Carne").
+   */
+  items: { itemId: string | null; name: string; quantity: number; details: string[] }[];
 };
 
 /**
@@ -562,6 +566,10 @@ export type PublicMenuItem = {
   isAvailable: boolean;
   /** Units the stock still makes (stores that track stock, items with a recipe); null = no limit. */
   stockLeft: number | null;
+  /** One of today's best sellers ("Mais pedido hoje"). */
+  popularToday: boolean;
+  /** Added in the last two weeks, after the store's opening menu ("Novo"). */
+  isNew: boolean;
   addons: PublicMenuAddon[];
   /** Choice groups the customer fills in, in order (options are add-ons). */
   optionGroups: PublicOptionGroup[];

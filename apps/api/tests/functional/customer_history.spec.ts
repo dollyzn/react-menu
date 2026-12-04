@@ -118,7 +118,7 @@ test.group('Customer order history', (group) => {
     history.assertStatus(200)
     assert.lengthOf(history.body().data.orders, 2)
     assert.deepEqual(history.body().data.orders[0].items, [
-      { name: 'Pastel de Carne', quantity: 1 },
+      { itemId: carne.id, name: 'Pastel de Carne', quantity: 1, details: [] },
     ])
 
     const replies = await WhatsAppMessage.query().where('kind', 'login_reply')
@@ -403,11 +403,11 @@ test.group('Customer order history', (group) => {
   })
 
   test('a device refreshes its own orders by public token', async ({ client, assert }) => {
-    const { store, carne } = await createMenuStore()
+    const { store, carne, catupiry } = await createMenuStore()
     const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
       customer,
       paymentMethod: 'counter',
-      lines: [{ itemId: carne.id, quantity: 2 }],
+      lines: [{ itemId: carne.id, quantity: 2, addonIds: [catupiry.id] }],
     })
     const publicToken = placed.body().data.publicToken as string
 
@@ -421,6 +421,10 @@ test.group('Customer order history', (group) => {
     assert.equal(response.body().data[0].publicToken, publicToken)
     assert.equal(response.body().data[0].status, 'received')
     assert.equal(response.body().data[0].store.slug, store.slug)
+    // The add-ons too ("o de sempre" tells orders apart by them).
+    assert.deepEqual(response.body().data[0].items, [
+      { itemId: carne.id, name: 'Pastel de Carne', quantity: 2, details: ['Catupiry'] },
+    ])
   })
 
   test('tracking shows when each step happened', async ({ client, assert }) => {
