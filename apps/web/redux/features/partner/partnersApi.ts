@@ -1,6 +1,6 @@
 import { baseApi } from "@/redux/api/baseApi";
 import { kitchenTag, orderTag, ordersTag } from "@/redux/features/order/orderTags";
-import { terminalsTag } from "@/redux/features/point/pointTags";
+import { configTag, terminalsTag } from "@/redux/features/point/pointTags";
 import type { PaginatedList } from "@/types/paginated-list";
 import { buildStoreListUrl, type StoreScopedListArg } from "@/redux/api/listQueryParams";
 import type {
@@ -17,8 +17,10 @@ import type {
 
 /** The store's partners (list and pickers). */
 export const listTag = (storeId: string) => ({ type: "Partner" as const, id: `list-${storeId}` });
-const salesTag = (storeId: string) => ({ type: "Partner" as const, id: `sales-${storeId}` });
-const requestsTag = (storeId: string) => ({ type: "Partner" as const, id: `requests-${storeId}` });
+/** A partner's sales and settlements. */
+export const salesTag = (storeId: string) => ({ type: "Partner" as const, id: `sales-${storeId}` });
+/** Cancellation requests waiting for a manager. */
+export const requestsTag = (storeId: string) => ({ type: "Partner" as const, id: `requests-${storeId}` });
 
 /** The managers' side of partners (ADR 0024). */
 export const partnersApi = baseApi.injectEndpoints({
@@ -60,7 +62,7 @@ export const partnersApi = baseApi.injectEndpoints({
       invalidatesTags: (_res, error, { storeId }) =>
         error
           ? [listTag(storeId)]
-          : [listTag(storeId), { type: "Member", id: storeId }, terminalsTag(storeId)],
+          : [listTag(storeId), { type: "Member", id: storeId }, terminalsTag(storeId), configTag(storeId)],
     }),
     setPartnerCatalog: build.mutation<
       StorePartner,

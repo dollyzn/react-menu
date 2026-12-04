@@ -3,7 +3,7 @@ import { IDEMPOTENCY_HEADER } from "@/lib/idempotency";
 import { orderTag, ordersTag } from "@/redux/features/order/orderTags";
 import { partnerTag } from "@/redux/features/partner/partnerAreaApi";
 import { listTag as partnersTag } from "@/redux/features/partner/partnersApi";
-import { configTag, terminalsTag } from "@/redux/features/point/pointTags";
+import { chargesTag, configTag, terminalsTag, type PointArea } from "@/redux/features/point/pointTags";
 import type {
   PointCharge,
   PointChargeInput,
@@ -12,19 +12,11 @@ import type {
   PointTerminalListing,
 } from "@react-menu/contracts";
 
+// Callers name the area and the charges tag through the API too.
+export { chargesTag, type PointArea };
 
-/**
- * Whose charges: the store's POS (default) or the partner area (ADR 0024),
- * which charges the partner's orders on the partner's machine.
- */
-export type PointArea = "store" | "partner";
 const areaPath = (storeId: string, area?: PointArea) => `stores/${storeId}${area === "partner" ? "/partner" : ""}`;
 const ordersPath = (storeId: string, area?: PointArea) => `${areaPath(storeId, area)}/orders`;
-/** The charges waiting on the machines of the store's POS, or of the partner area. */
-export const chargesTag = (storeId: string, area?: PointArea) => ({
-  type: "PointConfig" as const,
-  id: `charges-${area === "partner" ? "partner-" : ""}${storeId}`,
-});
 
 type ChargeArg = { storeId: string; orderId: string; paymentId: string; area?: PointArea };
 

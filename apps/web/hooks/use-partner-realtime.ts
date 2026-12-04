@@ -4,6 +4,8 @@ import { useEffect } from "react";
 import { useAppDispatch } from "@/redux/hooks";
 import { baseApi } from "@/redux/api/baseApi";
 import { getTransmit } from "@/lib/transmit";
+import { partnerTag } from "@/redux/features/partner/partnerAreaApi";
+import { chargesTag } from "@/redux/features/point/pointTags";
 import type { PartnerEvent } from "@/types/realtime";
 
 /**
@@ -21,15 +23,12 @@ export function usePartnerRealtime(storeId: string, partnerId: string | undefine
     const subscription = transmit.subscription(`stores/${storeId}/partners/${partnerId}`);
     const tags = (event?: PartnerEvent) =>
       [
-        { type: "Partner" as const, id: `orders-${storeId}` },
-        { type: "Partner" as const, id: `commission-${storeId}` },
-        { type: "PointConfig" as const, id: `charges-partner-${storeId}` },
+        partnerTag(storeId, "orders"),
+        partnerTag(storeId, "commission"),
+        chargesTag(storeId, "partner"),
         // Rules, pause, catalog: the context and the menu.
         ...(!event || event.type === "partner.commission.changed"
-          ? [
-              { type: "Partner" as const, id: `context-${storeId}` },
-              { type: "Partner" as const, id: `menu-${storeId}` },
-            ]
+          ? [partnerTag(storeId, "context"), partnerTag(storeId, "menu")]
           : []),
       ];
     const refresh = () => dispatch(baseApi.util.invalidateTags(tags()));
