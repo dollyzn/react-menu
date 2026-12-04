@@ -31,6 +31,7 @@ an accepted ADR, supersede it with a new one.
 | [0023](0023-store-assistant.md) | Store assistant on the AI SDK, with each store's own model | Accepted |
 | [0024](0024-store-partners.md) | Partners who sell the store's menu (role, orders, commission) | Accepted |
 | [0025](0025-whatsapp-cloud.md) | WhatsApp Cloud API per store: order notices and phone-verified history | Accepted |
+| [0026](0026-live-wait-and-stalled-orders.md) | Live wait time from the kitchen's pace, and stalled orders | Accepted |
 
 ## Template
 

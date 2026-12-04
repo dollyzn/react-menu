@@ -7,9 +7,11 @@ import OrderStatus from '#enums/order_status'
 import PaymentAttemptStatus from '#enums/payment_attempt_status'
 import Order from '#models/order'
 import Payment from '#models/payment'
-import OrderReceiptNotification from '#mails/order_receipt_notification'
+import OrderReceiptNotification, { type ReceiptPickup } from '#mails/order_receipt_notification'
 import { storeBrand } from '#mails/layout'
 import { orderEmailData } from '#mails/order_email_data'
+import WaitTimeService from '#services/wait_time_service'
+import app from '@adonisjs/core/services/app'
 
 type Payload = { paymentId: string }
 
@@ -45,11 +47,19 @@ export default class SendOrderReceipt extends AppJob<Payload> {
     await mail.send(
       new OrderReceiptNotification(
         payment.payerEmail,
-        { ...storeBrand(order.store), pickupEtaMinutes: order.store.pickupEtaMinutes },
+        { ...storeBrand(order.store), pickup: await this.pickup(order) },
         orderEmailData(order, payment.updatedAt, payment.fee)
       )
     )
     payment.receiptSentAt = DateTime.now()
     await payment.save()
+  }
+
+  /** Where the order is now: the live wait, ready (nothing left to make) or handed over. */
+  private async pickup(order: Order): Promise<ReceiptPickup> {
+    if (order.status === OrderStatus.COMPLETED) return 'handed_over'
+    const waits = await app.container.make(WaitTimeService)
+    const wait = await waits.forOrder(order, order.store)
+    return wait?.minutes ? { minutes: wait.minutes } : 'ready'
   }
 }

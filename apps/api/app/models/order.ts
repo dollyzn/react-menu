@@ -134,6 +134,10 @@ export default class Order extends BaseModel {
   @column.dateTime()
   declare readyAt: DateTime | null
 
+  /** Its last status change or kitchen progress: "Parado há N min" on the board. */
+  @column.dateTime()
+  declare movedAt: DateTime | null
+
   /** When the customer's browsers were told it is ready (once per `readyAt`). */
   @column.dateTime({ serializeAs: null })
   declare readyNotifiedAt: DateTime | null

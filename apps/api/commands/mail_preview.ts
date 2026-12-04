@@ -76,13 +76,13 @@ export default class MailPreview extends BaseCommand {
       ),
       'order-receipt': new OrderReceiptNotification(
         person.email,
-        { ...store, pickupEtaMinutes: 15 },
+        { ...store, pickup: { minutes: 15 } },
         order
       ),
       'order-refund': new OrderRefundNotification(person.email, store, order),
       'order-receipt-no-logo': new OrderReceiptNotification(
         person.email,
-        { name: 'Pastelaria Nova', pickupEtaMinutes: 20 },
+        { name: 'Pastelaria Nova', pickup: 'ready' },
         { ...order, paymentMethod: 'card' }
       ),
       'notification': new NotificationMail(person, {

@@ -6,6 +6,7 @@ import { addonLabel } from '#models/order_item_addon'
 import type Payment from '#models/payment'
 import type Store from '#models/store'
 import { cardFeePercents } from '#payments/card_fee'
+import type { WaitEstimate } from '#kitchen/wait_estimate'
 
 /** What the tracking page needs to pay: the latest attempt and the options. */
 export type CheckoutState = {
@@ -42,7 +43,12 @@ function publicPayment(payment: Payment) {
 }
 
 /** Customer-facing order (PublicOrder contract): no ids, no phone. */
-export function publicOrder(order: Order, store: Store, checkout?: CheckoutState) {
+export function publicOrder(
+  order: Order,
+  store: Store,
+  checkout?: CheckoutState,
+  wait: WaitEstimate | null = null
+) {
   return {
     publicToken: order.publicToken,
     number: order.number,
@@ -58,6 +64,8 @@ export function publicOrder(order: Order, store: Store, checkout?: CheckoutState
     createdAt: order.createdAt.toISO(),
     readyAt: order.readyAt?.toISO() ?? null,
     completedAt: order.completedAt?.toISO() ?? null,
+    /** How long it still takes (queue ahead + its own, fried); null once out of the kitchen. */
+    wait,
     store: {
       name: store.name,
       slug: store.slug,

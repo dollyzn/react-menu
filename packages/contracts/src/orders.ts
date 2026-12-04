@@ -94,6 +94,8 @@ export type Order = {
   publicToken: string;
   createdById: string | null;
   readyAt: string | null;
+  /** Its last status change or kitchen progress ("Parado há N min" on the board). */
+  movedAt: string | null;
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -170,6 +172,8 @@ export type PublicOrder = Pick<
   | 'completedAt'
 > & {
   publicToken: string;
+  /** How long it still takes; null once out of the kitchen (ready, handed over, cancelled). */
+  wait: WaitEstimate | null;
   store: {
     name: string;
     slug: string;
@@ -196,6 +200,13 @@ export type PublicOrder = Pick<
     cardFees: CardFees | null;
   } | null;
 };
+
+/**
+ * "Pronto em ~12 min": the kitchen's queue and learned pace plus the store's
+ * frying minutes (`live`), or the store's fixed estimate until there is a pace.
+ * 0: nothing to make (drinks).
+ */
+export type WaitEstimate = { minutes: number; live: boolean };
 
 /** Percent of the order the customer pays on top for each card type. */
 export type CardFees = { credit: number; debit: number };
@@ -514,6 +525,8 @@ export type PublicMenu = {
     photoUrl: string | null;
     photoBlur: string | null;
     pickupEtaMinutes: number;
+    /** How long a new order takes now ("Pronto em ~12 min agora"); `GET /public/menu/:slug/wait` refreshes it. */
+    wait: WaitEstimate;
     /** Served at "/"; its /<slug> page is a duplicate (canonical "/"). */
     isDefault: boolean;
     updatedAt: string;

@@ -2,7 +2,19 @@
 
 import { useState } from "react";
 import { motion } from "motion/react";
-import { Ban, Banknote, Clock, CreditCard, Globe, HandCoins, Handshake, ListPlus, MoreHorizontal, Store as StoreIcon } from "lucide-react";
+import {
+  Ban,
+  Banknote,
+  Clock,
+  CreditCard,
+  Globe,
+  HandCoins,
+  Handshake,
+  ListPlus,
+  MoreHorizontal,
+  Store as StoreIcon,
+  TriangleAlert,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { Order } from "@react-menu/contracts";
@@ -37,12 +49,25 @@ interface OrderCardProps {
   now: number;
   /** Minutes after which the waiting time turns red. */
   etaMinutes: number;
+  /** Minutes without moving after which an order in the queue or being made pulses (null: off). */
+  stalledAfterMinutes?: number | null;
+  /** When the kitchen last moved any order (ms): an order in the queue waits its turn while it does. */
+  kitchenMovedAt?: number | null;
   canOperate: boolean;
   /** Opens the order detail (managers; without it the card doesn't open). */
   onOpen?: (orderId: string) => void;
 }
 
-export function OrderCard({ order, storeId, now, etaMinutes, canOperate, onOpen }: OrderCardProps) {
+export function OrderCard({
+  order,
+  storeId,
+  now,
+  etaMinutes,
+  stalledAfterMinutes = null,
+  kitchenMovedAt = null,
+  canOperate,
+  onOpen,
+}: OrderCardProps) {
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [receiving, setReceiving] = useState(false);
   const [markPayLater, { isLoading: markingPayLater }] = useMarkPayLaterMutation();
@@ -60,6 +85,16 @@ export function OrderCard({ order, storeId, now, etaMinutes, canOperate, onOpen 
 
   const waiting = Math.max(0, Math.floor((now - new Date(order.createdAt).getTime()) / 60_000));
   const late = waiting >= etaMinutes && order.status !== "ready";
+  // "Parado": no new status and no pastry of it made for a while (the kitchen's taps count).
+  // One still in the queue is waiting its turn while the kitchen moves others (a rush):
+  // it counts from the kitchen's last move.
+  const movedAt = new Date(order.movedAt ?? order.createdAt).getTime();
+  const since = order.status === "received" && kitchenMovedAt !== null ? Math.max(movedAt, kitchenMovedAt) : movedAt;
+  const still = Math.max(0, Math.floor((now - since) / 60_000));
+  const stalled =
+    stalledAfterMinutes !== null &&
+    (order.status === "received" || order.status === "preparing") &&
+    still >= stalledAfterMinutes;
   const prepLines = order.items.filter((line) => line.requiresPreparation);
   const totalUnits = prepLines.reduce((sum, line) => sum + line.quantity, 0);
   const doneUnits = prepLines.reduce((sum, line) => sum + line.preparedQuantity, 0);
@@ -80,15 +115,23 @@ export function OrderCard({ order, storeId, now, etaMinutes, canOperate, onOpen 
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.96 }}
-      aria-label={`Pedido ${order.number} de ${order.customerName}`}
+      aria-label={`Pedido ${order.number} de ${order.customerName}${stalled ? `, parado há ${still} min` : ""}`}
       className={cn(
-        "rounded-2xl border bg-card p-4 shadow-xs",
+        "relative rounded-2xl border bg-card p-4 shadow-xs",
+        stalled && "border-warning",
         order.status === "ready" && "border-success/50 bg-success/5",
         // Held for the card machine: in the queue's place, not in the kitchen yet.
         order.status === "pending_payment" && "border-2 border-dashed border-warning bg-warning/10",
         cancelRequested && "border-2 border-destructive/60"
       )}
     >
+      {stalled && (
+        // Pulses around the card (still with reduced motion); the text says why.
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -inset-px animate-pulse rounded-2xl ring-2 ring-warning motion-reduce:animate-none"
+        />
+      )}
       <header className="flex items-start justify-between gap-2">
         {onOpen ? (
           <button
@@ -132,6 +175,13 @@ export function OrderCard({ order, storeId, now, etaMinutes, canOperate, onOpen 
           )}
         </div>
       </header>
+
+      {stalled && (
+        <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-warning/15 px-2 py-1.5 text-xs font-semibold text-warning">
+          <TriangleAlert className="size-3.5 shrink-0" /> Parado há {still} min
+          {order.status === "received" ? " na fila" : " em preparo"}
+        </p>
+      )}
 
       {order.status === "pending_payment" && (
         <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-warning/15 px-2 py-1.5 text-xs font-semibold text-warning">

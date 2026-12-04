@@ -4,6 +4,7 @@ import app from '@adonisjs/core/services/app'
 import { createHmac } from 'node:crypto'
 import AppException from '#exceptions/app_exception'
 import StoreRole from '#enums/store_role'
+import OrderStatus from '#enums/order_status'
 import Order from '#models/order'
 import Payment from '#models/payment'
 import Ingredient from '#models/ingredient'
@@ -761,10 +762,44 @@ test.group('Payments (in-app checkout)', (group) => {
       sent.message.assertTo('ana@example.com')
       sent.message.assertSubject(`Pagamento confirmado · Pedido #${order.number} · ${store.name}`)
       sent.message.assertHtmlIncludes(`/pedido/${token}`)
+      // In the kitchen's queue: when to come (the store's estimate, no pace yet).
+      sent.message.assertHtmlIncludes(/Pronto em cerca de \d+ minutos/)
       return true
     })
     await payment.refresh()
     assert.isNotNull(payment.receiptSentAt)
+    mail.restore()
+  })
+
+  test('a receipt that goes out after the hand-over does not send the customer back to the counter', async ({
+    client,
+    assert,
+  }) => {
+    const mails = mail.fake()
+    const { store, carne } = await onlinePaymentStore()
+    const token = await placeOrder(client, store.slug, carne.id)
+    await client
+      .post(`/api/v1/public/orders/${token}/payments`)
+      .json({ method: 'pix', payer: { email: 'ana@example.com' } })
+    fake.approve('ORD1001')
+    await client
+      .post(`/api/v1/webhooks/mercado-pago/${store.id}`)
+      .header('x-signature', signature('ORD1001', 'req-1'))
+      .header('x-request-id', 'req-1')
+      .json({ type: 'order', action: 'order.processed', data: { id: 'ORD1001' } })
+    // The job ran late (a queue backlog): the order was already handed over.
+    await Order.query().where('publicToken', token).update({ status: OrderStatus.COMPLETED })
+
+    const payment = await Payment.findByOrFail('gatewayPaymentId', 'ORD1001')
+    await runJob(SendOrderReceipt, { paymentId: payment.id })
+
+    mails.mails.assertSent(OrderReceiptNotification, (sent) => {
+      sent.message.assertHtmlIncludes('o pedido já foi retirado')
+      const html = String(sent.message.nodeMailerMessage.html)
+      assert.notInclude(html, 'Já pode retirar')
+      assert.notInclude(html, 'Pronto em cerca de')
+      return true
+    })
     mail.restore()
   })
 

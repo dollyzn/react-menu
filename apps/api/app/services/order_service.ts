@@ -39,6 +39,7 @@ import InventoryService from '#services/inventory_service'
 import OrderEventsService from '#services/order_events_service'
 import { sellsItem } from '#partners/catalog'
 import PartnerService from '#services/partner_service'
+import KitchenRepository from '#repositories/kitchen_repository'
 
 export type CreateOrderInput = {
   channel: OrderChannel
@@ -74,7 +75,8 @@ export default class OrderService {
     private orders: OrderRepository,
     private events: OrderEventsService,
     private inventory: InventoryService,
-    private partners: PartnerService
+    private partners: PartnerService,
+    private kitchen: KitchenRepository
   ) {}
 
   /**
@@ -162,6 +164,7 @@ export default class OrderService {
           notes: input.notes || null,
           createdById: actor?.id ?? null,
           idempotencyKey: key,
+          movedAt: DateTime.now(),
           ...(partner && {
             partnerId: partner.id,
             commissionAmount: commissionFor(
@@ -523,6 +526,8 @@ export default class OrderService {
         .forUpdate()
 
       const orders = new Map<string, Order>()
+      const progressed = new Set<string>()
+      let made = 0
       for (const unit of units) {
         const line = lines.find((candidate) => candidate.id === unit.lineId)
         if (!line || line.order.storeId !== storeId) {
@@ -531,17 +536,28 @@ export default class OrderService {
         if (!ACTIVE_STATUSES.includes(line.order.status as (typeof ACTIVE_STATUSES)[number])) {
           throw new AppException(`O pedido #${line.order.number} não está em produção`, 409)
         }
+        const before = line.preparedQuantity
         line.preparedQuantity = Math.min(
           line.quantity,
           Math.max(0, line.preparedQuantity + unit.quantity)
         )
         await line.useTransaction(trx).save()
+        const gained = Math.max(0, line.preparedQuantity - before)
+        made += gained
+        if (gained > 0) progressed.add(line.order.id)
         orders.set(line.order.id, line.order)
       }
 
       for (const order of orders.values()) {
+        // A pastry of it made, even without a new status: not stalled (an undo isn't progress).
+        if (progressed.has(order.id)) {
+          order.movedAt = DateTime.now()
+          await order.useTransaction(trx).save()
+        }
         await this.syncKitchenStatus(order, trx, actor)
       }
+      // The kitchen's pace is learned from these (ADR 0026); an undo isn't pace.
+      if (made > 0) await this.kitchen.logTapInStore(trx, storeId, made)
       return [...orders.values()]
     })
 
@@ -797,6 +813,7 @@ export default class OrderService {
     if (order.partnerId && (to === OrderStatus.READY || to === OrderStatus.COMPLETED)) {
       order.$extras.partnerAlert = to
     }
+    order.movedAt = DateTime.now()
     if (to === OrderStatus.READY) order.readyAt = DateTime.now()
     if (to === OrderStatus.COMPLETED) order.completedAt = DateTime.now()
     await this.history(order, from, to, trx, actor)

@@ -26,8 +26,12 @@ export type Store = {
   isDefault: boolean;
   phone: string | null;
   description: string | null;
-  /** Average minutes from order to pickup. */
+  /** Average minutes from order to pickup: the estimate until the kitchen has a pace (then `WaitEstimate`). */
   pickupEtaMinutes: number;
+  /** Minutes of frying after the kitchen marks a pastry done, added to the live wait. */
+  fryMinutes: number;
+  /** An order in the queue or being made this long without moving pulses on the board (null: off). */
+  stalledAfterMinutes: number | null;
   /** When true, stock is tracked and can make items unavailable. */
   inventoryEnabled: boolean;
   counterPaymentEnabled: boolean;
