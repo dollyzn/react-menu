@@ -131,20 +131,35 @@ export default class InventoryService {
     input: { type: StockMovementType; quantity: number; note?: string },
     userId: string
   ) {
+    const [changed] = await this.recordMovements(storeId, [{ ingredientId: id, ...input }], userId)
+    return changed
+  }
+
+  /**
+   * Several manual entries at once (the assistant's "repõe tudo"): all or
+   * nothing, in one transaction; the ingredients come back in the same order.
+   */
+  async recordMovements(
+    storeId: string,
+    entries: { ingredientId: number; type: StockMovementType; quantity: number; note?: string }[],
+    userId: string
+  ) {
     const changed = await db.transaction(async (trx) => {
-      const ingredient = await this.repo.findInStore(storeId, id, trx)
-      await ingredient.useTransaction(trx).refresh()
-
-      const delta =
-        input.type === StockMovementType.PURCHASE
-          ? input.quantity
-          : input.type === StockMovementType.WASTE
-            ? -input.quantity
-            : input.quantity - ingredient.stockQuantity
-
-      await this.move(ingredient, input.type, delta, trx, { userId, note: input.note })
-      await ingredient.refresh()
-      return ingredient
+      const ingredients: Ingredient[] = []
+      for (const entry of entries) {
+        const ingredient = await this.repo.findInStore(storeId, entry.ingredientId, trx)
+        await ingredient.useTransaction(trx).refresh()
+        const delta =
+          entry.type === StockMovementType.PURCHASE
+            ? entry.quantity
+            : entry.type === StockMovementType.WASTE
+              ? -entry.quantity
+              : entry.quantity - ingredient.stockQuantity
+        await this.move(ingredient, entry.type, delta, trx, { userId, note: entry.note })
+        await ingredient.refresh()
+        ingredients.push(ingredient)
+      }
+      return ingredients
     })
     stockChanged(storeId)
     return changed

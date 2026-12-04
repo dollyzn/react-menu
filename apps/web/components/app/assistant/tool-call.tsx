@@ -40,6 +40,7 @@ const PARAM_LABELS: Record<string, string> = {
   price: "Preço",
   isAvailable: "À venda",
   changes: "Alterações",
+  movements: "Lançamentos",
   categories: "Categorias",
   groupId: "Grupo",
   minChoices: "Mínimo",

@@ -282,6 +282,8 @@ export function AssistantChat({
       id: conversationId,
       messages: initialMessages,
       transport,
+      // At most ~20 renders a second while it streams (not one per token).
+      throttle: 50,
       sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
       onFinish: ({ message, isAbort, isError }) => {
         // Next questions written for this answer; not while a change waits (the card is the next step).

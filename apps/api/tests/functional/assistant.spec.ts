@@ -561,13 +561,15 @@ test.group('Store assistant', (group) => {
     const { store, manager, carne, turns, calls } = await setup()
     store.inventoryEnabled = true
     await store.save()
-    await Ingredient.create({
+    const massa = await Ingredient.create({
       storeId: store.id,
       name: 'Massa',
       unit: 'un',
       stockQuantity: 3,
       minStock: 5,
     })
+    // One per pastry: today's two take two of the three.
+    await carne.related('ingredients').attach({ [massa.id]: { quantity: 1 } })
     await client
       .post(`/api/v1/stores/${store.id}/orders`)
       .json({
@@ -603,7 +605,13 @@ test.group('Store assistant', (group) => {
     assert.equal(outputs.get('sales_summary').summary.revenue, 30)
     assert.equal(outputs.get('item_sales').period.units, 2)
     assert.deepEqual(outputs.get('item_sales').matches, ['Pastel de Carne'])
-    assert.equal(outputs.get('stock_forecast').ingredients[0].status, 'low')
+    // One left, and a day like today takes two.
+    assert.include(outputs.get('stock_forecast').ingredients[0], {
+      stock: 1,
+      need: 2,
+      status: 'short',
+    })
+    assert.isTrue(outputs.get('stock_forecast').base.consumed)
     assert.equal(outputs.get('orders_now').orders[0].customerName, 'Ana')
     assert.equal(outputs.get('find_orders').total, 1)
     assert.equal(outputs.get('pay_later_open').count, 0)
@@ -620,8 +628,21 @@ test.group('Store assistant', (group) => {
       stockQuantity: 3,
       minStock: 0,
     })
+    const cebola = await Ingredient.create({
+      storeId: store.id,
+      name: 'Cebola',
+      unit: 'g',
+      stockQuantity: 0,
+      minStock: 0,
+    })
     turns.push([
-      ...say.tool('record_stock', { ingredientId: massa.id, type: 'purchase', quantity: 10 }),
+      // Every entry asked for in one call: one card, one answer.
+      ...say.tool('record_stock', {
+        movements: [
+          { ingredientId: massa.id, type: 'purchase', quantity: 10 },
+          { ingredientId: cebola.id, type: 'adjustment', quantity: 1000 },
+        ],
+      }),
       ...say.tool('create_menu_items', {
         categories: [
           {
@@ -645,7 +666,14 @@ test.group('Store assistant', (group) => {
     const previews = first
       .filter((chunk) => chunk.type === 'data-approval')
       .map((chunk) => chunk.data)
-    assert.deepInclude(previews[0], { kind: 'record_stock', before: 3, after: 13 })
+    assert.equal(previews[0].kind, 'record_stock')
+    assert.deepEqual(
+      previews[0].rows.map((row: any) => [row.name, row.before, row.after]),
+      [
+        ['Massa', 3, 13],
+        ['Cebola', 0, 1000],
+      ]
+    )
     assert.deepEqual(
       previews[1].categories.map((c: any) => c.isNew),
       [false, true]
@@ -657,7 +685,9 @@ test.group('Store assistant', (group) => {
       .loginAs(manager)
 
     await massa.refresh()
+    await cebola.refresh()
     assert.equal(massa.stockQuantity, 13)
+    assert.equal(cebola.stockQuantity, 1000)
     const created = await Item.query()
       .whereHas('category', (q) => q.where('store_id', store.id))
       .whereIn('name', ['Pastel de Palmito', 'Pastel de Chocolate'])
