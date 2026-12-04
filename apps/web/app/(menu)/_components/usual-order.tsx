@@ -18,6 +18,13 @@ const contentsOf = (order: PublicOrderSummary) =>
     .map((item) => `${item.quantity}× ${item.name}`)
     .join(" · ");
 
+/** The same, add-ons and picks included: two orders are "the same" only if this matches. */
+const sameAs = (order: PublicOrderSummary) =>
+  order.items
+    .map((item) => `${item.quantity}× ${item.name} [${[...(item.details ?? [])].sort().join(", ")}]`)
+    .sort()
+    .join(" · ");
+
 /**
  * The order this device repeats most at this store ("O de sempre", two or
  * more times), else its last one ("Seu último pedido"); delivered orders
@@ -30,7 +37,7 @@ export function usualOrder(orders: PublicOrderSummary[], storeSlug: string) {
   if (past.length === 0) return null;
   const counts = new Map<string, { order: PublicOrderSummary; times: number }>();
   for (const order of past) {
-    const key = contentsOf(order);
+    const key = sameAs(order);
     const seen = counts.get(key);
     // The newest of each kind is the one asked again (its add-ons and notes).
     counts.set(key, { order: seen?.order ?? order, times: (seen?.times ?? 0) + 1 });

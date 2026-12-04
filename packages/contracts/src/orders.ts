@@ -247,7 +247,8 @@ export type PublicOrderSummary = Pick<
   'publicToken' | 'number' | 'status' | 'paymentStatus' | 'total' | 'createdAt' | 'readyAt'
 > & {
   store: { name: string; slug: string };
-  items: { name: string; quantity: number }[];
+  /** `details`: its add-ons and picks ("Recheio extra: Carne"), in order. */
+  items: { name: string; quantity: number; details: string[] }[];
 };
 
 /**

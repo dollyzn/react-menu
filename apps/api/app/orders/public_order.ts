@@ -2,6 +2,7 @@ import PaymentAttemptStatus from '#enums/payment_attempt_status'
 import OrderStatus from '#enums/order_status'
 import type PaymentMethod from '#enums/payment_method'
 import type Order from '#models/order'
+import { addonLabel } from '#models/order_item_addon'
 import type Payment from '#models/payment'
 import type Store from '#models/store'
 import { cardFeePercents } from '#payments/card_fee'
@@ -110,6 +111,11 @@ export function publicOrderSummary(order: Order, store: Pick<Store, 'name' | 'sl
     createdAt: order.createdAt.toISO(),
     readyAt: order.readyAt?.toISO() ?? null,
     store: { name: store.name, slug: store.slug },
-    items: order.items.map((line) => ({ name: line.name, quantity: line.quantity })),
+    items: order.items.map((line) => ({
+      name: line.name,
+      quantity: line.quantity,
+      // "Recheio extra: Carne", "Bacon": what makes two lines of one item differ.
+      details: line.addons.map(addonLabel),
+    })),
   }
 }

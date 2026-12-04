@@ -84,6 +84,13 @@ export function Cart({ store, stock }: { store: Store; stock: StockMap }) {
   // the customer opened next).
   const wantsBag = useSearchParams().get("sacola") === "1";
   const [autoOpenHandled, setAutoOpenHandled] = useState(false);
+  // Closing it drops ?sacola=1 (replaceState updates the search params): a
+  // later "Pedir de novo" on this same page (the menu's "O de sempre") asks again.
+  const [askedBag, setAskedBag] = useState(wantsBag);
+  if (wantsBag !== askedBag) {
+    setAskedBag(wantsBag);
+    if (wantsBag) setAutoOpenHandled(false);
+  }
   const autoOpen = rehydrated && !autoOpenHandled && count > 0 && wantsBag;
   const changeOpen = (next: boolean) => {
     setOpen(next);

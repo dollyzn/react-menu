@@ -1,6 +1,5 @@
 import { optionPrice } from '#models/option_group'
 import { inject } from '@adonisjs/core'
-import db from '@adonisjs/lucid/services/db'
 import Bowser from 'bowser'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
@@ -14,7 +13,7 @@ import PaymentService from '#services/payment_service'
 import PaymentMethod from '#enums/payment_method'
 import { cardFeePercents } from '#payments/card_fee'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
-import OrderStatus from '#enums/order_status'
+import OrderRepository from '#repositories/order_repository'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { isNewItem, popularToday } from '#menu/badges'
 
@@ -63,7 +62,8 @@ export default class PublicMenuService {
   constructor(
     private inventory: InventoryService,
     private payments: PaymentService,
-    private whatsapp: WhatsAppAccountService
+    private whatsapp: WhatsAppAccountService,
+    private orders: OrderRepository
   ) {}
 
   /** Menus a search engine may list (sitemap): every store not under maintenance. */
@@ -124,7 +124,8 @@ export default class PublicMenuService {
 
   private async present(store: Store, include: (item: Item) => boolean = () => true) {
     const left = await this.inventory.capacities(store)
-    const popular = popularToday(await this.soldToday(store.id))
+    const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()!
+    const popular = popularToday(await this.orders.unitsSoldInStore(store.id, today))
     const now = DateTime.now()
     const firstItemAt = store.categories
       .flatMap((category) => category.items)
@@ -192,22 +193,6 @@ export default class PublicMenuService {
           }),
         })),
     }
-  }
-
-  /** Units of each item sold today (the business day; not cancelled, not waiting for payment). */
-  private async soldToday(storeId: string) {
-    const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()!
-    const rows = await db
-      .from('order_items as oi')
-      .join('orders as o', 'o.id', 'oi.order_id')
-      .where('o.store_id', storeId)
-      .where('o.business_date', today)
-      .whereNotIn('o.status', [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED])
-      .whereNotNull('oi.item_id')
-      .groupBy('oi.item_id')
-      .select('oi.item_id')
-      .sum('oi.quantity as units')
-    return rows.map((row) => ({ itemId: row.item_id as string, units: Number(row.units) }))
   }
 
   async findBySlug(slug: string) {

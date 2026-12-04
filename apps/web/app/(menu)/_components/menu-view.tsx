@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { formatWhen } from "@/lib/opening-hours";
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { SearchX, Sparkles, Store as StoreIcon, UtensilsCrossed } from "lucide-react";
+import { Info, SearchX, Sparkles, Store as StoreIcon, UtensilsCrossed } from "lucide-react";
 import type { PublicMenu, PublicMenuItem } from "@react-menu/contracts";
 import { searchMenu } from "@/lib/menu-search";
 import { MenuTopBar } from "./menu-top-bar";
@@ -69,8 +69,11 @@ export function MenuView({ menu }: { menu: PublicMenu }) {
   };
 
   // Words in any order, plurals, options, "sem carne", "doce"… (lib/menu-search.ts).
-  const { categories, understood } = useMemo(
-    () => (query.trim() ? searchMenu(menu.categories, query) : { categories: menu.categories, understood: [] }),
+  const { categories, understood, unknown, caveat } = useMemo(
+    () =>
+      query.trim()
+        ? searchMenu(menu.categories, query)
+        : { categories: menu.categories, understood: [], unknown: [], caveat: false },
     [menu.categories, query]
   );
 
@@ -125,6 +128,18 @@ export function MenuView({ menu }: { menu: PublicMenu }) {
                   {label}
                 </span>
               ))}
+            </p>
+          )}
+          {unknown.length > 0 && (
+            <p className="mt-2 text-sm text-muted-foreground">
+              O cardápio não informa {unknown.map((label) => `“${label.toLowerCase()}”`).join(" nem ")}: os itens abaixo
+              não foram filtrados.
+            </p>
+          )}
+          {caveat && (
+            <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Info className="size-3.5 shrink-0" aria-hidden />
+              Pelo que as descrições dizem. Tem alergia ou restrição? Confirme com a loja.
             </p>
           )}
         </div>

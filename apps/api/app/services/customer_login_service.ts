@@ -461,7 +461,7 @@ export default class CustomerLoginService {
     return await Order.query()
       .where('storeId', storeId)
       .whereIn('customerId', customers)
-      .preload('items', (items) => items.orderBy('id'))
+      .preload('items', (items) => items.preload('addons').orderBy('id'))
       .orderBy('createdAt', 'desc')
       .limit(limit)
   }

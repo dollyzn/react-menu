@@ -157,6 +157,15 @@ test.describe("Customer menu", () => {
     await expect(card("Coca-Cola Original lata 350 ml")).toHaveCount(0);
     await expect(card("Pastel de Brócolis")).toHaveCount(0);
 
+    // "ou" is either; what menus don't state isn't filtered, and the menu says so.
+    await search.fill("carne ou frango");
+    await expect(card("Pastel de Carne")).toBeVisible();
+    await expect(card("Pastel de Frango")).toBeVisible();
+    await search.fill("sem glúten");
+    await expect(page.getByText("O cardápio não informa “sem glúten”", { exact: false })).toBeVisible();
+    await expect(page.getByText("Confirme com a loja", { exact: false })).toBeVisible();
+    await expect(card("Pastel de Carne")).toBeVisible();
+
     // Plurals and words in any order still work.
     await search.fill("pastéis queijo carne");
     await expect(card("Pastel de Carne com Queijo")).toBeVisible();
@@ -237,6 +246,12 @@ test.describe("Customer menu", () => {
     await usual.getByRole("button", { name: "Pedir de novo" }).click();
     // Back in the bag, opened.
     await expect(page.getByRole("dialog").getByText(drink.name)).toBeVisible();
+    await expect(page.getByRole("dialog").getByRole("button", { name: "Continuar" })).toBeVisible();
+
+    // Closed, a second tap on the same page opens it again (two of them now).
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await usual.getByRole("button", { name: "Pedir de novo" }).click();
     await expect(page.getByRole("dialog").getByRole("button", { name: "Continuar" })).toBeVisible();
   });
 });

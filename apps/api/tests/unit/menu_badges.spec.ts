@@ -16,6 +16,17 @@ test.group('Menu badges', () => {
     assert.equal(popularToday([]).size, 0)
   })
 
+  test('items tied with the third get it too, unless the tie is too wide', ({ assert }) => {
+    const tied = (units: number[]) =>
+      units.map((count, index) => ({ itemId: `i${index}`, units: count }))
+    // Four at 5: all four (never one left out by chance).
+    assert.deepEqual([...popularToday(tied([5, 5, 5, 5]))].sort(), ['i0', 'i1', 'i2', 'i3'])
+    // 9, then six tied at 4: only the 9 (six more would be no "top").
+    assert.deepEqual([...popularToday(tied([9, 4, 4, 4, 4, 4, 4]))], ['i0'])
+    // Ties below the third don't matter.
+    assert.deepEqual([...popularToday(tied([9, 8, 7, 3, 3]))], ['i0', 'i1', 'i2'])
+  })
+
   test('new for two weeks, never with the opening menu', ({ assert }) => {
     const now = DateTime.fromISO('2026-12-04T15:00:00-03:00')
     const opened = DateTime.fromISO('2026-11-25T10:00:00-03:00')
