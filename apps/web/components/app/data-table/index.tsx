@@ -480,6 +480,14 @@ export function DataTable<TData extends RowData>({
       isShown(cell.column.columnDef.meta)
     );
 
+  // A click inside the row (or card) itself. React bubbles events from portals through the
+  // component tree, so a dialog or menu a cell opens would otherwise open the row too
+  // (its "Cancelar" opened the partner behind it).
+  const rowClick = (row: Row<TData>) => (event: React.MouseEvent<HTMLElement>) => {
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    onRowClick?.(row);
+  };
+
   // Rows that open something: Tab reaches them, Enter opens, arrows move.
   const rowKeys = (row: Row<TData>) => (event: React.KeyboardEvent<HTMLTableRowElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -619,7 +627,7 @@ export function DataTable<TData extends RowData>({
                       key={row.id}
                       data-state={row.getIsSelected() && "selected"}
                       tabIndex={onRowClick ? 0 : undefined}
-                      onClick={onRowClick ? () => onRowClick(row) : undefined}
+                      onClick={onRowClick ? rowClick(row) : undefined}
                       onKeyDown={onRowClick ? rowKeys(row) : undefined}
                       className={cn(
                         densityClasses[density],
@@ -663,7 +671,7 @@ export function DataTable<TData extends RowData>({
               rows.map((row) => (
                 <div
                   key={row.id}
-                  onClick={onRowClick ? () => onRowClick(row) : undefined}
+                  onClick={onRowClick ? rowClick(row) : undefined}
                   className={cn(onRowClick && "cursor-pointer")}
                 >
                   {renderCard!(row)}

@@ -106,9 +106,12 @@ export function PartnerActions({
             </DropdownMenuItem>
           )}
           {!partner.hasSales && (
-            <DropdownMenuItem variant="destructive" onClick={() => setDeleting(true)}>
-              <Trash2 /> Excluir parceiro
-            </DropdownMenuItem>
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onClick={() => setDeleting(true)}>
+                <Trash2 /> Excluir parceiro
+              </DropdownMenuItem>
+            </>
           )}
         </DropdownMenuContent>
       </DropdownMenu>
