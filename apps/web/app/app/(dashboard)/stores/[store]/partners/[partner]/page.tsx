@@ -1,13 +1,16 @@
 "use client";
 
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
+import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ChartNoAxesColumn, Handshake, Pause, Receipt, Settings2, SmartphoneNfc, Users } from "lucide-react";
+import { ArrowLeft, ChartNoAxesColumn, Handshake, Pause, Receipt, Settings2, SmartphoneNfc, Users } from "lucide-react";
 import type { StorePartner } from "@react-menu/contracts";
 import { AskPipo } from "@/components/app/assistant/ask-pipo";
 import { PageHeader } from "@/components/app/layout/page-header";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useQueryParam } from "@/hooks/use-query-param";
@@ -35,14 +38,31 @@ const PANEL =
 /** One partner (ADR 0024; managers): the period at a glance, sales and settlements, rules and menu. */
 export default function PartnerPage() {
   const { store: storeId, partner: partnerId } = useParams<{ store: string; partner: string }>();
-  const { data: partner, isLoading } = useGetPartnerQuery({ storeId, partnerId });
+  const { data: partner, isLoading, isError } = useGetPartnerQuery({ storeId, partnerId });
   const [tabParam, setTabParam] = useQueryParam("aba");
   const tab: Tab = isTab(tabParam) ? tabParam : "visao-geral";
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:p-6">
       <PageHeader title="Parceiro" description="Vendas, comissão, regras e o que o parceiro pode vender." />
-      {isLoading || !partner ? (
+      {!partner && isError ? (
+        // Deleted, or a link from another store: the query is quiet, the page says it.
+        <Empty className="rounded-xl border border-dashed">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Handshake />
+            </EmptyMedia>
+            <EmptyTitle>Parceiro não encontrado</EmptyTitle>
+            <EmptyDescription>Ele foi excluído ou o link é de outra loja.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Link href={`/app/stores/${storeId}/partners`} className={buttonVariants({ variant: "outline" })}>
+              <ArrowLeft />
+              Ver os parceiros
+            </Link>
+          </EmptyContent>
+        </Empty>
+      ) : isLoading || !partner ? (
         <div className="flex flex-col gap-4">
           <Skeleton className="h-28 w-full rounded-xl" />
           <Skeleton className="h-10 w-80 rounded-lg" />

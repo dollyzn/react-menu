@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowUpRight, MoreHorizontal, Pause, Play, UserPlus } from "lucide-react";
+import { ArrowUpRight, MoreHorizontal, Pause, Play, Trash2, UserPlus } from "lucide-react";
 import type { VariantProps } from "class-variance-authority";
 import type { StorePartner } from "@react-menu/contracts";
 import { AlertDialogDestructive } from "@/components/app/alert-dialog-destructive";
@@ -16,9 +16,24 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { usePausePartnerMutation } from "@/redux/features/partner/partnersApi";
+import { useDeletePartnerMutation, usePausePartnerMutation } from "@/redux/features/partner/partnersApi";
 
-/** Abrir / Convidar pessoa / Pausar vendas of a partner (table row, phone card and the partner's page). */
+/** What else goes with a deleted partner: its people's access and its machines. */
+function deleteDescription(partner: StorePartner) {
+  const parts = ["Ele sai da lista de parceiros."];
+  if (partner.membersCount === 1) parts.push("A pessoa do parceiro perde o acesso à loja.");
+  if (partner.membersCount > 1) parts.push(`As ${partner.membersCount} pessoas do parceiro perdem o acesso à loja.`);
+  if (partner.terminals.length === 1) parts.push(`A maquininha ${partner.terminals[0].name} volta para a loja.`);
+  if (partner.terminals.length > 1) parts.push("As maquininhas emprestadas voltam para a loja.");
+  parts.push("Não dá para desfazer.");
+  return parts.join(" ");
+}
+
+/**
+ * Abrir / Convidar pessoa / Pausar vendas of a partner (table row, phone
+ * card and the partner's page), and Excluir for one that never sold (one
+ * made to try things out); the rest are paused, their history kept.
+ */
 export function PartnerActions({
   partner,
   size = "icon",
@@ -31,13 +46,27 @@ export function PartnerActions({
   const { store } = useParams<{ store: string }>();
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [pause, { isLoading }] = usePausePartnerMutation();
+  const [remove, { isLoading: removing }] = useDeletePartnerMutation();
   const paused = Boolean(partner.pausedAt);
 
   const toggle = async () => {
     await pause({ storeId: store, partnerId: partner.id, paused: !paused }).unwrap();
     setConfirming(false);
     toast.success(paused ? `Vendas de ${partner.name} liberadas` : `Vendas de ${partner.name} pausadas`);
+  };
+
+  const destroy = async () => {
+    try {
+      await remove({ storeId: store, partnerId: partner.id }).unwrap();
+    } catch {
+      return; // The API's reason is already on screen (it sold meanwhile: pause instead).
+    }
+    setDeleting(false);
+    toast.success(`${partner.name} excluído`);
+    // On its own page: back to the list.
+    if (!showOpen) router.replace(`/app/stores/${store}/partners`);
   };
 
   return (
@@ -69,6 +98,11 @@ export function PartnerActions({
               <Pause /> Pausar vendas
             </DropdownMenuItem>
           )}
+          {!partner.hasSales && (
+            <DropdownMenuItem variant="destructive" onClick={() => setDeleting(true)}>
+              <Trash2 /> Excluir parceiro
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <AlertDialogDestructive
@@ -79,6 +113,15 @@ export function PartnerActions({
         description="O parceiro continua vendo os pedidos e a comissão, mas não consegue vender até você liberar de novo."
         confirmLabel="Pausar vendas"
         onConfirm={toggle}
+      />
+      <AlertDialogDestructive
+        open={deleting}
+        onOpenChange={setDeleting}
+        loading={removing}
+        title={`Excluir ${partner.name}?`}
+        description={deleteDescription(partner)}
+        confirmLabel="Excluir parceiro"
+        onConfirm={destroy}
       />
     </>
   );

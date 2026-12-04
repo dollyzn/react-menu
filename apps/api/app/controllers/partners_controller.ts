@@ -1,6 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import { inject } from '@adonisjs/core'
-import { created, ok, updated } from '#helpers/api_response'
+import { created, messageOnly, ok, updated } from '#helpers/api_response'
 import PartnerService from '#services/partner_service'
 import PartnerCommissionService from '#services/partner_commission_service'
 import {
@@ -94,5 +94,15 @@ export default class PartnersController {
     const partner = await this.partners.setCatalog(storeId, partnerId, data)
 
     return updated(partner, 'Cardápio do parceiro atualizado')
+  }
+
+  /** Only a partner that never sold (the rest are paused); its people leave with it. */
+  async destroy({ params }: HttpContext) {
+    const storeId = await storeExistValidator.validate(params.storeId)
+    const partnerId = await uuidValidator.validate(params.partnerId)
+
+    await this.partners.remove(storeId, partnerId)
+
+    return messageOnly('Parceiro excluído')
   }
 }

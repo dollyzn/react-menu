@@ -18,8 +18,8 @@ import PasswordResetService from '#services/password_reset_service'
 import PartnerService from '#services/partner_service'
 import PartnerMemberRole from '#enums/partner_member_role'
 import type { PartnerInput } from '@react-menu/contracts'
-import { ONLINE_WINDOW_MS, forgetLastSeen } from '#helpers/user_activity'
-import { hasActiveStore } from '#helpers/membership'
+import { ONLINE_WINDOW_MS } from '#helpers/user_activity'
+import { endSessions, endSessionsIfNoStore } from '#helpers/membership'
 
 type Membership = {
   role: StoreRole
@@ -319,14 +319,8 @@ export default class StoreMemberService {
         await this.assertAnotherManager(trx, storeId, userId)
       }
       await trx.from('store_user').where({ store_id: storeId, user_id: userId }).delete()
-      // Without any store left, there's nothing to do signed in.
-      if (!(await this.hasActiveStore(trx, userId))) await this.endSessions(trx, userId)
+      await endSessionsIfNoStore(trx, userId)
     })
-  }
-
-  private async hasActiveStore(trx: TransactionClientContract, userId: string) {
-    const user = await trx.from('users').where('id', userId).select('super_user').first()
-    return Boolean(user?.super_user) || (await hasActiveStore(userId, trx))
   }
 
   /**
@@ -356,9 +350,7 @@ export default class StoreMemberService {
         })
       // Nothing left to do signed in: the sessions end. With another store,
       // they keep working there (this store's requests are refused anyway).
-      if (!enabled && !(await this.hasActiveStore(trx, userId))) {
-        await this.endSessions(trx, userId)
-      }
+      if (!enabled) await endSessionsIfNoStore(trx, userId)
     })
     const members = await this.list(storeId)
     return members.find((member) => member.id === userId)!
@@ -402,18 +394,8 @@ export default class StoreMemberService {
           )
         }
       }
-      return await this.endSessions(trx, userId)
+      return await endSessions(trx, userId)
     })
-  }
-
-  private async endSessions(trx: TransactionClientContract, userId: string) {
-    const ended = await trx.from('auth_access_tokens').where('tokenable_id', userId).delete()
-    // Like signing out elsewhere: a trusted browser asks for the code again.
-    await trx.from('trusted_devices').where('user_id', userId).delete()
-    // Nobody is in the panel any more: "online" goes off right away.
-    await trx.from('users').where('id', userId).update({ last_seen_at: null })
-    forgetLastSeen(userId)
-    return Number(ended) || 0
   }
 
   /**
