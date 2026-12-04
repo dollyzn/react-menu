@@ -29,8 +29,9 @@ export const publicApi = baseApi.injectEndpoints({
     }),
 
     /** "Pronto em ~N min agora" while the menu stays open (the menu's own `store.wait` comes first). */
-    getMenuWait: build.query<WaitEstimate, string>({
-      query: (slug) => `public/menu/${slug}/wait`,
+    getMenuWait: build.query<WaitEstimate, { slug: string; lines?: string }>({
+      // `lines`: a bag, "itemId:quantity,…" (its pastries instead of one).
+      query: ({ slug, lines }) => ({ url: `public/menu/${slug}/wait`, params: lines ? { lines } : undefined }),
     }),
 
     /** `idempotencyKey`: keep it across taps/reloads so a lost response never duplicates the order. */

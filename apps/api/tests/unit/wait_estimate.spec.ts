@@ -15,6 +15,8 @@ test.group('Kitchen wait estimate', () => {
     assert.equal(kitchenPace(taps(MIN_SAMPLES + 1, 2)), 2)
     // "Fiz todos" of 4 after 6 minutes: 1.5 per pastry.
     assert.equal(kitchenPace(taps(MIN_SAMPLES + 1, 6, 4)), 1.5)
+    // A kitchen that only batches: six every 12 minutes is busy, at 2 each.
+    assert.equal(kitchenPace(taps(MIN_SAMPLES + 1, 12, 6)), 2)
   })
 
   test('quiet gaps and odd taps do not count', ({ assert }) => {
@@ -22,8 +24,12 @@ test.group('Kitchen wait estimate', () => {
     // A lunch rush, then the afternoon's first order an hour later: still 2.
     const later = taps(MIN_SAMPLES + 1, 2, 1, busy.at(-1)!.at + 60 * minute)
     assert.equal(kitchenPace([...busy, ...later]), 2)
+    // One pastry 12 minutes after the last: a quiet spell, not a sample.
+    const quiet = [...busy, { at: busy.at(-1)!.at + 12 * minute, units: 1 }]
+    assert.equal(kitchenPace(quiet), 2)
+    assert.isNull(kitchenPace(taps(MIN_SAMPLES + 1, 12)))
     // A stray slow gap is outvoted by the median.
-    assert.equal(kitchenPace([...busy, { at: busy.at(-1)!.at + 9 * minute, units: 1 }]), 2)
+    assert.equal(kitchenPace([...busy, { at: busy.at(-1)!.at + 5 * minute, units: 1 }]), 2)
     // Out of order in, sorted inside.
     assert.equal(kitchenPace([...busy].reverse()), 2)
   })

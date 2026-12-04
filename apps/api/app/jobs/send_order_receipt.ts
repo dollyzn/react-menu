@@ -11,6 +11,7 @@ import OrderReceiptNotification from '#mails/order_receipt_notification'
 import { storeBrand } from '#mails/layout'
 import { orderEmailData } from '#mails/order_email_data'
 import WaitTimeService from '#services/wait_time_service'
+import app from '@adonisjs/core/services/app'
 
 type Payload = { paymentId: string }
 
@@ -43,7 +44,8 @@ export default class SendOrderReceipt extends AppJob<Payload> {
     // A late Pix on an expired order is refunded instead (the refund notice goes out).
     if (!order || order.status === OrderStatus.CANCELLED) return
 
-    const wait = await new WaitTimeService().forOrder(order, order.store)
+    const waits = await app.container.make(WaitTimeService)
+    const wait = await waits.forOrder(order, order.store)
     await mail.send(
       new OrderReceiptNotification(
         payment.payerEmail,

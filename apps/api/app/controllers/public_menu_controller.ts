@@ -12,6 +12,7 @@ import {
   orderPushValidator,
   publicOrderValidator,
   publicPaymentValidator,
+  waitQueryValidator,
 } from '#validators/order'
 import type Order from '#models/order'
 import type Store from '#models/store'
@@ -47,9 +48,20 @@ export default class PublicMenuController {
     return ok(await this.menus.menu(params.slug, request.header('user-agent'), { track }))
   }
 
-  /** "Pronto em ~N min agora" for an open menu (no visit counted). */
-  async wait({ params }: HttpContext) {
-    return ok(await this.menus.wait(params.slug))
+  /**
+   * "Pronto em ~N min agora" for an open menu (no visit counted);
+   * `?lines=<itemId>:<quantity>,…` for a bag (its pastries, not one).
+   */
+  async wait({ params, request }: HttpContext) {
+    const lines = [request.qs().lines]
+      .flat()
+      .flatMap((value) => (typeof value === 'string' ? value.split(',') : []))
+      .map((pair) => {
+        const [itemId, quantity] = pair.split(':')
+        return { itemId, quantity: Number(quantity) }
+      })
+    const input = await waitQueryValidator.validate({ lines })
+    return ok(await this.menus.wait(params.slug, input.lines))
   }
 
   async placeOrder({ params, request }: HttpContext) {

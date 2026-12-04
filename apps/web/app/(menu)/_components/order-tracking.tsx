@@ -120,7 +120,7 @@ export function OrderTracking({ token }: { token: string }) {
   // Live: from when it was read, the kitchen's queue ahead and its own pastries, fried.
   // Otherwise the store's fixed estimate from when it reached the kitchen.
   const inKitchen = order.status === "received" || order.status === "preparing";
-  const wait = inKitchen && order.wait?.live && fulfilledTimeStamp ? order.wait : null;
+  const wait = inKitchen && order.wait?.live && order.wait.minutes > 0 && fulfilledTimeStamp ? order.wait : null;
   const eta = !inKitchen
     ? null
     : format(

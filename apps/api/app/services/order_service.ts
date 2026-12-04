@@ -39,6 +39,7 @@ import InventoryService from '#services/inventory_service'
 import OrderEventsService from '#services/order_events_service'
 import { sellsItem } from '#partners/catalog'
 import PartnerService from '#services/partner_service'
+import KitchenRepository from '#repositories/kitchen_repository'
 
 export type CreateOrderInput = {
   channel: OrderChannel
@@ -74,7 +75,8 @@ export default class OrderService {
     private orders: OrderRepository,
     private events: OrderEventsService,
     private inventory: InventoryService,
-    private partners: PartnerService
+    private partners: PartnerService,
+    private kitchen: KitchenRepository
   ) {}
 
   /**
@@ -524,6 +526,7 @@ export default class OrderService {
         .forUpdate()
 
       const orders = new Map<string, Order>()
+      const progressed = new Set<string>()
       let made = 0
       for (const unit of units) {
         const line = lines.find((candidate) => candidate.id === unit.lineId)
@@ -539,18 +542,22 @@ export default class OrderService {
           Math.max(0, line.preparedQuantity + unit.quantity)
         )
         await line.useTransaction(trx).save()
-        made += Math.max(0, line.preparedQuantity - before)
+        const gained = Math.max(0, line.preparedQuantity - before)
+        made += gained
+        if (gained > 0) progressed.add(line.order.id)
         orders.set(line.order.id, line.order)
       }
 
       for (const order of orders.values()) {
-        // Progress, even without a new status: not stalled.
-        order.movedAt = DateTime.now()
-        await order.useTransaction(trx).save()
+        // A pastry of it made, even without a new status: not stalled (an undo isn't progress).
+        if (progressed.has(order.id)) {
+          order.movedAt = DateTime.now()
+          await order.useTransaction(trx).save()
+        }
         await this.syncKitchenStatus(order, trx, actor)
       }
-      // The kitchen's pace is learned from these (`#kitchen/wait_estimate`); undoing isn't pace.
-      if (made > 0) await trx.table('kitchen_events').insert({ store_id: storeId, units: made })
+      // The kitchen's pace is learned from these (ADR 0026); an undo isn't pace.
+      if (made > 0) await this.kitchen.logTapInStore(trx, storeId, made)
       return [...orders.values()]
     })
 

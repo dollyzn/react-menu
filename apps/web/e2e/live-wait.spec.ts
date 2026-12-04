@@ -54,6 +54,16 @@ test("the menu and the order say how long the kitchen's queue takes now", async 
   await page.goto("/");
   await expect(page.getByText(/Pronto em ~\d+ min agora/).first()).toBeVisible();
 
+  // The bag's review counts its own pastries.
+  await page.getByRole("button", { name: new RegExp(`^${pastry(menu).name}, R\\$`) }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: /Adicionar/ }).click();
+  await page.getByRole("button", { name: /Ver sacola/ }).click();
+  await page.getByRole("button", { name: "Continuar" }).click();
+  await page.getByLabel("Seu nome").fill("Fila Sacola");
+  await page.getByLabel("Celular (WhatsApp)").fill("11933332222");
+  await page.getByRole("button", { name: "Continuar" }).click();
+  await expect(page.getByText(/fica pronto em cerca de \d+ min, pela fila da cozinha agora/)).toBeVisible();
+
   await page.goto(`/pedido/${order.publicToken}`);
   await expect(page.getByText(/Pronto em ~\d+ min · por volta das \d{2}:\d{2}/)).toBeVisible();
 });

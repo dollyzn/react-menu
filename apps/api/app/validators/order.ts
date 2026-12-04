@@ -230,3 +230,17 @@ export {
   receivePayLaterValidator,
   lookupTokens,
 }
+
+/** GET /public/menu/:slug/wait: a bag's lines (`itemId:quantity`), as the order form takes them. */
+export const waitQueryValidator = vine.create(
+  vine.object({
+    lines: vine
+      .array(
+        vine.object({
+          itemId: vine.string().uuid(),
+          quantity: vine.number().withoutDecimals().min(1).max(50),
+        })
+      )
+      .maxLength(50),
+  })
+)

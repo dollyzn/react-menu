@@ -402,7 +402,8 @@ function CheckoutFlow({
   const customer = useAppSelector((state) => state.customer);
   const [placeOrder, { isLoading }] = usePlaceOrderMutation();
   const [error, setError] = useState<string | null>(null);
-  const wait = useMenuWait(store);
+  // For this bag's pastries (drinks don't go to the kitchen).
+  const wait = useMenuWait(store, lines);
 
   // The API lists what this store accepts; online methods are paid on the
   // order page right after (no redirect).
@@ -567,8 +568,10 @@ function CheckoutFlow({
             </ul>
             <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
               <MapPin className="mt-0.5 size-3.5 shrink-0" />
-              Retirada no balcão{store.address ? ` · ${store.address}` : ""} · fica pronto em cerca de {wait.minutes}{" "}
-              min{wait.live ? ", pela fila da cozinha agora" : ""}
+              Retirada no balcão{store.address ? ` · ${store.address}` : ""} ·{" "}
+              {wait.minutes === 0
+                ? "fica pronto assim que o pedido for feito"
+                : `fica pronto em cerca de ${wait.minutes} min${wait.live ? ", pela fila da cozinha agora" : ""}`}
             </p>
           </section>
 

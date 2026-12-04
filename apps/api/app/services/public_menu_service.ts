@@ -96,7 +96,8 @@ export default class PublicMenuService {
     )
     if (!store) throw new AppException('Cardápio não encontrado', 404)
     if (options.track) await this.trackView(store, userAgent)
-    return await this.present(store)
+    // Only the customer's menu shows the wait (the POS's preview doesn't).
+    return await this.present(store, undefined, { wait: options.track })
   }
 
   /**
@@ -128,7 +129,11 @@ export default class PublicMenuService {
       .first()
   }
 
-  private async present(store: Store, include: (item: Item) => boolean = () => true) {
+  private async present(
+    store: Store,
+    include: (item: Item) => boolean = () => true,
+    options = { wait: false }
+  ) {
     const left = await this.inventory.capacities(store)
     const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()!
     const popular = popularToday(await this.orders.unitsSoldInStore(store.id, today))
@@ -142,7 +147,7 @@ export default class PublicMenuService {
         store,
         this.payments.checkoutMethods(store),
         this.whatsapp.publicFeatures(await this.whatsapp.forStore(store.id)),
-        await this.waits.forNewOrder(store)
+        options.wait ? await this.waits.forNewOrder(store) : undefined
       ),
       categories: store.categories
         .map((category) => ({ category, items: category.items.filter(include) }))
@@ -199,9 +204,9 @@ export default class PublicMenuService {
     }
   }
 
-  /** The menu's "Pronto em ~N min agora", refreshed while it stays open. */
-  async wait(slug: string) {
-    return await this.waits.forNewOrder(await this.findBySlug(slug))
+  /** The menu's "Pronto em ~N min agora", refreshed while it stays open; with `lines`, for that bag. */
+  async wait(slug: string, lines: { itemId: string; quantity: number }[] = []) {
+    return await this.waits.forNewOrder(await this.findBySlug(slug), lines)
   }
 
   async findBySlug(slug: string) {

@@ -50,9 +50,24 @@ test.group('Live wait time', (group) => {
     const wait = await client.get(`/api/v1/public/menu/${store.slug}/wait`)
     wait.assertStatus(200)
     assert.deepEqual(wait.body().data, { minutes: 17, live: true })
+    // A bag: its 3 pastries after the 5 (the cola doesn't go to the kitchen).
+    const bag = await client.get(
+      `/api/v1/public/menu/${store.slug}/wait?lines=${carne.id}:3,${coca.id}:2`
+    )
+    assert.deepEqual(bag.body().data, { minutes: 21, live: true })
+    const drinks = await client.get(`/api/v1/public/menu/${store.slug}/wait?lines=${coca.id}:2`)
+    assert.deepEqual(drinks.body().data, { minutes: 0, live: true })
+    const invalid = await client.get(`/api/v1/public/menu/${store.slug}/wait?lines=nope:0`)
+    invalid.assertStatus(422)
     // Drinks only: nothing to make, nothing to wait for.
     const drink = await place([{ itemId: coca.id, quantity: 1 }])
     assert.isNull(drink.body().data.wait)
+
+    // Closed: no "now", the fixed estimate.
+    store.status = 'closed'
+    await store.save()
+    const closed = await client.get(`/api/v1/public/menu/${store.slug}/wait`)
+    assert.deepEqual(closed.body().data, { minutes: 20, live: false })
   })
 
   test("the kitchen's taps are its pace, and they keep an order from looking stalled", async ({
@@ -81,16 +96,20 @@ test.group('Live wait time', (group) => {
       response.assertStatus(200)
     }
     await prepare(2)
-    // An undo isn't pace.
-    await prepare(-1)
+    await order.refresh()
+    assert.isAbove(order.movedAt!.toMillis(), DateTime.now().minus({ minutes: 1 }).toMillis())
 
+    // An undo is neither pace nor progress: still stalled.
+    const longAgo = DateTime.now().minus({ hours: 1 })
+    await Order.query().where('id', order.id).update({ movedAt: longAgo })
+    await prepare(-1)
     const events = await db.from('kitchen_events').where('store_id', store.id)
     assert.deepEqual(
       events.map((row) => Number(row.units)),
       [2]
     )
     await order.refresh()
-    assert.isAbove(order.movedAt!.toMillis(), DateTime.now().minus({ minutes: 1 }).toMillis())
+    assert.isBelow(order.movedAt!.toMillis(), DateTime.now().minus({ minutes: 30 }).toMillis())
     // The board reads it.
     const board = await client.get(`/api/v1/stores/${store.id}/orders`).loginAs(cook)
     assert.equal(board.body().data[0].movedAt, order.movedAt!.toISO())

@@ -4,7 +4,8 @@
  *
  * The pace is learned from the kitchen's own taps ("Fiz 1", "Fiz todos",
  * `kitchen_events`): the time since the previous tap over the pastries this
- * one marked, while the kitchen is busy (taps close together). The kitchen
+ * one marked, while the kitchen is busy (judged per pastry: "Fiz todos" of
+ * six after 12 minutes is busy, one pastry after 12 minutes is not). The kitchen
  * marks a pastry done before frying it, so the store's `fryMinutes` is added
  * to every estimate. Until there is enough history, the store's fixed
  * `pickupEtaMinutes` is used (and the estimate says it isn't live).
@@ -12,12 +13,14 @@
 
 /** How far back the pace is learned from. */
 export const PACE_DAYS = 7
-/** Taps further apart than this are a quiet kitchen, not its pace. */
-export const BUSY_GAP_MINUTES = 10
+/** A sample slower than this per pastry is a quiet spell before the tap, not the pace. */
+export const MAX_MINUTES_PER_PASTRY = 6
+/** Taps further apart than this are a quiet kitchen, whatever they marked. */
+export const QUIET_GAP_MINUTES = 45
 /** Samples needed before the pace is trusted. */
 export const MIN_SAMPLES = 10
-/** A pace outside this (minutes per pastry) is a mistake, not the kitchen. */
-export const PACE_BOUNDS = { min: 0.2, max: 10 }
+/** Faster than this per pastry is a slip (two taps at once), not the kitchen. */
+export const MIN_MINUTES_PER_PASTRY = 0.2
 /** No estimate goes past this. */
 export const MAX_WAIT_MINUTES = 240
 
@@ -27,14 +30,15 @@ export function kitchenPace(events: { at: number; units: number }[]): number | n
   const samples: number[] = []
   for (let index = 1; index < sorted.length; index++) {
     const gap = (sorted[index].at - sorted[index - 1].at) / 60_000
-    if (gap > BUSY_GAP_MINUTES || sorted[index].units <= 0) continue
-    samples.push(gap / sorted[index].units)
+    if (gap > QUIET_GAP_MINUTES || sorted[index].units <= 0) continue
+    const perPastry = gap / sorted[index].units
+    if (perPastry <= MAX_MINUTES_PER_PASTRY) samples.push(perPastry)
   }
   if (samples.length < MIN_SAMPLES) return null
   samples.sort((a, b) => a - b)
   const middle = Math.floor(samples.length / 2)
   const median = samples.length % 2 ? samples[middle] : (samples[middle - 1] + samples[middle]) / 2
-  return Math.min(PACE_BOUNDS.max, Math.max(PACE_BOUNDS.min, median))
+  return Math.max(MIN_MINUTES_PER_PASTRY, median)
 }
 
 export type WaitEstimate = {
