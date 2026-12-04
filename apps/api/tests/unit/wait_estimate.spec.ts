@@ -30,6 +30,12 @@ test.group('Kitchen wait estimate', () => {
     assert.isNull(kitchenPace(taps(MIN_SAMPLES + 1, 12)))
     // A stray slow gap is outvoted by the median.
     assert.equal(kitchenPace([...busy, { at: busy.at(-1)!.at + 5 * minute, units: 1 }]), 2)
+    // Three pastries made, then "Fiz 1" on each of their batches seconds apart:
+    // one burst of three, not a 3-minute pastry and two instant ones.
+    const rounds = taps(MIN_SAMPLES + 1, 3).flatMap((tap) =>
+      [0, 3, 6].map((seconds) => ({ at: tap.at + seconds * 1000, units: 1 }))
+    )
+    assert.closeTo(kitchenPace(rounds)!, 1, 0.05)
     // Out of order in, sorted inside.
     assert.equal(kitchenPace([...busy].reverse()), 2)
   })

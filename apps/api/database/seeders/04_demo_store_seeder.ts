@@ -1,18 +1,23 @@
 import { BaseSeeder } from '@adonisjs/lucid/seeders'
+import { DateTime } from 'luxon'
 import env from '#start/env'
 import StoreStatus from '#enums/store_status'
+import KitchenEvent from '#models/kitchen_event'
 import Store from '#models/store'
 import User from '#models/user'
 import AppException from '#exceptions/app_exception'
 import CatalogImportService from '#services/catalog_import_service'
 import { JJ_PASTEIS, JJ_PASTEIS_PROFILE } from '#catalog/jj_pasteis'
+import { MIN_SAMPLES, PACE_DAYS } from '#kitchen/wait_estimate'
 
 /**
  * Demo data for local development and tests: JJ Pastéis as the default
  * store, linked to the bootstrap admin, with its real catalog (menu, groups,
  * stock and profile: app/catalog/jj_pasteis.ts, the same `node ace jj:setup`
- * loads in production). Never runs in production. Safe to run again: the
- * store and its catalog are created once, profile fields only where empty.
+ * loads in production), and a busy hour of kitchen taps yesterday so the
+ * menu's wait is live (ADR 0026). Never runs in production. Safe to run
+ * again: the store and its catalog are created once, profile fields only
+ * where empty, taps only when the last week has none.
  */
 export default class DemoStoreSeeder extends BaseSeeder {
   static environment = ['development', 'test']
@@ -28,6 +33,25 @@ export default class DemoStoreSeeder extends BaseSeeder {
       // Already loaded (or edited in the panel): keep it.
       if (!(error instanceof AppException && error.code === 'E_STORE_NOT_EMPTY')) throw error
     }
+    await this.kitchenPace(store)
+  }
+
+  /** Yesterday's rush: a pastry every 90 seconds, enough for a pace. */
+  private async kitchenPace(store: Store) {
+    const since = DateTime.now().minus({ days: PACE_DAYS - 1 })
+    const recent = await KitchenEvent.query()
+      .where('storeId', store.id)
+      .where('createdAt', '>=', since.toSQL()!)
+      .first()
+    if (recent) return
+    const start = DateTime.now().minus({ days: 1 }).set({ hour: 19, minute: 0, second: 0 })
+    await KitchenEvent.createMany(
+      Array.from({ length: MIN_SAMPLES * 3 }, (_, index) => ({
+        storeId: store.id,
+        units: 1,
+        createdAt: start.plus({ seconds: index * 90 }),
+      }))
+    )
   }
 
   private async createStore(): Promise<Store> {

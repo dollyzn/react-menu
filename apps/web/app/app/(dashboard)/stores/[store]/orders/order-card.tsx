@@ -51,6 +51,8 @@ interface OrderCardProps {
   etaMinutes: number;
   /** Minutes without moving after which an order in the queue or being made pulses (null: off). */
   stalledAfterMinutes?: number | null;
+  /** When the kitchen last moved any order (ms): an order in the queue waits its turn while it does. */
+  kitchenMovedAt?: number | null;
   canOperate: boolean;
   /** Opens the order detail (managers; without it the card doesn't open). */
   onOpen?: (orderId: string) => void;
@@ -62,6 +64,7 @@ export function OrderCard({
   now,
   etaMinutes,
   stalledAfterMinutes = null,
+  kitchenMovedAt = null,
   canOperate,
   onOpen,
 }: OrderCardProps) {
@@ -83,7 +86,11 @@ export function OrderCard({
   const waiting = Math.max(0, Math.floor((now - new Date(order.createdAt).getTime()) / 60_000));
   const late = waiting >= etaMinutes && order.status !== "ready";
   // "Parado": no new status and no pastry of it made for a while (the kitchen's taps count).
-  const still = Math.max(0, Math.floor((now - new Date(order.movedAt ?? order.createdAt).getTime()) / 60_000));
+  // One still in the queue is waiting its turn while the kitchen moves others (a rush):
+  // it counts from the kitchen's last move.
+  const movedAt = new Date(order.movedAt ?? order.createdAt).getTime();
+  const since = order.status === "received" && kitchenMovedAt !== null ? Math.max(movedAt, kitchenMovedAt) : movedAt;
+  const still = Math.max(0, Math.floor((now - since) / 60_000));
   const stalled =
     stalledAfterMinutes !== null &&
     (order.status === "received" || order.status === "preparing") &&

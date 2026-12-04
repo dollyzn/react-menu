@@ -231,14 +231,18 @@ export {
   lookupTokens,
 }
 
-/** GET /public/menu/:slug/wait: a bag's lines (`itemId:quantity`), as the order form takes them. */
+/**
+ * GET /public/menu/:slug/wait: a bag's lines (`itemId:quantity`), one per
+ * item (the web sums lines of the same item): as many as an order takes, up
+ * to all its units in one item (50 lines of 50).
+ */
 export const waitQueryValidator = vine.create(
   vine.object({
     lines: vine
       .array(
         vine.object({
           itemId: vine.string().uuid(),
-          quantity: vine.number().withoutDecimals().min(1).max(50),
+          quantity: vine.number().withoutDecimals().min(1).max(2500),
         })
       )
       .maxLength(50),

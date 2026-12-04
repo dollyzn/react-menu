@@ -19,19 +19,35 @@ export const MAX_MINUTES_PER_PASTRY = 6
 export const QUIET_GAP_MINUTES = 45
 /** Samples needed before the pace is trusted. */
 export const MIN_SAMPLES = 10
-/** Faster than this per pastry is a slip (two taps at once), not the kitchen. */
+/** Taps this close together are one: a cook marking several batches in a row, or a double tap. */
+export const BURST_SECONDS = 20
+/** The pace never reads faster than this per pastry. */
 export const MIN_MINUTES_PER_PASTRY = 0.2
 /** No estimate goes past this. */
 export const MAX_WAIT_MINUTES = 240
 
-/** Minutes per pastry, the median of the busy gaps; null until there are enough. */
+/**
+ * Minutes per pastry, the median of the busy gaps; null until there are
+ * enough. Taps seconds apart are one burst (their pastries were made in the
+ * gap before the first): read one by one, the first would carry the whole
+ * gap and the rest none.
+ */
 export function kitchenPace(events: { at: number; units: number }[]): number | null {
-  const sorted = [...events].sort((a, b) => a.at - b.at)
+  const bursts: { start: number; end: number; units: number }[] = []
+  for (const tap of [...events].sort((a, b) => a.at - b.at)) {
+    const last = bursts.at(-1)
+    if (last && tap.at - last.end <= BURST_SECONDS * 1000) {
+      last.units += tap.units
+      last.end = tap.at
+    } else {
+      bursts.push({ start: tap.at, end: tap.at, units: tap.units })
+    }
+  }
   const samples: number[] = []
-  for (let index = 1; index < sorted.length; index++) {
-    const gap = (sorted[index].at - sorted[index - 1].at) / 60_000
-    if (gap > QUIET_GAP_MINUTES || sorted[index].units <= 0) continue
-    const perPastry = gap / sorted[index].units
+  for (let index = 1; index < bursts.length; index++) {
+    const gap = (bursts[index].start - bursts[index - 1].end) / 60_000
+    if (gap > QUIET_GAP_MINUTES || bursts[index].units <= 0) continue
+    const perPastry = gap / bursts[index].units
     if (perPastry <= MAX_MINUTES_PER_PASTRY) samples.push(perPastry)
   }
   if (samples.length < MIN_SAMPLES) return null

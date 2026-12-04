@@ -1,7 +1,8 @@
 import db from '@adonisjs/lucid/services/db'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
-import type { DateTime } from 'luxon'
+import { DateTime } from 'luxon'
 import OrderStatus from '#enums/order_status'
+import KitchenEvent from '#models/kitchen_event'
 
 /** Orders whose pastries are still to be made, in the kitchen's order. */
 const IN_KITCHEN: OrderStatus[] = [OrderStatus.RECEIVED, OrderStatus.PREPARING]
@@ -14,19 +15,17 @@ export default class KitchenRepository {
    * queued behind another cook's would get wrong.
    */
   async logTapInStore(trx: TransactionClientContract, storeId: string, units: number) {
-    await trx.table('kitchen_events').insert({ store_id: storeId, units, created_at: new Date() })
+    await KitchenEvent.create({ storeId, units, createdAt: DateTime.now() }, { client: trx })
   }
 
   /** The store's taps since `since`, newest first (at most `limit`). */
   async tapsInStore(storeId: string, since: DateTime, limit = 500) {
-    const rows = await db
-      .from('kitchen_events')
-      .where('store_id', storeId)
-      .where('created_at', '>=', since.toSQL()!)
-      .orderBy('created_at', 'desc')
+    const taps = await KitchenEvent.query()
+      .where('storeId', storeId)
+      .where('createdAt', '>=', since.toSQL()!)
+      .orderBy('createdAt', 'desc')
       .limit(limit)
-      .select('created_at', 'units')
-    return rows.map((row) => ({ at: new Date(row.created_at).getTime(), units: Number(row.units) }))
+    return taps.map((tap) => ({ at: tap.createdAt.toMillis(), units: tap.units }))
   }
 
   /** Pastries still to make per order in the kitchen, oldest order first. */

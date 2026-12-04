@@ -1,7 +1,7 @@
 import { test } from '@japa/runner'
-import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import StoreRole from '#enums/store_role'
+import KitchenEvent from '#models/kitchen_event'
 import Order from '#models/order'
 import OrderItem from '#models/order_item'
 import { createMenuStore, createUser, linkUser } from '#tests/helpers/fixtures'
@@ -32,11 +32,11 @@ test.group('Live wait time', (group) => {
 
     // A week of taps, one pastry every 2 minutes.
     const start = DateTime.now().minus({ days: 1 })
-    await db.table('kitchen_events').multiInsert(
+    await KitchenEvent.createMany(
       Array.from({ length: 12 }, (_, index) => ({
-        store_id: store.id,
+        storeId: store.id,
         units: 1,
-        created_at: start.plus({ minutes: index * 2 }).toSQL(),
+        createdAt: start.plus({ minutes: index * 2 }),
       }))
     )
 
@@ -68,6 +68,47 @@ test.group('Live wait time', (group) => {
     await store.save()
     const closed = await client.get(`/api/v1/public/menu/${store.slug}/wait`)
     assert.deepEqual(closed.body().data, { minutes: 20, live: false })
+  })
+
+  test("another store's queue, pace and items never count", async ({ client, assert }) => {
+    const { store, carne } = await createMenuStore()
+    const other = await createMenuStore()
+    store.merge({ pickupEtaMinutes: 20, fryMinutes: 5 })
+    await store.save()
+    // The other store is busy and has a pace; this one has neither.
+    const start = DateTime.now().minus({ hours: 2 })
+    await KitchenEvent.createMany(
+      Array.from({ length: 12 }, (_, index) => ({
+        storeId: other.store.id,
+        units: 1,
+        createdAt: start.plus({ minutes: index * 2 }),
+      }))
+    )
+    const busy = await client.post(`/api/v1/public/menu/${other.store.slug}/orders`).json({
+      customer,
+      paymentMethod: 'counter',
+      lines: [{ itemId: other.carne.id, quantity: 9 }],
+    })
+    busy.assertStatus(200)
+
+    // No pace of its own: the fixed estimate, not the other kitchen's.
+    const wait = await client.get(`/api/v1/public/menu/${store.slug}/wait`)
+    assert.deepEqual(wait.body().data, { minutes: 20, live: false })
+
+    // With its own pace: an empty queue, and the other store's pastry in the bag is not one.
+    await KitchenEvent.createMany(
+      Array.from({ length: 12 }, (_, index) => ({
+        storeId: store.id,
+        units: 1,
+        createdAt: start.plus({ minutes: index * 2 }),
+      }))
+    )
+    const own = await client.get(`/api/v1/public/menu/${store.slug}/wait?lines=${carne.id}:1`)
+    assert.deepEqual(own.body().data, { minutes: 7, live: true })
+    const foreign = await client.get(
+      `/api/v1/public/menu/${store.slug}/wait?lines=${carne.id}:1,${other.carne.id}:5`
+    )
+    assert.deepEqual(foreign.body().data, { minutes: 7, live: true })
   })
 
   test("the kitchen's taps are its pace, and they keep an order from looking stalled", async ({
@@ -103,9 +144,9 @@ test.group('Live wait time', (group) => {
     const longAgo = DateTime.now().minus({ hours: 1 })
     await Order.query().where('id', order.id).update({ movedAt: longAgo })
     await prepare(-1)
-    const events = await db.from('kitchen_events').where('store_id', store.id)
+    const events = await KitchenEvent.query().where('storeId', store.id)
     assert.deepEqual(
-      events.map((row) => Number(row.units)),
+      events.map((event) => event.units),
       [2]
     )
     await order.refresh()

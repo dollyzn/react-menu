@@ -32,6 +32,8 @@ export const publicApi = baseApi.injectEndpoints({
     getMenuWait: build.query<WaitEstimate, { slug: string; lines?: string }>({
       // `lines`: a bag, "itemId:quantity,…" (its pastries instead of one).
       query: ({ slug, lines }) => ({ url: `public/menu/${slug}/wait`, params: lines ? { lines } : undefined }),
+      // A failure falls back to the store's own estimate (`useMenuWait`): no toast.
+      extraOptions: { quiet: true },
     }),
 
     /** `idempotencyKey`: keep it across taps/reloads so a lost response never duplicates the order. */

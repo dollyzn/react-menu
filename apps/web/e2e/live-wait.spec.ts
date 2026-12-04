@@ -34,19 +34,8 @@ async function place(api: APIRequestContext, menu: PublicMenu, quantity: number,
 
 test("the menu and the order say how long the kitchen's queue takes now", async ({ page }) => {
   const { api, menu } = await staff();
+  // The demo store's kitchen has a pace (yesterday's taps, from the seed); a queue now.
   const order = await place(api, menu, 12, `Fila ${Date.now()}`);
-
-  // The kitchen makes eleven of them, one tap each: now it has a pace.
-  const queue = (await (await api.get(`/api/v1/stores/${menu.store.id}/kitchen/queue`)).json()).data as {
-    units: { lineId: number; orderNumber: number }[];
-  }[];
-  const lineId = queue.flatMap((batch) => batch.units).find((unit) => unit.orderNumber === order.number)!.lineId;
-  for (let tap = 0; tap < 11; tap++) {
-    const made = await api.post(`/api/v1/stores/${menu.store.id}/kitchen/prepare`, {
-      data: { units: [{ lineId, quantity: 1 }] },
-    });
-    expect(made.ok(), await made.text()).toBeTruthy();
-  }
   const wait = (await (await api.get(`/api/v1/public/menu/${menu.store.slug}/wait`)).json()).data;
   expect(wait.live).toBe(true);
   await api.dispose();

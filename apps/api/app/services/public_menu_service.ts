@@ -96,8 +96,10 @@ export default class PublicMenuService {
     )
     if (!store) throw new AppException('Cardápio não encontrado', 404)
     if (options.track) await this.trackView(store, userAgent)
-    // Only the customer's menu shows the wait (the POS's preview doesn't).
-    return await this.present(store, undefined, { wait: options.track })
+    // The live wait, also on refreshes not counted as visits (`preview`):
+    // the menu re-reads itself every couple of minutes. A partner's POS
+    // (`menuOf`) has no use for it.
+    return await this.present(store, undefined, { wait: true })
   }
 
   /**

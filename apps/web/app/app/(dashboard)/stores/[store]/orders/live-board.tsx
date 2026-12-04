@@ -30,12 +30,15 @@ const COLUMNS: { status: BoardColumn; title: string; tab: string; empty: string 
  * - `columns`: "Na fila" starts with the POS orders held for the card
  *   machine ("Cozinha só depois do pagamento"; amber, the counter acts on
  *   them, next in line once paid), then the queue; preparing; ready;
- * - `completed` and `finished` (completed and cancelled) for the lists below.
+ * - `completed` and `finished` (completed and cancelled) for the lists below;
+ * - `kitchenMovedAt`: when the kitchen last moved an order (one being made
+ *   or ready), so an order waiting its turn in a rush isn't "parado".
  */
 export function groupBoard(orders: Order[]) {
   const by = (status: Order["status"]) => orders.filter((order) => order.status === status);
   const pending = by("pending_payment");
   const completed = by("completed");
+  const moved = [...by("preparing"), ...by("ready")].map((order) => new Date(order.movedAt ?? order.createdAt).getTime());
   return {
     awaitingPayment: pending.filter((order) => order.channel === "online"),
     columns: {
@@ -45,6 +48,7 @@ export function groupBoard(orders: Order[]) {
     } satisfies Record<BoardColumn, Order[]>,
     completed,
     finished: [...completed, ...by("cancelled")],
+    kitchenMovedAt: moved.length > 0 ? Math.max(...moved) : null,
   };
 }
 
@@ -137,6 +141,7 @@ export function LiveBoard({
                       now={now}
                       etaMinutes={store?.pickupEtaMinutes ?? 20}
                       stalledAfterMinutes={store?.stalledAfterMinutes ?? null}
+                      kitchenMovedAt={board.kitchenMovedAt}
                       canOperate={canOperate}
                       onOpen={onOpen}
                     />

@@ -27,8 +27,11 @@ batch) looked like any other.
   last 7 days. A sample counts only while the kitchen is busy, judged per
   pastry: at most 6 minutes per pastry ("Fiz todos" of six after 12 minutes
   counts, one pastry after 12 minutes is a quiet spell), and never across a
-  gap of more than 45 minutes. The median of those samples is the pace (at
-  least 0.2 minutes per pastry). It is used once there are 10 samples.
+  gap of more than 45 minutes. Taps up to 20 seconds apart are one burst
+  (a cook marking several batches in a row, a double tap): their pastries
+  were made in the gap before the first. The median of the samples is the
+  pace (at least 0.2 minutes per pastry), used once there are 10. The demo
+  seed gives the development store yesterday's rush, so its wait is live.
   Taps are stamped after the transaction's locks (`KitchenRepository`), not
   with the column's default (the transaction's start).
 - **The wait** is the pastries still to make ahead of the order (orders in
@@ -38,18 +41,23 @@ batch) looked like any other.
   rather than learned, because nothing in the system sees frying. Without a
   pace yet, the store's fixed `pickup_eta_minutes` is used and the estimate
   says it isn't live (`WaitEstimate.live`).
-- **Where it shows**: the customer's menu (`store.wait`, refreshed every
-  minute through `GET /public/menu/:slug/wait`; a closed store shows its
-  fixed estimate), the bag (the same endpoint with the bag's lines, so its
-  own pastries count and drinks don't), the tracking page (`order.wait`,
+- **Where it shows**: the customer's menu (`store.wait`, also on the
+  refreshes not counted as visits, refreshed every minute through
+  `GET /public/menu/:slug/wait`; a closed store shows its fixed estimate,
+  and so does the page when that request fails), the bag (the same endpoint
+  with the bag's lines, one per item, so its own pastries count and drinks
+  don't), the tracking page (`order.wait`,
   as "Pronto em ~N min · por volta das HH:mm"), the payment receipt e-mail
-  and the WhatsApp notice (`previsao`). It is computed on each read and
+  (nothing about pickup once the order was handed over) and the WhatsApp notice (`previsao`). It is computed on each read and
   never stored on the order.
 - **Stalled orders**: `orders.moved_at` is set on every status change and
   whenever a pastry of the order is made (an undo is not progress;
   backfilled from the status history). On the board, an order in the queue or being made whose
   `moved_at` is older than `stores.stalled_after_minutes` (default 15,
-  3–240, null turns it off) pulses and says "Parado há N min".
+  3–240, null turns it off) pulses and says "Parado há N min". An order
+  still in the queue counts from the later of its own move and the
+  kitchen's last move on the board (an order being made or ready): in a
+  rush it is waiting its turn, not forgotten.
 
 ## Alternatives considered
 
