@@ -87,6 +87,17 @@ export default class Payment extends BaseModel {
       .first()
   }
 
+  /** Which of these orders have a charge waiting on a card machine (one query for a list). */
+  static async ordersWithChargeWaiting(orderIds: string[]) {
+    if (orderIds.length === 0) return new Set<string>()
+    const rows = await Payment.query()
+      .whereIn('orderId', orderIds)
+      .where({ method: PaymentMethod.POINT, status: PaymentAttemptStatus.PENDING })
+      .where('expiresAt', '>', DateTime.now().toSQL()!)
+      .select('orderId')
+    return new Set(rows.map((row) => row.orderId))
+  }
+
   /**
    * The charge waiting on this card machine of the store, if any (a machine
    * takes one at a time).

@@ -9,7 +9,6 @@ import type {
 } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
 import PartnerCatalogMode from '#enums/partner_catalog_mode'
-import PartnerCommissionType from '#enums/partner_commission_type'
 import StoreRole from '#enums/store_role'
 import PartnerMemberRole from '#enums/partner_member_role'
 import { broadcastPartnerEvent } from '#helpers/realtime'
@@ -18,24 +17,8 @@ import type User from '#models/user'
 import NotificationService from '#services/notification_service'
 import { money } from '#helpers/money'
 import { endSessionsIfNoStore } from '#helpers/membership'
-
-function assertRule(input: PartnerInput) {
-  if (input.commissionType === PartnerCommissionType.PERCENT && input.commissionValue > 100) {
-    throw new AppException('A porcentagem da comissão vai até 100.', 422, 'E_INVALID_COMMISSION')
-  }
-}
-
-/** What a partner may sell (ADR 0024), loaded once for a menu or an order. */
-export type PartnerCatalog = {
-  mode: PartnerCatalogMode
-  categoryIds: Set<number>
-  excludedItemIds: Set<string>
-}
-
-export function sellsItem(catalog: PartnerCatalog, item: { id: string; categoryId: number }) {
-  if (catalog.mode === PartnerCatalogMode.ALL) return true
-  return catalog.categoryIds.has(item.categoryId) && !catalog.excludedItemIds.has(item.id)
-}
+import { type PartnerCatalog } from '#partners/catalog'
+import { assertCommissionRule } from '#partners/commission'
 
 /**
  * Partners of a store (ADR 0024): the managers' side (rules, catalog,
@@ -70,7 +53,7 @@ export default class PartnerService {
   }
 
   async create(storeId: string, input: PartnerInput, client?: TransactionClientContract) {
-    assertRule(input)
+    assertCommissionRule(input)
     const run = async (trx: TransactionClientContract) => {
       await this.assertNameFree(trx, storeId, input.name)
       return await StorePartner.create(
@@ -95,7 +78,7 @@ export default class PartnerService {
    * (orders keep theirs) and the partner's people are told.
    */
   async update(storeId: string, partnerId: string, input: PartnerInput, actor: User) {
-    assertRule(input)
+    assertCommissionRule(input)
     const { partner, commissionChanged } = await db.transaction(async (trx) => {
       const current = await this.findInStore(storeId, partnerId, trx, { lock: true })
       if (current.name !== input.name.trim()) {

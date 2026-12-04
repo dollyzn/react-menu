@@ -37,7 +37,8 @@ import { commissionFor } from '#partners/commission'
 import OrderRepository from '#repositories/order_repository'
 import InventoryService from '#services/inventory_service'
 import OrderEventsService from '#services/order_events_service'
-import PartnerService, { sellsItem } from '#services/partner_service'
+import { sellsItem } from '#partners/catalog'
+import PartnerService from '#services/partner_service'
 
 export type CreateOrderInput = {
   channel: OrderChannel
