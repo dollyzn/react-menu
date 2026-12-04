@@ -55,6 +55,13 @@ export default class UserRepository {
     return user
   }
 
+  /** Several users by id, by id (missing ones are left out). */
+  async findMany(ids: string[]) {
+    if (ids.length === 0) return new Map<string, User>()
+    const users = await this.query().whereIn('id', [...new Set(ids)])
+    return new Map(users.map((user) => [user.id, user]))
+  }
+
   async requireById(id: string, trx?: TransactionClientContract) {
     const query = this.query({ client: trx }).where('id', id)
     const user = await query.first()

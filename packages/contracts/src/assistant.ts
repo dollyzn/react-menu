@@ -16,6 +16,7 @@ import type {
   WhatsAppSettingsInput,
   WhatsAppTemplateStatus,
 } from './whatsapp.ts';
+import type { AssistantMessageFeedback } from './assistant_feedback.ts';
 
 /**
  * Store assistant (`/stores/:id/assistant`). The chat itself streams the AI
@@ -149,6 +150,8 @@ export interface AssistantConversationSummary {
 /** `GET /stores/:id/assistant/conversations/:id`: `messages` are AI SDK UI messages. */
 export interface AssistantConversationDetail extends AssistantConversationSummary {
   messages: unknown[];
+  /** The person's ratings of the answers, by message id. */
+  feedback: Record<string, AssistantMessageFeedback>;
 }
 
 /** Metadata of each assistant message. */
@@ -164,6 +167,12 @@ export interface AssistantMessageMetadata {
   reasoningMs?: number[];
   /** Next questions written for this answer (asked once, then kept). */
   suggestions?: string[];
+  /** How hard it thought (the effort chosen in the panel). */
+  effort?: AssistantEffort;
+  /** The panel screen the question came from ("Estoque", "Loja · Assistente"). */
+  page?: string | null;
+  /** Version of Pipo's instructions that answered (a hash of the system prompt). */
+  promptVersion?: string;
 }
 
 /** Names of the tools, as the UI parts carry them (`tool-<name>`). */

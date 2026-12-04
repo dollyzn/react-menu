@@ -81,6 +81,13 @@ export default class StoreRepository {
     await store.delete()
   }
 
+  /** Several stores by id, by id (missing ones are left out). */
+  async findMany(ids: string[]) {
+    if (ids.length === 0) return new Map<string, Store>()
+    const stores = await this.query().whereIn('id', [...new Set(ids)])
+    return new Map(stores.map((store) => [store.id, store]))
+  }
+
   async all(options?: StoreFindOptions) {
     const keys = resolveStorePreloadKeys(options?.preload)
     const query = this.query()

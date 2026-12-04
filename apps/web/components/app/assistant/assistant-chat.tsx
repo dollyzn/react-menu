@@ -8,7 +8,13 @@ import { ChevronLeft, ChevronRight, RotateCw, Sparkles, TriangleAlert, X } from 
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Spinner } from "@/components/ui/spinner";
 import { useHorizontalScroll } from "@/hooks/use-horizontal-scroll";
-import type { AssistantEffort, AssistantModelChoice, AssistantUsage, StoreRole } from "@react-menu/contracts";
+import type {
+  AssistantEffort,
+  AssistantMessageFeedback,
+  AssistantModelChoice,
+  AssistantUsage,
+  StoreRole,
+} from "@react-menu/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -25,6 +31,7 @@ import { type AssistantUIMessage, chatErrorText, isToolPart, suggestionsFor } fr
 import { baseApi } from "@/redux/api/baseApi";
 import { assistantTagsAfterAnswer, panelTagsAfterWrite, useSuggestAssistantQuestionsMutation } from "@/redux/features/assistant/assistantApi";
 import { useAppDispatch } from "@/redux/hooks";
+import { AnswerFeedback } from "./answer-feedback";
 import { AssistantMessage, changedData, UserMessage } from "./assistant-message";
 import { PromptInput, type PromptPhoto, type SessionContext } from "./prompt-input";
 import { PIPO_CORNER, PIPO_STAGE, PipoFigure } from "./pipo-avatar";
@@ -222,6 +229,7 @@ export function AssistantChat({
   storeId,
   conversationId,
   initialMessages,
+  initialFeedback,
   page,
   role,
   usage,
@@ -240,6 +248,8 @@ export function AssistantChat({
   storeId: string;
   conversationId: string;
   initialMessages: AssistantUIMessage[];
+  /** The person's 👍/👎 on the answers, by message id (a conversation opened again). */
+  initialFeedback?: Record<string, AssistantMessageFeedback>;
   page: string | null;
   role: StoreRole | null;
   usage?: AssistantUsage;
@@ -275,6 +285,7 @@ export function AssistantChat({
   const [drafting, setDrafting] = useState(false);
   /** Answers that ended well (each one a moment of happy face). */
   const [answered, setAnswered] = useState(0);
+  const [ratings, setRatings] = useState<Record<string, AssistantMessageFeedback>>(() => initialFeedback ?? {});
   /** Answers the person stopped (a face held for a tool ends with them). */
   const [stopped, setStopped] = useState(0);
   const { messages, sendMessage, status, stop, error, regenerate, addToolApprovalResponse, clearError } =
@@ -458,6 +469,24 @@ export function AssistantChat({
                             onRetry={last && !changedData(message) ? () => void regenerate({ messageId: message.id }) : undefined}
                             onAnswer={(id, approved) => void addToolApprovalResponse({ id, approved })}
                             question={index > 0 && messages[index - 1].role === "user" ? answerText(messages[index - 1]) : undefined}
+                            rating={
+                              <AnswerFeedback
+                                storeId={storeId}
+                                conversationId={conversationId}
+                                messageId={message.id}
+                                value={ratings[message.id] ?? null}
+                                onChange={(value) =>
+                                  setRatings((current) => {
+                                    const next = { ...current };
+                                    if (value) next[message.id] = value;
+                                    else delete next[message.id];
+                                    return next;
+                                  })
+                                }
+                                // A 👍: Pipo smiles, as after a good answer.
+                                onThanks={() => setAnswered((count) => count + 1)}
+                              />
+                            }
                           />
                         )}
                       </MessageScrollerItem>

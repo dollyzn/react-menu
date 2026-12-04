@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ChevronsUpDown, ExternalLink, LogOutIcon, Palette, Settings } from "lucide-react";
+import { ChevronsUpDown, ExternalLink, Gauge, LogOutIcon, Palette, Settings } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -76,6 +76,12 @@ export function NavUser() {
               <DropdownMenuItem render={<Link href="/app/settings" />}>
                 <Settings className="text-muted-foreground" /> Configurações
               </DropdownMenuItem>
+              {/* The platform's own screen (the API refuses anyone else). */}
+              {user.superUser && (
+                <DropdownMenuItem render={<Link href="/app/admin/pipo" />}>
+                  <Gauge className="text-muted-foreground" /> Qualidade do Pipo
+                </DropdownMenuItem>
+              )}
               {currentStore && (
                 <DropdownMenuItem render={<a href={`/${currentStore.slug}`} target="_blank" rel="noreferrer" />}>
                   <ExternalLink className="text-muted-foreground" /> Ver cardápio da loja

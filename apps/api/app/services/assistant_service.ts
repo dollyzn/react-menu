@@ -29,12 +29,14 @@ import type {
 import AppException from '#exceptions/app_exception'
 import AssistantConversation from '#models/assistant_conversation'
 import AssistantUsage from '#models/assistant_usage'
+import AssistantConversationRepository from '#repositories/assistant_conversation_repository'
+import AssistantFeedbackRepository from '#repositories/assistant_feedback_repository'
 import type Store from '#models/store'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import env from '#start/env'
 import AssistantModels from '#assistant/models'
-import { contextBlock, suggestionsPrompt, SYSTEM_PROMPT } from '#assistant/prompt'
-import { costOf, priceOf } from '#assistant/pricing'
+import { contextBlock, PROMPT_VERSION, suggestionsPrompt, SYSTEM_PROMPT } from '#assistant/prompt'
+import { priceOf, usageCost } from '#assistant/pricing'
 import { buildTools, toolErrorMessage } from '#assistant/tools'
 import type { ToolContext } from '#assistant/types'
 import {
@@ -52,7 +54,6 @@ import {
 /** How long a request may hold its conversation (a crashed one frees it after this). */
 const BUSY_SECONDS = 180
 const DEFAULT_DAILY_LIMIT = 200
-const PROVIDERS: AssistantProvider[] = ['anthropic', 'openai', 'google']
 /** Model calls per request: a question rarely needs more than three or four. */
 const MAX_STEPS = 10
 
@@ -127,7 +128,11 @@ function failureText(error: unknown) {
  */
 @inject()
 export default class AssistantService {
-  constructor(private models: AssistantModels) {}
+  constructor(
+    private models: AssistantModels,
+    private conversations: AssistantConversationRepository,
+    private feedback: AssistantFeedbackRepository
+  ) {}
 
   async status(store: Store): Promise<AssistantStatus> {
     const { models, defaultModel } = this.models.choices(store)
@@ -204,7 +209,7 @@ export default class AssistantService {
    */
   async costs(store: Store): Promise<AssistantCosts> {
     const now = DateTime.now().setZone(BUSINESS_TIMEZONE)
-    const offered = new Map((store.assistantModels ?? []).map((model) => [model.id, model]))
+    const offered = store.assistantModels ?? []
     const period = async (since: DateTime): Promise<AssistantCostPeriod> => {
       const rows = await db
         .from('assistant_usages')
@@ -227,21 +232,7 @@ export default class AssistantService {
           reasoning: Number(row.reasoning ?? 0),
           cachedInput: Number(row.cached ?? 0),
         }
-        const [provider, ...rest] = String(row.model).split(':')
-        const choice = offered.get(row.model) ?? {
-          provider: provider as AssistantProvider,
-          model: rest.join(':'),
-          pricing: null,
-        }
-        const { pricing } = PROVIDERS.includes(choice.provider)
-          ? priceOf(choice)
-          : { pricing: null }
-        const cost = pricing
-          ? costOf(tokens, pricing, {
-              provider: choice.provider,
-              cacheWrite: Number(row.written ?? 0),
-            })
-          : null
+        const cost = usageCost(String(row.model), tokens, Number(row.written ?? 0), offered)
         if (cost === null) partial ||= tokens.input + tokens.output > 0
         else total += cost
         return { id: row.model as string, requests: Number(row.requests), tokens, cost }
@@ -254,7 +245,7 @@ export default class AssistantService {
     return {
       today,
       month,
-      prices: [...offered.values()].map((model) => ({ id: model.id, ...priceOf(model) })),
+      prices: offered.map((model) => ({ id: model.id, ...priceOf(model) })),
     }
   }
 
@@ -294,14 +285,25 @@ export default class AssistantService {
 
   async find(ctx: ToolContext, id: string): Promise<AssistantConversationDetail> {
     const row = await this.#own(ctx, id)
+    const ratings = await this.feedback.byConversationInStore(ctx.store.id, row.id)
     return {
       id: row.id,
       title: row.title,
       updatedAt: row.updatedAt.toISO()!,
       messages: row.uiMessages,
+      feedback: Object.fromEntries(
+        [...ratings].map(([messageId, rating]) => [
+          messageId,
+          { rating: rating.rating, reasons: rating.reasons, comment: rating.comment },
+        ])
+      ),
     }
   }
 
+  /**
+   * Deleting a conversation also drops the answers kept with its ratings
+   * (a trigger in the database, see the assistant_feedback migration).
+   */
   async remove(ctx: ToolContext, id: string) {
     const row = await this.#own(ctx, id)
     await row.delete()
@@ -309,9 +311,7 @@ export default class AssistantService {
 
   /** Another person's or another store's conversation doesn't exist for you. */
   async #own(ctx: ToolContext, id: string) {
-    const row = await AssistantConversation.query()
-      .where({ id, storeId: ctx.store.id, userId: ctx.user.id })
-      .first()
+    const row = await this.conversations.findOwnInStore(ctx.store.id, ctx.user.id, id)
     if (!row) throw new AppException('Conversa não encontrada.', 404, 'E_NOT_FOUND')
     return row
   }
@@ -557,6 +557,9 @@ export default class AssistantService {
               usage: { ...usage, used: usage.used + (input.message.role === 'user' ? 1 : 0) },
               tokens: addTokens(continued?.tokens, tokensOf(part.totalUsage)),
               contextTokens,
+              effort,
+              page: input.page ?? null,
+              promptVersion: PROMPT_VERSION,
             } satisfies AssistantMessageMetadata
           },
         })

@@ -106,3 +106,27 @@ export function costOf(
     1_000_000
   )
 }
+
+const PROVIDERS: AssistantProvider[] = ['anthropic', 'openai', 'google']
+
+/**
+ * US$ of a usage row's tokens for a model id ("openai:gpt-6.2-sol"), at the
+ * store's own price when it offers the model, or the list price; null
+ * without a price (an unknown model or provider).
+ */
+export function usageCost(
+  modelId: string,
+  tokens: AssistantTokens,
+  cacheWrite: number,
+  offered: Pick<AssistantModelChoice, 'id' | 'provider' | 'model' | 'pricing'>[] = []
+) {
+  const [provider, ...rest] = modelId.split(':')
+  const choice = offered.find((model) => model.id === modelId) ?? {
+    provider: provider as AssistantProvider,
+    model: rest.join(':'),
+    pricing: null,
+  }
+  if (!PROVIDERS.includes(choice.provider)) return null
+  const { pricing } = priceOf(choice)
+  return pricing ? costOf(tokens, pricing, { provider: choice.provider, cacheWrite }) : null
+}

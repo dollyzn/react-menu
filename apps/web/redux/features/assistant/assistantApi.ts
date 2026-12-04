@@ -1,4 +1,7 @@
 import type {
+  AssistantFeedbackInput,
+  AssistantInsights,
+  AssistantMessageFeedback,
   AssistantSuggestions,
   AssistantConversationDetail,
   AssistantCosts,
@@ -16,6 +19,12 @@ import { storeApi } from "@/redux/features/store/storeApi";
 
 const statusTag = (storeId: string) => ({ type: "Assistant" as const, id: `status-${storeId}` });
 const listTag = (storeId: string) => ({ type: "Assistant" as const, id: `list-${storeId}` });
+/** The store's ratings and usage per person (managers' insights). */
+const insightsTag = (storeId: string) => ({ type: "Assistant" as const, id: `insights-${storeId}` });
+
+type AnswerRef = { storeId: string; conversationId: string; messageId: string };
+const feedbackUrl = ({ storeId, conversationId, messageId }: AnswerRef) =>
+  `stores/${storeId}/assistant/conversations/${conversationId}/messages/${encodeURIComponent(messageId)}/feedback`;
 
 /** The store assistant: its status, your conversations and (managers) its model. */
 export const assistantApi = baseApi.injectEndpoints({
@@ -78,6 +87,23 @@ export const assistantApi = baseApi.injectEndpoints({
       // Extra and silent: without them, the panel's own suggestions stay.
       extraOptions: { quiet: true, background: true },
     }),
+    /** 👍/👎 on an answer (again replaces it). The footer shows its own errors. */
+    rateAssistantAnswer: build.mutation<AssistantMessageFeedback, AnswerRef & { data: AssistantFeedbackInput }>({
+      query: ({ data, ...answer }) => ({ url: feedbackUrl(answer), method: "PUT", body: data }),
+      invalidatesTags: (_res, _err, { storeId }) => [insightsTag(storeId)],
+      extraOptions: { quiet: true, background: true },
+    }),
+    /** Takes the rating back. */
+    clearAssistantRating: build.mutation<void, AnswerRef>({
+      query: (answer) => ({ url: feedbackUrl(answer), method: "DELETE" }),
+      invalidatesTags: (_res, _err, { storeId }) => [insightsTag(storeId)],
+      extraOptions: { quiet: true, background: true },
+    }),
+    /** Managers: how useful Pipo was (totals only) and who uses it the most. */
+    getAssistantInsights: build.query<AssistantInsights, { storeId: string; days: number }>({
+      query: ({ storeId, days }) => `stores/${storeId}/assistant-insights?days=${days}`,
+      providesTags: (_res, _err, { storeId }) => [insightsTag(storeId), statusTag(storeId)],
+    }),
     /** The chat models of a key (a POST: the key goes in the body, never in a URL). */
     listAssistantModels: build.mutation<AssistantModelOption[], { storeId: string; data: AssistantModelsInput }>({
       query: ({ storeId, data }) => ({ url: `stores/${storeId}/assistant-settings/models`, method: "POST", body: data }),
@@ -118,4 +144,7 @@ export const {
   useUpdateAssistantSettingsMutation,
   useListAssistantModelsMutation,
   useSuggestAssistantQuestionsMutation,
+  useRateAssistantAnswerMutation,
+  useClearAssistantRatingMutation,
+  useGetAssistantInsightsQuery,
 } = assistantApi;

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatUsd } from "@/lib/assistant-feedback";
 import { useState } from "react";
 import {
   Check,
@@ -81,10 +82,8 @@ type Model = Omit<AssistantModelChoice, "id">;
 
 const compact = (value: number) => value.toLocaleString("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
 const idOf = (model: Model) => `${model.provider}:${model.model}`;
-const usd = (value: number) =>
-  value.toLocaleString("pt-BR", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: value < 1 ? 4 : 2 });
 const priceLine = (pricing: AssistantModelPricing | null | undefined) =>
-  pricing ? `${usd(pricing.input)} entrada · ${usd(pricing.output)} saída por 1M tokens` : "Sem preço: defina para estimar o custo";
+  pricing ? `${formatUsd(pricing.input)} entrada · ${formatUsd(pricing.output)} saída por 1M tokens` : "Sem preço: defina para estimar o custo";
 
 /** The provider's logo on a tile (never shrinks next to long model names). */
 function ProviderMark({ provider, className }: { provider: AssistantProvider; className?: string }) {
@@ -406,7 +405,7 @@ function CostSection({
           return (
             <div key={label as string} className="flex flex-col rounded-lg bg-muted/50 px-3 py-2">
               <span className="text-xs text-muted-foreground">{label as string}</span>
-              <span className="text-lg font-semibold tabular-nums">{usd(value.total)}</span>
+              <span className="text-lg font-semibold tabular-nums">{formatUsd(value.total)}</span>
               {value.partial && <span className="text-xs text-warning">Falta o preço de algum modelo</span>}
             </div>
           );
@@ -431,14 +430,14 @@ function CostSection({
                   <TableCell className="text-right tabular-nums">
                     {compact(row.tokens.input)} / {compact(row.tokens.output)}
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">{row.cost === null ? "—" : usd(row.cost)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{row.cost === null ? "—" : formatUsd(row.cost)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
             <TableFooter>
               <TableRow>
                 <TableCell colSpan={3}>Total</TableCell>
-                <TableCell className="text-right tabular-nums">{usd(month.total)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatUsd(month.total)}</TableCell>
               </TableRow>
             </TableFooter>
           </Table>

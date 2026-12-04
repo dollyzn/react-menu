@@ -34,3 +34,6 @@ export const hasStoreRole = Bouncer.ability(
     return role !== null && roles.includes(role)
   }
 )
+
+/** The platform's own screens (`/admin/*`): super users only. */
+export const superUser = Bouncer.ability((user: User) => user.superUser)

@@ -62,7 +62,7 @@ export interface TableQueryReturn<T> {
 export function useTableQuery<
   T,
   R extends { data: T[]; meta: Meta },
-  A extends StoreScopedListArg
+  A extends Omit<StoreScopedListArg, "storeId">
 >(
   useQueryHook: UseQueryHook<R, A>,
   buildArg: (params: {

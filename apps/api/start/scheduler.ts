@@ -18,6 +18,7 @@
 
 import logger from '@adonisjs/core/services/logger'
 import SendDailySummaries from '#jobs/send_daily_summaries'
+import PruneAssistantFeedback from '#jobs/prune_assistant_feedback'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 
 // The daily summary e-mail: every hour on the hour, for the people who chose
@@ -28,3 +29,11 @@ await SendDailySummaries.schedule({})
   .timezone(BUSINESS_TIMEZONE)
   .run()
   .catch((error) => logger.error({ err: error }, 'could not schedule the daily summaries'))
+
+// Pipo's ratings keep the answer for 180 days: dropped every night at 3am.
+await PruneAssistantFeedback.schedule({})
+  .id('prune-assistant-feedback')
+  .cron('0 3 * * *')
+  .timezone(BUSINESS_TIMEZONE)
+  .run()
+  .catch((error) => logger.error({ err: error }, 'could not schedule the feedback pruning'))

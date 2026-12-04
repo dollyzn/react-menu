@@ -1,4 +1,7 @@
 import vine from '@vinejs/vine'
+import AssistantFeedbackRating from '#enums/assistant_feedback_rating'
+import AssistantFeedbackReason from '#enums/assistant_feedback_reason'
+import AssistantFeedbackStatus from '#enums/assistant_feedback_status'
 
 /**
  * `POST /stores/:id/assistant/chat`: the chat's id (created by the panel) and
@@ -76,5 +79,56 @@ export const assistantModelsValidator = vine.create(
   vine.object({
     provider: vine.enum(PROVIDERS),
     apiKey: vine.string().trim().minLength(10).maxLength(400).optional(),
+  })
+)
+
+const feedbackReason = vine.enum(Object.values(AssistantFeedbackReason))
+
+/** `PUT .../messages/:messageId/feedback`: 👍 or 👎 (with why). */
+export const assistantFeedbackValidator = vine.create(
+  vine.object({
+    rating: vine.enum(Object.values(AssistantFeedbackRating)),
+    reasons: vine.array(feedbackReason).maxLength(6).optional(),
+    comment: vine.string().trim().maxLength(500).nullable().optional(),
+  })
+)
+
+/** The UI message id of an answer (AI SDK ids: letters, digits, - and _). */
+export const assistantMessageIdValidator = vine.create(
+  vine
+    .string()
+    .trim()
+    .maxLength(64)
+    .regex(/^[\w-]+$/)
+)
+
+/** `?days=` of the insights and the admin's overview and usage. */
+export const assistantPeriodValidator = vine.create(
+  vine.object({
+    days: vine.number().withoutDecimals().in([7, 30, 90]).optional(),
+  })
+)
+
+/** The super users' list of ratings. */
+export const assistantFeedbackListValidator = vine.create(
+  vine.object({
+    rating: vine.array(vine.enum(Object.values(AssistantFeedbackRating))).optional(),
+    status: vine.array(vine.enum(Object.values(AssistantFeedbackStatus))).optional(),
+    reasons: vine.array(feedbackReason).optional(),
+    model: vine.array(vine.string().trim().maxLength(120)).maxLength(20).optional(),
+    storeId: vine.string().uuid().optional(),
+    search: vine.string().trim().maxLength(80).optional(),
+    sort: vine.enum(['createdAt:desc', 'createdAt:asc']).optional(),
+    page: vine.number().withoutDecimals().min(1).optional(),
+    perPage: vine.number().withoutDecimals().min(1).max(100).optional(),
+    facets: vine.boolean().optional(),
+  })
+)
+
+/** A super user's review of a rating. */
+export const assistantFeedbackReviewValidator = vine.create(
+  vine.object({
+    status: vine.enum(Object.values(AssistantFeedbackStatus)).optional(),
+    reviewNote: vine.string().trim().maxLength(1000).nullable().optional(),
   })
 )
