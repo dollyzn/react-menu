@@ -114,7 +114,6 @@ export function usePosTicket({
   const unitsElsewhere = (itemId: string, exceptKey?: string) =>
     lines.reduce((sum, line) => (line.itemId === itemId && line.key !== exceptKey ? sum + line.quantity : sum), 0);
 
-
   /**
    * The edited line takes its place; if it now matches another line (same
    * picks and notes), the two become one, like adding the same item twice.

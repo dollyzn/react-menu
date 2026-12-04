@@ -5,7 +5,6 @@ import PartnerCommissionType from '#enums/partner_commission_type'
 import { DateTime } from 'luxon'
 import PartnerCatalogMode from '#enums/partner_catalog_mode'
 import PaymentStatus from '#enums/payment_status'
-import type AppException from '#exceptions/app_exception'
 import { partnerActions, partnerStage } from '#partners/board'
 import {
   assertPartnerMayAsk,
@@ -15,15 +14,7 @@ import {
 import { sellsItem } from '#partners/catalog'
 import { assertCommissionRule, commissionFor } from '#partners/commission'
 import { addDays, asDay, daysBetween, period, previousPeriod } from '#partners/period'
-
-/** The error code a rule throws (undefined when it passes). */
-function codeOf(run: () => unknown) {
-  try {
-    run()
-  } catch (error) {
-    return (error as AppException).code
-  }
-}
+import { refusalOf } from '#tests/helpers/errors'
 
 test.group('commissionFor', () => {
   test('percent of the subtotal, to the cent', ({ assert }) => {
@@ -72,13 +63,13 @@ test.group('partnerCancelOption', () => {
 test.group('commission rule', () => {
   test('a percentage goes up to 100; a value per unit has no limit', ({ assert }) => {
     const percent = { commissionType: PartnerCommissionType.PERCENT, commissionValue: 100 }
-    assert.isUndefined(codeOf(() => assertCommissionRule(percent)))
+    assert.isUndefined(refusalOf(() => assertCommissionRule(percent)))
     assert.equal(
-      codeOf(() => assertCommissionRule({ ...percent, commissionValue: 101 })),
+      refusalOf(() => assertCommissionRule({ ...percent, commissionValue: 101 })),
       'E_INVALID_COMMISSION'
     )
     assert.isUndefined(
-      codeOf(() =>
+      refusalOf(() =>
         assertCommissionRule({
           commissionType: PartnerCommissionType.PER_UNIT,
           commissionValue: 150,
@@ -166,19 +157,19 @@ test.group('partner board', () => {
   test('cancelling and asking say why not', ({ assert }) => {
     const ready = { status: OrderStatus.READY }
     assert.equal(
-      codeOf(() => assertPartnerMayCancel('request', ready)),
+      refusalOf(() => assertPartnerMayCancel('request', ready)),
       'E_CANCEL_REQUIRES_APPROVAL'
     )
     assert.equal(
-      codeOf(() => assertPartnerMayCancel('none', ready)),
+      refusalOf(() => assertPartnerMayCancel('none', ready)),
       'E_NOT_CANCELLABLE'
     )
-    assert.isUndefined(codeOf(() => assertPartnerMayCancel('cancel', ready)))
+    assert.isUndefined(refusalOf(() => assertPartnerMayCancel('cancel', ready)))
     assert.equal(
-      codeOf(() => assertPartnerMayAsk('cancel', ready)),
+      refusalOf(() => assertPartnerMayAsk('cancel', ready)),
       'E_CAN_CANCEL'
     )
-    assert.isUndefined(codeOf(() => assertPartnerMayAsk('request', ready)))
+    assert.isUndefined(refusalOf(() => assertPartnerMayAsk('request', ready)))
   })
 })
 

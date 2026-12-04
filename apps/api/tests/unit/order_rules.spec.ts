@@ -4,18 +4,9 @@ import OrderChannel from '#enums/order_channel'
 import OrderStatus from '#enums/order_status'
 import PaymentMethod from '#enums/payment_method'
 import PaymentStatus from '#enums/payment_status'
-import type AppException from '#exceptions/app_exception'
 import { orderFlow, type FlowInput } from '#orders/flow'
 import { assertCanPayLater, assertDiscardable, customerPhone } from '#orders/guards'
-
-/** The error code a rule throws (undefined when it passes). */
-function codeOf(run: () => unknown) {
-  try {
-    run()
-  } catch (error) {
-    return (error as AppException).code
-  }
-}
+import { refusalOf } from '#tests/helpers/errors'
 
 const pos = (extra: Partial<FlowInput> = {}): FlowInput => ({
   channel: OrderChannel.POS,
@@ -61,12 +52,12 @@ test.group('orderFlow', () => {
 
   test('"pagar depois" and online orders need a phone', ({ assert }) => {
     assert.equal(
-      codeOf(() => orderFlow(pos({ payLater: true }), kitchenAtOnce, null)),
+      refusalOf(() => orderFlow(pos({ payLater: true }), kitchenAtOnce, null)),
       'E_PHONE_REQUIRED'
     )
     const online = { channel: OrderChannel.ONLINE, paymentMethod: PaymentMethod.PIX }
     assert.equal(
-      codeOf(() => orderFlow(online, kitchenAtOnce, null)),
+      refusalOf(() => orderFlow(online, kitchenAtOnce, null)),
       'E_INVALID_PHONE'
     )
   })
@@ -90,7 +81,7 @@ test.group('order guards', () => {
     assert.isNull(customerPhone(''))
     assert.isNull(customerPhone(null))
     assert.equal(
-      codeOf(() => customerPhone('12345')),
+      refusalOf(() => customerPhone('12345')),
       'E_INVALID_PHONE'
     )
   })
@@ -103,7 +94,7 @@ test.group('order guards', () => {
       status: OrderStatus.PENDING_PAYMENT,
       amountPaid: 0,
     }
-    assert.isUndefined(codeOf(() => assertDiscardable(held)))
+    assert.isUndefined(refusalOf(() => assertDiscardable(held)))
     for (const order of [
       { ...held, amountPaid: 10 },
       { ...held, status: OrderStatus.RECEIVED },
@@ -111,7 +102,7 @@ test.group('order guards', () => {
       { ...held, channel: OrderChannel.PARTNER },
     ]) {
       assert.equal(
-        codeOf(() => assertDiscardable(order)),
+        refusalOf(() => assertDiscardable(order)),
         'E_NOT_DISCARDABLE'
       )
     }
@@ -123,21 +114,23 @@ test.group('order guards', () => {
       paymentStatus: PaymentStatus.PENDING,
       payLaterAt: null,
     }
-    assert.isUndefined(codeOf(() => assertCanPayLater(unpaid)))
+    assert.isUndefined(refusalOf(() => assertCanPayLater(unpaid)))
     assert.equal(
-      codeOf(() => assertCanPayLater({ ...unpaid, status: OrderStatus.CANCELLED })),
+      refusalOf(() => assertCanPayLater({ ...unpaid, status: OrderStatus.CANCELLED })),
       'E_ORDER_CANCELLED'
     )
     assert.equal(
-      codeOf(() => assertCanPayLater({ ...unpaid, paymentStatus: PaymentStatus.PAID })),
+      refusalOf(() => assertCanPayLater({ ...unpaid, paymentStatus: PaymentStatus.PAID })),
       'E_ALREADY_PAID'
     )
     const waiting = { ...unpaid, status: OrderStatus.PENDING_PAYMENT }
     assert.equal(
-      codeOf(() => assertCanPayLater(waiting)),
+      refusalOf(() => assertCanPayLater(waiting)),
       'E_ORDER_NOT_IN_QUEUE'
     )
     // Already "pagar depois": correcting who to charge is allowed.
-    assert.isUndefined(codeOf(() => assertCanPayLater({ ...waiting, payLaterAt: DateTime.now() })))
+    assert.isUndefined(
+      refusalOf(() => assertCanPayLater({ ...waiting, payLaterAt: DateTime.now() }))
+    )
   })
 })

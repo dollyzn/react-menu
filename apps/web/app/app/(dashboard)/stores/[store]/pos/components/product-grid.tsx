@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
-
 /** The POS products: skeletons while the menu loads, the empty search, or the cards by category. */
 export function ProductGrid({
   loading,
