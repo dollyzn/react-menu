@@ -77,14 +77,19 @@ export default class AssistantFeedbackRepository {
   /**
    * Saves a person's rating of an answer, or replaces the one there. The
    * answer and what answered are refreshed (an approval continues the same
-   * answer); a rating that changed thumbs goes back to the review, from scratch.
+   * answer), and so is when the 180 days start; a rating that says something
+   * new (the thumb, the reasons or the comment) goes back to the review, from
+   * scratch.
    */
   async upsertForMessage(row: RatingRow) {
     const now = new Date()
+    const changed = [
+      'assistant_feedback.rating <> excluded.rating',
+      'assistant_feedback.reasons <> excluded.reasons',
+      'assistant_feedback.comment is distinct from excluded.comment',
+    ].join(' or ')
     const flipped = (then: string, otherwise: string) =>
-      db.raw(
-        `case when assistant_feedback.rating <> excluded.rating then ${then} else ${otherwise} end`
-      )
+      db.raw(`case when ${changed} then ${then} else ${otherwise} end`)
     await db
       .table('assistant_feedback')
       .insert({
@@ -96,6 +101,7 @@ export default class AssistantFeedbackRepository {
         reasons: JSON.stringify(row.reasons),
         comment: row.comment,
         snapshot: JSON.stringify(row.snapshot),
+        snapshot_at: now,
         model: row.model,
         effort: row.effort,
         page: row.page,
@@ -111,6 +117,7 @@ export default class AssistantFeedbackRepository {
         reasons: db.raw('excluded.reasons'),
         comment: db.raw('excluded.comment'),
         snapshot: db.raw('excluded.snapshot'),
+        snapshot_at: db.raw('excluded.snapshot_at'),
         model: db.raw('excluded.model'),
         effort: db.raw('excluded.effort'),
         page: db.raw('excluded.page'),
@@ -132,13 +139,13 @@ export default class AssistantFeedbackRepository {
     return new Map(rows.map((row) => [row.messageId, row]))
   }
 
-  /** Clears the snapshots older than the cutoff; how many. */
+  /** Clears the snapshots taken before the cutoff; how many. */
   async pruneSnapshots(cutoff: DateTime) {
     const updated = await db
       .from('assistant_feedback')
       .whereNotNull('snapshot')
-      .where('created_at', '<', cutoff.toJSDate())
-      .update({ snapshot: null, updated_at: new Date() })
+      .where('snapshot_at', '<', cutoff.toJSDate())
+      .update({ snapshot: null, snapshot_at: null, updated_at: new Date() })
     return Number(Array.isArray(updated) ? updated.length : updated)
   }
 
@@ -234,7 +241,13 @@ export default class AssistantFeedbackRepository {
     return { rating, status, model }
   }
 
-  async find(id: string) {
+  /** Deletes a rating of any store (the super users'); one already gone is no error. */
+  async deleteAcrossStores(id: string) {
+    await AssistantFeedback.query().where('id', id).delete()
+  }
+
+  /** One rating of any store: the super users' review only (`/admin`). */
+  async findAcrossStores(id: string) {
     return await AssistantFeedback.query()
       .where('id', id)
       .preload('store')

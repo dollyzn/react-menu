@@ -10,10 +10,18 @@ import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 /** A period: [from, to). */
 export type Period = { from: DateTime; to: DateTime }
 
-/** The last `days` days up to `now` and the same number of days before them. */
+/**
+ * The last `days` business days up to `now` (today so far included, from
+ * its start: the daily charts' days are whole) and the same number of days
+ * before them.
+ */
 export function periodsOf(days: number, now = DateTime.now()) {
-  const current: Period = { from: now.minus({ days }), to: now }
-  const previous: Period = { from: now.minus({ days: days * 2 }), to: current.from }
+  const from = now
+    .setZone(BUSINESS_TIMEZONE)
+    .startOf('day')
+    .minus({ days: days - 1 })
+  const current: Period = { from, to: now }
+  const previous: Period = { from: from.minus({ days }), to: from }
   return { current, previous }
 }
 

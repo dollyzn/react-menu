@@ -43,6 +43,8 @@ export const adminAssistantApi = baseApi.injectEndpoints({
     getAssistantFeedback: build.query<AssistantFeedbackDetail, string>({
       query: (id) => `admin/assistant/feedback/${id}`,
       providesTags: (_res, _err, id) => [ratingTag(id)],
+      // The sheet says "Avaliação não encontrada" itself (one deleted, an old link).
+      extraOptions: { quiet: true },
     }),
     reviewAssistantFeedback: build.mutation<AssistantFeedbackDetail, { id: string; data: AssistantFeedbackReviewInput }>({
       query: ({ id, data }) => ({ url: `admin/assistant/feedback/${id}`, method: "PATCH", body: data }),

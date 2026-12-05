@@ -177,11 +177,16 @@ export function FeedbackSheet({ id, onClose }: { id: string | null; onClose: () 
   const detail = currentData?.id === shownId ? currentData : undefined;
   const [remove, { isLoading: removing }] = useDeleteAssistantFeedbackMutation();
   const [confirming, setConfirming] = useState(false);
+  // The one deleted here: opened again (Back to its link), it is gone, not read from the cache.
+  // Only while open, so the sheet doesn't change as it animates closed.
+  const [deletedId, setDeletedId] = useState<string | null>(null);
+  const gone = id !== null && id === deletedId;
 
   const destroy = async () => {
     if (!detail) return;
     try {
       await remove(detail.id).unwrap();
+      setDeletedId(detail.id);
       toast.success("Avaliação apagada");
       setConfirming(false);
       onClose();
@@ -193,7 +198,7 @@ export function FeedbackSheet({ id, onClose }: { id: string | null; onClose: () 
   return (
     <Sheet open={Boolean(id)} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="w-full gap-0 sm:max-w-xl">
-        {isError && !isFetching ? (
+        {gone || (isError && !isFetching) ? (
           // A link to a rating deleted since, or the request failed.
           <Empty className="h-full">
             <EmptyHeader>
@@ -260,7 +265,8 @@ export function FeedbackSheet({ id, onClose }: { id: string | null; onClose: () 
                   Guardada até {format(parseISO(detail.snapshotExpiresAt), "dd/MM/yyyy")}
                 </p>
               )}
-              <Review detail={detail} />
+              {/* Starts over when the review changes elsewhere (a flipped thumb, another reviewer). */}
+              <Review key={`${detail.status}:${detail.reviewedAt ?? ""}:${detail.reviewNote ?? ""}`} detail={detail} />
             </div>
 
             <SheetFooter className="border-t">

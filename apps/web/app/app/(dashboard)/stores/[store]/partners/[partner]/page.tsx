@@ -34,8 +34,6 @@ const TABS = [
 type Tab = (typeof TABS)[number]["value"];
 const isTab = (value: string | null): value is Tab => TABS.some((tab) => tab.value === value);
 
-/** The same entrance as the store page's tabs. */
-
 /** One partner (ADR 0024; managers): the period at a glance, sales and settlements, rules and menu. */
 export default function PartnerPage() {
   const { store: storeId, partner: partnerId } = useParams<{ store: string; partner: string }>();

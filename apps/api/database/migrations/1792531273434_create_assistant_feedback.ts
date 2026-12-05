@@ -28,6 +28,8 @@ export default class extends BaseSchema {
       table.string('comment', 500).nullable()
       // The question and the answer as the person saw them (null after 180 days).
       table.jsonb('snapshot').nullable()
+      // When the snapshot was taken (a new rating takes it again): the 180 days count from it.
+      table.timestamp('snapshot_at', { useTz: true }).nullable()
       // What answered: to compare models, efforts, screens and prompt versions.
       table.string('model', 120).nullable()
       table.string('effort', 16).nullable()
@@ -46,6 +48,7 @@ export default class extends BaseSchema {
       table.index(['store_id', 'created_at'])
       table.index(['created_at'])
       table.index(['status', 'created_at'])
+      table.index(['snapshot_at'])
     })
 
     // A conversation deleted by any path (the person, their account removed)
@@ -55,7 +58,7 @@ export default class extends BaseSchema {
       CREATE OR REPLACE FUNCTION assistant_feedback_forget_conversation() RETURNS trigger AS $$
       BEGIN
         UPDATE assistant_feedback
-          SET snapshot = NULL, comment = NULL, updated_at = now()
+          SET snapshot = NULL, snapshot_at = NULL, comment = NULL, updated_at = now()
           WHERE conversation_id = OLD.id;
         RETURN OLD;
       END;

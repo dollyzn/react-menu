@@ -219,13 +219,20 @@ test.group('Assistant usage per person', () => {
 })
 
 test.group('Assistant insights periods', () => {
-  test('the period and the same number of days before it, back to back', ({ assert }) => {
+  test('whole business days: today so far and the days before, then as many before them', ({
+    assert,
+  }) => {
     const now = DateTime.fromISO('2026-12-05T15:00:00Z') as DateTime<true>
     const { current, previous } = periodsOf(7, now)
-    assert.equal(current.from.toISO(), now.minus({ days: 7 }).toISO())
+    // From the start of the first day in São Paulo (UTC-3).
+    assert.equal(current.from.toUTC().toISO(), '2026-11-29T03:00:00.000Z')
     assert.equal(current.to.toISO(), now.toISO())
     assert.equal(previous.to.toISO(), current.from.toISO())
-    assert.equal(previous.from.toISO(), now.minus({ days: 14 }).toISO())
+    assert.equal(previous.from.toUTC().toISO(), '2026-11-22T03:00:00.000Z')
+    // The charts' days are exactly the period's.
+    const days = businessDays(current.to, 7)
+    assert.equal(days[0], current.from.toISODate())
+    assert.equal(days.at(-1), '2026-12-05')
   })
 
   test('every business day of the period, the last one included', ({ assert }) => {

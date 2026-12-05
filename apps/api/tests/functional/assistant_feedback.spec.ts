@@ -106,6 +106,27 @@ test.group('Assistant feedback', (group) => {
     assert.equal(saved.rating, 'up')
     assert.deepEqual(saved.reasons, [])
     assert.equal(saved.status, 'new')
+
+    // The same thumb saying something new (a reason, a comment) is looked at again too.
+    await client
+      .put(url)
+      .json({ rating: 'down', reasons: ['slow'] })
+      .loginAs(attendant)
+    saved.merge({ status: 'resolved', reviewNote: 'Visto.', reviewedAt: DateTime.now() })
+    await saved.save()
+    await client
+      .put(url)
+      .json({ rating: 'down', reasons: ['slow'] })
+      .loginAs(attendant)
+    await saved.refresh()
+    assert.equal(saved.status, 'resolved', 'the same rating again changes nothing')
+    await client
+      .put(url)
+      .json({ rating: 'down', reasons: ['slow'], comment: 'ainda errado' })
+      .loginAs(attendant)
+    await saved.refresh()
+    assert.equal(saved.status, 'new')
+    assert.isNull(saved.reviewNote)
     assert.equal(
       await AssistantFeedback.query()
         .count('* as total')
@@ -214,7 +235,7 @@ test.group('Assistant feedback', (group) => {
         .loginAs(manager)
     }
     const old = await AssistantFeedback.findByOrFail('messageId', first.messageId)
-    old.createdAt = DateTime.now().minus({ days: 181 })
+    old.snapshotAt = DateTime.now().minus({ days: 181 })
     await old.save()
 
     assert.equal(await pruneAssistantFeedback(DateTime.now()), 1)
@@ -384,5 +405,8 @@ test.group('Assistant feedback', (group) => {
     const removed = await client.delete(`/api/v1/admin/assistant/feedback/${row.id}`).loginAs(admin)
     removed.assertStatus(200)
     assert.isNull(await AssistantFeedback.find(row.id))
+    // Deleting it again (a lost answer) is no error.
+    const again = await client.delete(`/api/v1/admin/assistant/feedback/${row.id}`).loginAs(admin)
+    again.assertStatus(200)
   })
 })

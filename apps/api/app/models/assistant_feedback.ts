@@ -44,6 +44,10 @@ export default class AssistantFeedback extends BaseModel {
   @column(json<AssistantFeedbackSnapshot | null>(null))
   declare snapshot: AssistantFeedbackSnapshot | null
 
+  /** When the snapshot was taken: kept 180 days from it. */
+  @column.dateTime()
+  declare snapshotAt: DateTime | null
+
   @column()
   declare model: string | null
 

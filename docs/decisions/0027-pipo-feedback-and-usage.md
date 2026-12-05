@@ -22,7 +22,8 @@ answer can hold store data (sales, customers' names, order notes).
   say why (`AssistantFeedbackReason`: wrong number, misunderstood, didn't
   do it, confusing, slow, other) and add a comment. One row per answer in
   `assistant_feedback` (unique `conversation_id + message_id`); rating again
-  replaces it, and a change of thumb sends it back to the review.
+  replaces it, and one that says something new (another thumb, reasons or
+  comment) sends it back to the review.
 - **What answered** is recorded with the rating: model, effort, the screen
   the question came from, the tools called, and the **prompt version** (a
   short hash of `SYSTEM_PROMPT`, `PROMPT_VERSION`, kept in every answer's
@@ -30,7 +31,8 @@ answer can hold store data (sales, customers' names, order notes).
   so a worse prompt or model shows up as a drop in its own group.
 - **The answer is kept for 180 days** (`snapshot`: the question's text and
   the answer's UI parts, without photos, provider data, the approval's
-  server state or tool outputs over 50 kB), then dropped every night by
+  server state or tool outputs over 50 kB), counted from when it was taken
+  (`snapshot_at`: rating again takes it again), then dropped every night by
   `PruneAssistantFeedback`; the rating, reasons and the groups stay.
   Deleting the conversation drops its snapshots and comments at once. The
   panel says this where the person rates.

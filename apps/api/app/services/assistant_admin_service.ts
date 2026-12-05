@@ -102,12 +102,12 @@ export default class AssistantAdminService {
   }
 
   async detail(id: string): Promise<AssistantFeedbackDetail> {
-    const feedback = await this.feedback.find(id)
+    const feedback = await this.feedback.findAcrossStores(id)
     return this.#detail(feedback)
   }
 
   async review(id: string, input: AssistantFeedbackReviewInput, reviewer: User) {
-    const feedback = await this.feedback.find(id)
+    const feedback = await this.feedback.findAcrossStores(id)
     if (input.status !== undefined) feedback.status = input.status
     if (input.reviewNote !== undefined) feedback.reviewNote = input.reviewNote || null
     feedback.reviewedById = reviewer.id
@@ -119,8 +119,8 @@ export default class AssistantAdminService {
 
   /** Removes a rating for good (a test, something that shouldn't be kept). */
   async remove(id: string) {
-    const feedback = await this.feedback.find(id)
-    await feedback.delete()
+    // Already gone: the same answer as deleting it (a repeated request).
+    await this.feedback.deleteAcrossStores(id)
   }
 
   /** Usage of every store: who uses Pipo the most, which stores, what it cost per day. */
@@ -167,8 +167,10 @@ export default class AssistantAdminService {
         requests: store.requests,
         tokens: store.tokens,
         cost: store.cost,
-        people: new Set(people.filter((row) => row.storeId === store.key).map((row) => row.userId))
-          .size,
+        // Deleted accounts (no user any more) aren't people to count.
+        people: new Set(
+          people.filter((row) => row.storeId === store.key && row.userId).map((row) => row.userId)
+        ).size,
       })),
       people: perPerson.map((person) => ({
         user: personRef(person.key ? users.get(person.key) : undefined),
@@ -186,7 +188,7 @@ export default class AssistantAdminService {
     return {
       ...rowOf(feedback),
       snapshot: feedback.snapshot,
-      snapshotExpiresAt: feedback.snapshot ? snapshotExpiry(feedback.createdAt).toISO()! : null,
+      snapshotExpiresAt: feedback.snapshotAt ? snapshotExpiry(feedback.snapshotAt).toISO()! : null,
       reviewNote: feedback.reviewNote,
       reviewedBy: feedback.reviewedBy
         ? { id: feedback.reviewedBy.id, name: feedback.reviewedBy.name }
