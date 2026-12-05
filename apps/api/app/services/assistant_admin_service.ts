@@ -17,10 +17,9 @@ import AssistantUsageRepository from '#repositories/assistant_usage_repository'
 import StoreRepository from '#repositories/store_repository'
 import UserRepository from '#repositories/user_repository'
 import { snapshotExpiry } from '#assistant/feedback'
+import { businessDays, periodsOf, personRef } from '#assistant/insights'
 import { PROMPT_VERSION } from '#assistant/prompt'
 import { grandTotal, totalsBy, type OfferedModels } from '#assistant/usage'
-import { BUSINESS_TIMEZONE } from '#helpers/business_time'
-import { periodsOf, personRef } from '#services/assistant_feedback_service'
 
 /** A rating as the review list shows it. */
 function rowOf(feedback: AssistantFeedback): AssistantFeedbackRow {
@@ -76,7 +75,7 @@ export default class AssistantAdminService {
 
     // Every day of the period, the quiet ones too (a chart without gaps).
     const rated = new Map(ratedDays.map((day) => [day.date, day]))
-    const daily = daysOf(current.to, days).map(
+    const daily = businessDays(current.to, days).map(
       (date) => rated.get(date) ?? { date, up: 0, down: 0 }
     )
     return {
@@ -157,7 +156,7 @@ export default class AssistantAdminService {
         cost: total.cost ?? 0,
         partial: total.partial,
       },
-      daily: daysOf(current.to, days).map((date) => ({
+      daily: businessDays(current.to, days).map((date) => ({
         date,
         questions: perDay.get(date)?.questions ?? 0,
         cost: perDay.get(date)?.cost ?? 0,
@@ -194,12 +193,4 @@ export default class AssistantAdminService {
         : null,
     }
   }
-}
-
-/** The last `days` business days up to `to` (today included), as YYYY-MM-DD. */
-function daysOf(to: DateTime, days: number) {
-  const last = to.setZone(BUSINESS_TIMEZONE).startOf('day')
-  return Array.from({ length: days }, (_, index) =>
-    last.minus({ days: days - 1 - index }).toISODate()!
-  )
 }

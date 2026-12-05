@@ -109,19 +109,18 @@ export const assistantPeriodValidator = vine.create(
   })
 )
 
-/** The super users' list of ratings. */
-export const assistantFeedbackListValidator = vine.create(
+/**
+ * The super users' list of ratings: its filters (`pickQueryFilters`, each a
+ * list); page and sort go through `parsePagination` and `parseSort`.
+ */
+export const assistantFeedbackFiltersValidator = vine.create(
   vine.object({
     rating: vine.array(vine.enum(Object.values(AssistantFeedbackRating))).optional(),
     status: vine.array(vine.enum(Object.values(AssistantFeedbackStatus))).optional(),
     reasons: vine.array(feedbackReason).optional(),
     model: vine.array(vine.string().trim().maxLength(120)).maxLength(20).optional(),
-    storeId: vine.string().uuid().optional(),
+    storeId: vine.array(vine.string().uuid()).maxLength(1).optional(),
     search: vine.string().trim().maxLength(80).optional(),
-    sort: vine.enum(['createdAt:desc', 'createdAt:asc']).optional(),
-    page: vine.number().withoutDecimals().min(1).optional(),
-    perPage: vine.number().withoutDecimals().min(1).max(100).optional(),
-    facets: vine.boolean().optional(),
   })
 )
 

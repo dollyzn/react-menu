@@ -14,6 +14,7 @@ import {
   snapshotExpiry,
   toolsOf,
 } from '#assistant/feedback'
+import { businessDays, periodsOf, personRef } from '#assistant/insights'
 import { grandTotal, totalsBy, type UsageRow } from '#assistant/usage'
 import { refusalOf } from '#tests/helpers/errors'
 
@@ -214,5 +215,26 @@ test.group('Assistant usage per person', () => {
     assert.closeTo(total.cost!, 2, 0.0001)
     const none = grandTotal([row({ model: 'acme:mystery' })], new Map())
     assert.isNull(none.cost)
+  })
+})
+
+test.group('Assistant insights periods', () => {
+  test('the period and the same number of days before it, back to back', ({ assert }) => {
+    const now = DateTime.fromISO('2026-12-05T15:00:00Z') as DateTime<true>
+    const { current, previous } = periodsOf(7, now)
+    assert.equal(current.from.toISO(), now.minus({ days: 7 }).toISO())
+    assert.equal(current.to.toISO(), now.toISO())
+    assert.equal(previous.to.toISO(), current.from.toISO())
+    assert.equal(previous.from.toISO(), now.minus({ days: 14 }).toISO())
+  })
+
+  test('every business day of the period, the last one included', ({ assert }) => {
+    // 01:00 UTC is still the day before in São Paulo.
+    const days = businessDays(DateTime.fromISO('2026-12-05T01:00:00Z'), 3)
+    assert.deepEqual(days, ['2026-12-02', '2026-12-03', '2026-12-04'])
+  })
+
+  test('a person deleted since shows as nobody', ({ assert }) => {
+    assert.isNull(personRef(undefined))
   })
 })

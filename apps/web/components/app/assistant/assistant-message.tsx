@@ -49,7 +49,6 @@ export const Markdown = memo(function Markdown({ children, streaming }: { childr
   );
 });
 
-
 const textOf = (message: AssistantUIMessage) =>
   message.parts
     .filter((part) => part.type === "text")
@@ -85,7 +84,6 @@ const ReasoningStep = memo(function ReasoningStep({ text, running, ms }: { text:
     </TraceCollapsible>
   );
 });
-
 
 /**
  * The steps of a turn (Chain of Thought pattern): one summary line, "Pensou
@@ -127,14 +125,14 @@ function ChainOfThought({
     <Trace>
       <TraceCollapsible open={open ?? openByDefault} onOpenChange={setOpen}>
         <TraceCollapsibleTrigger>
-            <TraceLine status={running ? "running" : undefined}>
-              <TraceIcon className={cn(running && "step-twinkle")}>
-                <Sparkles />
-              </TraceIcon>
-              <TraceTitle>{title}</TraceTitle>
-              {detail && <TraceDescription>{detail}</TraceDescription>}
-            </TraceLine>
-          </TraceCollapsibleTrigger>
+          <TraceLine status={running ? "running" : undefined}>
+            <TraceIcon className={cn(running && "step-twinkle")}>
+              <Sparkles />
+            </TraceIcon>
+            <TraceTitle>{title}</TraceTitle>
+            {detail && <TraceDescription>{detail}</TraceDescription>}
+          </TraceLine>
+        </TraceCollapsibleTrigger>
         <TraceCollapsibleContent keepMounted className={cn("pl-3", running && "step-rail")}>
           <Trace>{rows}</Trace>
         </TraceCollapsibleContent>

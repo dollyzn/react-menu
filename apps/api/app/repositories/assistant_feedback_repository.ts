@@ -2,6 +2,7 @@ import db from '@adonisjs/lucid/services/db'
 import type { DateTime } from 'luxon'
 import type {
   AssistantFeedbackReason as Reason,
+  AssistantFeedbackSnapshot,
   AssistantRatingCount,
   AssistantRatingGroup,
 } from '@react-menu/contracts'
@@ -9,6 +10,9 @@ import AssistantFeedback from '#models/assistant_feedback'
 import AssistantFeedbackRating from '#enums/assistant_feedback_rating'
 import AssistantFeedbackStatus from '#enums/assistant_feedback_status'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import { containing } from '#helpers/like'
+import type { SortSpec } from '#helpers/query_string_parser'
+import type { Period } from '#assistant/insights'
 
 /** The admin list's filters (`/admin/assistant/feedback`). */
 export type FeedbackFilters = {
@@ -19,14 +23,29 @@ export type FeedbackFilters = {
   model?: string[]
   /** Searches the question and the comment. */
   search?: string
-  sort?: 'createdAt:desc' | 'createdAt:asc'
+  /** From `parseSort` (only `created_at`); newest first without one. */
+  sort?: SortSpec
   page?: number
   perPage?: number
 }
 export type FeedbackFacet = 'rating' | 'status' | 'model'
 
-/** A period: [from, to). */
-export type Period = { from: DateTime; to: DateTime }
+/** A rating as `upsertForMessage` saves it. */
+export type RatingRow = {
+  storeId: string
+  userId: string
+  conversationId: string
+  messageId: string
+  rating: AssistantFeedbackRating
+  reasons: Reason[]
+  comment: string | null
+  snapshot: AssistantFeedbackSnapshot
+  model: string | null
+  effort: string | null
+  page: string | null
+  promptVersion: string | null
+  tools: string[]
+}
 
 type Scope = { storeId?: string }
 
@@ -53,6 +72,56 @@ export default class AssistantFeedbackRepository {
   /** The rating of one answer of a conversation in the store. */
   async findForMessageInStore(storeId: string, conversationId: string, messageId: string) {
     return await AssistantFeedback.query().where({ storeId, conversationId, messageId }).first()
+  }
+
+  /**
+   * Saves a person's rating of an answer, or replaces the one there. The
+   * answer and what answered are refreshed (an approval continues the same
+   * answer); a rating that changed thumbs goes back to the review, from scratch.
+   */
+  async upsertForMessage(row: RatingRow) {
+    const now = new Date()
+    const flipped = (then: string, otherwise: string) =>
+      db.raw(
+        `case when assistant_feedback.rating <> excluded.rating then ${then} else ${otherwise} end`
+      )
+    await db
+      .table('assistant_feedback')
+      .insert({
+        store_id: row.storeId,
+        user_id: row.userId,
+        conversation_id: row.conversationId,
+        message_id: row.messageId,
+        rating: row.rating,
+        reasons: JSON.stringify(row.reasons),
+        comment: row.comment,
+        snapshot: JSON.stringify(row.snapshot),
+        model: row.model,
+        effort: row.effort,
+        page: row.page,
+        prompt_version: row.promptVersion,
+        tools: JSON.stringify(row.tools),
+        status: AssistantFeedbackStatus.NEW,
+        created_at: now,
+        updated_at: now,
+      })
+      .onConflict(['conversation_id', 'message_id'])
+      .merge({
+        rating: db.raw('excluded.rating'),
+        reasons: db.raw('excluded.reasons'),
+        comment: db.raw('excluded.comment'),
+        snapshot: db.raw('excluded.snapshot'),
+        model: db.raw('excluded.model'),
+        effort: db.raw('excluded.effort'),
+        page: db.raw('excluded.page'),
+        prompt_version: db.raw('excluded.prompt_version'),
+        tools: db.raw('excluded.tools'),
+        status: flipped('excluded.status', 'assistant_feedback.status'),
+        review_note: flipped('null', 'assistant_feedback.review_note'),
+        reviewed_by_id: flipped('null', 'assistant_feedback.reviewed_by_id'),
+        reviewed_at: flipped('null', 'assistant_feedback.reviewed_at'),
+        updated_at: now,
+      })
   }
 
   /** A conversation's ratings, by message id (the conversation's detail). */
@@ -143,9 +212,9 @@ export default class AssistantFeedbackRepository {
     return await this.#filtered(filters)
       .preload('store')
       .preload('user')
-      .orderBy('created_at', filters.sort === 'createdAt:asc' ? 'asc' : 'desc')
+      .orderBy('created_at', filters.sort?.[0]?.direction ?? 'desc')
       .orderBy('id')
-      .paginate(filters.page ?? 1, filters.perPage ?? 20)
+      .paginate(filters.page ?? 1, Math.min(filters.perPage ?? 20, 100))
   }
 
   /** How many rows each option of a filter would show (the others apply, its own doesn't). */
@@ -195,12 +264,11 @@ export default class AssistantFeedbackRepository {
         query.whereRaw('reasons \\?| ?::text[]', [filters.reasons!])
       )
       .if(search, (query) => {
-        // The text as typed: % and _ are letters here, not wildcards.
-        const pattern = `%${search!.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
+        const pattern = containing(search!)
         query.where((inner) =>
           inner
-            .whereRaw("comment ilike ? escape '\\'", [pattern])
-            .orWhereRaw("snapshot->>'question' ilike ? escape '\\'", [pattern])
+            .whereILike('comment', pattern)
+            .orWhereRaw("snapshot->>'question' ilike ?", [pattern])
         )
       })
   }

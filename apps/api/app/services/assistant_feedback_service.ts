@@ -1,41 +1,18 @@
 import { inject } from '@adonisjs/core'
-import db from '@adonisjs/lucid/services/db'
-import { DateTime } from 'luxon'
 import type {
   AssistantFeedbackInput,
   AssistantInsights,
   AssistantMessageFeedback,
 } from '@react-menu/contracts'
-import AppException from '#exceptions/app_exception'
-import AssistantFeedbackStatus from '#enums/assistant_feedback_status'
-import type User from '#models/user'
 import UserRepository from '#repositories/user_repository'
 import type Store from '#models/store'
 import AssistantConversationRepository from '#repositories/assistant_conversation_repository'
-import AssistantFeedbackRepository, {
-  type Period,
-} from '#repositories/assistant_feedback_repository'
+import AssistantFeedbackRepository from '#repositories/assistant_feedback_repository'
 import AssistantUsageRepository from '#repositories/assistant_usage_repository'
 import { answerFacts, feedbackChoice, feedbackSnapshot, ratedAnswer } from '#assistant/feedback'
+import { periodsOf, personRef } from '#assistant/insights'
 import { totalsBy } from '#assistant/usage'
 import type { ToolContext } from '#assistant/types'
-
-/** The start of a CASE: the new rating isn't the one saved. */
-const FLIPPED = 'case when assistant_feedback.rating <> excluded.rating'
-
-/** The period of the last `days` days and the same number of days before it. */
-export function periodsOf(days: number, now = DateTime.now()) {
-  const current: Period = { from: now.minus({ days }), to: now }
-  const previous: Period = { from: now.minus({ days: days * 2 }), to: current.from }
-  return { current, previous }
-}
-
-/** A person as the insights show them. */
-export function personRef(user: User | undefined) {
-  return user
-    ? { id: user.id, name: user.name, email: user.email, avatarUrl: user.avatarUrl }
-    : null
-}
 
 /**
  * 👍/👎 on Pipo's answers: each person rates their own; managers see the
@@ -66,52 +43,20 @@ export default class AssistantFeedbackService {
       ctx.user.id,
       conversationId
     )
-    if (!conversation) throw new AppException('Conversa não encontrada.', 404, 'E_NOT_FOUND')
     const messages = conversation.uiMessages
     const index = ratedAnswer(messages, messageId)
     const choice = feedbackChoice(input.rating, input.reasons, input.comment ?? null)
     const facts = answerFacts(messages[index])
-    const now = new Date()
-
-    await db
-      .table('assistant_feedback')
-      .insert({
-        store_id: ctx.store.id,
-        user_id: ctx.user.id,
-        conversation_id: conversation.id,
-        message_id: messageId,
-        rating: choice.rating,
-        reasons: JSON.stringify(choice.reasons),
-        comment: choice.comment,
-        snapshot: JSON.stringify(feedbackSnapshot(messages, index)),
-        model: facts.model,
-        effort: facts.effort,
-        page: facts.page?.slice(0, 60) ?? null,
-        prompt_version: facts.promptVersion,
-        tools: JSON.stringify(facts.tools),
-        status: AssistantFeedbackStatus.NEW,
-        created_at: now,
-        updated_at: now,
-      })
-      .onConflict(['conversation_id', 'message_id'])
-      .merge({
-        rating: choice.rating,
-        reasons: JSON.stringify(choice.reasons),
-        comment: choice.comment,
-        // The answer may have grown since (an approval continues it).
-        snapshot: db.raw('excluded.snapshot'),
-        model: db.raw('excluded.model'),
-        effort: db.raw('excluded.effort'),
-        page: db.raw('excluded.page'),
-        prompt_version: db.raw('excluded.prompt_version'),
-        tools: db.raw('excluded.tools'),
-        // Changed its mind: someone needs to look again, from scratch.
-        status: db.raw(`${FLIPPED} then excluded.status else assistant_feedback.status end`),
-        review_note: db.raw(`${FLIPPED} then null else assistant_feedback.review_note end`),
-        reviewed_by_id: db.raw(`${FLIPPED} then null else assistant_feedback.reviewed_by_id end`),
-        reviewed_at: db.raw(`${FLIPPED} then null else assistant_feedback.reviewed_at end`),
-        updated_at: now,
-      })
+    await this.feedback.upsertForMessage({
+      storeId: ctx.store.id,
+      userId: ctx.user.id,
+      conversationId: conversation.id,
+      messageId,
+      ...choice,
+      snapshot: feedbackSnapshot(messages, index),
+      ...facts,
+      page: facts.page?.slice(0, 60) ?? null,
+    })
     return choice
   }
 
@@ -122,7 +67,6 @@ export default class AssistantFeedbackService {
       ctx.user.id,
       conversationId
     )
-    if (!conversation) throw new AppException('Conversa não encontrada.', 404, 'E_NOT_FOUND')
     const row = await this.feedback.findForMessageInStore(ctx.store.id, conversation.id, messageId)
     // Already gone: the same answer as removing it (a repeated request).
     await row?.delete()

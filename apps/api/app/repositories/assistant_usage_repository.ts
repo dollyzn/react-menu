@@ -1,5 +1,6 @@
 import db from '@adonisjs/lucid/services/db'
-import type { Period } from '#repositories/assistant_feedback_repository'
+import type { DateTime } from 'luxon'
+import type { Period } from '#assistant/insights'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 
 /** Token sums as selected columns. */
@@ -59,18 +60,16 @@ export default class AssistantUsageRepository {
     return await this.#byPerson(period)
   }
 
-  /** Usage per store and model. */
-  async byStore(period: Period) {
-    const rows = await this.#inPeriod(period)
-      .select('store_id', 'model', ...tokenColumns())
-      .select(db.raw('count(distinct user_id)::int as people'))
-      .groupBy('store_id', 'model')
-    return rows.map((row) => ({
-      storeId: String(row.store_id),
-      model: String(row.model),
-      people: Number(row.people),
-      ...sumsOf(row),
-    }))
+  /** Usage per model of a store since a moment (the cost estimate of the settings). */
+  async byModelInStore(storeId: string, since: DateTime) {
+    const rows = await db
+      .from('assistant_usages')
+      .where('store_id', storeId)
+      .where('created_at', '>=', since.toJSDate())
+      .select('model', ...tokenColumns())
+      .groupBy('model')
+      .orderBy('model')
+    return rows.map((row) => ({ model: String(row.model), ...sumsOf(row) }))
   }
 
   /** Usage per business day, store and model (the daily cost). */

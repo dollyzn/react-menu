@@ -339,6 +339,18 @@ test.group('Assistant feedback', (group) => {
       .qs({ search: '%', page: 1 })
       .loginAs(admin)
     assert.lengthOf(wildcard.body().data, 0)
+    // Oldest or newest first (anything else is ignored), and one store's only.
+    const ids = async (qs: Record<string, unknown>) => {
+      const page = await client.get('/api/v1/admin/assistant/feedback').qs(qs).loginAs(admin)
+      page.assertStatus(200)
+      return page.body().data.map((entry: any) => entry.id)
+    }
+    const newest = await ids({ page: 1 })
+    assert.lengthOf(newest, 2)
+    assert.deepEqual(await ids({ page: 1, sort: 'createdAt:asc' }), [...newest].reverse())
+    assert.deepEqual(await ids({ page: 1, sort: 'question:asc' }), newest)
+    const otherStore = await ids({ page: 1, storeId: other.store.id })
+    assert.deepEqual(otherStore, [newest[0]])
 
     const detail = await client.get(`/api/v1/admin/assistant/feedback/${row.id}`).loginAs(admin)
     assert.include(JSON.stringify(detail.body().data.snapshot.answer), 'Pronto.')

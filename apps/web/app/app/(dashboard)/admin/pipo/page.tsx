@@ -2,11 +2,12 @@
 
 import { Suspense, useState } from "react";
 import { BarChart3, ShieldAlert, ThumbsUp, Users } from "lucide-react";
-import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { PageHeader } from "@/components/app/layout/page-header";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import { PAGE_TAB_PANEL, PageTabsList } from "@/components/app/layout/page-tabs";
 import { useSession } from "@/contexts/session-provider";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { useQueryParam } from "@/hooks/use-query-param";
@@ -24,8 +25,6 @@ const TABS = [
 type Tab = (typeof TABS)[number]["value"];
 const isTab = (value: string | null): value is Tab => TABS.some((tab) => tab.value === value);
 
-const TAB_CLASS =
-  "flex flex-col gap-4 text-base animate-in fade-in-0 duration-300 ease-out data-[activation-direction=right]:slide-in-from-right-4 data-[activation-direction=left]:slide-in-from-left-4 motion-reduce:animate-none";
 
 function PipoAdmin() {
   const [tabParam, setTabParam] = useQueryParam("aba");
@@ -39,28 +38,14 @@ function PipoAdmin() {
   return (
     <>
       <Tabs value={tab} onValueChange={(value) => setTabParam(value === "visao-geral" ? null : String(value))} className="gap-4">
-        <div className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0">
-          <TabsList variant="line" className="relative w-max min-w-full justify-start border-b">
-            {TABS.map(({ value, label, icon: Icon }) => (
-              <TabsTrigger
-                key={value}
-                value={value}
-                className="flex-none px-3 transition-colors after:hidden data-active:text-primary dark:data-active:text-primary"
-              >
-                <Icon className="max-sm:hidden" />
-                {label}
-              </TabsTrigger>
-            ))}
-            <TabsPrimitive.Indicator className="absolute bottom-[-1px] left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-primary transition-[translate,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" />
-          </TabsList>
-        </div>
-        <TabsContent value="visao-geral" className={TAB_CLASS}>
+        <PageTabsList tabs={TABS} />
+        <TabsContent value="visao-geral" className={cn("flex flex-col gap-4", PAGE_TAB_PANEL)}>
           <OverviewTab onReview={() => setTabParam("avaliacoes")} />
         </TabsContent>
-        <TabsContent value="avaliacoes" keepMounted={reviewsVisited} className={TAB_CLASS}>
+        <TabsContent value="avaliacoes" keepMounted={reviewsVisited} className={cn("flex flex-col gap-4", PAGE_TAB_PANEL)}>
           <FeedbackTab onOpen={(id) => setOpened(id)} />
         </TabsContent>
-        <TabsContent value="uso" className={TAB_CLASS}>
+        <TabsContent value="uso" className={cn("flex flex-col gap-4", PAGE_TAB_PANEL)}>
           <UsageTab />
         </TabsContent>
       </Tabs>

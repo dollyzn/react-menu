@@ -3,12 +3,20 @@ import { inject } from '@adonisjs/core'
 import { messageOnly, ok, updated } from '#helpers/api_response'
 import AssistantAdminService from '#services/assistant_admin_service'
 import {
-  assistantFeedbackListValidator,
+  assistantFeedbackFiltersValidator,
   assistantFeedbackReviewValidator,
   assistantPeriodValidator,
 } from '#validators/assistant'
 import { uuidValidator } from '#validators/common'
-import { searchText, wantsFacets } from '#helpers/query_string_parser'
+import {
+  parsePagination,
+  parseSort,
+  pickQueryFilters,
+  searchText,
+  wantsFacets,
+} from '#helpers/query_string_parser'
+
+const FEEDBACK_FILTERS = ['rating', 'status', 'reasons', 'model', 'storeId'] as const
 
 /** Super users: Pipo's ratings, their review and usage across stores (see the routes). */
 @inject()
@@ -26,20 +34,22 @@ export default class AdminAssistantController {
   }
 
   async index({ request }: HttpContext) {
-    const qs = request.qs()
-    // Repeated keys are filters with several values; one value is a list too.
-    const list = (value: unknown) => (value === undefined ? undefined : [value].flat())
-    const filters = await assistantFeedbackListValidator.validate({
-      ...qs,
-      rating: list(qs.rating),
-      status: list(qs.status),
-      reasons: list(qs.reasons),
-      model: list(qs.model),
-      sort: [qs.sort].flat()[0],
-      search: searchText(qs.search),
-      facets: wantsFacets(qs),
+    const q = request.qs()
+    // One value or several, each filter is a list.
+    const lists = Object.entries(pickQueryFilters(q, FEEDBACK_FILTERS)).map(
+      ([key, value]) => [key, [value].flat()] as const
+    )
+    const { storeId, ...filters } = await assistantFeedbackFiltersValidator.validate({
+      ...Object.fromEntries(lists),
+      search: searchText(q.search),
     })
-    const { data, meta } = await this.admin.list(filters)
+    const { data, meta } = await this.admin.list({
+      ...filters,
+      storeId: storeId?.[0],
+      ...parsePagination(q),
+      sort: parseSort(q, { createdAt: 'created_at' }),
+      facets: wantsFacets(q),
+    })
     return ok(data, meta)
   }
 

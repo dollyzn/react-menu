@@ -31,6 +31,7 @@ import AssistantConversation from '#models/assistant_conversation'
 import AssistantUsage from '#models/assistant_usage'
 import AssistantConversationRepository from '#repositories/assistant_conversation_repository'
 import AssistantFeedbackRepository from '#repositories/assistant_feedback_repository'
+import AssistantUsageRepository from '#repositories/assistant_usage_repository'
 import type Store from '#models/store'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import env from '#start/env'
@@ -131,7 +132,8 @@ export default class AssistantService {
   constructor(
     private models: AssistantModels,
     private conversations: AssistantConversationRepository,
-    private feedback: AssistantFeedbackRepository
+    private feedback: AssistantFeedbackRepository,
+    private usageRows: AssistantUsageRepository
   ) {}
 
   async status(store: Store): Promise<AssistantStatus> {
@@ -211,31 +213,15 @@ export default class AssistantService {
     const now = DateTime.now().setZone(BUSINESS_TIMEZONE)
     const offered = store.assistantModels ?? []
     const period = async (since: DateTime): Promise<AssistantCostPeriod> => {
-      const rows = await db
-        .from('assistant_usages')
-        .where('store_id', store.id)
-        .where('created_at', '>=', since.toUTC().toISO()!)
-        .select('model', db.raw('count(*) filter (where question) as requests'))
-        .sum('input_tokens as input')
-        .sum('output_tokens as output')
-        .sum('reasoning_tokens as reasoning')
-        .sum('cache_read_tokens as cached')
-        .sum('cache_write_tokens as written')
-        .groupBy('model')
-        .orderBy('model')
+      const rows = await this.usageRows.byModelInStore(store.id, since)
       let total = 0
       let partial = false
       const models = rows.map((row) => {
-        const tokens = {
-          input: Number(row.input ?? 0),
-          output: Number(row.output ?? 0),
-          reasoning: Number(row.reasoning ?? 0),
-          cachedInput: Number(row.cached ?? 0),
-        }
-        const cost = usageCost(String(row.model), tokens, Number(row.written ?? 0), offered)
-        if (cost === null) partial ||= tokens.input + tokens.output > 0
+        const cost = usageCost(row.model, row.tokens, row.cacheWrite, offered)
+        if (cost === null) partial ||= row.tokens.input + row.tokens.output > 0
         else total += cost
-        return { id: row.model as string, requests: Number(row.requests), tokens, cost }
+        // `requests` here are the questions asked (an approval's continuation doesn't count).
+        return { id: row.model, requests: row.questions, tokens: row.tokens, cost }
       })
       return { total, partial, models }
     }
@@ -311,9 +297,7 @@ export default class AssistantService {
 
   /** Another person's or another store's conversation doesn't exist for you. */
   async #own(ctx: ToolContext, id: string) {
-    const row = await this.conversations.findOwnInStore(ctx.store.id, ctx.user.id, id)
-    if (!row) throw new AppException('Conversa não encontrada.', 404, 'E_NOT_FOUND')
-    return row
+    return await this.conversations.findOwnInStore(ctx.store.id, ctx.user.id, id)
   }
 
   /**
