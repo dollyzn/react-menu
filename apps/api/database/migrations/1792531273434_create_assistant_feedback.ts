@@ -49,9 +49,10 @@ export default class extends BaseSchema {
     })
 
     // A conversation deleted by any path (the person, their account removed)
-    // takes the answers kept with its ratings; the ratings stay.
+    // takes the answers kept with its ratings; the ratings stay. OR REPLACE:
+    // migration:fresh drops the tables but not the functions.
     this.schema.raw(`
-      CREATE FUNCTION assistant_feedback_forget_conversation() RETURNS trigger AS $$
+      CREATE OR REPLACE FUNCTION assistant_feedback_forget_conversation() RETURNS trigger AS $$
       BEGIN
         UPDATE assistant_feedback
           SET snapshot = NULL, comment = NULL, updated_at = now()
