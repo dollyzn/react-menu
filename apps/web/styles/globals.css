@@ -324,3 +324,110 @@
     display: none;
   }
 }
+
+/*
+ * The assistant's steps while they run (components/app/assistant/assistant-message.tsx):
+ * only the summary line ("Pensando": its sparkles, the same icon it keeps when
+ * done) and the rail move; the step rows stay still (their title shimmers), so
+ * nothing starts and stops as steps arrive. Transforms and opacity only.
+ * Still with reduced motion.
+ */
+@layer components {
+  /* "Pensando": the sparkles twinkle one after the other. */
+  .step-twinkle svg > * {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: step-twinkle 1.6s ease-in-out infinite;
+  }
+  .step-twinkle svg > :nth-child(2) {
+    animation-delay: 0.4s;
+  }
+  .step-twinkle svg > :nth-child(3) {
+    animation-delay: 0.8s;
+  }
+  .step-twinkle svg > :nth-child(4) {
+    animation-delay: 1.2s;
+  }
+  /* The rail that links the steps: a light runs down it while the turn goes on. */
+  .step-rail {
+    position: relative;
+  }
+  .step-rail::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -1px;
+    width: 1px;
+    height: 40%;
+    background: linear-gradient(to bottom, transparent, var(--primary), transparent);
+    animation: step-rail 1.8s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+  /* Before the first step: three dots. */
+  .step-dots {
+    display: flex;
+    gap: 2px;
+  }
+  .step-dots > span {
+    width: 3px;
+    height: 3px;
+    border-radius: 9999px;
+    background: currentColor;
+    animation: step-dot 1.2s ease-in-out infinite;
+  }
+  .step-dots > span:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+  .step-dots > span:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .step-twinkle svg > *,
+    .step-rail::before,
+    .step-dots > span {
+      animation: none;
+    }
+    .step-rail::before {
+      display: none;
+    }
+  }
+}
+
+@keyframes step-twinkle {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes step-rail {
+  /* Its own height is 40% of the rail: 150% takes it to the bottom. */
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  20%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(150%);
+    opacity: 0;
+  }
+}
+@keyframes step-dot {
+  0%,
+  70%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  35% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}

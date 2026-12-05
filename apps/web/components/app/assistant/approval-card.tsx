@@ -1,7 +1,8 @@
 "use client";
 
 import { ArrowRight, Check, ChevronRight, ShieldQuestion, TriangleAlert, X } from "lucide-react";
-import type { AssistantApprovalPreview } from "@react-menu/contracts";
+import type { AssistantApprovalPreview, AssistantStockEntry } from "@react-menu/contracts";
+import { STOCK_TYPE, stockKinds, stockRows } from "./stock-entries";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
@@ -21,14 +22,14 @@ import { formatCurrencyBRL } from "@/utils/string";
 import { formatDay } from "@/lib/report-period";
 import { formatQuantity } from "@/utils/units";
 
-const STOCK_TYPE = { purchase: "Compra", waste: "Perda", adjustment: "Contagem" } as const;
-
 function titleOf(preview: AssistantApprovalPreview) {
   switch (preview.kind) {
     case "update_items":
       return preview.rows.length === 1 ? `Alterar ${preview.rows[0].name}` : `Alterar ${preview.rows.length} itens`;
-    case "record_stock":
-      return `${STOCK_TYPE[preview.type]} de ${preview.name}`;
+    case "record_stock": {
+      const rows = stockRows(preview);
+      return rows.length === 1 ? `${STOCK_TYPE[rows[0].type]} de ${rows[0].name}` : `${stockKinds(rows)} de ${rows.length} insumos`;
+    }
     case "create_menu_items": {
       const items = preview.categories.reduce((sum, category) => sum + category.items.length, 0);
       return `Criar ${items} ${items === 1 ? "item" : "itens"} no cardápio`;
@@ -66,8 +67,11 @@ function descriptionOf(preview: AssistantApprovalPreview) {
   switch (preview.kind) {
     case "update_items":
       return `${preview.summary}. O cardápio online e o PDV mudam na hora.`;
-    case "record_stock":
-      return preview.note ?? "Entra no histórico do insumo.";
+    case "record_stock": {
+      const rows = stockRows(preview);
+      if (rows.length === 1) return rows[0].note ?? "Entra no histórico do insumo.";
+      return "Tudo ou nada: entram juntos no histórico de cada insumo.";
+    }
     case "create_menu_items":
       return "Os itens entram pausados e sem foto: revise e ative em Itens.";
     case "store_status":
@@ -122,6 +126,20 @@ function descriptionOf(preview: AssistantApprovalPreview) {
         .join(" ");
     }
   }
+}
+
+/** "0 g → 1.000 g (+1.000 g)", or "(contado)" for a count. */
+function StockChange({ row }: { row: Omit<AssistantStockEntry, "ingredientId"> }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 tabular-nums">
+      <span className="text-muted-foreground">{formatQuantity(row.before, row.unit)}</span>
+      <ArrowRight className="size-3 text-muted-foreground" />
+      <span className="font-medium">{formatQuantity(row.after, row.unit)}</span>
+      <span className="text-muted-foreground">
+        ({row.type === "adjustment" ? "contado" : `${row.type === "waste" ? "−" : "+"}${formatQuantity(row.quantity, row.unit)}`})
+      </span>
+    </span>
+  );
 }
 
 function PriceChange({ before, after }: { before: number; after: number }) {
@@ -275,17 +293,30 @@ function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
           </TableBody>
         </Table>
       );
-    case "record_stock":
+    case "record_stock": {
+      const rows = stockRows(preview);
+      if (rows.length === 1) return <StockChange row={rows[0]} />;
       return (
-        <div className="flex items-center gap-2 text-sm tabular-nums">
-          <span className="text-muted-foreground">{formatQuantity(preview.before, preview.unit)}</span>
-          <ArrowRight className="size-3.5 text-muted-foreground" />
-          <span className="font-medium">{formatQuantity(preview.after, preview.unit)}</span>
-          <span className="text-xs text-muted-foreground">
-            ({preview.type === "adjustment" ? "contado" : `${preview.type === "waste" ? "−" : "+"}${formatQuantity(preview.quantity, preview.unit)}`})
-          </span>
-        </div>
+        <Table className="text-xs">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Insumo</TableHead>
+              <TableHead>Estoque</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((row) => (
+              <TableRow key={row.name}>
+                <TableCell className="max-w-36 truncate font-medium">{row.name}</TableCell>
+                <TableCell>
+                  <StockChange row={row} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       );
+    }
     case "store_status":
     case "pickup_time":
       return null;

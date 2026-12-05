@@ -6,6 +6,8 @@ import type { AssistantStockForecast, AssistantStockStatus } from '@react-menu/c
 import StockMovementType from '#enums/stock_movement_type'
 import Ingredient from '#models/ingredient'
 import InventoryService from '#services/inventory_service'
+import IngredientRepository from '#repositories/ingredient_repository'
+import { assertOneEntryPerIngredient, stockAfter } from '#inventory/movements'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import {
   type ToolDefinition,
@@ -33,7 +35,7 @@ const STOCK_ORDER: Record<AssistantStockStatus, number> = { out: 0, short: 1, lo
 export const stockForecast: ToolDefinition = {
   name: 'stock_forecast',
   description:
-    'Estoque de cada insumo agora e quanto vai precisar nos próximos dias, se as vendas repetirem um período base (ex.: base = o último sábado, days = 1 para "vai faltar algo no sábado?"). Status: out (acabou), short (não dá para o período), low (fica abaixo do mínimo), ok.',
+    'Estoque de cada insumo agora e quanto vai precisar nos próximos dias, se as vendas repetirem um período base (ex.: base = o último sábado, days = 1 para "vai faltar algo no sábado?"). Sem um dia pedido, use os últimos 7 dias como base. Status: out (acabou), short (não dá para o período), low (fica abaixo do mínimo), ok. base.consumed false: nada foi consumido na base (loja fechada, sem vendas): a previsão não diz nada; diga isso e tente outra base.',
   inputSchema: object(
     {
       baseFrom: dateField('Primeiro dia do período usado como base de consumo.'),
@@ -48,7 +50,7 @@ export const stockForecast: ToolDefinition = {
     const base = period(input.baseFrom, input.baseTo)
     const empty = {
       enabled: false,
-      base: { from: base.from, to: base.to, days: base.days },
+      base: { from: base.from, to: base.to, days: base.days, consumed: false },
       days: input.days,
       ingredients: [],
     }
@@ -71,6 +73,7 @@ export const stockForecast: ToolDefinition = {
     const consumed = new Map(used.map((row) => [Number(row.ingredient_id), Number(row.consumed)]))
     return {
       ...empty,
+      base: { ...empty.base, consumed: [...consumed.values()].some((value) => value > 0) },
       enabled: true,
       ingredients: ingredients
         .map((ingredient) => {
@@ -106,72 +109,105 @@ export const stockForecast: ToolDefinition = {
 
 const recordStockInput = vine.create(
   vine.object({
-    ingredientId: vine.number().withoutDecimals().positive(),
-    type: vine.enum([
-      StockMovementType.PURCHASE,
-      StockMovementType.WASTE,
-      StockMovementType.ADJUSTMENT,
-    ]),
-    quantity: vine.number().min(0).max(1_000_000),
-    note: vine.string().trim().maxLength(200).optional(),
+    movements: vine
+      .array(
+        vine.object({
+          ingredientId: vine.number().withoutDecimals().positive(),
+          type: vine.enum([
+            StockMovementType.PURCHASE,
+            StockMovementType.WASTE,
+            StockMovementType.ADJUSTMENT,
+          ]),
+          quantity: vine.number().min(0).max(1_000_000),
+          note: vine.string().trim().maxLength(200).optional(),
+        })
+      )
+      .minLength(1)
+      .maxLength(50),
   })
 )
+
+function isLegacyEntry(input: unknown) {
+  return (
+    typeof input === 'object' &&
+    input !== null &&
+    !('movements' in input) &&
+    'ingredientId' in input
+  )
+}
 
 export const recordStock: ToolDefinition = {
   name: 'record_stock',
   description:
-    'Lança uma movimentação de estoque de um insumo: purchase (compra: soma), waste (perda: tira) ou adjustment (contagem: o estoque passa a ser a quantidade). Pede aprovação. O id do insumo vem de stock_forecast. Quantidade na unidade do insumo.',
+    'Lança movimentações de estoque, uma por insumo: purchase (compra: soma), waste (perda: tira) ou adjustment (contagem: o estoque passa a ser a quantidade). Tudo o que a pessoa pediu vai numa chamada só (uma lista em movements): ela aprova ou recusa de uma vez. Os ids dos insumos vêm de stock_forecast. Quantidade na unidade do insumo (1 kg de um insumo em g = 1000).',
   inputSchema: object(
     {
-      ingredientId: { type: 'integer' },
-      type: { type: 'string', enum: ['purchase', 'waste', 'adjustment'] },
-      quantity: { type: 'number', description: 'Na unidade do insumo (kg, un, l...).' },
-      note: { type: 'string', description: 'Opcional: observação ("compra no atacado").' },
+      movements: {
+        type: 'array',
+        items: object(
+          {
+            ingredientId: { type: 'integer' },
+            type: { type: 'string', enum: ['purchase', 'waste', 'adjustment'] },
+            quantity: { type: 'number', description: 'Na unidade do insumo (g, kg, un, l...).' },
+            note: { type: 'string', description: 'Opcional: observação ("compra no atacado").' },
+          },
+          ['ingredientId', 'type', 'quantity']
+        ),
+      },
     },
-    ['ingredientId', 'type', 'quantity']
+    ['movements']
   ),
-  validate: (input) => recordStockInput.validate(input),
+  // A card saved before entries came in a list asked for one entry: approving it records that one.
+  validate: (input) =>
+    recordStockInput.validate(isLegacyEntry(input) ? { movements: [input] } : input),
   roles: managers,
   approval: {
     async preview(input: Infer<typeof recordStockInput>, ctx, toolCallId) {
-      const ingredient = await Ingredient.query()
-        .where({ storeId: ctx.store.id, id: input.ingredientId })
-        .first()
-      if (!ingredient) throw new ToolError('Insumo não encontrado nesta loja.')
-      const before = ingredient.stockQuantity
-      const after =
-        input.type === StockMovementType.PURCHASE
-          ? before + input.quantity
-          : input.type === StockMovementType.WASTE
-            ? before - input.quantity
-            : input.quantity
+      assertOneEntryPerIngredient(input.movements)
+      const ids = input.movements.map((entry) => entry.ingredientId)
+      const repo = await app.container.make(IngredientRepository)
+      const ingredients = await repo.findManyInStore(ctx.store.id, ids)
+      const byId = new Map(ingredients.map((ingredient) => [ingredient.id, ingredient]))
+      const missing = ids.filter((id) => !byId.has(id))
+      if (missing.length) {
+        throw new ToolError(`Insumos não encontrados nesta loja: ${missing.join(', ')}`)
+      }
       return {
         preview: {
           kind: 'record_stock',
           toolCallId,
-          name: ingredient.name,
-          unit: ingredient.unit,
-          type: input.type,
-          quantity: input.quantity,
-          before,
-          after: round3(after),
-          note: input.note ?? null,
+          rows: input.movements.map((entry) => {
+            const ingredient = byId.get(entry.ingredientId)!
+            return {
+              ingredientId: ingredient.id,
+              name: ingredient.name,
+              unit: ingredient.unit,
+              type: entry.type,
+              quantity: entry.quantity,
+              before: ingredient.stockQuantity,
+              after: stockAfter(entry.type, entry.quantity, ingredient.stockQuantity),
+              note: entry.note ?? null,
+            }
+          }),
         },
+        // Nothing to compare: orders keep moving the stock, and a purchase adds whatever it was.
         state: null,
       }
     },
     async apply(input: Infer<typeof recordStockInput>, ctx) {
       const inventory = await app.container.make(InventoryService)
-      const ingredient = await inventory.recordMovement(
+      // All or nothing.
+      const ingredients = await inventory.recordMovements(
         ctx.store.id,
-        input.ingredientId,
-        { type: input.type, quantity: input.quantity, note: input.note ?? 'Pelo assistente' },
+        input.movements.map((entry) => ({ ...entry, note: entry.note ?? 'Pelo assistente' })),
         ctx.user.id
       )
       return {
-        name: ingredient.name,
-        unit: ingredient.unit,
-        stockQuantity: ingredient.stockQuantity,
+        recorded: ingredients.map((ingredient) => ({
+          name: ingredient.name,
+          unit: ingredient.unit,
+          stockQuantity: ingredient.stockQuantity,
+        })),
       }
     },
   },

@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useRef, useState } from "react";
-import { Check, CircleX, Copy, Lightbulb, LoaderCircle, RefreshCw, ShieldQuestion, Sparkles } from "lucide-react";
+import { Check, CircleX, Copy, Lightbulb, RefreshCw, ShieldQuestion, Sparkles } from "lucide-react";
 import { Streamdown } from "streamdown";
 import type { AssistantApprovalPreview } from "@react-menu/contracts";
 import { PhotoAttachment } from "./photo-attachment";
@@ -21,8 +21,8 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import { useCopied } from "@/hooks/use-copied";
+import { seconds, type StepPart, traceSummary } from "./trace-summary";
 import {
-  type AssistantPart,
   type AssistantToolPart,
   type AssistantUIMessage,
   isToolPart,
@@ -49,11 +49,6 @@ export const Markdown = memo(function Markdown({ children, streaming }: { childr
   );
 });
 
-/** "4s", "1min 12s". */
-const seconds = (ms: number) => {
-  const total = Math.max(1, Math.round(ms / 1000));
-  return total < 60 ? `${total}s` : `${Math.floor(total / 60)}min ${total % 60}s`;
-};
 
 const textOf = (message: AssistantUIMessage) =>
   message.parts
@@ -66,13 +61,16 @@ const textOf = (message: AssistantUIMessage) =>
  * One thought of the model: providers send summaries that start with a bold
  * heading ("**Checking the stock**"), which becomes the step's title.
  */
-function ReasoningStep({ text, running, ms }: { text: string; running: boolean; ms?: number }) {
+// Memoized: a finished thought doesn't render again with every chunk of the next.
+const ReasoningStep = memo(function ReasoningStep({ text, running, ms }: { text: string; running: boolean; ms?: number }) {
   const heading = text.trim().match(/^\*\*(.+?)\*\*\s*/);
   const title = heading?.[1] ?? (running ? "Pensando" : "Pensou");
   const body = (heading ? text.trim().slice(heading[0].length) : text).trim();
   const line = (
     <TraceLine status={running ? "running" : undefined}>
-      <TraceIcon>{running ? <LoaderCircle className="animate-spin" /> : <Lightbulb />}</TraceIcon>
+      <TraceIcon>
+        <Lightbulb />
+      </TraceIcon>
       <TraceTitle>{title}</TraceTitle>
       {!running && ms !== undefined && <TraceDescription>{seconds(ms)}</TraceDescription>}
     </TraceLine>
@@ -86,28 +84,34 @@ function ReasoningStep({ text, running, ms }: { text: string; running: boolean; 
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
-}
+});
 
-type StepPart = (AssistantPart & { type: "reasoning" }) | AssistantToolPart;
 
 /**
  * The steps of a turn (Chain of Thought pattern): one summary line, "Pensou
  * em 3 passos", that opens into each thought and tool call; open while it
- * runs. Without any thinking, the tool lines show by themselves.
+ * runs. Without any thinking, the tool lines show by themselves (the same
+ * tree, without the summary line: a first thought arriving later doesn't
+ * remount them).
+ *
+ * `active`: the reply is streaming and nothing came after these steps yet.
+ * It stays "Pensando" (and open) between one step and the next, when no part
+ * is running for a moment, and closes once, when the answer starts.
  */
 function ChainOfThought({
   parts,
   streaming,
+  active,
   timeOf,
 }: {
   parts: StepPart[];
   streaming: boolean;
+  active: boolean;
   /** How long a thought took (server-timed, from the message's metadata). */
   timeOf: (part: StepPart) => number | undefined;
 }) {
   const [open, setOpen] = useState<boolean>();
   const steps = parts.filter((part) => part.type !== "reasoning" || part.text.trim() || (streaming && part.state === "streaming"));
-  const thoughts = steps.filter((part) => part.type === "reasoning").length;
   const rows = steps.map((part, index) =>
     part.type === "reasoning" ? (
       <ReasoningStep key={index} text={part.text} running={streaming && part.state === "streaming"} ms={timeOf(part)} />
@@ -115,28 +119,23 @@ function ChainOfThought({
       <ToolRow key={part.toolCallId} part={part} streaming={streaming} />
     )
   );
-  if (thoughts === 0) return <Trace>{rows}</Trace>;
 
-  const running =
-    streaming &&
-    steps.some((part) =>
-      part.type === "reasoning" ? part.state === "streaming" : part.state === "input-streaming" || part.state === "input-available"
-    );
-  const waiting = steps.some((part) => part.type !== "reasoning" && part.state === "approval-requested");
-  const thinking = steps.reduce((sum, part) => sum + (part.type === "reasoning" ? (timeOf(part) ?? 0) : 0), 0);
-  const count = `${steps.length} ${steps.length === 1 ? "passo" : "passos"}`;
-  const title = running ? "Pensando" : thinking > 0 ? `Pensou por ${seconds(thinking)}` : `Pensou em ${count}`;
+  const { summary, running, openByDefault, title, detail } = traceSummary(steps, active, timeOf);
+  // Tool calls alone: their rows by themselves, nothing to fold.
+  if (!summary) return <Trace>{rows}</Trace>;
   return (
     <Trace>
-      <TraceCollapsible open={open ?? (running || waiting)} onOpenChange={setOpen}>
+      <TraceCollapsible open={open ?? openByDefault} onOpenChange={setOpen}>
         <TraceCollapsibleTrigger>
-          <TraceLine status={running ? "running" : undefined}>
-            <TraceIcon>{running ? <LoaderCircle className="animate-spin" /> : <Sparkles />}</TraceIcon>
-            <TraceTitle>{title}</TraceTitle>
-            {!running && thinking > 0 && <TraceDescription>{count}</TraceDescription>}
-          </TraceLine>
-        </TraceCollapsibleTrigger>
-        <TraceCollapsibleContent keepMounted className="pl-3">
+            <TraceLine status={running ? "running" : undefined}>
+              <TraceIcon className={cn(running && "step-twinkle")}>
+                <Sparkles />
+              </TraceIcon>
+              <TraceTitle>{title}</TraceTitle>
+              {detail && <TraceDescription>{detail}</TraceDescription>}
+            </TraceLine>
+          </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent keepMounted className={cn("pl-3", running && "step-rail")}>
           <Trace>{rows}</Trace>
         </TraceCollapsibleContent>
       </TraceCollapsible>
@@ -150,7 +149,11 @@ export function ThinkingLine() {
     <Trace>
       <TraceLine status="running">
         <TraceIcon>
-          <LoaderCircle className="animate-spin" />
+          <span className="step-dots">
+            <span />
+            <span />
+            <span />
+          </span>
         </TraceIcon>
         <TraceTitle>Pensando</TraceTitle>
       </TraceLine>
@@ -247,7 +250,7 @@ function ToolRow({ part, streaming }: { part: AssistantToolPart; streaming: bool
   // input-streaming / input-available / approved and running.
   return (
     <TraceLine status={streaming ? "running" : "error"}>
-      <TraceIcon>{streaming ? <LoaderCircle className="animate-spin" /> : <CircleX />}</TraceIcon>
+      <TraceIcon>{streaming ? <Icon /> : <CircleX />}</TraceIcon>
       <TraceTitle>{streaming ? label.running : `Interrompido: ${label.running.toLowerCase()}`}</TraceTitle>
       {description}
     </TraceLine>
@@ -380,7 +383,12 @@ export function AssistantMessage({
           return (
             <div key={index} className="flex min-w-0 flex-col gap-3">
               <div data-share-skip className="contents">
-                <ChainOfThought parts={segment.parts} streaming={streaming} timeOf={timeOf} />
+                <ChainOfThought
+                  parts={segment.parts}
+                  streaming={streaming}
+                  active={streaming && index === segments.length - 1}
+                  timeOf={timeOf}
+                />
               </div>
               {tools.map((part) => {
                 const preview = previewOf(message, part.toolCallId);

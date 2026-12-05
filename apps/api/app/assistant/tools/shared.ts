@@ -18,7 +18,7 @@ export const MAX_DAYS = 366
 
 export { moneyOf as money } from '#helpers/money'
 
-export const round3 = (value: number) => Math.round(value * 1000) / 1000
+export { roundQuantity as round3 } from '#inventory/movements'
 
 export const isoDate = vine
   .string()

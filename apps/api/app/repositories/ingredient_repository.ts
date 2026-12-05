@@ -74,6 +74,29 @@ export default class IngredientRepository {
     return ingredient
   }
 
+  /** Those of `ids` that belong to the store (others are left out). */
+  async findManyInStore(storeId: string, ids: number[]) {
+    if (ids.length === 0) return []
+    return await this.query().where('storeId', storeId).whereIn('id', ids)
+  }
+
+  /**
+   * Those of `ids` in the store, locked for the transaction in id order (the
+   * order new orders lock them in: two writers never wait on each other).
+   * Missing ones refuse with 404.
+   */
+  async lockManyInStore(storeId: string, ids: number[], trx: TransactionClientContract) {
+    const rows = await this.query({ client: trx })
+      .where('storeId', storeId)
+      .whereIn('id', ids)
+      .orderBy('id')
+      .forUpdate()
+    if (rows.length !== new Set(ids).size) {
+      throw new AppException('Ingrediente não encontrado', 404)
+    }
+    return new Map(rows.map((row) => [row.id, row]))
+  }
+
   /** Ids of `ids` that belong to the store. */
   async idsInStore(storeId: string, ids: number[], trx?: TransactionClientContract) {
     if (ids.length === 0) return []

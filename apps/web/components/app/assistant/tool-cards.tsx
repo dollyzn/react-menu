@@ -228,7 +228,11 @@ export function StockCard({ data }: { data: AssistantStockForecast }) {
   return (
     <ResultCard
       title={`Estoque para ${data.days === 1 ? "1 dia" : `${data.days} dias`}`}
-      description={`Consumo como em ${period(data.base.from, data.base.to)} · ${attention.length} de ${data.ingredients.length} insumos pedem atenção`}
+      description={
+        data.base.consumed === false
+          ? `Nada foi consumido em ${period(data.base.from, data.base.to)}: a coluna "Precisa" não diz nada`
+          : `Consumo como em ${period(data.base.from, data.base.to)} · ${attention.length} de ${data.ingredients.length} insumos pedem atenção`
+      }
     >
       <Table className="text-xs">
         <TableHeader>

@@ -192,8 +192,10 @@ export type AssistantTools = {
     output: { updated: number };
   };
   record_stock: {
-    input: { ingredientId: number; type: 'purchase' | 'waste' | 'adjustment'; quantity: number; note?: string };
-    output: { name: string; unit: IngredientUnit; stockQuantity: number };
+    input: {
+      movements: { ingredientId: number; type: 'purchase' | 'waste' | 'adjustment'; quantity: number; note?: string }[];
+    };
+    output: { recorded: { name: string; unit: IngredientUnit; stockQuantity: number }[] };
   };
   store_status: { input: Record<string, never>; output: AssistantStoreStatus };
   today_overview: { input: Record<string, never>; output: Omit<DashboardToday, 'pace'> };
@@ -310,10 +312,23 @@ export interface AssistantItemSales {
 
 export type AssistantStockStatus = 'out' | 'short' | 'low' | 'ok';
 
+/** One stock entry on the assistant's approval card. */
+export interface AssistantStockEntry {
+  ingredientId: number;
+  name: string;
+  unit: IngredientUnit;
+  type: Extract<StockMovementType, 'purchase' | 'waste' | 'adjustment'>;
+  quantity: number;
+  before: number;
+  after: number;
+  note: string | null;
+}
+
 export interface AssistantStockForecast {
   /** False when the store doesn't track stock: nothing else is filled. */
   enabled: boolean;
-  base: { from: string; to: string; days: number };
+  /** `consumed` false: nothing was used in the base (closed, no sales): the needs say nothing. */
+  base: { from: string; to: string; days: number; consumed: boolean };
   /** Days ahead the forecast covers. */
   days: number;
   ingredients: {
@@ -516,17 +531,9 @@ export type AssistantApprovalPreview =
         after: { price: number; isAvailable: boolean };
       }[];
     }
-  | {
-      kind: 'record_stock';
-      toolCallId: string;
-      name: string;
-      unit: IngredientUnit;
-      type: Extract<StockMovementType, 'purchase' | 'waste' | 'adjustment'>;
-      quantity: number;
-      before: number;
-      after: number;
-      note: string | null;
-    }
+  | { kind: 'record_stock'; toolCallId: string; rows: AssistantStockEntry[] }
+  /** One entry per card: conversations saved before entries came in a list. */
+  | ({ kind: 'record_stock'; toolCallId: string; rows?: undefined } & Omit<AssistantStockEntry, 'ingredientId'>)
   | {
       kind: 'store_status';
       toolCallId: string;
