@@ -127,6 +127,15 @@ const recordStockInput = vine.create(
   })
 )
 
+function isLegacyEntry(input: unknown) {
+  return (
+    typeof input === 'object' &&
+    input !== null &&
+    !('movements' in input) &&
+    'ingredientId' in input
+  )
+}
+
 export const recordStock: ToolDefinition = {
   name: 'record_stock',
   description:
@@ -148,7 +157,9 @@ export const recordStock: ToolDefinition = {
     },
     ['movements']
   ),
-  validate: (input) => recordStockInput.validate(input),
+  // A card saved before entries came in a list asked for one entry: approving it records that one.
+  validate: (input) =>
+    recordStockInput.validate(isLegacyEntry(input) ? { movements: [input] } : input),
   roles: managers,
   approval: {
     async preview(input: Infer<typeof recordStockInput>, ctx, toolCallId) {

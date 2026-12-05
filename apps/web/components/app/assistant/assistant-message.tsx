@@ -121,11 +121,12 @@ function ChainOfThought({
   );
 
   const { summary, running, openByDefault, title, detail } = traceSummary(steps, active, timeOf);
+  // Tool calls alone: their rows by themselves, nothing to fold.
+  if (!summary) return <Trace>{rows}</Trace>;
   return (
     <Trace>
-      <TraceCollapsible open={summary ? (open ?? openByDefault) : true} onOpenChange={setOpen}>
-        {summary && (
-          <TraceCollapsibleTrigger>
+      <TraceCollapsible open={open ?? openByDefault} onOpenChange={setOpen}>
+        <TraceCollapsibleTrigger>
             <TraceLine status={running ? "running" : undefined}>
               <TraceIcon className={cn(running && "step-twinkle")}>
                 <Sparkles />
@@ -134,11 +135,7 @@ function ChainOfThought({
               {detail && <TraceDescription>{detail}</TraceDescription>}
             </TraceLine>
           </TraceCollapsibleTrigger>
-        )}
-        <TraceCollapsibleContent
-          keepMounted
-          className={cn(summary ? "pl-3" : "mt-0 mb-0 ml-0 border-l-0 pl-0", summary && running && "step-rail")}
-        >
+        <TraceCollapsibleContent keepMounted className={cn("pl-3", running && "step-rail")}>
           <Trace>{rows}</Trace>
         </TraceCollapsibleContent>
       </TraceCollapsible>

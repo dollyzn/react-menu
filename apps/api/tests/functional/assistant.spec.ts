@@ -764,6 +764,40 @@ test.group('Store assistant', (group) => {
     assert.equal(ours.stockQuantity, 0)
   })
 
+  test('a stock card saved before entries came in a list is still approved', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, turns } = await setup()
+    const massa = await Ingredient.create({
+      storeId: store.id,
+      name: 'Massa',
+      unit: 'un',
+      stockQuantity: 3,
+      minStock: 0,
+    })
+    // The input as the tool took it then: one entry, no list.
+    turns.push([
+      ...say.tool('record_stock', { ingredientId: massa.id, type: 'purchase', quantity: 10 }),
+    ])
+    const body = ask('Lança 10 de massa')
+    const first = await streamOf(
+      client.post(`/api/v1/stores/${store.id}/assistant/chat`).json(body).loginAs(manager)
+    )
+    const preview = first.find((chunk) => chunk.type === 'data-approval')?.data
+    assert.deepEqual(
+      preview.rows.map((row: any) => [row.name, row.before, row.after]),
+      [['Massa', 3, 13]]
+    )
+
+    await client
+      .post(`/api/v1/stores/${store.id}/assistant/chat`)
+      .json(answer(body.id, first, true))
+      .loginAs(manager)
+    await massa.refresh()
+    assert.equal(massa.stockQuantity, 13)
+  })
+
   test('store, day and order tools: read, and approved writes', async ({ client, assert }) => {
     const { store, manager, attendant, carne, turns } = await setup()
     store.merge({ status: 'open', pickupEtaMinutes: 15 })

@@ -22,8 +22,6 @@ type RecipeLine = { ingredientId: number; quantity: number }
 /** An order line as far as stock is concerned. */
 export type StockLine = { itemId: string | null; addonIds: string[]; quantity: number }
 
-/** Rounds to the 3 decimals stored in the database. */
-
 /** After the commit: menus open in the panel read availability again (realtime is a hint). */
 function stockChanged(storeId: string) {
   broadcastStoreEvent({ type: 'stock.changed', storeId })
@@ -146,13 +144,19 @@ export default class InventoryService {
   ) {
     assertOneEntryPerIngredient(entries)
     const changed = await db.transaction(async (trx) => {
+      // Locked first, in id order: a count reads the stock no order can move
+      // before it is written, and no order waits on these rows the other way round.
+      const locked = await this.repo.lockManyInStore(
+        storeId,
+        entries.map((entry) => entry.ingredientId),
+        trx
+      )
       const ingredients: Ingredient[] = []
       for (const entry of entries) {
-        const ingredient = await this.repo.findInStore(storeId, entry.ingredientId, trx)
-        await ingredient.useTransaction(trx).refresh()
+        const ingredient = locked.get(entry.ingredientId)!
         const delta = movementDelta(entry.type, entry.quantity, ingredient.stockQuantity)
         await this.move(ingredient, entry.type, delta, trx, { userId, note: entry.note })
-        await ingredient.refresh()
+        await ingredient.useTransaction(trx).refresh()
         ingredients.push(ingredient)
       }
       return ingredients

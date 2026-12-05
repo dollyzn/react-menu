@@ -69,6 +69,7 @@ export function formatParam(key: string, value: unknown): string {
   if (typeof value === "boolean") return value ? "sim" : "não";
   if (typeof value === "number" && key === "price") return formatCurrencyBRL(value);
   if (key === "number" && typeof value === "number") return `#${value}`;
+  if (Array.isArray(value) && key === "movements") return value.length === 1 ? "1 insumo" : `${value.length} insumos`;
   if (Array.isArray(value)) return value.length === 1 ? "1 item" : `${value.length} itens`;
   if (typeof value === "object") return "…";
   return String(value);
