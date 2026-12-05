@@ -16,6 +16,7 @@ import authRoutes from '#routes/auth'
 import accountRoutes from '#routes/account'
 import e2eRoutes from '#routes/e2e'
 import usersRoutes from '#routes/user'
+import adminRoutes from '#routes/admin'
 import notificationsRoutes from '#routes/notifications'
 import publicRoutes from '#routes/public'
 import paymentRoutes from '#routes/payments'
@@ -52,6 +53,7 @@ router
         accountRoutes()
         e2eRoutes()
         usersRoutes()
+        adminRoutes()
         notificationsRoutes()
 
         publicRoutes()

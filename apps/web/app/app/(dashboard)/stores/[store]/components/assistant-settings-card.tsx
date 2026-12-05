@@ -68,6 +68,7 @@ import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Spinner } from "@/components/ui/spinner";
 import { apiErrorText, MODEL_SUGGESTIONS, PROVIDERS } from "@/lib/assistant";
+import { formatTokens, formatUsd } from "@/lib/assistant-feedback";
 import { cn } from "@/lib/utils";
 import { ProviderLogo } from "@/components/app/assistant/provider-logo";
 import {
@@ -79,12 +80,9 @@ import {
 
 type Model = Omit<AssistantModelChoice, "id">;
 
-const compact = (value: number) => value.toLocaleString("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
 const idOf = (model: Model) => `${model.provider}:${model.model}`;
-const usd = (value: number) =>
-  value.toLocaleString("pt-BR", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: value < 1 ? 4 : 2 });
 const priceLine = (pricing: AssistantModelPricing | null | undefined) =>
-  pricing ? `${usd(pricing.input)} entrada · ${usd(pricing.output)} saída por 1M tokens` : "Sem preço: defina para estimar o custo";
+  pricing ? `${formatUsd(pricing.input)} entrada · ${formatUsd(pricing.output)} saída por 1M tokens` : "Sem preço: defina para estimar o custo";
 
 /** The provider's logo on a tile (never shrinks next to long model names). */
 function ProviderMark({ provider, className }: { provider: AssistantProvider; className?: string }) {
@@ -238,7 +236,7 @@ export function AssistantSettingsCard({ store }: { store: Store }) {
                       </ItemTitle>
                       <ItemDescription className="truncate font-mono text-xs">
                         {model.model}
-                        {model.contextWindow ? ` · ${compact(model.contextWindow)} tokens de contexto` : ""}
+                        {model.contextWindow ? ` · ${formatTokens(model.contextWindow)} tokens de contexto` : ""}
                       </ItemDescription>
                       <ItemDescription className="truncate text-xs">
                         {priceLine(priceOf(model)?.pricing)}
@@ -310,7 +308,7 @@ export function AssistantSettingsCard({ store }: { store: Store }) {
                   ].map(([label, value]) => (
                     <div key={label} className="flex flex-col rounded-lg bg-muted/50 px-3 py-2">
                       <dt className="text-xs text-muted-foreground">{label}</dt>
-                      <dd className="text-base font-semibold tabular-nums">{compact(Number(value))}</dd>
+                      <dd className="text-base font-semibold tabular-nums">{formatTokens(Number(value))}</dd>
                     </div>
                   ))}
                 </dl>
@@ -406,7 +404,7 @@ function CostSection({
           return (
             <div key={label as string} className="flex flex-col rounded-lg bg-muted/50 px-3 py-2">
               <span className="text-xs text-muted-foreground">{label as string}</span>
-              <span className="text-lg font-semibold tabular-nums">{usd(value.total)}</span>
+              <span className="text-lg font-semibold tabular-nums">{formatUsd(value.total)}</span>
               {value.partial && <span className="text-xs text-warning">Falta o preço de algum modelo</span>}
             </div>
           );
@@ -429,16 +427,16 @@ function CostSection({
                   <TableCell className="max-w-40 truncate">{nameOf(row.id)}</TableCell>
                   <TableCell className="text-right tabular-nums">{row.requests}</TableCell>
                   <TableCell className="text-right tabular-nums">
-                    {compact(row.tokens.input)} / {compact(row.tokens.output)}
+                    {formatTokens(row.tokens.input)} / {formatTokens(row.tokens.output)}
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">{row.cost === null ? "—" : usd(row.cost)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{row.cost === null ? "—" : formatUsd(row.cost)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
             <TableFooter>
               <TableRow>
                 <TableCell colSpan={3}>Total</TableCell>
-                <TableCell className="text-right tabular-nums">{usd(month.total)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatUsd(month.total)}</TableCell>
               </TableRow>
             </TableFooter>
           </Table>
@@ -639,7 +637,7 @@ function AddModel({
                           <span className="truncate">{item.name}</span>
                           <span className="truncate font-mono text-xs text-muted-foreground">
                             {item.id}
-                            {item.contextWindow ? ` · ${compact(item.contextWindow)}` : ""}
+                            {item.contextWindow ? ` · ${formatTokens(item.contextWindow)}` : ""}
                           </span>
                         </span>
                       </CommandItem>

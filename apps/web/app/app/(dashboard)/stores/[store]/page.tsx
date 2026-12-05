@@ -10,12 +10,14 @@ import { PageHeader } from "@/components/app/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import { PAGE_TAB_PANEL, PageTabsList } from "@/components/app/layout/page-tabs";
 import { useQueryParam } from "@/hooks/use-query-param";
 import { useGetStoreByIdQuery } from "@/redux/features/store/storeApi";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import { AssistantSettingsCard } from "./components/assistant-settings-card";
+import { AssistantInsightsCard } from "./components/assistant-insights-card";
 import { CardFeeCard } from "./components/card-fee-card";
 import { MenuOrder } from "./components/menu-order";
 import { CommentRatings } from "./components/rating";
@@ -165,46 +167,32 @@ export default function StorePage() {
           <StoreSummary store={data} />
 
           <Tabs key={data.id} value={tab} onValueChange={(value) => setTabParam(value === "perfil" ? null : String(value))} className="gap-4">
-            {/* Scrolls sideways on narrow phones instead of squeezing the labels. */}
-            <div className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0">
-              <TabsList variant="line" className="relative w-max min-w-full justify-start border-b">
-                {TABS.map(({ value, label, icon: Icon }) => (
-                  <TabsTrigger
-                    key={value}
-                    value={value}
-                    className="flex-none px-3 transition-colors after:hidden data-active:text-primary dark:data-active:text-primary"
-                  >
-                    <Icon className="max-sm:hidden" />
-                    {label}
-                  </TabsTrigger>
-                ))}
-                {/* One bar that slides to the active tab. */}
-                <TabsPrimitive.Indicator className="absolute bottom-[-1px] left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-primary transition-[translate,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" />
-              </TabsList>
-            </div>
+            <PageTabsList tabs={TABS} />
 
             {/* Forms are kept mounted: a half-edited form survives switching tabs. */}
-            <TabsContent value="perfil" keepMounted className="text-base animate-in fade-in-0 duration-300 ease-out data-[activation-direction=right]:slide-in-from-right-4 data-[activation-direction=left]:slide-in-from-left-4 motion-reduce:animate-none">
+            <TabsContent value="perfil" keepMounted className={PAGE_TAB_PANEL}>
               <StoreProfileForm store={data} />
             </TabsContent>
-            <TabsContent value="cardapio" keepMounted={menuVisited} className="text-base animate-in fade-in-0 duration-300 ease-out data-[activation-direction=right]:slide-in-from-right-4 data-[activation-direction=left]:slide-in-from-left-4 motion-reduce:animate-none">
+            <TabsContent value="cardapio" keepMounted={menuVisited} className={PAGE_TAB_PANEL}>
               <MenuOrder storeId={data.id} />
             </TabsContent>
-            <TabsContent value="funcionamento" keepMounted className="flex flex-col gap-4 text-base animate-in fade-in-0 duration-300 ease-out data-[activation-direction=right]:slide-in-from-right-4 data-[activation-direction=left]:slide-in-from-left-4 motion-reduce:animate-none">
+            <TabsContent value="funcionamento" keepMounted className={cn("flex flex-col gap-4", PAGE_TAB_PANEL)}>
               <StoreOperationCard store={data} />
               <OpeningHoursCard store={data} />
             </TabsContent>
-            <TabsContent value="pagamentos" keepMounted className="flex flex-col gap-4 text-base animate-in fade-in-0 duration-300 ease-out data-[activation-direction=right]:slide-in-from-right-4 data-[activation-direction=left]:slide-in-from-left-4 motion-reduce:animate-none">
+            <TabsContent value="pagamentos" keepMounted className={cn("flex flex-col gap-4", PAGE_TAB_PANEL)}>
               <PaymentSettingsCard store={data} />
               <CardFeeCard store={data} />
               <PointSettingsCard store={data} />
             </TabsContent>
             {/* Loads on its first visit (it asks the API for the connection). */}
-            <TabsContent value="whatsapp" className="flex flex-col gap-4 text-base animate-in fade-in-0 duration-300 ease-out data-[activation-direction=right]:slide-in-from-right-4 data-[activation-direction=left]:slide-in-from-left-4 motion-reduce:animate-none">
+            <TabsContent value="whatsapp" className={cn("flex flex-col gap-4", PAGE_TAB_PANEL)}>
               <WhatsAppSettingsCard store={data} />
             </TabsContent>
-            <TabsContent value="assistente" keepMounted className="flex flex-col gap-4 text-base animate-in fade-in-0 duration-300 ease-out data-[activation-direction=right]:slide-in-from-right-4 data-[activation-direction=left]:slide-in-from-left-4 motion-reduce:animate-none">
+            <TabsContent value="assistente" keepMounted className={cn("flex flex-col gap-4", PAGE_TAB_PANEL)}>
               <AssistantSettingsCard store={data} />
+              {/* Also with Pipo off: what was used and rated before stays. */}
+              <AssistantInsightsCard storeId={data.id} />
             </TabsContent>
           </Tabs>
         </>

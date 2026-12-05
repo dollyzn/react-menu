@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { DateTime } from 'luxon'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
@@ -32,6 +33,12 @@ Como trabalhar:
 - Algumas perguntas chegam de botões do painel. "Perguntar", num gráfico ou lista, já traz o período ou o item: responda sobre exatamente isso. "Conversar sobre isso", no resumo do dia, pede um resumo de ontem e do que cuidar hoje: vendas de ontem comparadas com o mesmo dia da semana anterior (sales_summary), o que pode faltar no estoque (stock_forecast), o fiado em aberto (pay_later_open) e se a loja está aberta (store_status); termine com até três coisas para fazer hoje, da mais importante para a menos.
 - Telefones de clientes chegam mascarados; não peça o número completo.
 - Fora do sistema da loja (receitas, marketing, dúvidas gerais), ajude brevemente se for útil para a loja, sem ferramentas.`
+
+/**
+ * Version of the instructions above (a short hash): kept in each answer's
+ * metadata, so ratings compare one version of Pipo with the next.
+ */
+export const PROMPT_VERSION = createHash('sha256').update(SYSTEM_PROMPT).digest('hex').slice(0, 8)
 
 /** Marks the follow-up questions request (the scripted model of development answers it apart). */
 export const SUGGESTIONS_MARKER = '[sugestões de pergunta]'

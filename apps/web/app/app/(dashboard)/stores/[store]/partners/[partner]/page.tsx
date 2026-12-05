@@ -1,6 +1,5 @@
 "use client";
 
-import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import Link from "next/link";
 import { useState } from "react";
 import { useParams } from "next/navigation";
@@ -13,7 +12,9 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import { PAGE_TAB_PANEL, PageTabsList } from "@/components/app/layout/page-tabs";
 import { useLastValue } from "@/hooks/use-last-value";
 import { useQueryParam } from "@/hooks/use-query-param";
 import { commissionRuleLabel } from "@/lib/partner-commission";
@@ -32,10 +33,6 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["value"];
 const isTab = (value: string | null): value is Tab => TABS.some((tab) => tab.value === value);
-
-/** The same entrance as the store page's tabs. */
-const PANEL =
-  "text-base animate-in fade-in-0 duration-300 ease-out data-[activation-direction=right]:slide-in-from-right-4 data-[activation-direction=left]:slide-in-from-left-4 motion-reduce:animate-none";
 
 /** One partner (ADR 0024; managers): the period at a glance, sales and settlements, rules and menu. */
 export default function PartnerPage() {
@@ -97,31 +94,15 @@ export default function PartnerPage() {
         <>
           <PartnerSummary partner={partner} onDeleting={setLeaving} />
           <Tabs value={tab} onValueChange={(value) => setTabParam(value === "visao-geral" ? null : String(value))} className="gap-4">
-            {/* Scrolls sideways on narrow phones instead of squeezing the labels. */}
-            <div className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0">
-              <TabsList variant="line" className="relative w-max min-w-full justify-start border-b">
-                {TABS.map(({ value, label, icon: Icon }) => (
-                  <TabsTrigger
-                    key={value}
-                    value={value}
-                    className="flex-none px-3 transition-colors after:hidden data-active:text-primary dark:data-active:text-primary"
-                  >
-                    <Icon className="max-sm:hidden" />
-                    {label}
-                  </TabsTrigger>
-                ))}
-                {/* One bar that slides to the active tab. */}
-                <TabsPrimitive.Indicator className="absolute bottom-[-1px] left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-primary transition-[translate,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" />
-              </TabsList>
-            </div>
-            <TabsContent value="visao-geral" className={PANEL}>
+            <PageTabsList tabs={TABS} />
+            <TabsContent value="visao-geral" className={PAGE_TAB_PANEL}>
               <PartnerOverview storeId={storeId} partnerId={partner.id} />
             </TabsContent>
-            <TabsContent value="vendas" className={PANEL}>
+            <TabsContent value="vendas" className={PAGE_TAB_PANEL}>
               <PartnerSales storeId={storeId} partnerId={partner.id} />
             </TabsContent>
             {/* Kept mounted: a half-edited form survives switching tabs. */}
-            <TabsContent value="configuracoes" keepMounted className={`flex flex-col gap-4 ${PANEL}`}>
+            <TabsContent value="configuracoes" keepMounted className={cn("flex flex-col gap-4", PAGE_TAB_PANEL)}>
               <RulesCard key={partner.updatedAt} storeId={storeId} partner={partner} />
               <CatalogEditor key={`catalog-${partner.updatedAt}`} storeId={storeId} partner={partner} />
             </TabsContent>

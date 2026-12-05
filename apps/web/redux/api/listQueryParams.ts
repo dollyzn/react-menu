@@ -21,6 +21,11 @@ export function buildStoreListUrl(
   resourcePath: string,
   input: Pick<StoreScopedListArg, "filters" | "pagination" | "sort" | "facets">
 ) {
+  return buildListUrl(`stores/${storeId}/${resourcePath}`, input);
+}
+
+/** The same query string for a list outside a store (the admin's). */
+export function buildListUrl(base: string, input: Pick<StoreScopedListArg, "filters" | "pagination" | "sort" | "facets">) {
   const usp = new URLSearchParams();
   if (input.filters) {
     for (const [rawKey, val] of Object.entries(input.filters)) {
@@ -45,7 +50,6 @@ export function buildStoreListUrl(
       usp.append("sort", s);
     }
   }
-  const base = `stores/${storeId}/${resourcePath}`;
   const q = usp.toString();
   return q ? `${base}?${q}` : base;
 }

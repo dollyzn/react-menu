@@ -4,8 +4,6 @@ import type { HttpContext } from '@adonisjs/core/http'
 import { inject } from '@adonisjs/core'
 import { JsonToSseTransformStream } from 'ai'
 import { ok, messageOnly } from '#helpers/api_response'
-import Store from '#models/store'
-import AppException from '#exceptions/app_exception'
 import AssistantService from '#services/assistant_service'
 import {
   assistantChatValidator,
@@ -14,7 +12,7 @@ import {
   assistantSuggestionsValidator,
 } from '#validators/assistant'
 import { uuidValidator } from '#validators/common'
-import type { ToolContext } from '#assistant/types'
+import { toolContextOf } from '#assistant/context'
 
 /** The store assistant (front of house: managers and attendants, see the routes). */
 @inject()
@@ -22,48 +20,48 @@ export default class AssistantController {
   constructor(private assistant: AssistantService) {}
 
   async status(ctx: HttpContext) {
-    const { store } = await this.#context(ctx)
+    const { store } = await toolContextOf(ctx)
     return ok(await this.assistant.status(store))
   }
 
   /** Estimated US$ today and this month (managers, the settings). */
   async costs(ctx: HttpContext) {
-    const { store } = await this.#context(ctx)
+    const { store } = await toolContextOf(ctx)
     return ok(await this.assistant.costs(store))
   }
 
   /** The chat models a key can use (managers, the settings' list). */
   async models(ctx: HttpContext) {
     const data = await ctx.request.validateUsing(assistantModelsValidator)
-    const { store } = await this.#context(ctx)
+    const { store } = await toolContextOf(ctx)
     return ok(await this.assistant.availableModels(store, data))
   }
 
   /** Managers set or clear the store's model and API key (see the routes). */
   async updateSettings(ctx: HttpContext) {
     const data = await ctx.request.validateUsing(assistantSettingsValidator)
-    const { store } = await this.#context(ctx)
+    const { store } = await toolContextOf(ctx)
     return ok(await this.assistant.updateSettings(store, data))
   }
 
   async conversations(ctx: HttpContext) {
-    return ok(await this.assistant.list(await this.#context(ctx)))
+    return ok(await this.assistant.list(await toolContextOf(ctx)))
   }
 
   async show(ctx: HttpContext) {
     const id = await uuidValidator.validate(ctx.params.conversationId)
-    return ok(await this.assistant.find(await this.#context(ctx), id))
+    return ok(await this.assistant.find(await toolContextOf(ctx), id))
   }
 
   async suggestions(ctx: HttpContext) {
     const id = await uuidValidator.validate(ctx.params.conversationId)
     const { model } = await ctx.request.validateUsing(assistantSuggestionsValidator)
-    return ok(await this.assistant.suggestions(await this.#context(ctx), id, model))
+    return ok(await this.assistant.suggestions(await toolContextOf(ctx), id, model))
   }
 
   async destroy(ctx: HttpContext) {
     const id = await uuidValidator.validate(ctx.params.conversationId)
-    await this.assistant.remove(await this.#context(ctx), id)
+    await this.assistant.remove(await toolContextOf(ctx), id)
     return messageOnly('Conversa apagada.')
   }
 
@@ -74,7 +72,7 @@ export default class AssistantController {
    */
   async chat(ctx: HttpContext) {
     const input = await ctx.request.validateUsing(assistantChatValidator)
-    const context = await this.#context(ctx)
+    const context = await toolContextOf(ctx)
 
     // The person closed the panel or pressed stop: the model call stops too.
     const abort = new AbortController()
@@ -92,14 +90,5 @@ export default class AssistantController {
     ctx.response.header('x-vercel-ai-ui-message-stream', 'v1')
     const sse = stream.pipeThrough(new JsonToSseTransformStream())
     ctx.response.stream(Readable.fromWeb(sse as unknown as WebReadableStream))
-  }
-
-  async #context({ params, auth }: HttpContext): Promise<ToolContext> {
-    const storeId = await uuidValidator.validate(params.storeId)
-    const user = auth.getUserOrFail()
-    const [store, role] = await Promise.all([Store.findOrFail(storeId), user.storeRole(storeId)])
-    // storeAccess and frontOfHouse ran already; this keeps the role for the tools.
-    if (!role) throw new AppException('Sem acesso a esta loja.', 403, 'E_FORBIDDEN')
-    return { store, user, role }
   }
 }

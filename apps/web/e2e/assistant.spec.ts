@@ -292,6 +292,67 @@ test("an answer is copied as an image with its question", async ({ page, context
   expect(image.height).toBeGreaterThan(400);
 });
 
+test("an answer is rated, the store sees the totals and the platform reviews it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
+  const storeId = menu.data.store.id as string;
+  await signIn(page);
+  await page.goto(`/app/stores/${storeId}/overview`);
+  await page.getByRole("button", { name: "Abrir o Pipo" }).click();
+  const sheet = page.getByRole("dialog", { name: /Pipo/ });
+  const field = sheet.getByLabel("Mensagem para o assistente");
+  const question = `Quanto vendi na última semana? (${Date.now()})`;
+  await field.fill(question);
+  await field.press("Enter");
+
+  // 👍 is one tap (and a second takes it back).
+  const up = sheet.getByRole("button", { name: "Boa resposta" });
+  await up.click();
+  await expect(up).toHaveAttribute("aria-pressed", "true");
+  await expect(sheet.getByRole("status").filter({ hasText: "Valeu pelo retorno!" })).toBeVisible();
+  await up.click();
+  await expect(up).toHaveAttribute("aria-pressed", "false");
+
+  // 👎 asks why, and says how long the answer is kept.
+  const down = sheet.getByRole("button", { name: "Resposta ruim" });
+  await down.click();
+  const why = page.getByRole("dialog", { name: "O que não foi bom?" });
+  await expect(why.getByText(/ficam guardadas por 180 dias/)).toBeVisible();
+  await why.getByRole("button", { name: "Número errado" }).click();
+  await why.getByLabel("Comentário").fill("O total da semana veio diferente do relatório.");
+  await why.getByRole("button", { name: "Enviar" }).click();
+  await expect(why).toBeHidden();
+  await expect(down).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+
+  // The store's managers see totals only.
+  await page.goto(`/app/stores/${storeId}?aba=assistente`);
+  const insights = page.getByRole("tabpanel", { name: "Assistente" });
+  await expect(insights.getByText("Pipo na loja")).toBeVisible();
+  await expect(insights.getByText("Respostas úteis")).toBeVisible();
+  await expect(insights.getByRole("list", { name: "Quem mais usa o Pipo" })).toBeVisible();
+  await expect(insights.getByText("O total da semana veio diferente")).toHaveCount(0);
+
+  // The platform reviews it with the answer, from the account menu.
+  await page.getByRole("button", { name: "Menu do usuário" }).click();
+  await page.getByRole("menuitem", { name: "Qualidade do Pipo" }).click();
+  // The dev server compiles the page on its first visit.
+  await page.waitForURL("**/app/admin/pipo", { timeout: 60_000 });
+  await expect(page.getByRole("heading", { name: "Qualidade do Pipo" })).toBeVisible();
+  await expect(page.getByText("Respostas úteis")).toBeVisible();
+  await page.getByRole("tab", { name: "Avaliações" }).click();
+  const reviews = page.getByRole("tabpanel", { name: "Avaliações" });
+  await reviews.getByText(question).first().click();
+  const detail = page.getByRole("dialog", { name: "Não ajudou" });
+  await expect(detail.getByText("O total da semana veio diferente do relatório.")).toBeVisible();
+  await expect(detail.getByText("Número errado")).toBeVisible();
+  await expect(detail.getByText(question)).toBeVisible();
+  await detail.getByRole("button", { name: "Resolvida" }).click();
+  await detail.getByLabel("Anotação").fill("Conferido: o relatório conta só pedidos pagos.");
+  await detail.getByRole("button", { name: "Salvar revisão" }).click();
+  await expect(page.getByText("Revisão salva").first()).toBeVisible();
+});
+
 test.describe("Pipo's news", () => {
   test.use({ pipoNews: true });
 

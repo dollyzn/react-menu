@@ -60,6 +60,8 @@ export function AppBreadcrumbs() {
   const crumbs: Crumb[] = [];
   if (pathname.startsWith("/app/settings")) {
     crumbs.push({ label: "Configurações" });
+  } else if (pathname.startsWith("/app/admin/pipo")) {
+    crumbs.push({ label: "Administração" }, { label: "Qualidade do Pipo" });
   } else if (storeId) {
     const base = `/app/stores/${storeId}`;
     crumbs.push({ label: member?.name ?? fetched?.name ?? "Loja", href: homeForRole(storeId, role) });

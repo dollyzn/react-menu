@@ -17,7 +17,8 @@ import OptionGroupService from '#services/option_group_service'
 import Store from '#models/store'
 import AssistantModels from '#assistant/models'
 import type { AssistantProvider } from '@react-menu/contracts'
-import { say, scriptedModel, type ModelCall, type StreamPart } from '#assistant/scripted_model'
+import { say, type ModelCall } from '#assistant/scripted_model'
+import { chunks, testModel } from '#tests/helpers/assistant'
 import { DENIED_REASON, SKIPPED_REASON } from '#services/assistant_service'
 import { createMenuStore, createUser, linkUser } from '#tests/helpers/fixtures'
 import { emptyDatabase } from '#tests/helpers/database'
@@ -28,41 +29,6 @@ import { TEMPLATES } from '#whatsapp/templates'
 
 type Chunk = Record<string, any>
 const today = () => DateTime.now().setZone('America/Sao_Paulo').toISODate()!
-
-const TEST_CHOICE = {
-  id: 'anthropic:test-model',
-  provider: 'anthropic' as const,
-  model: 'test-model',
-  name: 'Test',
-  contextWindow: 100_000,
-}
-
-/** Answers with the scripted turns, in order (then "Pronto."). */
-function testModel() {
-  const turns: StreamPart[][] = []
-  const model = scriptedModel(() => turns.shift() ?? say.text('Pronto.'))
-  class TestModels extends AssistantModels {
-    enabled() {
-      return true
-    }
-    choices() {
-      return { models: [TEST_CHOICE], defaultModel: TEST_CHOICE.id }
-    }
-    resolve(_store: Store, requested?: string | null) {
-      return !requested || requested === TEST_CHOICE.id ? { choice: TEST_CHOICE, model } : null
-    }
-  }
-  app.container.swap(AssistantModels, () => new TestModels())
-  return { turns, calls: model.doStreamCalls as ModelCall[] }
-}
-
-/** The UI chunks of an SSE answer. */
-function chunks(body: string): Chunk[] {
-  return body
-    .split('\n')
-    .filter((line) => line.startsWith('data: ') && line !== 'data: [DONE]')
-    .map((line) => JSON.parse(line.slice(6)))
-}
 
 /** Status, stream and field of awaited values (the lint rule forbids `(await x).y`). */
 async function statusOf(request: PromiseLike<{ status(): number }>) {

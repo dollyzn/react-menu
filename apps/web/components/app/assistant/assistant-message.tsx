@@ -49,7 +49,6 @@ export const Markdown = memo(function Markdown({ children, streaming }: { childr
   );
 });
 
-
 const textOf = (message: AssistantUIMessage) =>
   message.parts
     .filter((part) => part.type === "text")
@@ -85,7 +84,6 @@ const ReasoningStep = memo(function ReasoningStep({ text, running, ms }: { text:
     </TraceCollapsible>
   );
 });
-
 
 /**
  * The steps of a turn (Chain of Thought pattern): one summary line, "Pensou
@@ -127,14 +125,14 @@ function ChainOfThought({
     <Trace>
       <TraceCollapsible open={open ?? openByDefault} onOpenChange={setOpen}>
         <TraceCollapsibleTrigger>
-            <TraceLine status={running ? "running" : undefined}>
-              <TraceIcon className={cn(running && "step-twinkle")}>
-                <Sparkles />
-              </TraceIcon>
-              <TraceTitle>{title}</TraceTitle>
-              {detail && <TraceDescription>{detail}</TraceDescription>}
-            </TraceLine>
-          </TraceCollapsibleTrigger>
+          <TraceLine status={running ? "running" : undefined}>
+            <TraceIcon className={cn(running && "step-twinkle")}>
+              <Sparkles />
+            </TraceIcon>
+            <TraceTitle>{title}</TraceTitle>
+            {detail && <TraceDescription>{detail}</TraceDescription>}
+          </TraceLine>
+        </TraceCollapsibleTrigger>
         <TraceCollapsibleContent keepMounted className={cn("pl-3", running && "step-rail")}>
           <Trace>{rows}</Trace>
         </TraceCollapsibleContent>
@@ -341,6 +339,8 @@ export function AssistantMessage({
   onRetry,
   onAnswer,
   question,
+  rating,
+  actions = true,
 }: {
   message: AssistantUIMessage;
   /** The newest message: only its approvals can still be answered. */
@@ -353,6 +353,10 @@ export function AssistantMessage({
   onAnswer: (approvalId: string, approved: boolean) => void;
   /** What the person asked (it heads the answer's image). */
   question?: string;
+  /** 👍/👎 in the footer (the chat's; none where the answer is only shown). */
+  rating?: React.ReactNode;
+  /** Copy, share and retry under the answer (false: shown read-only, as in the review). */
+  actions?: boolean;
 }) {
   const content = useRef<HTMLDivElement>(null);
   const segments = segmentsOf(message);
@@ -422,13 +426,14 @@ export function AssistantMessage({
             </div>
           );
         })}
-        {!streaming && text && (
+        {actions && !streaming && text && (
           <MessageFooter data-share-skip className={cn("gap-0.5 px-0")}>
             <CopyButton text={text} />
             {/* Not with a change waiting: its Recusar/Aprovar would go in the picture. */}
             {!message.parts.some((part) => isToolPart(part) && part.state === "approval-requested") && (
               <ShareAnswerButton question={question} source={() => content.current} />
             )}
+            {rating}
             {onRetry && (
               <Tooltip>
                 <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Gerar de novo" disabled={busy} onClick={onRetry} />}>

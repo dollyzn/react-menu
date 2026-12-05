@@ -24,7 +24,7 @@ import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { AssistantEffort } from "@react-menu/contracts";
+import type { AssistantEffort, AssistantMessageFeedback } from "@react-menu/contracts";
 import { useStoreRole } from "@/hooks/use-store-role";
 import { useAppSelector } from "@/redux/hooks";
 import { type AssistantUIMessage, pageOf, readAssistantPrefs, writeAssistantPrefs } from "@/lib/assistant";
@@ -49,7 +49,13 @@ import { PipoGlyph } from "./pipo-glyph";
 import { RollingLabel } from "./rolling-label";
 import { type PipoNews, usePipoNews } from "./use-pipo-news";
 
-type Conversation = { id: string; messages: AssistantUIMessage[]; question?: string };
+type Conversation = {
+  id: string;
+  messages: AssistantUIMessage[];
+  /** The person's 👍/👎, by message id. */
+  feedback?: Record<string, AssistantMessageFeedback>;
+  question?: string;
+};
 
 const newConversation = (question?: string): Conversation => ({ id: randomId(), messages: [], question });
 
@@ -450,7 +456,8 @@ function AssistantSheet({
     loadConversation({ storeId, id: prefs.conversationId })
       .unwrap()
       .then((detail) => {
-        if (!cancelled) setConversation({ id: detail.id, messages: detail.messages as AssistantUIMessage[] });
+        if (!cancelled)
+          setConversation({ id: detail.id, messages: detail.messages as AssistantUIMessage[], feedback: detail.feedback });
       })
       // Gone (deleted, another device): a new one.
       .catch(() => writeAssistantPrefs(prefsScope, { conversationId: null }))
@@ -480,7 +487,7 @@ function AssistantSheet({
   const openConversation = async (id: string) => {
     try {
       const detail = await loadConversation({ storeId, id }).unwrap();
-      startConversation({ id, messages: detail.messages as AssistantUIMessage[] });
+      startConversation({ id, messages: detail.messages as AssistantUIMessage[], feedback: detail.feedback });
     } catch {
       toast.error("Não foi possível abrir a conversa.");
     }
@@ -647,6 +654,7 @@ function AssistantSheet({
           storeId={storeId}
           conversationId={conversation.id}
           initialMessages={conversation.messages}
+          initialFeedback={conversation.feedback}
           page={page}
           role={role}
           usage={status.data.usage}

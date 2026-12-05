@@ -1,5 +1,6 @@
 export type * from './api.ts';
 export type * from './assistant.ts';
+export type * from './assistant_feedback.ts';
 export type * from './entities.ts';
 export type * from './notifications.ts';
 export type * from './orders.ts';
