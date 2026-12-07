@@ -1,60 +1,29 @@
 "use client";
 
-import { Row } from "@/components/app/data-table/features";
 import { useParams } from "next/navigation";
-import { toast } from "sonner";
-import { getErrorMessage } from "@/utils/get-error-message";
-import { AlertDialogDestructive } from "@/components/app/alert-dialog-destructive";
+import type { Row } from "@/components/app/data-table/features";
+import { DeleteRowDialog } from "@/components/app/delete-dialogs";
 import { useDeleteItemByStoreIdMutation } from "@/redux/features/item/itemApi";
-
-interface DeleteItemDialogProps {
-  open: boolean;
-  onOpenChange(open: boolean): void;
-  row: Row<Item>;
-}
+import { ITEM_NOUN } from "./bulk-delete-item-dialog";
 
 export function DeleteItemDialog({
   open,
   onOpenChange,
   row,
-}: DeleteItemDialogProps) {
+}: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  row: Row<Item>;
+}) {
   const { store } = useParams();
-  const storeId = store as string;
-  const [deleteItem, { isLoading: isDeleting }] = useDeleteItemByStoreIdMutation();
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (isDeleting && open && !nextOpen) return;
-    onOpenChange(nextOpen);
-  };
-
-  const handleDeleteItem = async () => {
-    try {
-      await deleteItem({ storeId, itemId: row.original.id }).unwrap();
-      handleOpenChange(false);
-    } catch (err: unknown) {
-      toast.error(
-        getErrorMessage(
-          err,
-          `Ocorreu um erro ao excluir o item ${row.original.name}.`
-        ),
-        { richColors: true, closeButton: true }
-      );
-    }
-  };
-
+  const [deleteItem] = useDeleteItemByStoreIdMutation();
   return (
-    <AlertDialogDestructive
-      title="Tem certeza?"
-      description={
-        <>
-          Isso excluirá o item <span className="font-bold">{row.original.name}</span>.
-          Esta ação não pode ser desfeita.
-        </>
-      }
+    <DeleteRowDialog
       open={open}
-      onOpenChange={handleOpenChange}
-      loading={isDeleting}
-      onConfirm={handleDeleteItem}
+      onOpenChange={onOpenChange}
+      noun={ITEM_NOUN}
+      name={row.original.name}
+      onDelete={() => deleteItem({ storeId: store as string, itemId: row.original.id }).unwrap()}
     />
   );
 }

@@ -2,15 +2,10 @@ import type { HttpContext } from '@adonisjs/core/http'
 import { bulkUpdateValidator } from '#validators/bulk_update'
 import { inject } from '@adonisjs/core'
 import ItemService from '#services/item_service'
-import {
-  numberValidator,
-  storeExistValidator,
-  uuidValidator,
-  photoValidator,
-} from '#validators/common'
+import { storeExistValidator, uuidValidator, photoValidator } from '#validators/common'
 import {
   bulkDeleteValidator,
-  categoryExistValidator,
+  categoryIdValidator,
   storeValidator,
   reorderValidator,
   updateValidator,
@@ -55,7 +50,7 @@ export default class ItemsController {
 
   async indexByCategory({ params }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
-    const categoryId = await categoryExistValidator.validate(params.categoryId)
+    const categoryId = await categoryIdValidator.validate(params.categoryId)
 
     const items = await this.itemService.getByCategoryInStore(storeId, categoryId)
 
@@ -73,7 +68,7 @@ export default class ItemsController {
 
   async store({ request, params }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
-    const categoryId = await categoryExistValidator.validate(params.categoryId)
+    const categoryId = await categoryIdValidator.validate(params.categoryId)
 
     const { addonIds, ...data } = await request.validateUsing(storeValidator)
 
@@ -102,7 +97,7 @@ export default class ItemsController {
 
   async reorder({ params, request }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
-    const categoryId = await numberValidator.validate(params.categoryId)
+    const categoryId = await categoryIdValidator.validate(params.categoryId)
 
     const { ids } = await request.validateUsing(reorderValidator)
 

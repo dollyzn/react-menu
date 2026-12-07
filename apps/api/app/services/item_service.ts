@@ -3,12 +3,11 @@ import { inject } from '@adonisjs/core'
 import type { MultipartFile } from '@adonisjs/core/bodyparser'
 import db from '@adonisjs/lucid/services/db'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
-import Item from '#models/item'
+import type Item from '#models/item'
 import AppException from '#exceptions/app_exception'
 import { deleteEach } from '#helpers/bulk_delete'
 import { deleteUpload } from '#helpers/uploads'
 import { applyBulkChanges, type BulkChange } from '#helpers/bulk_update'
-import { applyOrder } from '#helpers/reorder'
 import OptionGroupService from '#services/option_group_service'
 import ItemRepository from '#repositories/item_repository'
 import AddonRepository from '#repositories/addon_repository'
@@ -28,16 +27,8 @@ export default class ItemService {
     private optionGroups: OptionGroupService
   ) {}
 
-  async list(options?: ItemListOptions) {
-    return await this.repo.paginate(options)
-  }
-
   async getInStore(storeId: string, id: string, options?: ItemFindOptions) {
     return await this.repo.findByIdInStore(id, storeId, options)
-  }
-
-  async getByStore(storeId: string, options?: ItemFindOptions) {
-    return await this.repo.findByStore(storeId, options)
   }
 
   async listInStore(storeId: string, options?: ItemListOptions) {
@@ -59,7 +50,7 @@ export default class ItemService {
     storeId: string,
     data: Partial<Item> & { addonIds?: string[]; optionGroupIds?: string[] }
   ) {
-    return await db.transaction(async (trx) => {
+    const item = await db.transaction(async (trx) => {
       const { addonIds, optionGroupIds, ...itemData } = data
       await this.categoryRepo.findByIdInStore(
         itemData.categoryId!,
@@ -69,23 +60,16 @@ export default class ItemService {
       )
 
       const order = await this.repo.nextOrderInCategory(itemData.categoryId!, trx)
-      const item = await this.repo.create({ ...itemData, order }, trx)
+      const created = await this.repo.create({ ...itemData, order }, trx)
 
-      if (addonIds && addonIds.length > 0) {
-        const validAddonIds = await this.getValidAddonIds(addonIds, storeId, trx)
-        if (validAddonIds.length > 0) {
-          await item.useTransaction(trx).related('addons').sync(validAddonIds)
-        }
-      }
-
+      if (addonIds?.length) await this.syncAddons(created, storeId, addonIds, trx)
       if (optionGroupIds !== undefined)
-        await this.syncOptionGroups(item, storeId, optionGroupIds, trx)
-
-      await item.load('category')
-      await item.load('addons')
-      await item.load('optionGroups', (groups) => groups.orderBy('item_option_groups.order', 'asc'))
-      return item
+        await this.syncOptionGroups(created, storeId, optionGroupIds, trx)
+      return await this.withRelations(created)
     })
+    // A new item shows on open menus and the POS.
+    broadcastMenuChanged(storeId)
+    return item
   }
 
   /** `outer`: the caller's transaction; the caller broadcasts after its commit. */
@@ -109,21 +93,13 @@ export default class ItemService {
         itemData.order = await this.repo.nextOrderInCategory(itemData.categoryId, trx)
       }
 
-      const item = await this.repo.update(id, itemData, trx)
+      current.merge(itemData)
+      await current.useTransaction(trx).save()
 
-      if (addonIds !== undefined) {
-        const validAddonIds =
-          addonIds.length === 0 ? [] : await this.getValidAddonIds(addonIds, storeId, trx)
-        await item.useTransaction(trx).related('addons').sync(validAddonIds)
-      }
-
+      if (addonIds !== undefined) await this.syncAddons(current, storeId, addonIds, trx)
       if (optionGroupIds !== undefined)
-        await this.syncOptionGroups(item, storeId, optionGroupIds, trx)
-
-      await item.load('category')
-      await item.load('addons')
-      await item.load('optionGroups', (groups) => groups.orderBy('item_option_groups.order', 'asc'))
-      return item
+        await this.syncOptionGroups(current, storeId, optionGroupIds, trx)
+      return await this.withRelations(current)
     }
     if (outer) return await run(outer)
     const updated = await db.transaction(run)
@@ -134,16 +110,18 @@ export default class ItemService {
   async reorderInCategory(storeId: string, categoryId: number, ids: string[]) {
     await db.transaction(async (trx) => {
       await this.categoryRepo.findByIdInStore(categoryId, storeId, { preload: false }, trx)
-      await applyOrder(this.repo.query().where('category_id', categoryId), ids, trx)
+      await this.repo.reorderInCategory(categoryId, ids, trx)
     })
+    broadcastMenuChanged(storeId)
   }
 
   async removeInStore(storeId: string, id: string) {
     const photoUrl = await db.transaction(async (trx) => {
       const item = await this.repo.findByIdInStore(id, storeId, { preload: false }, trx)
-      await this.repo.delete(id, trx)
+      await item.useTransaction(trx).delete()
       return item.photoUrl
     })
+    broadcastMenuChanged(storeId)
     await deleteUpload(photoUrl, PHOTO_PREFIX)
   }
 
@@ -155,6 +133,7 @@ export default class ItemService {
   async setPhoto(storeId: string, id: string, photo: MultipartFile) {
     const item = await this.repo.findByIdInStore(id, storeId, { preload: false })
     await replacePhoto(item, PHOTO_PREFIX, photo)
+    broadcastMenuChanged(storeId)
     return await this.withRelations(item)
   }
 
@@ -162,6 +141,7 @@ export default class ItemService {
   async removePhoto(storeId: string, id: string) {
     const item = await this.repo.findByIdInStore(id, storeId, { preload: false })
     await clearPhoto(item, PHOTO_PREFIX)
+    broadcastMenuChanged(storeId)
     return await this.withRelations(item)
   }
 
@@ -179,15 +159,8 @@ export default class ItemService {
       throw new AppException('O preço de um item deve ser maior que zero.', 422, 'E_INVALID_PRICE')
     }
     const saved = await db.transaction(async (trx) => {
-      const items = await Item.query({ client: trx })
-        .whereIn(
-          'id',
-          changes.map((change) => change.id)
-        )
-        .whereHas('category', (q) => {
-          q.where('store_id', storeId)
-        })
-        .forUpdate()
+      const ids = changes.map((change) => change.id)
+      const items = await this.repo.lockManyInStore(storeId, ids, trx)
       return await applyBulkChanges(items, changes, trx)
     })
     broadcastMenuChanged(storeId)
@@ -195,14 +168,9 @@ export default class ItemService {
   }
 
   async bulkDeleteForStore(storeId: string, ids: string[]) {
-    const items = await this.repo
-      .query()
-      .whereIn('id', ids)
-      .whereHas('category', (q) => {
-        q.where('store_id', storeId)
-      })
-
+    const items = await this.repo.findManyInStore(storeId, ids)
     const result = await deleteEach(items)
+    if (result.deleted.length) broadcastMenuChanged(storeId)
     for (const item of result.deleted) await deleteUpload(item.photoUrl, PHOTO_PREFIX)
     return result
   }
@@ -221,22 +189,17 @@ export default class ItemService {
       .sync(Object.fromEntries(valid.map((groupId, order) => [groupId, { order }])))
   }
 
-  private async getValidAddonIds(
-    addonIds: string[],
+  /** The item's free add-ons: only the store's (422 `E_INVALID_ADDON` otherwise). */
+  private async syncAddons(
+    item: Item,
     storeId: string,
-    trx?: TransactionClientContract
-  ): Promise<string[]> {
-    if (addonIds.length === 0) {
-      return []
+    ids: string[],
+    trx: TransactionClientContract
+  ) {
+    const valid = await this.addonRepo.idsInStore(storeId, ids, trx)
+    if (valid.length !== new Set(ids).size) {
+      throw new AppException('Use só adicionais desta loja.', 422, 'E_INVALID_ADDON')
     }
-
-    const query = this.addonRepo
-      .query({ client: trx })
-      .whereIn('id', addonIds)
-      .andWhere('store_id', storeId)
-      .select('id')
-
-    const validAddons = await query
-    return validAddons.map((addon) => addon.id)
+    await item.useTransaction(trx).related('addons').sync(valid)
   }
 }

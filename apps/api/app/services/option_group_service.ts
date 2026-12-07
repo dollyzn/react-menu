@@ -2,10 +2,13 @@ import db from '@adonisjs/lucid/services/db'
 import { broadcastMenuChanged } from '#helpers/realtime'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import AppException from '#exceptions/app_exception'
-import Addon from '#models/addon'
+import { inject } from '@adonisjs/core'
+import { assertGroupRule } from '#catalog/option_groups'
+import AddonRepository from '#repositories/addon_repository'
+import OptionGroupRepository, {
+  type OptionGroupListOptions,
+} from '#repositories/option_group_repository'
 import OptionGroup from '#models/option_group'
-import type { SortSpec } from '#helpers/query_string_parser'
-import { containing } from '#helpers/like'
 
 export type OptionGroupInput = {
   name: string
@@ -22,30 +25,16 @@ export type OptionGroupInput = {
 }
 
 /** Choice groups of a store (see OptionGroup). */
+@inject()
 export default class OptionGroupService {
+  constructor(
+    private repo: OptionGroupRepository,
+    private addons: AddonRepository
+  ) {}
+
   /** Paginated, with how many items use each group (`itemsCount`). */
-  async list(
-    storeId: string,
-    options: {
-      page?: number
-      perPage?: number
-      sort?: SortSpec
-      filters?: Record<string, unknown>
-    } = {}
-  ) {
-    const name = options.filters?.name
-    const sort = options.sort?.length
-      ? options.sort
-      : [{ column: 'name', direction: 'asc' as const }]
-    const query = OptionGroup.query()
-      .where('storeId', storeId)
-      .if(typeof name === 'string' && name.trim(), (byName) =>
-        byName.whereILike('name', containing(String(name).trim()))
-      )
-      .preload('options', (opts) => opts.orderBy('option_group_addons.order', 'asc'))
-      .withCount('items')
-    for (const { column, direction } of sort) query.orderBy(column, direction)
-    return await query.paginate(options.page ?? 1, options.perPage ?? 20)
+  async list(storeId: string, options: OptionGroupListOptions = {}) {
+    return await this.repo.paginateInStore(storeId, options)
   }
 
   /**
@@ -105,7 +94,7 @@ export default class OptionGroupService {
   }
 
   async remove(storeId: string, id: string) {
-    const group = await this.find(storeId, id)
+    const group = await this.repo.findInStore(storeId, id)
     await group.delete()
     // Items stop offering it.
     broadcastMenuChanged(storeId)
@@ -117,22 +106,14 @@ export default class OptionGroupService {
   }
 
   async find(storeId: string, id: string, trx?: TransactionClientContract) {
-    const group = await OptionGroup.query({ client: trx })
-      .where({ id, storeId })
-      .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
-      .first()
-    if (!group) throw new AppException('Grupo de escolha não encontrado.', 404)
-    return group
+    return await this.repo.findInStore(storeId, id, trx)
   }
 
   /** Only groups of this store, in the given order (for an item). */
   async validIds(storeId: string, ids: string[], trx?: TransactionClientContract) {
     if (ids.length === 0) return []
-    const rows = await OptionGroup.query({ client: trx })
-      .where('storeId', storeId)
-      .whereIn('id', ids)
-    const found = new Set(rows.map((row) => row.id))
-    if (found.size !== new Set(ids).size) {
+    const found = await this.repo.idsInStore(storeId, ids, trx)
+    if (found.length !== new Set(ids).size) {
       throw new AppException(
         'Um dos grupos de escolha não existe nesta loja.',
         422,
@@ -147,32 +128,12 @@ export default class OptionGroupService {
     input: OptionGroupInput,
     trx: TransactionClientContract
   ) {
-    const options = new Set(input.options.map((option) => option.addonId))
-    const count = await Addon.query({ client: trx })
-      .where('storeId', storeId)
-      .whereIn('id', [...options])
-      .count('* as total')
-      .first()
-    if (Number(count?.$extras.total ?? 0) !== options.size) {
+    const options = [...new Set(input.options.map((option) => option.addonId))]
+    const valid = await this.addons.idsInStore(storeId, options, trx)
+    if (valid.length !== options.length) {
       throw new AppException('Use só adicionais desta loja como opções.', 422, 'E_INVALID_GROUP')
     }
-    if (input.minChoices > input.maxChoices) {
-      throw new AppException('O mínimo não pode ser maior que o máximo.', 422, 'E_INVALID_GROUP')
-    }
-    if (input.pickPrices && input.pickPrices.length > input.maxChoices) {
-      throw new AppException(
-        'Há mais preços por escolha do que escolhas permitidas.',
-        422,
-        'E_INVALID_GROUP'
-      )
-    }
-    if (!input.allowRepeat && input.maxChoices > options.size) {
-      throw new AppException(
-        `O grupo tem ${options.size} ${options.size === 1 ? 'opção' : 'opções'}: o máximo não pode passar disso.`,
-        422,
-        'E_INVALID_GROUP'
-      )
-    }
+    assertGroupRule(input, options.length)
   }
 
   private async syncOptions(

@@ -13,6 +13,7 @@ import type {
   PublicPaymentRequest,
   WaitEstimate,
 } from "@react-menu/contracts";
+import { publicMenuTag } from "@/redux/features/catalog/catalogTags";
 
 /** Header with the history session of a verified phone (see customer slice, ADR 0025). */
 const CUSTOMER_TOKEN_HEADER = "Customer-Token";
@@ -25,7 +26,7 @@ export const publicApi = baseApi.injectEndpoints({
       query: ({ slug, preview }) =>
         `${slug ? `public/menu/${slug}` : "public/menu"}${preview ? "?preview=1" : ""}`,
       // The POS reads this: editing items (e.g. "esgotar") refreshes it.
-      providesTags: [{ type: "Item", id: "PUBLIC_MENU" }],
+      providesTags: [publicMenuTag],
     }),
 
     /** "Pronto em ~N min agora" while the menu stays open (the menu's own `store.wait` comes first). */

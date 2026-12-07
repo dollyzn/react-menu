@@ -13,7 +13,7 @@ import { ItemsColumnDialog } from "./items-column-dialog";
 import { NoPrepBadge } from "./requires-preparation-field";
 import { cellButtonSize } from "@/components/app/data-table/density";
 
-import dayjs from "dayjs";
+import { formatDateTime } from "@/lib/date-time";
 import DataTableColumnCell from "@/components/app/data-table/data-table-column-cell";
 
 export const columns: ColumnDef<Category>[] = [
@@ -122,7 +122,7 @@ export const columns: ColumnDef<Category>[] = [
       <DataTableColumnCell>
         <div className="flex items-center min-w-41.25">
           {<Calendar className="mr-2 size-4 text-muted-foreground" />}
-          {dayjs(row.getValue("createdAt")).format("DD/MM/YYYY HH:mm")}
+          {formatDateTime(row.getValue("createdAt") as string)}
         </div>
       </DataTableColumnCell>
     ),
@@ -144,7 +144,7 @@ export const columns: ColumnDef<Category>[] = [
       <DataTableColumnCell>
         <div className="flex items-center min-w-41.25">
           {<History className="mr-2 size-4 text-muted-foreground" />}
-          {dayjs(row.getValue("updatedAt")).format("DD/MM/YYYY HH:mm")}
+          {formatDateTime(row.getValue("updatedAt") as string)}
         </div>
       </DataTableColumnCell>
     ),

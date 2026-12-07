@@ -6,20 +6,16 @@ import {
   type StoreScopedListArg,
 } from "@/redux/api/listQueryParams";
 import type { PaginatedList } from "@/types/paginated-list";
+import { catalogTags, itemAddonsTag, itemsTag } from "@/redux/features/catalog/catalogTags";
 
-/** What an item change refreshes: the item, its lists, the public menu and its add-ons. */
-function itemChangedTags(res: Item | undefined) {
-  const tags: Array<{ type: "Item" | "Category" | "Addon"; id: string }> = [];
-  if (res?.id) tags.push({ type: "Item", id: res.id });
-  tags.push({ type: "Item", id: "PUBLIC_MENU" });
-  if (res?.categoryId != null) tags.push({ type: "Item", id: `category-${res.categoryId}` });
-  const storeId = res?.category?.storeId;
-  if (storeId) {
-    tags.push({ type: "Item", id: `store-${storeId}` });
-    tags.push({ type: "Addon", id: `item-${res.id}` });
-  }
-  return tags;
-}
+/**
+ * What an item change refreshes: every catalog list (categories and choice
+ * groups count items), the menu, and the item's own add-on list.
+ */
+const itemChangedTags = (storeId: string, itemId?: string) => [
+  ...catalogTags(storeId),
+  ...(itemId ? [itemAddonsTag(itemId)] : []),
+];
 
 export const itemApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
@@ -31,13 +27,7 @@ export const itemApi = baseApi.injectEndpoints({
           pagination: arg.pagination,
           sort: arg.sort,
         }),
-      providesTags: (result, _err, arg) =>
-        result?.data?.length
-          ? [
-              ...result.data.map((i) => ({ type: "Item" as const, id: i.id })),
-              { type: "Item" as const, id: `store-${arg.storeId}` },
-            ]
-          : [{ type: "Item" as const, id: `store-${arg.storeId}` }],
+      providesTags: (_res, _err, arg) => [itemsTag(arg.storeId)],
     }),
 
     getItemsByCategoryId: build.query<
@@ -46,13 +36,8 @@ export const itemApi = baseApi.injectEndpoints({
     >({
       query: ({ storeId, categoryId }) =>
         `stores/${storeId}/categories/${categoryId}/items`,
-      providesTags: (result, _err, arg) =>
-        result?.length
-          ? [
-              ...result.map((i) => ({ type: "Item" as const, id: i.id })),
-              { type: "Item" as const, id: `category-${arg.categoryId}` },
-            ]
-          : [{ type: "Item" as const, id: `category-${arg.categoryId}` }],
+      // Store-wide: an item moved to another category leaves this list too.
+      providesTags: (_res, _err, arg) => [itemsTag(arg.storeId)],
     }),
 
     createItem: build.mutation<
@@ -68,17 +53,7 @@ export const itemApi = baseApi.injectEndpoints({
         method: "POST",
         body: data,
       }),
-      invalidatesTags: (res) => {
-        const tags: Array<{ type: "Item" | "Category"; id: string }> = [];
-        if (res?.categoryId != null)
-          tags.push({ type: "Item", id: `category-${res.categoryId}` });
-        const storeId = res?.category?.storeId;
-        if (storeId) {
-          tags.push({ type: "Item", id: `store-${storeId}` });
-          tags.push({ type: "Category", id: `store-${storeId}` });
-        }
-        return tags;
-      },
+      invalidatesTags: (_res, _err, arg) => itemChangedTags(arg.storeId),
     }),
 
     updateItem: build.mutation<
@@ -94,7 +69,7 @@ export const itemApi = baseApi.injectEndpoints({
         method: "PUT",
         body: data,
       }),
-      invalidatesTags: (res) => itemChangedTags(res),
+      invalidatesTags: (_res, _err, arg) => itemChangedTags(arg.storeId, arg.itemId),
     }),
 
     /**
@@ -109,13 +84,13 @@ export const itemApi = baseApi.injectEndpoints({
       },
       // The form says what went wrong (the item itself was saved).
       extraOptions: { quiet: true },
-      invalidatesTags: (res) => itemChangedTags(res),
+      invalidatesTags: (_res, _err, arg) => itemChangedTags(arg.storeId, arg.itemId),
     }),
 
     removeItemPhoto: build.mutation<Item, { storeId: string; itemId: string }>({
       query: ({ storeId, itemId }) => ({ url: `stores/${storeId}/items/${itemId}/photo`, method: "DELETE" }),
       extraOptions: { quiet: true },
-      invalidatesTags: (res) => itemChangedTags(res),
+      invalidatesTags: (_res, _err, arg) => itemChangedTags(arg.storeId, arg.itemId),
     }),
 
     deleteItemByStoreId: build.mutation<void, { storeId: string; itemId: string }>({
@@ -123,10 +98,7 @@ export const itemApi = baseApi.injectEndpoints({
         url: `stores/${storeId}/items/${itemId}`,
         method: "DELETE",
       }),
-      invalidatesTags: (_res, _err, arg) => [
-        { type: "Item", id: String(arg.itemId) },
-        { type: "Item", id: `store-${arg.storeId}` },
-      ],
+      invalidatesTags: (_res, _err, arg) => itemChangedTags(arg.storeId),
     }),
 
     /** All or nothing; a 409 (rows changed meanwhile) refetches the list too. */
@@ -141,9 +113,7 @@ export const itemApi = baseApi.injectEndpoints({
       }),
       // The dialog explains a conflict itself.
       extraOptions: { quiet: true },
-      invalidatesTags: (_res, _err, arg) => [
-        { type: "Item", id: `store-${arg.storeId}` },
-      ],
+      invalidatesTags: (_res, _err, arg) => itemChangedTags(arg.storeId),
     }),
     bulkDeleteItemsByStoreId: build.mutation<
       BulkDeleteResult<Item>,
@@ -154,9 +124,7 @@ export const itemApi = baseApi.injectEndpoints({
         method: "POST",
         body: { ids },
       }),
-      invalidatesTags: (_res, _err, arg) => [
-        { type: "Item", id: `store-${arg.storeId}` },
-      ],
+      invalidatesTags: (_res, _err, arg) => itemChangedTags(arg.storeId),
     }),
 
     /** Persists the full item order of a category. */
@@ -169,10 +137,7 @@ export const itemApi = baseApi.injectEndpoints({
         method: "PUT",
         body: { ids },
       }),
-      invalidatesTags: (_res, _err, arg) => [
-        { type: "Item", id: `category-${arg.categoryId}` },
-        { type: "Item", id: `store-${arg.storeId}` },
-      ],
+      invalidatesTags: (_res, _err, arg) => itemChangedTags(arg.storeId),
     }),
   }),
 });

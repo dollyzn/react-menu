@@ -10,7 +10,6 @@ export type CategoryFindOptions = {
 }
 
 export type CategoryListFilters = {
-  storeId?: string | string[]
   name?: string | string[]
 }
 

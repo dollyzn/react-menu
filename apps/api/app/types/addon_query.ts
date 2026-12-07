@@ -10,7 +10,6 @@ export type AddonFindOptions = {
 }
 
 export type AddonListFilters = {
-  storeId?: string | string[]
   name?: string | string[]
 }
 

@@ -906,7 +906,7 @@ test.group('Store assistant', (group) => {
     const { store, manager, carne, queijo, coca, catupiry, turns, calls } = await setup()
     const mussarela = await Addon.create({ storeId: store.id, name: 'Mussarela', price: 0 })
     const oregano = await Addon.create({ storeId: store.id, name: 'Orégano', price: 1 })
-    const groups = new OptionGroupService()
+    const groups = await app.container.make(OptionGroupService)
     const cheese = await groups.create(store.id, {
       name: 'Escolha o queijo',
       minChoices: 1,
@@ -1002,7 +1002,7 @@ test.group('Store assistant', (group) => {
   }) => {
     const { store, manager, carne, catupiry, turns } = await setup()
     const mussarela = await Addon.create({ storeId: store.id, name: 'Mussarela', price: 0 })
-    const groups = new OptionGroupService()
+    const groups = await app.container.make(OptionGroupService)
     const cheese = await groups.create(store.id, {
       name: 'Escolha o queijo',
       minChoices: 1,

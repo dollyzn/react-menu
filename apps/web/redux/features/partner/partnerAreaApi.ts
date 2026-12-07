@@ -7,6 +7,7 @@ import type {
   PartnerOrder,
   PublicMenu,
 } from "@react-menu/contracts";
+import { publicMenuTag } from "@/redux/features/catalog/catalogTags";
 
 /** The partner's cache: their context, menu, orders and commission (ADR 0024). */
 export const partnerTag = (storeId: string, part: "context" | "menu" | "orders" | "commission") => ({
@@ -24,7 +25,7 @@ export const partnerAreaApi = baseApi.injectEndpoints({
     /** The store's menu, only what the partner may sell. */
     getPartnerMenu: build.query<PublicMenu, string>({
       query: (storeId) => `stores/${storeId}/partner/menu`,
-      providesTags: (_res, _err, storeId) => [partnerTag(storeId, "menu"), { type: "Item", id: "PUBLIC_MENU" }],
+      providesTags: (_res, _err, storeId) => [partnerTag(storeId, "menu"), publicMenuTag],
     }),
     /** What is going on (any day) plus a business day's orders (`date`, today by default). */
     getPartnerOrders: build.query<PartnerOrder[], { storeId: string; date?: string }>({

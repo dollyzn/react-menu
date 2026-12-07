@@ -16,6 +16,7 @@ import { baseApi } from "@/redux/api/baseApi";
 import { kitchenTag, ordersTag } from "@/redux/features/order/orderTags";
 import { requestsTag, salesTag } from "@/redux/features/partner/partnersApi";
 import { storeApi } from "@/redux/features/store/storeApi";
+import { catalogTags } from "@/redux/features/catalog/catalogTags";
 
 const statusTag = (storeId: string) => ({ type: "Assistant" as const, id: `status-${storeId}` });
 const listTag = (storeId: string) => ({ type: "Assistant" as const, id: `list-${storeId}` });
@@ -122,9 +123,8 @@ export const assistantTagsAfterAnswer = (storeId: string) => [statusTag(storeId)
  */
 export const panelTagsAfterWrite = (storeId: string) => [
   { type: "Store" as const, id: storeId },
-  { type: "Item" as const, id: `store-${storeId}` },
-  { type: "Item" as const, id: "PUBLIC_MENU" },
-  { type: "Category" as const, id: `store-${storeId}` },
+  // Prices, items, add-ons and choice groups, the menu included.
+  ...catalogTags(storeId),
   { type: "Ingredient" as const, id: `store-${storeId}` },
   ordersTag(storeId),
   // Partners (ADR 0024): a settlement, a cancellation answered.

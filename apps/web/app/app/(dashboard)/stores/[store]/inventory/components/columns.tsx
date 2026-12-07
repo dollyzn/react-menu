@@ -3,7 +3,7 @@
 import type { ColumnDef, HeaderContext, Row } from "@/components/app/data-table/features";
 import { AlertTriangle, CheckCircle2, History } from "lucide-react";
 import type { Ingredient } from "@react-menu/contracts";
-import dayjs from "dayjs";
+import { formatDateTime } from "@/lib/date-time";
 import type { ColumnsConfig } from "@/components/data-table";
 import { DataTableColumnHeader } from "@/components/app/data-table/data-table-column-header";
 import DataTableColumnCell from "@/components/app/data-table/data-table-column-cell";
@@ -87,7 +87,7 @@ export const columns: ColumnDef<Ingredient>[] = [
       <DataTableColumnCell>
         <div className="flex min-w-37.5 items-center text-muted-foreground">
           <History className="mr-2 size-4" />
-          {dayjs(row.original.updatedAt).format("DD/MM/YYYY HH:mm")}
+          {formatDateTime(row.original.updatedAt)}
         </div>
       </DataTableColumnCell>
     ),

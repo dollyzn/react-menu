@@ -2,12 +2,7 @@ import type { HttpContext } from '@adonisjs/core/http'
 import { bulkUpdateValidator } from '#validators/bulk_update'
 import { inject } from '@adonisjs/core'
 import AddonService from '#services/addon_service'
-import {
-  bulkDeleteValidator,
-  itemExistValidator,
-  storeValidator,
-  updateValidator,
-} from '#validators/addon'
+import { bulkDeleteValidator, storeValidator, updateValidator } from '#validators/addon'
 import { photoValidator, storeExistValidator, uuidValidator } from '#validators/common'
 import { bulkDeleted, created, messageOnly, ok, updated } from '#helpers/api_response'
 import { parsePagination, parseSort, pickQueryFilters } from '#helpers/query_string_parser'
@@ -37,7 +32,7 @@ export default class AddonsController {
 
   async indexByItem({ params }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
-    const itemId = await itemExistValidator.validate(params.itemId)
+    const itemId = await uuidValidator.validate(params.itemId)
 
     const addons = await this.addonService.getByItemInStore(storeId, itemId)
 

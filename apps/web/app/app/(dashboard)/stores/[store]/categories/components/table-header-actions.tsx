@@ -9,5 +9,10 @@ interface HeaderActionsProps {
 }
 
 export function HeaderActions({ table }: HeaderActionsProps) {
-  return <BulkDeleteCategoryDialog rows={table.getSelectedRowModel().rows} />;
+  return (
+    <BulkDeleteCategoryDialog
+      rows={table.getSelectedRowModel().rows}
+      onDeleted={() => table.resetRowSelection()}
+    />
+  );
 }

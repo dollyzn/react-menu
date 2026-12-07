@@ -45,7 +45,6 @@
     "cmdk": "^1.1.1",
     "cn": "^0.5.2",
     "date-fns": "^4.1.0",
-    "dayjs": "^1.11.20",
     "embla-carousel-react": "^8.6.0",
     "firebase": "^13.4.0",
     "geist": "^1.9.2",
