@@ -198,7 +198,11 @@ export default class ItemService {
   ) {
     const valid = await this.addonRepo.idsInStore(storeId, ids, trx)
     if (valid.length !== new Set(ids).size) {
-      throw new AppException('Use só adicionais desta loja.', 422, 'E_INVALID_ADDON')
+      throw new AppException(
+        'Um dos adicionais não existe nesta loja (pode ter sido excluído).',
+        422,
+        'E_INVALID_ADDON'
+      )
     }
     await item.useTransaction(trx).related('addons').sync(valid)
   }

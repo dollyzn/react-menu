@@ -8,31 +8,21 @@
 /** Every item list of a store (the table, a category's items, the menu order). */
 export const itemsTag = (storeId: string) => ({ type: "Item" as const, id: `store-${storeId}` });
 
-/** One item. */
-export const itemTag = (itemId: string) => ({ type: "Item" as const, id: itemId });
-
 /** The menu as customers, the POS and partners read it (availability, prices, photos). */
 export const publicMenuTag = { type: "Item" as const, id: "PUBLIC_MENU" };
 
 /** The store's categories. */
 export const categoriesTag = (storeId: string) => ({ type: "Category" as const, id: `store-${storeId}` });
 
-/** One category. */
-export const categoryTag = (categoryId: number) => ({ type: "Category" as const, id: String(categoryId) });
-
 /** The store's add-ons, and every item's list of them. */
 export const addonsTag = (storeId: string) => ({ type: "Addon" as const, id: `store-${storeId}` });
-
-/** One add-on. */
-export const addonTag = (addonId: string) => ({ type: "Addon" as const, id: addonId });
 
 /** The store's choice groups. */
 export const optionGroupsTag = (storeId: string) => ({ type: "OptionGroup" as const, id: `store-${storeId}` });
 
 /**
- * What any change to what the store sells refreshes: the panel's lists and
- * the menu. Writes add the row's own tag; `menu.changed` from another tab
- * or person refreshes these.
+ * What any change to what the store sells refreshes: the panel's lists
+ * (they count each other's rows) and the menu.
  */
 export const catalogTags = (storeId: string) => [
   itemsTag(storeId),

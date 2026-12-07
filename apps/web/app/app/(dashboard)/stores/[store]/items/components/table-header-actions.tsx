@@ -23,7 +23,7 @@ export function HeaderActions({ table }: HeaderActionsProps) {
         onApply={(changes) => bulkUpdate({ storeId: store as string, changes }).unwrap()}
         onDone={() => table.resetRowSelection()}
       />
-      <BulkDeleteItemDialog rows={rows} onDeleted={() => table.resetRowSelection()} />
+      <BulkDeleteItemDialog rows={rows} />
     </div>
   );
 }

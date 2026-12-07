@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { BulkDeleteResult } from "@/types/request";
@@ -82,7 +82,8 @@ export function DeleteRowDialog({
 /**
  * The table's "Excluir selecionados": an icon button that confirms and
  * deletes the selected rows. Rows that couldn't go (in use) are told in a
- * toast; the selection is cleared after.
+ * toast and stay selected, to try again; the deleted ones are unselected
+ * once the dialog has closed (its text never changes while it fades out).
  */
 export function BulkDeleteDialog({
   count,
@@ -97,11 +98,13 @@ export function BulkDeleteDialog({
   firstName?: string;
   noun: RowNoun;
   extra?: ReactNode;
-  onDelete: () => Promise<BulkDeleteResult<unknown>>;
-  onDeleted: () => void;
+  onDelete: () => Promise<BulkDeleteResult<{ id: string | number }>>;
+  /** The ids deleted (as strings), to unselect them. */
+  onDeleted: (ids: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const deleted = useRef<string[]>([]);
 
   const handleOpenChange = (next: boolean) => {
     if (busy && !next) return;
@@ -112,7 +115,7 @@ export function BulkDeleteDialog({
     setBusy(true);
     try {
       const result = await onDelete();
-      onDeleted();
+      deleted.current = result.deleted.map((row) => String(row.id));
       setOpen(false);
       if (result.failed.length) {
         toast.error(
@@ -147,6 +150,11 @@ export function BulkDeleteDialog({
       }
       open={open}
       onOpenChange={handleOpenChange}
+      onOpenChangeComplete={(next) => {
+        if (next || !deleted.current.length) return;
+        onDeleted(deleted.current);
+        deleted.current = [];
+      }}
       loading={busy}
       onConfirm={handleDelete}
     >
@@ -155,4 +163,12 @@ export function BulkDeleteDialog({
       </Button>
     </AlertDialogDestructive>
   );
+}
+
+/** Unselects the rows whose ids were deleted (the ones that failed stay selected). */
+export function unselectDeleted<T extends { id: string | number }>(
+  rows: { original: T; toggleSelected: (value?: boolean) => void }[],
+  ids: string[]
+) {
+  for (const row of rows) if (ids.includes(String(row.original.id))) row.toggleSelected(false);
 }
