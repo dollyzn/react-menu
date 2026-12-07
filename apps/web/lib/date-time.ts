@@ -14,6 +14,9 @@ const DATE_TIME = new Intl.DateTimeFormat("pt-BR", {
  * "Atualizado em"): the same on the server and in any browser, so the first
  * render never differs from the server's.
  */
-export function formatDateTime(value: string | Date) {
-  return DATE_TIME.format(new Date(value)).replace(",", "");
+export function formatDateTime(value: string | Date | null | undefined) {
+  const date = value == null ? null : new Date(value);
+  // A missing or broken date is one dash in its cell, never a crashed table.
+  if (!date || Number.isNaN(date.getTime())) return "—";
+  return DATE_TIME.format(date).replace(",", "");
 }

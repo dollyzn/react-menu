@@ -18,7 +18,7 @@ import StoreRepository from '#repositories/store_repository'
 import UserRepository from '#repositories/user_repository'
 import { snapshotExpiry } from '#assistant/feedback'
 import { businessDays, periodsOf, personRef } from '#assistant/insights'
-import { PROMPT_VERSION } from '#assistant/prompt'
+import { PROMPT_VERSION } from '#assistant/tools'
 import { grandTotal, totalsBy, type OfferedModels } from '#assistant/usage'
 
 /** A rating as the review list shows it. */

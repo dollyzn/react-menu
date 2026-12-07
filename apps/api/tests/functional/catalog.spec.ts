@@ -134,6 +134,27 @@ test.group('Catalog', (group) => {
     )
   })
 
+  test("the items list carries each item's choice groups (the edit dialog opens with them)", async ({
+    client,
+    assert,
+  }) => {
+    const { manager, mine, base } = await twoStores()
+    const cheese = await OptionGroup.create({
+      storeId: mine.store.id,
+      name: 'Escolha o queijo',
+      minChoices: 1,
+      maxChoices: 1,
+    })
+    await mine.carne.related('optionGroups').attach({ [cheese.id]: { order: 0 } })
+
+    const list = await client.get(`${base}/items`).qs({ name: 'carne' }).loginAs(manager)
+    list.assertStatus(200)
+    assert.deepEqual(
+      list.body().data[0].optionGroups.map((g: { id: string }) => g.id),
+      [cheese.id]
+    )
+  })
+
   test("another store's items are not reordered, edited in bulk or deleted", async ({
     client,
     assert,

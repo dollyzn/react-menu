@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto'
 import { jsonSchema, tool, type ToolSet } from 'ai'
 import type { AssistantApprovalPreview } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
 import type { ToolContext } from '#assistant/types'
+import { SYSTEM_PROMPT } from '#assistant/prompt'
 import { type ToolDefinition, ToolError } from '#assistant/tools/shared'
 import { itemSales, salesSummary, todayOverview } from '#assistant/tools/reports'
 import { recordStock, stockForecast } from '#assistant/tools/stock'
@@ -65,6 +67,22 @@ export const TOOLS: ToolDefinition[] = [
   whatsappStatus,
   updateWhatsAppSettings,
 ]
+
+/**
+ * Version of Pipo's instructions (a short hash of the system prompt and of
+ * every tool's name, description and parameters, which the model reads as
+ * instructions too): kept in each answer's metadata, so ratings compare one
+ * version of Pipo with the next.
+ */
+export const PROMPT_VERSION = createHash('sha256')
+  .update(SYSTEM_PROMPT)
+  .update(
+    JSON.stringify(
+      TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
+    )
+  )
+  .digest('hex')
+  .slice(0, 8)
 
 export const NO_PERMISSION = 'Sem permissão: só os gerentes da loja podem usar isso.'
 

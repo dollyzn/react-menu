@@ -66,9 +66,11 @@ export default class ItemRepository {
   async paginateInStore(storeId: string, options?: ItemListOptions) {
     const page = options?.page ?? 1
     const perPage = options?.perPage ?? 10
+    // The groups too: the panel's "Editar item" opens with them (without,
+    // saving it would send no groups and detach them all).
     const keys =
       options?.preload === undefined
-        ? (['category'] as ItemPreloadKey[])
+        ? (['category', 'optionGroups'] as ItemPreloadKey[])
         : resolveItemPreloadKeys(options.preload)
     const query = this.filteredInStore(storeId, options?.filters)
     applyItemPreloads(query, keys)

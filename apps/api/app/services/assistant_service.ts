@@ -36,9 +36,9 @@ import type Store from '#models/store'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import env from '#start/env'
 import AssistantModels from '#assistant/models'
-import { contextBlock, PROMPT_VERSION, suggestionsPrompt, SYSTEM_PROMPT } from '#assistant/prompt'
+import { contextBlock, suggestionsPrompt, SYSTEM_PROMPT } from '#assistant/prompt'
 import { priceOf, usageCost } from '#assistant/pricing'
-import { buildTools, toolErrorMessage } from '#assistant/tools'
+import { buildTools, PROMPT_VERSION, toolErrorMessage } from '#assistant/tools'
 import type { ToolContext } from '#assistant/types'
 import {
   addTokens,

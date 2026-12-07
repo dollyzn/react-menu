@@ -4,6 +4,7 @@ import { Table } from "@/components/app/data-table/features";
 import { useParams } from "next/navigation";
 import { BulkEditDialog } from "@/components/app/bulk-edit-dialog";
 import { useBulkUpdateAddonsByStoreIdMutation } from "@/redux/features/addon/addonApi";
+import { unselectIds } from "@/components/app/delete-dialogs";
 import { BulkDeleteAddonDialog } from "./bulk-delete-addon-dialog";
 
 interface HeaderActionsProps {
@@ -24,7 +25,7 @@ export function HeaderActions({ table }: HeaderActionsProps) {
         onApply={(changes) => bulkUpdate({ storeId: store as string, changes }).unwrap()}
         onDone={() => table.resetRowSelection()}
       />
-      <BulkDeleteAddonDialog rows={rows} />
+      <BulkDeleteAddonDialog rows={rows} onDeleted={(ids) => unselectIds(table, ids)} />
     </div>
   );
 }

@@ -61,7 +61,19 @@ export function UpdateItemDialog({ open, onOpenChange, row }: UpdateItemDialogPr
   const handleUpdate = async (values: ItemFormValues) => {
     try {
       const { categoryId, data } = itemPayload(values);
-      await updateItem({ storeId, itemId: item.id, data: { ...data, categoryId } }).unwrap();
+      const { addonIds, optionGroupIds, ...fields } = data;
+      // The lists go only when touched: a list read short never detaches what the item has.
+      const { dirtyFields } = form.formState;
+      await updateItem({
+        storeId,
+        itemId: item.id,
+        data: {
+          ...fields,
+          categoryId,
+          ...(dirtyFields.addonIds ? { addonIds } : {}),
+          ...(dirtyFields.optionGroupIds ? { optionGroupIds } : {}),
+        },
+      }).unwrap();
       const photoError = await photoSaver.save(photo, storeId, item.id);
       if (photoError) {
         // The rest was saved: stay open so the photo can be tried again.

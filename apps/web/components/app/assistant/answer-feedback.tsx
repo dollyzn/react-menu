@@ -129,8 +129,12 @@ export function AnswerFeedback({
     if (await save({ rating: "up", reasons: [], comment: null })) thank();
   };
 
+  // As it was when the popover opened: saving flips `value` while it fades out.
+  const [wasDown, setWasDown] = useState(false);
+
   const openDown = (next: boolean) => {
     if (next) {
+      setWasDown(value?.rating === "down");
       setReasons(value?.rating === "down" ? value.reasons : []);
       setComment(value?.rating === "down" ? (value.comment ?? "") : "");
     }
@@ -242,7 +246,7 @@ export function AnswerFeedback({
             </span>
           </p>
           <div className="flex items-center gap-2">
-            {isDown && (
+            {wasDown && (
               <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={removeDown}>
                 Tirar avaliação
               </Button>
