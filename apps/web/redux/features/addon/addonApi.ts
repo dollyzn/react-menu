@@ -6,6 +6,7 @@ import {
   type StoreScopedListArg,
 } from "@/redux/api/listQueryParams";
 import type { PaginatedList } from "@/types/paginated-list";
+import { addonsTag, catalogTags, itemAddonsTag } from "@/redux/features/catalog/catalogTags";
 
 export const addonApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
@@ -16,13 +17,7 @@ export const addonApi = baseApi.injectEndpoints({
           pagination: arg.pagination,
           sort: arg.sort,
         }),
-      providesTags: (result, _err, arg) =>
-        result?.data?.length
-          ? [
-              ...result.data.map((a) => ({ type: "Addon" as const, id: a.id })),
-              { type: "Addon" as const, id: `store-${arg.storeId}` },
-            ]
-          : [{ type: "Addon" as const, id: `store-${arg.storeId}` }],
+      providesTags: (_res, _err, arg) => [addonsTag(arg.storeId)],
     }),
 
     getAddonsByItemId: build.query<
@@ -31,13 +26,7 @@ export const addonApi = baseApi.injectEndpoints({
     >({
       query: ({ storeId, itemId }) =>
         `stores/${storeId}/items/${itemId}/addons`,
-      providesTags: (result, _err, arg) =>
-        result?.length
-          ? [
-              ...result.map((a) => ({ type: "Addon" as const, id: a.id })),
-              { type: "Addon" as const, id: `item-${arg.itemId}` },
-            ]
-          : [{ type: "Addon" as const, id: `item-${arg.itemId}` }],
+      providesTags: (_res, _err, arg) => [addonsTag(arg.storeId), itemAddonsTag(arg.itemId)],
     }),
 
     createAddon: build.mutation<
@@ -49,10 +38,8 @@ export const addonApi = baseApi.injectEndpoints({
         method: "POST",
         body: data,
       }),
-      invalidatesTags: (_res, _err, { storeId }) => [
-        { type: "Addon", id: `store-${storeId}` },
-        { type: "Store", id: storeId },
-      ],
+      // On no item yet: only the add-on list changes.
+      invalidatesTags: (_res, _err, { storeId }) => [addonsTag(storeId), { type: "Store", id: storeId }],
     }),
 
     updateAddonByStoreId: build.mutation<
@@ -64,10 +51,7 @@ export const addonApi = baseApi.injectEndpoints({
         method: "PUT",
         body: data,
       }),
-      invalidatesTags: (res, _err, arg) => [
-        { type: "Addon", id: String(res?.id ?? arg.addonId) },
-        { type: "Addon", id: `store-${arg.storeId}` },
-      ],
+      invalidatesTags: (_res, _err, arg) => catalogTags(arg.storeId),
     }),
 
     /**
@@ -83,21 +67,13 @@ export const addonApi = baseApi.injectEndpoints({
       },
       // The form says what went wrong (the add-on itself was saved).
       extraOptions: { quiet: true },
-      invalidatesTags: (_res, _err, arg) => [
-        { type: "Addon", id: arg.addonId },
-        { type: "Addon", id: `store-${arg.storeId}` },
-        { type: "Item", id: "PUBLIC_MENU" },
-      ],
+      invalidatesTags: (_res, _err, arg) => catalogTags(arg.storeId),
     }),
 
     removeAddonPhoto: build.mutation<Addon, { storeId: string; addonId: string }>({
       query: ({ storeId, addonId }) => ({ url: `stores/${storeId}/addons/${addonId}/photo`, method: "DELETE" }),
       extraOptions: { quiet: true },
-      invalidatesTags: (_res, _err, arg) => [
-        { type: "Addon", id: arg.addonId },
-        { type: "Addon", id: `store-${arg.storeId}` },
-        { type: "Item", id: "PUBLIC_MENU" },
-      ],
+      invalidatesTags: (_res, _err, arg) => catalogTags(arg.storeId),
     }),
 
     deleteAddonByStoreId: build.mutation<
@@ -108,10 +84,7 @@ export const addonApi = baseApi.injectEndpoints({
         url: `stores/${storeId}/addons/${addonId}`,
         method: "DELETE",
       }),
-      invalidatesTags: (_res, _err, arg) => [
-        { type: "Addon", id: String(arg.addonId) },
-        { type: "Addon", id: `store-${arg.storeId}` },
-      ],
+      invalidatesTags: (_res, _err, arg) => catalogTags(arg.storeId),
     }),
 
     /** All or nothing; a 409 (rows changed meanwhile) refetches the list too. */
@@ -126,9 +99,7 @@ export const addonApi = baseApi.injectEndpoints({
       }),
       // The dialog explains a conflict itself.
       extraOptions: { quiet: true },
-      invalidatesTags: (_res, _err, arg) => [
-        { type: "Addon", id: `store-${arg.storeId}` },
-      ],
+      invalidatesTags: (_res, _err, arg) => catalogTags(arg.storeId),
     }),
     bulkDeleteAddonsByStoreId: build.mutation<
       BulkDeleteResult<Addon>,
@@ -139,9 +110,7 @@ export const addonApi = baseApi.injectEndpoints({
         method: "POST",
         body: { ids },
       }),
-      invalidatesTags: (_res, _err, arg) => [
-        { type: "Addon", id: `store-${arg.storeId}` },
-      ],
+      invalidatesTags: (_res, _err, arg) => catalogTags(arg.storeId),
     }),
   }),
 });

@@ -1,27 +1,14 @@
-import vine, { SimpleMessagesProvider } from '@vinejs/vine'
+import vine from '@vinejs/vine'
 
 const name = vine.string().trim()
 const description = vine.string().optional()
 const price = vine.number().positive()
-const categoryId = vine.number().exists(async (db, value) => {
-  return await db.from('categories').select('id').where('id', value).first()
-})
-const addonIds = vine
-  .array(
-    vine
-      .string()
-      .uuid()
-      .exists(async (db, value) => {
-        return await db.from('addons').select('id').where('id', value).first()
-      })
-  )
-  .optional()
+// Ids only: the service checks they are the store's (another store's is a 404/422, never a hint).
+const categoryId = vine.number().withoutDecimals().positive()
+const addonIds = vine.array(vine.string().uuid()).distinct().optional()
 
-const categoryExistValidator = vine.create(categoryId)
-
-categoryExistValidator.messagesProvider = new SimpleMessagesProvider({
-  'database.exists': 'Categoria não encontrada',
-})
+/** A category id in the route (`:categoryId`). */
+const categoryIdValidator = vine.create(categoryId)
 
 /** Choice groups of the item, in display order. */
 const optionGroupIds = vine.array(vine.string().uuid()).maxLength(10).distinct().optional()
@@ -63,7 +50,7 @@ const bulkDeleteValidator = vine.create(
 
 export {
   bulkDeleteValidator,
-  categoryExistValidator,
+  categoryIdValidator,
   storeValidator,
   updateValidator,
   reorderValidator,

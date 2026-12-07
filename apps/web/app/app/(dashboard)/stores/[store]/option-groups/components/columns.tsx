@@ -1,7 +1,7 @@
 "use client";
 
 import { ColumnDef, Row } from "@/components/app/data-table/features";
-import dayjs from "dayjs";
+import { formatDateTime } from "@/lib/date-time";
 import { Calendar } from "lucide-react";
 import type { OptionGroup } from "@react-menu/contracts";
 import { ColumnsConfig } from "@/components/data-table";
@@ -103,7 +103,7 @@ export const columns: ColumnDef<OptionGroup>[] = [
       <DataTableColumnCell>
         <span className="flex items-center gap-1.5 text-muted-foreground">
           <Calendar className="size-3.5" />
-          {dayjs(row.original.updatedAt).format("DD/MM/YYYY HH:mm")}
+          {formatDateTime(row.original.updatedAt)}
         </span>
       </DataTableColumnCell>
     ),

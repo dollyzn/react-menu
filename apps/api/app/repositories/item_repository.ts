@@ -3,6 +3,7 @@ import type { ModelAdapterOptions, ModelQueryBuilderContract } from '@adonisjs/l
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import AppException from '#exceptions/app_exception'
 import { whereLikeAnyColumn } from '#helpers/list_filter_query'
+import { applyOrder } from '#helpers/reorder'
 import type {
   ItemFindOptions,
   ItemListOptions,
@@ -31,40 +32,11 @@ export default class ItemRepository {
     return Item.query(options)
   }
 
-  private baseListQuery(options?: ItemListOptions) {
-    const { filters, preload } = options ?? {}
-    const { categoryId, name } = filters ?? {}
-    const keys = resolveItemPreloadKeys(preload)
-    const query = this.query()
-    applyItemPreloads(query, keys)
-
-    if (categoryId !== undefined) {
-      const ids = Array.isArray(categoryId) ? categoryId : [categoryId]
-      if (ids.length === 1) {
-        query.where('category_id', ids[0]!)
-      } else if (ids.length > 1) {
-        query.whereIn('category_id', ids)
-      }
-    }
-
-    whereLikeAnyColumn(query, 'name', name)
-
-    return query.orderBy('created_at', 'desc')
-  }
-
-  async paginate(options?: ItemListOptions) {
-    const page = options?.page ?? 1
-    const perPage = options?.perPage ?? 10
-    return await this.baseListQuery(options).paginate(page, perPage)
-  }
-
-  async findById(id: string, options?: ItemFindOptions) {
-    const keys = resolveItemPreloadKeys(options?.preload)
-    const query = this.query().where('id', id)
-    applyItemPreloads(query, keys)
-    const item = await query.first()
-    if (!item) throw new AppException('Item não encontrado', 404)
-    return item
+  /** Items belong to a store through their category. */
+  private inStore(storeId: string, trx?: TransactionClientContract) {
+    return this.query({ client: trx }).whereHas('category', (category) => {
+      category.where('store_id', storeId)
+    })
   }
 
   async findByIdInStore(
@@ -74,19 +46,8 @@ export default class ItemRepository {
     trx?: TransactionClientContract
   ) {
     const keys = resolveItemPreloadKeys(options?.preload)
-    const query = this.query(trx ? { client: trx } : undefined)
-      .where('id', id)
-      .whereHas('category', (q) => {
-        q.where('store_id', storeId)
-      })
+    const query = this.inStore(storeId, trx).where('id', id)
     applyItemPreloads(query, keys)
-    const item = await query.first()
-    if (!item) throw new AppException('Item não encontrado', 404)
-    return item
-  }
-
-  async requireById(id: string, trx?: TransactionClientContract) {
-    const query = this.query({ client: trx }).where('id', id)
     const item = await query.first()
     if (!item) throw new AppException('Item não encontrado', 404)
     return item
@@ -97,46 +58,19 @@ export default class ItemRepository {
       options?.preload === undefined
         ? (['addons'] as ItemPreloadKey[])
         : resolveItemPreloadKeys(options.preload)
-    const query = this.query()
-      .where('category_id', categoryId)
-      .whereHas('category', (q) => {
-        q.where('store_id', storeId)
-      })
+    const query = this.inStore(storeId).where('category_id', categoryId)
     applyItemPreloads(query, keys)
     return await query.orderBy('order', 'asc')
-  }
-
-  async findByCategory(categoryId: number, options?: ItemFindOptions) {
-    const keys =
-      options?.preload === undefined
-        ? (['addons'] as ItemPreloadKey[])
-        : resolveItemPreloadKeys(options.preload)
-    const query = this.query().where('category_id', categoryId)
-    applyItemPreloads(query, keys)
-    return await query.orderBy('order', 'asc')
-  }
-
-  async findByStore(storeId: string, options?: ItemFindOptions) {
-    const keys =
-      options?.preload === undefined
-        ? (['category'] as ItemPreloadKey[])
-        : resolveItemPreloadKeys(options.preload)
-    const query = this.query().whereHas('category', (q) => {
-      q.where('store_id', storeId)
-    })
-    applyItemPreloads(query, keys)
-    query.withCount('addons', (q) => {
-      q.as('addonsCount')
-    })
-    return await query.orderBy('created_at', 'desc')
   }
 
   async paginateInStore(storeId: string, options?: ItemListOptions) {
     const page = options?.page ?? 1
     const perPage = options?.perPage ?? 10
+    // The groups too: the panel's "Editar item" opens with them (without,
+    // saving it would send no groups and detach them all).
     const keys =
       options?.preload === undefined
-        ? (['category'] as ItemPreloadKey[])
+        ? (['category', 'optionGroups'] as ItemPreloadKey[])
         : resolveItemPreloadKeys(options.preload)
     const query = this.filteredInStore(storeId, options?.filters)
     applyItemPreloads(query, keys)
@@ -170,9 +104,7 @@ export default class ItemRepository {
     except?: 'categoryName'
   ) {
     const { categoryId, name, categoryName } = filters ?? {}
-    const query = this.query().whereHas('category', (q) => {
-      q.where('store_id', storeId)
-    })
+    const query = this.inStore(storeId)
 
     if (categoryId !== undefined) {
       const ids = Array.isArray(categoryId) ? categoryId : [categoryId]
@@ -200,16 +132,20 @@ export default class ItemRepository {
     return await Item.create(data, trx ? { client: trx } : undefined)
   }
 
-  async update(id: string, data: Partial<Item>, trx?: TransactionClientContract) {
-    const item = await this.requireById(id, trx)
-    item.merge(data)
-    await item.save()
-    return item
+  /** Those of `ids` in the store (others are left out). */
+  async findManyInStore(storeId: string, ids: string[], trx?: TransactionClientContract) {
+    if (ids.length === 0) return []
+    return await this.inStore(storeId, trx).whereIn('id', ids)
   }
 
-  async delete(id: string, trx?: TransactionClientContract) {
-    const item = await this.requireById(id, trx)
-    await item.delete()
+  /** Those of `ids` in the store, locked for the transaction (a bulk edit). */
+  async lockManyInStore(storeId: string, ids: string[], trx: TransactionClientContract) {
+    return await this.inStore(storeId, trx).whereIn('id', ids).forUpdate()
+  }
+
+  /** Puts a category's items in the order of `ids` (all of them, once each). */
+  async reorderInCategory(categoryId: number, ids: string[], trx: TransactionClientContract) {
+    await applyOrder(this.query().where('category_id', categoryId), ids, trx)
   }
 
   /** Next position at the end of a category (orders are 1-based). */

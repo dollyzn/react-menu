@@ -6,6 +6,7 @@ import { baseApi } from "@/redux/api/baseApi";
 import { kitchenTag, orderTag, ordersTag, payLaterTag } from "@/redux/features/order/orderTags";
 import { getTransmit } from "@/lib/transmit";
 import type { StoreEvent } from "@/types/realtime";
+import { publicMenuTag } from "@/redux/features/catalog/catalogTags";
 
 /**
  * Keeps the store's cached data fresh from server-sent events. Events are
@@ -20,10 +21,7 @@ export function useStoreRealtime(storeId: string) {
     const subscription = transmit.subscription(`stores/${storeId}`);
 
     // The menu as the panel sees it (availability, "Restam N") and the stock list.
-    const menuTags = [
-      { type: "Item" as const, id: "PUBLIC_MENU" },
-      { type: "Ingredient" as const, id: `store-${storeId}` },
-    ];
+    const menuTags = [publicMenuTag, { type: "Ingredient" as const, id: `store-${storeId}` }];
     // "Pagar depois" (managers): the summary is cheap, the list is read only
     // while its tab is open; an order paid, marked or cancelled elsewhere changes them.
     // Back after a gap: anything missed is read again, the menu included.
@@ -41,6 +39,8 @@ export function useStoreRealtime(storeId: string) {
     const stopListening = subscription.onMessage<StoreEvent>((event) => {
       if (event.type === "store.status_changed") refresh();
       // Sold out by hand, a stock count, a recipe: what can be sold changed.
+      // Not the panel's catalog lists: an open bulk edit must still catch a
+      // row changed meanwhile (409 E_STALE_ROWS), not have it swapped under it.
       else if (event.type === "stock.changed" || event.type === "menu.changed")
         dispatch(baseApi.util.invalidateTags(menuTags));
       else

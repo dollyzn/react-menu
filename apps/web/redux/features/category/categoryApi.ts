@@ -5,11 +5,7 @@ import {
   type StoreScopedListArg,
 } from "@/redux/api/listQueryParams";
 import type { PaginatedList } from "@/types/paginated-list";
-
-const categoryListTags = (storeId: string, categories: Category[]) => [
-  ...categories.map((c) => ({ type: "Category" as const, id: String(c.id) })),
-  { type: "Category" as const, id: `store-${storeId}` },
-];
+import { catalogTags, categoriesTag } from "@/redux/features/catalog/catalogTags";
 
 export const categoryApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
@@ -23,10 +19,7 @@ export const categoryApi = baseApi.injectEndpoints({
           pagination: arg.pagination,
           sort: arg.sort,
         }),
-      providesTags: (result, _err, arg) =>
-        result?.data?.length
-          ? categoryListTags(arg.storeId, result.data)
-          : [{ type: "Category" as const, id: `store-${arg.storeId}` }],
+      providesTags: (_res, _err, arg) => [categoriesTag(arg.storeId)],
     }),
 
     createCategory: build.mutation<
@@ -38,10 +31,7 @@ export const categoryApi = baseApi.injectEndpoints({
         method: "POST",
         body: data,
       }),
-      invalidatesTags: (_res, _err, { storeId }) => [
-        { type: "Category", id: `store-${storeId}` },
-        { type: "Store", id: storeId },
-      ],
+      invalidatesTags: (_res, _err, { storeId }) => [...catalogTags(storeId), { type: "Store", id: storeId }],
     }),
 
     updateCategory: build.mutation<
@@ -53,13 +43,7 @@ export const categoryApi = baseApi.injectEndpoints({
         method: "PUT",
         body: data,
       }),
-      invalidatesTags: (res) =>
-        res
-          ? [
-              { type: "Category", id: String(res.id) },
-              { type: "Category", id: `store-${res.storeId}` },
-            ]
-          : [],
+      invalidatesTags: (_res, _err, arg) => catalogTags(arg.storeId),
     }),
 
     /** Persists the full category order (ids in their new positions). */
@@ -69,9 +53,7 @@ export const categoryApi = baseApi.injectEndpoints({
         method: "PUT",
         body: { ids },
       }),
-      invalidatesTags: (_res, _err, arg) => [
-        { type: "Category", id: `store-${arg.storeId}` },
-      ],
+      invalidatesTags: (_res, _err, arg) => catalogTags(arg.storeId),
     }),
 
     deleteCategory: build.mutation<
@@ -82,11 +64,7 @@ export const categoryApi = baseApi.injectEndpoints({
         url: `stores/${storeId}/categories/${categoryId}`,
         method: "DELETE",
       }),
-      invalidatesTags: (_res, _err, arg) => [
-        { type: "Category", id: String(arg.categoryId) },
-        { type: "Category", id: `store-${arg.storeId}` },
-        { type: "Item", id: `store-${arg.storeId}` },
-      ],
+      invalidatesTags: (_res, _err, arg) => catalogTags(arg.storeId),
     }),
 
     bulkDeleteCategories: build.mutation<
@@ -98,10 +76,7 @@ export const categoryApi = baseApi.injectEndpoints({
         method: "POST",
         body: { ids },
       }),
-      invalidatesTags: (_res, _err, arg) => [
-        { type: "Category", id: `store-${arg.storeId}` },
-        { type: "Item", id: `store-${arg.storeId}` },
-      ],
+      invalidatesTags: (_res, _err, arg) => catalogTags(arg.storeId),
     }),
   }),
 });

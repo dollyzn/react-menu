@@ -2,6 +2,7 @@
 
 import { Table } from "@/components/app/data-table/features";
 
+import { unselectIds } from "@/components/app/delete-dialogs";
 import { BulkDeleteCategoryDialog } from "./bulk-delete-category-dialog";
 
 interface HeaderActionsProps {
@@ -9,5 +10,10 @@ interface HeaderActionsProps {
 }
 
 export function HeaderActions({ table }: HeaderActionsProps) {
-  return <BulkDeleteCategoryDialog rows={table.getSelectedRowModel().rows} />;
+  return (
+    <BulkDeleteCategoryDialog
+      rows={table.getSelectedRowModel().rows}
+      onDeleted={(ids) => unselectIds(table, ids)}
+    />
+  );
 }

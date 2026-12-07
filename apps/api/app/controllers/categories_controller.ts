@@ -19,7 +19,7 @@ export default class CategoriesController {
     const storeId = await storeExistValidator.validate(params.storeId)
     const q = request.qs()
 
-    const categories = await this.categoryService.list({
+    const categories = await this.categoryService.listInStore(storeId, {
       ...parsePagination(q),
       sort: parseSort(q, {
         name: 'name',
@@ -28,10 +28,7 @@ export default class CategoriesController {
         updatedAt: 'updated_at',
       }),
       preload: false,
-      filters: {
-        storeId,
-        ...pickQueryFilters(q, ['name']),
-      },
+      filters: pickQueryFilters(q, ['name']),
     })
 
     return ok(categories.all(), categories.getMeta())
@@ -51,7 +48,7 @@ export default class CategoriesController {
 
     const data = await request.validateUsing(storeValidator)
 
-    const category = await this.categoryService.create({ storeId, ...data })
+    const category = await this.categoryService.createInStore(storeId, data)
 
     return created(category, 'Categoria criada com sucesso')
   }

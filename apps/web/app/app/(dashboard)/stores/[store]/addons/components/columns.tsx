@@ -9,7 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { HeaderActions } from "./table-header-actions";
 
 import { formatCurrencyBRL } from "@/utils/string";
-import dayjs from "dayjs";
+import { formatDateTime } from "@/lib/date-time";
 import DataTableColumnCell from "@/components/app/data-table/data-table-column-cell";
 import { AddonCard } from "./addon-card";
 
@@ -114,7 +114,7 @@ export const columns: ColumnDef<Addon>[] = [
       <DataTableColumnCell>
         <div className="flex items-center min-w-41.25">
           {<Calendar className="mr-2 size-4 text-muted-foreground" />}{" "}
-          {dayjs(row.getValue("createdAt")).format("DD/MM/YYYY HH:mm")}{" "}
+          {formatDateTime(row.getValue("createdAt") as string)}{" "}
         </div>
       </DataTableColumnCell>
     ),
@@ -136,7 +136,7 @@ export const columns: ColumnDef<Addon>[] = [
       <DataTableColumnCell>
         <div className="flex items-center min-w-41.25">
           {<History className="mr-2 size-4 text-muted-foreground" />}
-          {dayjs(row.getValue("updatedAt")).format("DD/MM/YYYY HH:mm")}
+          {formatDateTime(row.getValue("updatedAt") as string)}
         </div>
       </DataTableColumnCell>
     ),

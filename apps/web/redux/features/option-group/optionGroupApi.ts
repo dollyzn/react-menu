@@ -2,6 +2,7 @@ import type { OptionGroup } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
 import { buildStoreListUrl, type StoreScopedListArg } from "@/redux/api/listQueryParams";
 import type { PaginatedList } from "@/types/paginated-list";
+import { catalogTags, optionGroupsTag } from "@/redux/features/catalog/catalogTags";
 
 export type OptionGroupInput = {
   name: string;
@@ -17,8 +18,6 @@ export type OptionGroupInput = {
   options: { addonId: string; price: number | null }[];
 };
 
-const tag = (storeId: string) => ({ type: "OptionGroup" as const, id: storeId });
-
 /** Choice groups of a store ("Escolha o queijo"); items attach them with optionGroupIds. */
 export const optionGroupApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
@@ -29,22 +28,22 @@ export const optionGroupApi = baseApi.injectEndpoints({
           pagination: arg.pagination,
           sort: arg.sort,
         }),
-      providesTags: (_res, _err, arg) => [tag(arg.storeId)],
+      providesTags: (_res, _err, arg) => [optionGroupsTag(arg.storeId)],
     }),
     createOptionGroup: build.mutation<OptionGroup, { storeId: string; data: OptionGroupInput }>({
       query: ({ storeId, data }) => ({ url: `stores/${storeId}/option-groups`, method: "POST", body: data }),
       extraOptions: { quiet: true },
-      invalidatesTags: (_res, _err, { storeId }) => [tag(storeId)],
+      invalidatesTags: (_res, _err, { storeId }) => [optionGroupsTag(storeId)],
     }),
     updateOptionGroup: build.mutation<OptionGroup, { storeId: string; id: string; data: OptionGroupInput }>({
       query: ({ storeId, id, data }) => ({ url: `stores/${storeId}/option-groups/${id}`, method: "PUT", body: data }),
       extraOptions: { quiet: true },
-      // Items show their groups' names: refresh them too.
-      invalidatesTags: (_res, _err, { storeId }) => [tag(storeId), { type: "Item", id: `store-${storeId}` }],
+      // Items show their groups' names and the menu their options: refresh them too.
+      invalidatesTags: (_res, _err, { storeId }) => catalogTags(storeId),
     }),
     deleteOptionGroup: build.mutation<void, { storeId: string; id: string }>({
       query: ({ storeId, id }) => ({ url: `stores/${storeId}/option-groups/${id}`, method: "DELETE" }),
-      invalidatesTags: (_res, _err, { storeId }) => [tag(storeId), { type: "Item", id: `store-${storeId}` }],
+      invalidatesTags: (_res, _err, { storeId }) => catalogTags(storeId),
     }),
   }),
 });

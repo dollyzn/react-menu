@@ -27,6 +27,15 @@ function stockChanged(storeId: string) {
   broadcastStoreEvent({ type: 'stock.changed', storeId })
 }
 
+/**
+ * Stock writes touch ingredient rows in id order (`assertStock`,
+ * `lockManyInStore`, consumption, reversal), so two transactions never wait
+ * on each other's rows the other way round (a deadlock in Postgres).
+ */
+function byIngredientId<T>(needs: Map<number, T>) {
+  return [...needs].sort(([a], [b]) => a - b)
+}
+
 @inject()
 export default class InventoryService {
   constructor(private repo: IngredientRepository) {}
@@ -145,7 +154,8 @@ export default class InventoryService {
     assertOneEntryPerIngredient(entries)
     const changed = await db.transaction(async (trx) => {
       // Locked first, in id order: a count reads the stock no order can move
-      // before it is written, and no order waits on these rows the other way round.
+      // before it is written. Orders take these rows in id order too
+      // (byIngredientId), so neither waits on the other the other way round.
       const locked = await this.repo.lockManyInStore(
         storeId,
         entries.map((entry) => entry.ingredientId),
@@ -320,7 +330,9 @@ export default class InventoryService {
     const store = await Store.findOrFail(order.storeId, { client: trx })
     if (!store.inventoryEnabled) return
 
-    for (const [ingredientId, { quantity }] of await this.requirementsFor(order, trx)) {
+    for (const [ingredientId, { quantity }] of byIngredientId(
+      await this.requirementsFor(order, trx)
+    )) {
       const ingredient = await Ingredient.findOrFail(ingredientId, { client: trx })
       await this.move(ingredient, StockMovementType.CONSUMPTION, -quantity, trx, {
         orderId: order.id,
@@ -342,7 +354,7 @@ export default class InventoryService {
     trx: TransactionClientContract
   ) {
     if (!store.inventoryEnabled) return
-    for (const [ingredientId, { quantity }] of await this.needsOf(lines, trx)) {
+    for (const [ingredientId, { quantity }] of byIngredientId(await this.needsOf(lines, trx))) {
       const ingredient = await Ingredient.findOrFail(ingredientId, { client: trx })
       await this.move(ingredient, StockMovementType.CONSUMPTION, -quantity, trx, {
         orderId: order.id,
@@ -355,10 +367,11 @@ export default class InventoryService {
   async reverseForOrder(order: Order, trx: TransactionClientContract) {
     if (!order.stockConsumedAt) return
 
-    const consumed = await StockMovement.query({ client: trx }).where({
-      orderId: order.id,
-      type: StockMovementType.CONSUMPTION,
-    })
+    // In ingredient id order, like every other stock write (see byIngredientId).
+    const consumed = await StockMovement.query({ client: trx })
+      .where({ orderId: order.id, type: StockMovementType.CONSUMPTION })
+      .orderBy('ingredient_id')
+      .orderBy('id')
     for (const movement of consumed) {
       const ingredient = await Ingredient.findOrFail(movement.ingredientId, { client: trx })
       await this.move(ingredient, StockMovementType.REVERSAL, -movement.quantity, trx, {

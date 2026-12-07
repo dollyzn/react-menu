@@ -1,84 +1,67 @@
 import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
-import Category from '#models/category'
+import type Category from '#models/category'
 import { deleteEach } from '#helpers/bulk_delete'
-import { applyOrder } from '#helpers/reorder'
+import { broadcastMenuChanged } from '#helpers/realtime'
 import CategoryRepository from '#repositories/category_repository'
 import type { CategoryFindOptions, CategoryListOptions } from '#types/category_query'
 
+/**
+ * A store's categories. Every change broadcasts `menu.changed` after the
+ * commit: open menus and the POS show the categories as sections.
+ */
 @inject()
 export default class CategoryService {
   constructor(private repo: CategoryRepository) {}
 
-  async list(options?: CategoryListOptions) {
-    return await this.repo.paginate(options)
-  }
-
-  async get(id: number, options?: CategoryFindOptions) {
-    return await this.repo.findById(id, options)
-  }
-
-  async getByStore(storeId: string, options?: CategoryFindOptions) {
-    return await this.repo.findByStore(storeId, options)
+  async listInStore(storeId: string, options?: CategoryListOptions) {
+    return await this.repo.paginateInStore(storeId, options)
   }
 
   async getInStore(storeId: string, id: number, options?: CategoryFindOptions) {
     return await this.repo.findByIdInStore(id, storeId, options)
   }
 
-  async create(data: Partial<Category>) {
-    return await db.transaction(async (trx) => {
-      const storeId = data.storeId!
-      const maxOrder = await this.repo.getMaxOrderByStore(storeId)
-      const nextOrder = maxOrder + 1
-
+  async createInStore(storeId: string, data: Partial<Category>) {
+    const category = await db.transaction(async (trx) => {
+      const order = await this.repo.nextOrderInStore(storeId, trx)
       // Explicit, so the answer carries it (the column default isn't read back).
       return await this.repo.create(
-        { ...data, requiresPreparation: data.requiresPreparation ?? true, order: nextOrder },
+        { ...data, storeId, requiresPreparation: data.requiresPreparation ?? true, order },
         trx
       )
     })
-  }
-
-  async update(id: number, data: Partial<Category>) {
-    return await db.transaction(async (trx) => {
-      return await this.repo.update(id, data, trx)
-    })
+    broadcastMenuChanged(storeId)
+    return category
   }
 
   async updateInStore(storeId: string, id: number, data: Partial<Category>) {
-    return await db.transaction(async (trx) => {
-      await this.repo.findByIdInStore(id, storeId, { preload: false }, trx)
-      return await this.repo.update(id, data, trx)
+    const category = await db.transaction(async (trx) => {
+      const current = await this.repo.findByIdInStore(id, storeId, { preload: false }, trx)
+      current.merge(data)
+      await current.useTransaction(trx).save()
+      return current
     })
-  }
-
-  async remove(id: number) {
-    return await db.transaction(async (trx) => {
-      await this.repo.delete(id, trx)
-    })
+    broadcastMenuChanged(storeId)
+    return category
   }
 
   async removeInStore(storeId: string, id: number) {
-    return await db.transaction(async (trx) => {
-      await this.repo.findByIdInStore(id, storeId, { preload: false }, trx)
-      await this.repo.delete(id, trx)
+    await db.transaction(async (trx) => {
+      const category = await this.repo.findByIdInStore(id, storeId, { preload: false }, trx)
+      await category.useTransaction(trx).delete()
     })
+    broadcastMenuChanged(storeId)
   }
 
   async reorderInStore(storeId: string, ids: number[]) {
-    await db.transaction(async (trx) => {
-      await applyOrder(Category.query().where('store_id', storeId), ids, trx)
-    })
+    await db.transaction(async (trx) => this.repo.reorderInStore(storeId, ids, trx))
+    broadcastMenuChanged(storeId)
   }
 
   async bulkDeleteForStore(storeId: string, ids: number[]) {
-    const categories = await Category.query().whereIn('id', ids).where('store_id', storeId)
-
-    return await deleteEach(categories)
-  }
-
-  async all(options?: CategoryFindOptions) {
-    return await this.repo.all(options)
+    const result = await deleteEach(await this.repo.findManyInStore(storeId, ids))
+    if (result.deleted.length) broadcastMenuChanged(storeId)
+    return result
   }
 }

@@ -2,7 +2,7 @@ import Addon from '#models/addon'
 import type { ModelAdapterOptions, ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import AppException from '#exceptions/app_exception'
-import { whereEqOrInColumn, whereLikeAnyColumn } from '#helpers/list_filter_query'
+import { whereLikeAnyColumn } from '#helpers/list_filter_query'
 import type {
   AddonFindOptions,
   AddonListOptions,
@@ -30,33 +30,15 @@ export default class AddonRepository {
     return Addon.query(options)
   }
 
-  private baseListQuery(options?: AddonListOptions) {
-    const { filters, preload } = options ?? {}
-    const { storeId, name } = filters ?? {}
-    const keys = resolveAddonPreloadKeys(preload)
-    const query = this.query()
-    applyAddonPreloads(query, keys)
-
-    whereEqOrInColumn(query, 'store_id', storeId)
-    whereLikeAnyColumn(query, 'name', name)
-
-    for (const { column, direction } of options?.sort ?? []) query.orderBy(column, direction)
-    return query.orderBy('created_at', 'desc')
-  }
-
-  async paginate(options?: AddonListOptions) {
-    const page = options?.page ?? 1
-    const perPage = options?.perPage ?? 10
-    return await this.baseListQuery(options).paginate(page, perPage)
-  }
-
-  async findById(id: string, options?: AddonFindOptions) {
-    const keys = resolveAddonPreloadKeys(options?.preload)
-    const query = this.query().where('id', id)
-    applyAddonPreloads(query, keys)
-    const addon = await query.first()
-    if (!addon) throw new AppException('Complemento não encontrado', 404)
-    return addon
+  /** The store's add-ons, a page: filtered by name, sorted by the allowed columns. */
+  async paginateInStore(storeId: string, options: AddonListOptions = {}) {
+    const query = this.query().where('store_id', storeId)
+    applyAddonPreloads(query, resolveAddonPreloadKeys(options.preload))
+    whereLikeAnyColumn(query, 'name', options.filters?.name)
+    for (const { column, direction } of options.sort ?? []) query.orderBy(column, direction)
+    return await query
+      .orderBy('created_at', 'desc')
+      .paginate(options.page ?? 1, options.perPage ?? 10)
   }
 
   async findByIdInStore(
@@ -75,29 +57,7 @@ export default class AddonRepository {
     return addon
   }
 
-  async requireById(id: string, trx?: TransactionClientContract) {
-    const query = this.query({ client: trx }).where('id', id)
-    const addon = await query.first()
-    if (!addon) throw new AppException('Complemento não encontrado', 404)
-    return addon
-  }
-
-  async findByStore(storeId: string, options?: AddonFindOptions) {
-    const keys = resolveAddonPreloadKeys(options?.preload ?? true)
-    const query = this.query().where('store_id', storeId)
-    applyAddonPreloads(query, keys)
-    return await query.orderBy('created_at', 'desc')
-  }
-
-  async findByItemId(itemId: string, options?: AddonFindOptions) {
-    const keys = resolveAddonPreloadKeys(options?.preload ?? false)
-    const query = this.query().whereHas('items', (q) => {
-      q.where('items.id', itemId)
-    })
-    applyAddonPreloads(query, keys)
-    return await query.orderBy('created_at', 'desc')
-  }
-
+  /** The add-ons of one of the store's items. */
   async findByItemIdInStore(itemId: string, storeId: string, options?: AddonFindOptions) {
     const keys = resolveAddonPreloadKeys(options?.preload ?? false)
     const query = this.query()
@@ -111,23 +71,27 @@ export default class AddonRepository {
     return await query.orderBy('created_at', 'desc')
   }
 
+  /** Those of `ids` in the store (others are left out). */
+  async findManyInStore(storeId: string, ids: string[], trx?: TransactionClientContract) {
+    if (ids.length === 0) return []
+    return await this.query({ client: trx }).where('store_id', storeId).whereIn('id', ids)
+  }
+
+  /** Ids of `ids` that belong to the store. */
+  async idsInStore(storeId: string, ids: string[], trx?: TransactionClientContract) {
+    const rows = await this.findManyInStore(storeId, ids, trx)
+    return rows.map((addon) => addon.id)
+  }
+
+  /** Those of `ids` in the store, locked for the transaction (a bulk edit). */
+  async lockManyInStore(storeId: string, ids: string[], trx: TransactionClientContract) {
+    return await this.query({ client: trx })
+      .where('store_id', storeId)
+      .whereIn('id', ids)
+      .forUpdate()
+  }
+
   async create(data: Partial<Addon>, trx?: TransactionClientContract) {
     return await Addon.create(data, trx ? { client: trx } : undefined)
-  }
-
-  async update(id: string, data: Partial<Addon>, trx?: TransactionClientContract) {
-    const addon = await this.requireById(id, trx)
-    addon.merge(data)
-    await addon.save()
-    return addon
-  }
-
-  async delete(id: string, trx?: TransactionClientContract) {
-    const addon = await this.requireById(id, trx)
-    await addon.delete()
-  }
-
-  async findByIds(ids: string[]) {
-    return await this.query().whereIn('id', ids)
   }
 }

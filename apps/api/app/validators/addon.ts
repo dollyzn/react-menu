@@ -5,15 +5,6 @@ const description = vine.string().trim().optional()
 /** 0 is allowed: an option included in the item's price ("Mussarela (incluso)"). */
 const price = vine.number().min(0).max(99999.99).decimal([0, 2])
 
-const itemExistValidator = vine.create(
-  vine
-    .string()
-    .uuid()
-    .exists(async (db, value) => {
-      return await db.from('items').select('id').where('id', value).first()
-    })
-)
-
 const storeValidator = vine.create(
   vine.object({
     name,
@@ -37,4 +28,4 @@ const bulkDeleteValidator = vine.create(
   })
 )
 
-export { itemExistValidator, storeValidator, updateValidator, bulkDeleteValidator }
+export { storeValidator, updateValidator, bulkDeleteValidator }

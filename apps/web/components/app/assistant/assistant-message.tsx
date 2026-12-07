@@ -119,21 +119,24 @@ function ChainOfThought({
   );
 
   const { summary, running, openByDefault, title, detail } = traceSummary(steps, active, timeOf);
-  // Tool calls alone: their rows by themselves, nothing to fold.
-  if (!summary) return <Trace>{rows}</Trace>;
+  // Tool calls alone: their rows by themselves, nothing to fold. The tree
+  // stays the same (the summary line is a hole), so the rows never remount.
+  const folded = Boolean(summary);
   return (
     <Trace>
-      <TraceCollapsible open={open ?? openByDefault} onOpenChange={setOpen}>
-        <TraceCollapsibleTrigger>
-          <TraceLine status={running ? "running" : undefined}>
-            <TraceIcon className={cn(running && "step-twinkle")}>
-              <Sparkles />
-            </TraceIcon>
-            <TraceTitle>{title}</TraceTitle>
-            {detail && <TraceDescription>{detail}</TraceDescription>}
-          </TraceLine>
-        </TraceCollapsibleTrigger>
-        <TraceCollapsibleContent keepMounted className={cn("pl-3", running && "step-rail")}>
+      <TraceCollapsible open={folded ? (open ?? openByDefault) : true} onOpenChange={setOpen}>
+        {folded && (
+          <TraceCollapsibleTrigger>
+            <TraceLine status={running ? "running" : undefined}>
+              <TraceIcon className={cn(running && "step-twinkle")}>
+                <Sparkles />
+              </TraceIcon>
+              <TraceTitle>{title}</TraceTitle>
+              {detail && <TraceDescription>{detail}</TraceDescription>}
+            </TraceLine>
+          </TraceCollapsibleTrigger>
+        )}
+        <TraceCollapsibleContent keepMounted className={cn(folded && "pl-3", running && "step-rail")}>
           <Trace>{rows}</Trace>
         </TraceCollapsibleContent>
       </TraceCollapsible>
