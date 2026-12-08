@@ -30,7 +30,12 @@ export function placeDetails(place: SignInPlace): EmailBlock {
   }
 }
 
-/** DB-IP's CC BY 4.0 asks for credit wherever its data shows. */
+/**
+ * DB-IP's CC BY 4.0 asks for credit wherever its data shows. Non-breaking
+ * hyphens (U+2011): the name never splits across two lines.
+ */
 export function geoCredit(place: SignInPlace) {
-  return countryName(place.country) ? ' País estimado pelo IP com dados da DB-IP (db-ip.com).' : ''
+  return countryName(place.country)
+    ? ' País estimado pelo IP com dados da DB\u2011IP (db\u2011ip.com).'
+    : ''
 }

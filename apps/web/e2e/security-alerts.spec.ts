@@ -40,7 +40,7 @@ test('"Não foi você?" ends every session of the account', async ({ page }) => 
     expect((await intruder.get(`${API_URL}/api/v1/auth/me`)).status()).toBe(200);
 
     await page.getByRole("button", { name: "Encerrar todos os acessos" }).click();
-    await expect(page.getByText("Pronto: ninguém mais está na sua conta.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Acessos encerrados" })).toBeVisible();
     for (const session of [known, intruder]) {
       expect((await session.get(`${API_URL}/api/v1/auth/me`)).status()).toBe(401);
     }
@@ -48,7 +48,7 @@ test('"Não foi você?" ends every session of the account', async ({ page }) => 
     // Again (a reload, the link twice) still answers well.
     await page.reload();
     await page.getByRole("button", { name: "Encerrar todos os acessos" }).click();
-    await expect(page.getByText("Pronto: ninguém mais está na sua conta.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Acessos encerrados" })).toBeVisible();
     await page.getByRole("link", { name: "Ir para o login" }).click();
     await expect(page).toHaveURL(/\/app\/login$/);
   } finally {
@@ -61,6 +61,14 @@ test('"Não foi você?": an invalid link points to the password reset', async ({
   await page.goto("/app/secure-account?token=link-que-nao-existe-1234567890");
   await page.getByRole("button", { name: "Encerrar todos os acessos" }).click();
 
-  await expect(page.getByText(/Este link expirou/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Link expirado" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Trocar a senha" })).toHaveAttribute("href", "/app/forgot-password");
+
+  // Cut short by the mail client: the API's validator refuses it.
+  await page.goto("/app/secure-account?token=curto");
+  await page.getByRole("button", { name: "Encerrar todos os acessos" }).click();
+  await expect(page.getByRole("heading", { name: "Link incompleto" })).toBeVisible();
+
+  await page.goto("/app/secure-account");
+  await expect(page.getByRole("heading", { name: "Link incompleto" })).toBeVisible();
 });

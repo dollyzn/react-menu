@@ -25,7 +25,7 @@ export default class NewSignInNotification extends BaseMail {
         { type: 'paragraph', text: `Olá${this.to.name ? `, ${this.to.name}` : ''}!` },
         {
           type: 'paragraph',
-          text: 'Alguém entrou no painel com a sua conta, de um aparelho que ela não usava nos últimos 90 dias. Se foi você, não precisa fazer nada.',
+          text: 'Sua conta foi acessada de um aparelho que você não usou nos últimos 90 dias. Se foi você, pode ignorar este aviso.',
         },
         placeDetails(this.place),
         {
