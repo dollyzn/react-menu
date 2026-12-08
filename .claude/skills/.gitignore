@@ -9,6 +9,8 @@
 /migrate-to-modern-redux
 /migrate-v8-to-v9
 /modern-redux
+/modern-web-guidance
 /redux-dataflow
+/snapdom
 /table-state
 # pnpm end

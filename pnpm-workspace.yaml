@@ -33,11 +33,15 @@ permissions:
     skills: [modern-redux, redux-dataflow, debug-redux-toolkit-apps, migrate-to-modern-redux, adopt-rtk-query, build-slices-and-selectors, design-state-ownership, handle-side-effects]
   '@tanstack/react-table':
     skills: true
+  '@zumer/snapdom':
+    skills: true
   ai:
     skills: true
 
 # Agent skills shipped by packages (approved above) are linked here, where
 # Claude Code picks them up. Generated on install: not committed.
+  modern-web-guidance:
+    skills: [modern-web-guidance]
 skills:
   dirs:
     - .claude/skills
