@@ -108,6 +108,8 @@ services:
       APP_ENV: ${APP_ENV:-production}
     volumes:
       - uploads:/repo/apps/api/storage
+      # GeoIP country database (ADR 0028): written by the worker, read by the API.
+      - geoip:/repo/apps/api/geoip
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -122,6 +124,8 @@ services:
       <<: *api-env
       RUN_MIGRATIONS: "false"
       OTEL_SERVICE_NAME: react-menu-worker
+    volumes:
+      - geoip:/repo/apps/api/geoip
     # Lets a running job finish on deploys (SIGTERM, then SIGKILL).
     stop_grace_period: 60s
     depends_on:
@@ -159,5 +163,6 @@ volumes:
   postgres-data:
   redis-data:
   uploads:
+  geoip:
   caddy-data:
   caddy-config:

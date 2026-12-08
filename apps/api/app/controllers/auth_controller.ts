@@ -5,11 +5,13 @@ import {
   forgotPasswordValidator,
   loginValidator,
   resetPasswordValidator,
+  secureAccountValidator,
   twoFactorValidator,
 } from '#validators/auth'
 import TwoFactorService from '#services/two_factor_service'
 import AuthService from '#services/auth_service'
 import PasswordResetService from '#services/password_reset_service'
+import SecurityAlertService from '#services/security_alert_service'
 import { messageOnly, noStore, ok } from '#helpers/api_response'
 
 @inject()
@@ -17,7 +19,8 @@ export default class AuthController {
   constructor(
     private authService: AuthService,
     private passwordResets: PasswordResetService,
-    private twoFactor: TwoFactorService
+    private twoFactor: TwoFactorService,
+    private alerts: SecurityAlertService
   ) {}
 
   async login({ request, response, auth }: HttpContext) {
@@ -79,6 +82,21 @@ export default class AuthController {
     await this.passwordResets.reset(token, password)
 
     return messageOnly('Senha redefinida. Entre com a nova senha.')
+  }
+
+  /**
+   * "Não foi você?" (the new-sign-in e-mail's link): ends every session and
+   * trusted device of the account and e-mails a password reset link. A POST
+   * from the page, never the link itself: mail scanners open links.
+   */
+  async secureAccount({ request }: HttpContext) {
+    const { token } = await request.validateUsing(secureAccountValidator)
+
+    await this.alerts.secure(token)
+
+    return messageOnly(
+      'Pronto: encerramos todos os acessos da conta. Enviamos um link para você trocar a senha.'
+    )
   }
 
   async me({ auth, request, response }: HttpContext) {

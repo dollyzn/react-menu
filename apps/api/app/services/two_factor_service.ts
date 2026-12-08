@@ -14,6 +14,8 @@ import SignInCodeNotification from '#mails/sign_in_code_notification'
 import User from '#models/user'
 import { markEmailVerified } from '#helpers/user_activity'
 import { describeDevice } from '#services/account_service'
+import SecurityAlertService from '#services/security_alert_service'
+import { inject } from '@adonisjs/core'
 
 /** Cookie with the token of a sign-in waiting for its second step. */
 const CHALLENGE_COOKIE = 'two_factor_challenge'
@@ -89,7 +91,10 @@ export const e2eCodes = new Map<string, string>()
  * opens a challenge: a TOTP code when the user set up an authenticator app,
  * otherwise a 6-digit code by e-mail. A trusted device skips it.
  */
+@inject()
 export default class TwoFactorService {
+  constructor(private alerts: SecurityAlertService) {}
+
   private totp(secret: string, label: string) {
     return new OTPAuth.TOTP({
       issuer: ISSUER,
@@ -226,7 +231,12 @@ export default class TwoFactorService {
         // Counted in the committed transaction; the error comes after it.
         await trx.from('login_challenges').where('id', row.id).increment('attempts', 1)
         await failures.consume(failuresKey).catch(() => undefined)
-        return { ok: false as const, left: MAX_ATTEMPTS - row.attempts - 1 }
+        return {
+          ok: false as const,
+          left: MAX_ATTEMPTS - row.attempts - 1,
+          userId: row.user_id,
+          accountLocked: (await failures.remaining(failuresKey)) === 0,
+        }
       }
 
       await trx.from('login_challenges').where('id', row.id).update({ consumed_at: new Date() })
@@ -236,6 +246,11 @@ export default class TwoFactorService {
       return { ok: true as const, user: found, trustedDeviceId: trust }
     })
     if (!result.ok) {
+      // Locked by this wrong code: the password was right, the code wasn't
+      // (alert 2, ADR 0028).
+      if (result.left <= 0 || result.accountLocked) {
+        await this.alerts.passwordGuessed(result.userId, ctx.request)
+      }
       throw new AppException(
         result.left > 0
           ? `Código inválido. Você tem mais ${result.left} ${result.left === 1 ? 'tentativa' : 'tentativas'}.`

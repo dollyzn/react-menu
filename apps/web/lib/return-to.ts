@@ -11,7 +11,14 @@ export const DEFAULT_RETURN_PATH = "/app/stores";
  * Pages that are no destination: going back to /app/logout after signing in
  * would sign out again (a loop), and the others are the sign-in itself.
  */
-const AUTH_PAGES = ["/app/login", "/app/logout", "/app/social", "/app/forgot-password", "/app/reset-password"];
+const AUTH_PAGES = [
+  "/app/login",
+  "/app/logout",
+  "/app/social",
+  "/app/forgot-password",
+  "/app/reset-password",
+  "/app/secure-account",
+];
 
 export function safeReturnPath(raw: string | null | undefined) {
   if (!raw) return null;

@@ -6,11 +6,11 @@ import { RETURN_PARAM, safeReturnPath } from "./lib/return-to";
 /** Staff pages that work without a session. */
 const AUTH_PAGES = ["/app/login"];
 /**
- * Open with or without a session: a reset link may open on a logged-in
- * phone, and the social login popup lands on /app/social right after the
+ * Open with or without a session: a reset link (or the "Não foi você?" one
+ * of the new-sign-in e-mail) may open on a logged-in phone, and the social login popup lands on /app/social right after the
  * API set the session cookie.
  */
-const PUBLIC_PAGES = ["/app/forgot-password", "/app/reset-password", "/app/social"];
+const PUBLIC_PAGES = ["/app/forgot-password", "/app/reset-password", "/app/secure-account", "/app/social"];
 /** Fetched by the browser without cookies when installing the staff app. */
 const PUBLIC_FILES = ["/app/manifest.webmanifest"];
 

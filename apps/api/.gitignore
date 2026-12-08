@@ -17,6 +17,9 @@ public/assets
 # Storage files
 storage
 
+# GeoIP country database (downloaded by the worker, ADR 0028)
+geoip
+
 # Build tools specific
 npm-debug.log
 yarn-error.log

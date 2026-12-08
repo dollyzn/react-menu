@@ -20,6 +20,8 @@ import logger from '@adonisjs/core/services/logger'
 import SendDailySummaries from '#jobs/send_daily_summaries'
 import PruneAssistantFeedback from '#jobs/prune_assistant_feedback'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import UpdateGeoIpDatabase from '#jobs/update_geoip_database'
+import { geoIpInstalled } from '#security/geoip'
 
 // The daily summary e-mail: every hour on the hour, for the people who chose
 // that hour. The id keeps one schedule however many times the API starts.
@@ -37,3 +39,19 @@ await PruneAssistantFeedback.schedule({})
   .timezone(BUSINESS_TIMEZONE)
   .run()
   .catch((error) => logger.error({ err: error }, 'could not schedule the feedback pruning'))
+
+// The GeoIP country database (security e-mails, ADR 0028): DB-IP publishes a
+// new one at the start of each month. Also fetched once now while there is none.
+await UpdateGeoIpDatabase.schedule({})
+  .id('update-geoip-database')
+  .cron('0 5 3 * *')
+  .timezone(BUSINESS_TIMEZONE)
+  .run()
+  .catch((error) => logger.error({ err: error }, 'could not schedule the GeoIP update'))
+try {
+  if (!(await geoIpInstalled())) {
+    await UpdateGeoIpDatabase.dispatch({}).dedup({ id: 'geoip-missing', ttl: '1h' })
+  }
+} catch (error) {
+  logger.error({ err: error }, 'could not queue the GeoIP download')
+}

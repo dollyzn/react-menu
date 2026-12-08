@@ -37,11 +37,11 @@ permissions:
     skills: true
   ai:
     skills: true
+  modern-web-guidance:
+    skills: [modern-web-guidance]
 
 # Agent skills shipped by packages (approved above) are linked here, where
 # Claude Code picks them up. Generated on install: not committed.
-  modern-web-guidance:
-    skills: [modern-web-guidance]
 skills:
   dirs:
     - .claude/skills
