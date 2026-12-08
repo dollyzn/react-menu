@@ -13,6 +13,10 @@ import { BaseSchema } from '@adonisjs/lucid/schema'
  * Rows older than 90 days are deleted as the user signs in again, so each
  * account keeps at least its last sign-in (an old account isn't taken for a
  * new one).
+ *
+ * login_challenges.first_factor: 'password' or 'google'. Only a challenge
+ * opened by the password tells "Alguém acertou a sua senha" when wrong codes
+ * lock it.
  */
 export default class extends BaseSchema {
   protected tableName = 'sign_ins'
@@ -30,9 +34,15 @@ export default class extends BaseSchema {
       table.timestamp('created_at', { useTz: true }).notNullable()
       table.index(['user_id', 'created_at'])
     })
+    this.schema.alterTable('login_challenges', (table) => {
+      table.string('first_factor', 10).notNullable().defaultTo('password')
+    })
   }
 
   async down() {
+    this.schema.alterTable('login_challenges', (table) => {
+      table.dropColumn('first_factor')
+    })
     this.schema.dropTable(this.tableName)
   }
 }

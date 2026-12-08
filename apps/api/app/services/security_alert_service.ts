@@ -9,6 +9,7 @@ import { DateTime } from 'luxon'
 import env from '#start/env'
 import AppException from '#exceptions/app_exception'
 import User from '#models/user'
+import { UserStatusEnum } from '#enums/user_status'
 import FailedSignInsNotification from '#mails/failed_sign_ins_notification'
 import NewSignInNotification from '#mails/new_sign_in_notification'
 import PasswordGuessedNotification from '#mails/password_guessed_notification'
@@ -75,16 +76,18 @@ export default class SecurityAlertService {
     })
     const token = alert ? randomBytes(32).toString('base64url') : null
 
-    await db.table('sign_ins').insert({
-      user_id: user.id,
-      device: place.device,
-      user_agent: request.header('user-agent')?.slice(0, 512) ?? null,
-      ip_address: place.ip,
-      country: place.country,
-      alert_token_hash: token ? sha256(token) : null,
-      created_at: place.at,
+    await db.transaction(async (trx) => {
+      await trx.table('sign_ins').insert({
+        user_id: user.id,
+        device: place.device,
+        user_agent: request.header('user-agent')?.slice(0, 512) ?? null,
+        ip_address: place.ip,
+        country: place.country,
+        alert_token_hash: token ? sha256(token) : null,
+        created_at: place.at,
+      })
+      await trx.from('sign_ins').where('user_id', user.id).where('created_at', '<', cutoff).delete()
     })
-    await db.from('sign_ins').where('user_id', user.id).where('created_at', '<', cutoff).delete()
 
     if (token) {
       const url = `${env.get('FRONTEND_URL')}/app/secure-account?${new URLSearchParams({ token })}`
@@ -96,6 +99,9 @@ export default class SecurityAlertService {
   /**
    * "Não foi você?": ends every session of the account, its trusted devices
    * and any sign-in waiting for its code, then e-mails a password reset link.
+   * An authenticator app turned on since that sign-in is turned off too (with
+   * its recovery codes): the intruder knew the password and may have set up
+   * their own, which would let them back in and lock the owner out.
    * The link works without a session and only protects, so a forwarded one
    * can at most sign the person out. Using it again answers success.
    */
@@ -125,6 +131,19 @@ export default class SecurityAlertService {
         .where('user_id', row.user_id)
         .whereNull('consumed_at')
         .delete()
+      await trx.from('users').where('id', row.user_id).update({ two_factor_pending_secret: null })
+      const appSinceThen = await trx
+        .from('users')
+        .where('id', row.user_id)
+        .where('two_factor_enabled_at', '>=', row.created_at)
+        .update({
+          two_factor_secret: null,
+          two_factor_enabled_at: null,
+          two_factor_last_step: null,
+        })
+      if (Number(appSinceThen) > 0) {
+        await trx.from('user_recovery_codes').where('user_id', row.user_id).delete()
+      }
       return row.user_id as string
     })
     if (!userId) return
@@ -163,7 +182,8 @@ export default class SecurityAlertService {
       const place = await this.placeOf(request)
       await this.oncePerDay(`security_alert_failed_${email.toLowerCase()}`, async () => {
         const user = await User.findByEmail(email)
-        if (!user) return
+        // A switched-off account can't sign in: nothing for its owner to do.
+        if (user?.status !== UserStatusEnum.ACTIVE) return
         await mail.sendLater(
           new FailedSignInsNotification(
             this.recipient(user),
@@ -188,8 +208,17 @@ export default class SecurityAlertService {
     }
   }
 
+  /** Runs `send` once in 24 hours per key; a failed send gives the slot back. */
   private async oncePerDay(key: string, send: () => Promise<void>) {
-    await limiter.use({ requests: 1, duration: '24 hours' }).attempt(key, send)
+    const daily = limiter.use({ requests: 1, duration: '24 hours' })
+    await daily.attempt(key, async () => {
+      try {
+        await send()
+      } catch (error) {
+        await daily.delete(key)
+        throw error
+      }
+    })
   }
 
   private recipient(user: User) {

@@ -9,6 +9,8 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { useSecureAccountMutation } from "@/redux/features/auth/authApi";
 
 const errorCode = (error: unknown) => (error as { data?: { code?: string } } | undefined)?.data?.code;
+/** Expired, unknown, or cut short (a token the API's validator refuses). */
+const isLinkError = (error: unknown) => ["E_SECURE_LINK_INVALID", "E_VALIDATION_ERROR"].includes(errorCode(error) ?? "");
 
 /**
  * One button that POSTs the e-mail's token. Opening the link changes nothing:
@@ -18,7 +20,7 @@ export function SecureAccountForm() {
   const token = useSearchParams().get("token");
   const [secure, { isLoading, isSuccess, error }] = useSecureAccountMutation();
   const [failed, setFailed] = useState(false);
-  const linkInvalid = !token || errorCode(error) === "E_SECURE_LINK_INVALID";
+  const linkInvalid = !token || isLinkError(error);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -27,7 +29,7 @@ export function SecureAccountForm() {
       await secure({ token: token! }).unwrap();
     } catch (err) {
       // An invalid link has its own screen below; anything else is shown here.
-      if (errorCode(err) !== "E_SECURE_LINK_INVALID") setFailed(true);
+      if (!isLinkError(err)) setFailed(true);
     }
   };
 

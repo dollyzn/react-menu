@@ -8,7 +8,7 @@ import User, { SESSION_TTL } from '#models/user'
 import env from '#start/env'
 import db from '@adonisjs/lucid/services/db'
 import { inject } from '@adonisjs/core'
-import TwoFactorService from '#services/two_factor_service'
+import TwoFactorService, { type FirstFactor } from '#services/two_factor_service'
 import SecurityAlertService from '#services/security_alert_service'
 import AppException from '#exceptions/app_exception'
 import StoreRole from '#enums/store_role'
@@ -117,10 +117,14 @@ export default class AuthService {
    * Password (or Google) passed: a trusted device signs in now, anything else
    * gets the second step (`twoFactor`: an e-mail code or the authenticator).
    */
-  async afterFirstFactor(user: User, ctx: Pick<HttpContext, 'request' | 'response' | 'auth'>) {
+  async afterFirstFactor(
+    user: User,
+    ctx: Pick<HttpContext, 'request' | 'response' | 'auth'>,
+    firstFactor: FirstFactor = 'password'
+  ) {
     // Before the second step: no code is sent to someone who can't get in.
     await this.assertCanSignIn(user)
-    const next = await this.twoFactor.start(user, ctx)
+    const next = await this.twoFactor.start(user, ctx, firstFactor)
     if ('challenge' in next) return { twoFactor: next.challenge }
     const serializedToken = await this.createSession(user, ctx, {
       trustedDeviceId: next.trustedDeviceId,

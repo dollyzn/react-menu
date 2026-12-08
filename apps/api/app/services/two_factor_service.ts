@@ -34,6 +34,8 @@ const FAILURES_PER_HOUR = () => env.get('TWO_FACTOR_FAILURE_LIMIT', 10)
 const ISSUER = 'React Menu'
 
 export type TwoFactorMethod = 'email' | 'totp'
+/** What passed before the second step. */
+export type FirstFactor = 'password' | 'google'
 
 /** What the login page needs for the second step. */
 export type TwoFactorChallenge = {
@@ -55,6 +57,7 @@ type ChallengeRow = {
   last_sent_at: Date | null
   expires_at: Date
   consumed_at: Date | null
+  first_factor: FirstFactor
 }
 
 type Ctx = Pick<HttpContext, 'request' | 'response'>
@@ -115,7 +118,8 @@ export default class TwoFactorService {
    */
   async start(
     user: User,
-    ctx: Ctx
+    ctx: Ctx,
+    firstFactor: FirstFactor = 'password'
   ): Promise<{ trustedDeviceId: string } | { challenge: TwoFactorChallenge }> {
     const trusted = await this.trustedDevice(user, ctx)
     if (trusted) return { trustedDeviceId: trusted }
@@ -144,6 +148,7 @@ export default class TwoFactorService {
         user_id: user.id,
         token_hash: sha256(token),
         method,
+        first_factor: firstFactor,
         expires_at: expiresAt.toJSDate(),
         created_at: new Date(),
       })
@@ -235,6 +240,7 @@ export default class TwoFactorService {
           ok: false as const,
           left: MAX_ATTEMPTS - row.attempts - 1,
           userId: row.user_id,
+          firstFactor: row.first_factor,
           accountLocked: (await failures.remaining(failuresKey)) === 0,
         }
       }
@@ -246,9 +252,9 @@ export default class TwoFactorService {
       return { ok: true as const, user: found, trustedDeviceId: trust }
     })
     if (!result.ok) {
-      // Locked by this wrong code: the password was right, the code wasn't
-      // (alert 2, ADR 0028).
-      if (result.left <= 0 || result.accountLocked) {
+      // Locked by this wrong code after a right password (alert 2, ADR
+      // 0028). After Google no password was typed: nothing to tell.
+      if (result.firstFactor === 'password' && (result.left <= 0 || result.accountLocked)) {
         await this.alerts.passwordGuessed(result.userId, ctx.request)
       }
       throw new AppException(

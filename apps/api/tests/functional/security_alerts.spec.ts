@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto'
 import { test } from '@japa/runner'
 import type { ApiClient } from '@japa/api-client'
 import db from '@adonisjs/lucid/services/db'
@@ -10,6 +11,7 @@ import ResetPasswordNotification from '#mails/reset_password_notification'
 import SignInCodeNotification from '#mails/sign_in_code_notification'
 import { FAILED_PASSWORDS_PER_HOUR } from '#services/security_alert_service'
 import { createStaff } from '#tests/helpers/fixtures'
+import { UserStatusEnum } from '#enums/user_status'
 import { CHALLENGE_COOKIE, SESSION_COOKIE, TRUST_COOKIE } from '#tests/helpers/sign_in'
 import { emptyDatabase } from '#tests/helpers/database'
 
@@ -166,6 +168,62 @@ test.group('Security alerts: "Não foi você?"', (group) => {
     assert.lengthOf(mails.mails.queued(), 1)
   })
 
+  test('turns off an authenticator app set up since the alerted sign-in, not one from before', async ({
+    client,
+    assert,
+  }) => {
+    const enableApp = (userId: string, at: DateTime) =>
+      db.transaction(async (trx) => {
+        await trx.from('users').where('id', userId).update({
+          two_factor_secret: 'encrypted-secret',
+          two_factor_pending_secret: 'pending-secret',
+          two_factor_enabled_at: at.toJSDate(),
+        })
+        await trx.table('user_recovery_codes').insert({
+          user_id: userId,
+          code_hash: 'x'.repeat(64),
+          created_at: new Date(),
+        })
+      })
+
+    // The intruder's: turned on after the alerted sign-in.
+    const victim = await createStaff({ password: PASSWORD })
+    await signInFrom(client, victim.email, CHROME_WINDOWS)
+    const intruder = await signInFrom(client, victim.email, FIREFOX_LINUX)
+    await enableApp(victim.id, DateTime.now().plus({ seconds: 1 }))
+    const secured = await client
+      .post('/api/v1/auth/secure-account')
+      .json({ token: tokenOf(intruder.alerts[0]) })
+    secured.assertStatus(200)
+    const cleared = await db.from('users').where('id', victim.id).first()
+    assert.isNull(cleared.two_factor_secret)
+    assert.isNull(cleared.two_factor_enabled_at)
+    assert.isNull(cleared.two_factor_pending_secret)
+    assert.lengthOf(await db.from('user_recovery_codes').where('user_id', victim.id), 0)
+
+    // The owner's own: turned on before.
+    const owner = await createStaff({ password: PASSWORD })
+    await enableApp(owner.id, DateTime.now().minus({ days: 3 }))
+    await db.table('sign_ins').insert({
+      user_id: owner.id,
+      device: 'Chrome em Windows',
+      created_at: DateTime.now().minus({ days: 1 }).toJSDate(),
+    })
+    const token = randomBytes(32).toString('base64url')
+    await db.table('sign_ins').insert({
+      user_id: owner.id,
+      device: 'Firefox em Linux',
+      alert_token_hash: createHash('sha256').update(token).digest('hex'),
+      created_at: new Date(),
+    })
+    const securedOwner = await client.post('/api/v1/auth/secure-account').json({ token })
+    securedOwner.assertStatus(200)
+    const kept = await db.from('users').where('id', owner.id).first()
+    assert.equal(kept.two_factor_secret, 'encrypted-secret')
+    assert.isNull(kept.two_factor_pending_secret, 'a setup left halfway always goes')
+    assert.lengthOf(await db.from('user_recovery_codes').where('user_id', owner.id), 1)
+  })
+
   test('refuses an unknown or expired link', async ({ client }) => {
     const user = await createStaff({ password: PASSWORD })
     await signInFrom(client, user.email, CHROME_WINDOWS)
@@ -232,6 +290,30 @@ test.group('Security alerts: password guessed', (group) => {
     assert.lengthOf(alerts(), 1, 'at most one a day')
   })
 
+  test('after Google no password was typed: a locked challenge sends nothing', async ({
+    client,
+    assert,
+  }) => {
+    const user = await createStaff({ password: PASSWORD })
+    const token = randomBytes(32).toString('base64url')
+    await db.table('login_challenges').insert({
+      user_id: user.id,
+      token_hash: createHash('sha256').update(token).digest('hex'),
+      method: 'email',
+      first_factor: 'google',
+      expires_at: DateTime.now().plus({ minutes: 10 }).toJSDate(),
+      created_at: new Date(),
+    })
+    const mails = mail.fake()
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await client
+        .post('/api/v1/auth/two-factor')
+        .withCookie(CHALLENGE_COOKIE, token)
+        .json({ code: '000000' })
+    }
+    assert.lengthOf(mails.mails.queued(), 0)
+  })
+
   test('a single wrong code sends nothing', async ({ client, assert }) => {
     const user = await createStaff({ password: PASSWORD })
     const mails = mail.fake()
@@ -286,6 +368,15 @@ test.group('Security alerts: many wrong passwords', (group) => {
       .post('/api/v1/auth/login')
       .json({ email: user.email, password: PASSWORD })
     login.assertStatus(200)
+  })
+
+  test('a switched-off account gets nothing', async ({ client, assert }) => {
+    const user = await createStaff({ password: PASSWORD, status: UserStatusEnum.INACTIVE })
+    const mails = mail.fake()
+    for (let attempt = 1; attempt <= FAILED_PASSWORDS_PER_HOUR; attempt++) {
+      await wrongPassword(client, user.email, attempt)
+    }
+    assert.lengthOf(mails.mails.queued(), 0)
   })
 
   test('an e-mail without an account gets nothing', async ({ client, assert }) => {

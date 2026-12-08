@@ -27,7 +27,7 @@ without leaving them waiting for an e-mail that never comes.
 Three e-mails, sent by `SecurityAlertService` with `mail.sendLater`. They
 are security notices, so they can't be turned off: mails, not notification
 templates. Sending one is best effort; a failure is logged and never fails
-the sign-in.
+the sign-in (and gives back the once-a-day slot, so the next one goes).
 
 1. **New sign-in** (`NewSignInNotification`): after `createSession` (not a
    renewal), when the device (browser and system names, no versions:
@@ -41,10 +41,12 @@ the sign-in.
    account after the deploy sends nothing.
 2. **Password guessed** (`PasswordGuessedNotification`): when a wrong code
    locks the second step (5 on one challenge, or the hourly limit of the
-   account). At most one a day.
+   account) opened by the password. A challenge opened by Google
+   (`login_challenges.first_factor`) sends none: no password was typed. At
+   most one a day.
 3. **Many wrong passwords** (`FailedSignInsNotification`): 20 wrong
    passwords on one e-mail in an hour, from any IP. At most one a day, only
-   for e-mails with an account. The account is never locked by it: that
+   for e-mails with an active account. The account is never locked by it: that
    would let anyone keep a member out.
 
 **"Não foi você?"**: the new-sign-in e-mail links to `/app/secure-account`
@@ -52,7 +54,10 @@ with a random token (its SHA-256 in `sign_ins.alert_token_hash`, 7 days).
 Opening the link changes nothing (mail scanners open links); the page's
 button POSTs `/auth/secure-account`, which ends every session, trusted
 device and pending second step of the account, then e-mails a password
-reset link. The link works without a session and only protects: a forwarded
+reset link. An authenticator app turned on since the alerted sign-in is
+turned off too, with its recovery codes (and a setup left halfway always
+goes): the intruder knew the password and could have set up their own app,
+which would let them back in and lock the owner out after the reset. The link works without a session and only protects: a forwarded
 one can at most sign the person out. Using it again answers success.
 
 **Country**: the e-mails show the country of the IP ("Brasil"), read from a
