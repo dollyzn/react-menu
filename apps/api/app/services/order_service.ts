@@ -82,8 +82,15 @@ export default class OrderService {
   /**
    * Creates an order from what the customer chose. Prices, availability and
    * add-on validity always come from the current menu, never from the client.
+   * `assertNew` runs the caller's own checks on the locked store, only when
+   * the order is really new (a repeated key returns the existing one).
    */
-  async create(storeId: string, input: CreateOrderInput, actor?: User) {
+  async create(
+    storeId: string,
+    input: CreateOrderInput,
+    actor?: User,
+    options: { assertNew?: (store: Store) => void } = {}
+  ) {
     const key = input.idempotencyKey || null
     const result = await db.transaction(async (trx) => {
       // Locks the store row: serializes daily numbering for concurrent orders,
@@ -99,6 +106,7 @@ export default class OrderService {
           .first()
         if (existing) return { order: existing, replayed: true }
       }
+      options.assertNew?.(store)
       this.assertCanOrder(store, input)
       const partner = await this.lockPartner(store, input, trx)
 

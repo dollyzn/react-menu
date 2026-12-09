@@ -32,10 +32,14 @@ export function typedCode() {
   return String(randomInt(0, 1_000_000)).padStart(6, '0')
 }
 
-/** Every message code a WhatsApp text may carry ("Código: ab3d7f" counts too). */
+/**
+ * Every message code a WhatsApp text may carry ("Código: ab3d7f" counts
+ * too): each 6-character window of the code's letters, so one glued to
+ * other letters ("CódigoAC3D7F", "VAC3D7F") is still found.
+ */
 export function codesIn(text: string) {
-  const pattern = new RegExp(`[${MESSAGE_CODE_ALPHABET}]{${MESSAGE_CODE_LENGTH}}`, 'g')
-  return [...new Set(text.toUpperCase().match(pattern))]
+  const window = new RegExp(`(?=([${MESSAGE_CODE_ALPHABET}]{${MESSAGE_CODE_LENGTH}}))`, 'g')
+  return [...new Set([...text.toUpperCase().matchAll(window)].map((match) => match[1]))]
 }
 
 /**

@@ -131,9 +131,13 @@ export function assertPayLaterPhone(phone: string | null): asserts phone is stri
   }
 }
 
-/** "Avise quando ficar pronto" only while the order is still on its way. */
+/**
+ * "Avise quando ficar pronto" only while the order is still on its way:
+ * once ready, its push already went and won't be sent again.
+ */
 export function assertNotOver(order: Pick<Order, 'status'>) {
-  if (order.status === OrderStatus.COMPLETED || order.status === OrderStatus.CANCELLED) {
+  const over: OrderStatus[] = [OrderStatus.READY, OrderStatus.COMPLETED, OrderStatus.CANCELLED]
+  if (over.includes(order.status)) {
     throw new AppException('Este pedido já foi encerrado.', 409, 'E_ORDER_OVER')
   }
 }

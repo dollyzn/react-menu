@@ -30,18 +30,21 @@ export default class PublicOrderService {
     private waits: WaitTimeService
   ) {}
 
-  /** An online order; it is paid next, on its tracking page. */
+  /**
+   * An online order; it is paid next, on its tracking page. A repeated key
+   * answers the order it created, even if the method was turned off since.
+   */
   async place(
     store: Store,
     input: Infer<typeof publicOrderValidator>,
     idempotencyKey: string | undefined
   ) {
-    this.payments.assertCheckoutMethod(store, input.paymentMethod)
-    const order = await this.orders.create(store.id, {
-      ...input,
-      channel: OrderChannel.ONLINE,
-      idempotencyKey,
-    })
+    const order = await this.orders.create(
+      store.id,
+      { ...input, channel: OrderChannel.ONLINE, idempotencyKey },
+      undefined,
+      { assertNew: (locked) => this.payments.assertCheckoutMethod(locked, input.paymentMethod) }
+    )
     // Not paid in time: cancelled automatically (scheduled once per order).
     if (order.status === OrderStatus.PENDING_PAYMENT) await ExpireUnpaidOrder.scheduleFor(order)
     await order.load('history')

@@ -95,6 +95,11 @@ test.group('"Avise quando ficar pronto" (customer push)', (group) => {
     assert.equal(fcm.sent[0].data.title, `Pedido #${order.number} pronto!`)
     assert.equal(fcm.sent[0].data.url, `/pedido/${order.publicToken}`)
 
+    // Ready: its notice already went, so a late subscription is refused.
+    const late = await client.post(url).json({ fid: 'another-browser' })
+    late.assertStatus(409)
+    late.assertBodyContains({ code: 'E_ORDER_OVER' })
+
     // Delivered: nothing more to tell this browser.
     await client.post(`/api/v1/stores/${store.id}/orders/${order.id}/complete`).loginAs(cashier)
     const left = await db.from('order_push_subscriptions').where('order_id', order.id)
@@ -133,18 +138,19 @@ test.group('"Avise quando ficar pronto" (customer push)', (group) => {
     off.assertStatus(200)
     assert.lengthOf(await db.from('order_push_subscriptions').where('order_id', order.id), 0)
 
+    // A server without Firebase says so instead of pretending.
+    fcm.configured = false
+    const disabled = await client.post(url).json({ fid: FID })
+    disabled.assertStatus(409)
+    disabled.assertBodyContains({ code: 'E_PUSH_DISABLED' })
+    fcm.configured = true
+
     const line = await OrderItem.findByOrFail('orderId', order.id)
     await client
       .post(`/api/v1/stores/${store.id}/kitchen/prepare`)
       .json({ units: [{ lineId: line.id, quantity: 1 }] })
       .loginAs(cook)
     queue.assertNotPushed('NotifyOrderReady')
-
-    // A server without Firebase says so instead of pretending.
-    fcm.configured = false
-    const disabled = await client.post(url).json({ fid: FID })
-    disabled.assertStatus(409)
-    disabled.assertBodyContains({ code: 'E_PUSH_DISABLED' })
   })
 
   test('an FCM outage is retried: the order is not marked as told', async ({ client, assert }) => {

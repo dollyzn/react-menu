@@ -33,6 +33,9 @@ test.group('Customer login: codes and timing', () => {
     assert.deepEqual(codesIn('AC3D7F e de novo AC3D7F'), ['AC3D7F'])
     assert.deepEqual(codesIn('oi, tudo bem?'), [])
     assert.deepEqual(codesIn('ACD'), [])
+    // Glued to other letters of the alphabet: every window is a candidate.
+    assert.include(codesIn('VAC3D7F'), 'AC3D7F')
+    assert.include(codesIn('Código:AC3D7F'), 'AC3D7F')
   })
 
   test('a challenge is over once expired; a verified one 30 minutes after the proof', ({
