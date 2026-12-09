@@ -1,21 +1,18 @@
-import { optionPrice } from '#models/option_group'
 import { inject } from '@adonisjs/core'
 import Bowser from 'bowser'
 import { DateTime } from 'luxon'
-import AppException from '#exceptions/app_exception'
-import StoreStatus from '#enums/store_status'
-import Store from '#models/store'
-import type Addon from '#models/addon'
+import type Store from '#models/store'
 import type Item from '#models/item'
-import type { ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 import InventoryService from '#services/inventory_service'
 import PaymentService from '#services/payment_service'
 import PaymentMethod from '#enums/payment_method'
 import { cardFeePercents } from '#payments/card_fee'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 import OrderRepository from '#repositories/order_repository'
+import StoreRepository from '#repositories/store_repository'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
-import { isNewItem, openingMenuAt, popularToday } from '#menu/badges'
+import { openingMenuAt, popularToday } from '#menu/badges'
+import { presentCategories } from '#menu/present'
 import WaitTimeService from '#services/wait_time_service'
 import type { WaitEstimate } from '#kitchen/wait_estimate'
 
@@ -69,15 +66,13 @@ export default class PublicMenuService {
     private payments: PaymentService,
     private whatsapp: WhatsAppAccountService,
     private orders: OrderRepository,
+    private stores: StoreRepository,
     private waits: WaitTimeService
   ) {}
 
   /** Menus a search engine may list (sitemap): every store not under maintenance. */
   async listStores() {
-    const stores = await Store.query()
-      .whereNot('status', StoreStatus.MAINTENANCE)
-      .orderBy('isDefault', 'desc')
-      .orderBy('name', 'asc')
+    const stores = await this.stores.listPublic()
     return stores.map((store) => ({
       slug: store.slug,
       isDefault: store.isDefault,
@@ -87,14 +82,7 @@ export default class PublicMenuService {
 
   /** The menu of a store by slug, or of the default store when slug is omitted. */
   async menu(slug: string | undefined, userAgent: string | undefined, options = { track: true }) {
-    const store = await this.loadMenu((query) =>
-      query.if(
-        slug,
-        (scoped) => scoped.where('slug', slug!),
-        (scoped) => scoped.where('isDefault', true)
-      )
-    )
-    if (!store) throw new AppException('Cardápio não encontrado', 404)
+    const store = await this.stores.findWithMenu({ slug: slug ?? null })
     if (options.track) await this.trackView(store, userAgent)
     // The live wait, also on refreshes not counted as visits (`preview`):
     // the menu re-reads itself every couple of minutes. A partner's POS
@@ -107,43 +95,24 @@ export default class PublicMenuService {
    * POS, ADR 0024: what the partner may sell). Not counted as a visit.
    */
   async menuOf(storeId: string, include: (item: Item) => boolean) {
-    const store = await this.loadMenu((query) => query.where('id', storeId))
-    if (!store) throw new AppException('Cardápio não encontrado', 404)
-    return await this.present(store, include)
-  }
-
-  private async loadMenu(scope: (query: ModelQueryBuilderContract<typeof Store>) => void) {
-    const query = Store.query()
-    scope(query)
-    return await query
-      .preload('categories', (categories) =>
-        categories.orderBy('order', 'asc').preload('items', (items) =>
-          items
-            .orderBy('order', 'asc')
-            .preload('addons', (addons) => addons.orderBy('name', 'asc'))
-            .preload('optionGroups', (groups) =>
-              groups
-                .orderBy('item_option_groups.order', 'asc')
-                .preload('options', (opts) => opts.orderBy('option_group_addons.order', 'asc'))
-            )
-        )
-      )
-      .first()
+    return await this.present(await this.stores.findWithMenu({ id: storeId }), include)
   }
 
   private async present(
     store: Store,
-    include: (item: Item) => boolean = () => true,
+    include?: (item: Item) => boolean,
     options = { wait: false }
   ) {
-    const left = await this.inventory.capacities(store)
     const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()!
-    const popular = popularToday(await this.orders.unitsSoldInStore(store.id, today))
-    const now = DateTime.now()
-    const openedAt = openingMenuAt(
-      store.categories.flatMap((category) => category.items).map((item) => item.createdAt)
-    )
-
+    const categories = presentCategories(store.categories, {
+      left: await this.inventory.capacities(store),
+      popular: popularToday(await this.orders.unitsSoldInStore(store.id, today)),
+      openedAt: openingMenuAt(
+        store.categories.flatMap((category) => category.items).map((item) => item.createdAt)
+      ),
+      now: DateTime.now(),
+      include,
+    })
     return {
       store: publicStore(
         store,
@@ -151,58 +120,7 @@ export default class PublicMenuService {
         this.whatsapp.publicFeatures(await this.whatsapp.forStore(store.id)),
         options.wait ? await this.waits.forNewOrder(store) : undefined
       ),
-      categories: store.categories
-        .map((category) => ({ category, items: category.items.filter(include) }))
-        .filter(({ items }) => items.length > 0)
-        .map(({ category, items }) => ({
-          id: category.id,
-          name: category.name,
-          description: category.description,
-          items: items.map((item) => {
-            const addon = (option: Addon) => ({
-              id: option.id,
-              name: option.name,
-              description: option.description,
-              price: option.price,
-              photoUrl: option.photoUrl,
-              photoBlur: option.photoBlur,
-              isAvailable: option.isAvailable && left.addons.get(option.id) !== 0,
-              stockLeft: left.addons.get(option.id) ?? null,
-            })
-            const optionGroups = item.optionGroups.map((group) => ({
-              id: group.id,
-              name: group.name,
-              minChoices: group.minChoices,
-              maxChoices: group.maxChoices,
-              allowRepeat: group.allowRepeat,
-              pickPrices: group.pickPrices?.length ? group.pickPrices.map(Number) : null,
-              // The group's price for each option (null there = the add-on's own).
-              options: group.options.map((option) => ({
-                ...addon(option),
-                price: optionPrice(option),
-              })),
-            }))
-            // A required group without enough options left makes the item unorderable.
-            const groupsOk = optionGroups.every(
-              (group) =>
-                group.options.filter((option) => option.isAvailable).length >= group.minChoices
-            )
-            return {
-              id: item.id,
-              name: item.name,
-              description: item.description,
-              price: item.price,
-              photoUrl: item.photoUrl,
-              photoBlur: item.photoBlur,
-              isAvailable: item.isAvailable && left.items.get(item.id) !== 0 && groupsOk,
-              stockLeft: left.items.get(item.id) ?? null,
-              popularToday: popular.has(item.id),
-              isNew: openedAt !== null && isNewItem(item.createdAt, openedAt, now),
-              addons: item.addons.map(addon),
-              optionGroups,
-            }
-          }),
-        })),
+      categories,
     }
   }
 
@@ -212,9 +130,7 @@ export default class PublicMenuService {
   }
 
   async findBySlug(slug: string) {
-    const store = await Store.findBy('slug', slug)
-    if (!store) throw new AppException('Loja não encontrada', 404)
-    return store
+    return await this.stores.findBySlug(slug)
   }
 
   private async trackView(store: Store, userAgent: string | undefined) {

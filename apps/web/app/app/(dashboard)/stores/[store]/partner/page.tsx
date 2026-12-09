@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
 import { Minus, Pause, Phone, Plus, ReceiptText, SearchX, SmartphoneNfc, Store, Trash2, User } from "lucide-react";
 import type { PointCharge, PublicMenuItem } from "@react-menu/contracts";
-import { ItemCustomizer } from "@/app/(menu)/_components/item-detail";
+import { ItemCustomizer } from "@/components/app/item-customizer/item-customizer";
 import { AnimatedPrice } from "@/components/app/animated-price";
 import { ResponsiveModal } from "@/components/app/responsive-modal";
 import { SearchInput } from "@/components/app/search-input";

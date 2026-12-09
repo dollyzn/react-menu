@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomInt } from 'node:crypto'
 import type { HttpContext } from '@adonisjs/core/http'
 import app from '@adonisjs/core/services/app'
 import db from '@adonisjs/lucid/services/db'
@@ -16,6 +16,7 @@ import { markEmailVerified } from '#helpers/user_activity'
 import { describeDevice } from '#services/account_service'
 import SecurityAlertService from '#services/security_alert_service'
 import { inject } from '@adonisjs/core'
+import { codeHmac, sameHash, sha256 } from '#helpers/secret_hash'
 
 /** Cookie with the token of a sign-in waiting for its second step. */
 const CHALLENGE_COOKIE = 'two_factor_challenge'
@@ -62,12 +63,6 @@ type ChallengeRow = {
 
 type Ctx = Pick<HttpContext, 'request' | 'response'>
 
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
-/** E-mail codes have 10⁶ values: an HMAC keyed by APP_KEY keeps a leaked row useless. */
-const codeHash = (challengeId: string, code: string) =>
-  createHmac('sha256', env.get('APP_KEY')).update(`${challengeId}:${code}`).digest('hex')
-const sameHash = (a: string, b: string) =>
-  a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 /** "XXXX-XXXX", without look-alike characters (0/O, 1/I/L). */
 const RECOVERY_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 const normalizeRecovery = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '')
@@ -230,7 +225,7 @@ export default class TwoFactorService {
         : row.method === 'totp'
           ? await this.checkTotp(found, input.code, trx)
           : Boolean(row.code_hash) &&
-            sameHash(row.code_hash!, codeHash(row.id, input.code.replace(/\D/g, '')))
+            sameHash(row.code_hash!, codeHmac(row.id, input.code.replace(/\D/g, '')))
 
       if (!ok) {
         // Counted in the committed transaction; the error comes after it.
@@ -314,7 +309,7 @@ export default class TwoFactorService {
       .from('login_challenges')
       .where('id', challengeId)
       .update({
-        code_hash: codeHash(challengeId, code),
+        code_hash: codeHmac(challengeId, code),
         last_sent_at: new Date(),
         sends: db.raw('sends + 1'),
       })

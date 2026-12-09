@@ -1,0 +1,122 @@
+import { inject } from '@adonisjs/core'
+import type { Infer } from '@vinejs/vine/types'
+import AppException from '#exceptions/app_exception'
+import OrderChannel from '#enums/order_channel'
+import OrderStatus from '#enums/order_status'
+import ExpireUnpaidOrder from '#jobs/expire_unpaid_order'
+import type Order from '#models/order'
+import type Store from '#models/store'
+import { assertNotOver } from '#orders/guards'
+import { publicOrder, publicOrderSummary } from '#orders/public_order'
+import OrderRepository from '#repositories/order_repository'
+import OrderService from '#services/order_service'
+import PaymentService from '#services/payment_service'
+import PushService from '#services/push_service'
+import WaitTimeService from '#services/wait_time_service'
+import type { publicOrderValidator, publicPaymentValidator } from '#validators/order'
+
+/**
+ * A customer's order seen from the outside (no login): placed on the menu,
+ * followed and paid on its tracking page by its public token. Every answer
+ * is the order as that page shows it.
+ */
+@inject()
+export default class PublicOrderService {
+  constructor(
+    private orders: OrderService,
+    private orderRepo: OrderRepository,
+    private payments: PaymentService,
+    private push: PushService,
+    private waits: WaitTimeService
+  ) {}
+
+  /** An online order; it is paid next, on its tracking page. */
+  async place(
+    store: Store,
+    input: Infer<typeof publicOrderValidator>,
+    idempotencyKey: string | undefined
+  ) {
+    this.payments.assertCheckoutMethod(store, input.paymentMethod)
+    const order = await this.orders.create(store.id, {
+      ...input,
+      channel: OrderChannel.ONLINE,
+      idempotencyKey,
+    })
+    // Not paid in time: cancelled automatically (scheduled once per order).
+    if (order.status === OrderStatus.PENDING_PAYMENT) await ExpireUnpaidOrder.scheduleFor(order)
+    await order.load('history')
+    return await this.present(order, store)
+  }
+
+  async show(token: string) {
+    const order = await this.orderRepo.findByToken(token)
+    return await this.present(order, order.store)
+  }
+
+  /** Live status of the orders this device placed. */
+  async lookup(tokens: string[]) {
+    const orders = await this.orderRepo.findManyByToken(tokens)
+    return orders.map((order) => publicOrderSummary(order, order.store))
+  }
+
+  /** Pays an order waiting for payment: Pix QR code or a tokenized card. */
+  async pay(
+    token: string,
+    input: Infer<typeof publicPaymentValidator>,
+    idempotencyKey: string | undefined
+  ) {
+    const order = await this.orderRepo.findByToken(token)
+    await this.payments.pay(order, order.store, {
+      ...input,
+      // Scoped to the order: the same browser key never pays another order.
+      idempotencyKey: idempotencyKey ? `${order.id}:${idempotencyKey}` : undefined,
+    })
+    return await this.show(token)
+  }
+
+  /** The payer finished the bank's challenge: the attempt read again from the gateway. */
+  async syncPayment(token: string) {
+    const order = await this.orderRepo.findByToken(token)
+    await this.payments.sync(order, order.store)
+    return await this.show(token)
+  }
+
+  /** Development fake gateway: approves the pending Pix. */
+  async simulatePayment(token: string) {
+    const order = await this.orderRepo.findByToken(token)
+    await this.payments.simulateApproval(order)
+    return await this.show(token)
+  }
+
+  /**
+   * "Avise quando ficar pronto": this browser (its Firebase Installation ID)
+   * gets a push when the order is ready. Repeating it is harmless.
+   */
+  async subscribeReady(token: string, fid: string) {
+    const order = await this.orderRepo.findByToken(token)
+    assertNotOver(order)
+    if (!this.push.isEnabled) {
+      // 409, not 503: it is the server's configuration, not a hiccup to retry.
+      throw new AppException('Notificações indisponíveis nesta loja.', 409, 'E_PUSH_DISABLED')
+    }
+    await this.push.subscribeToOrder(order.id, fid)
+  }
+
+  async unsubscribeReady(token: string, fid: string) {
+    const order = await this.orderRepo.findByToken(token)
+    await this.push.unsubscribeFromOrder(order.id, fid)
+  }
+
+  /** The order as its tracking page shows it: checkout state and its live wait. */
+  private async present(order: Order, store: Store) {
+    return publicOrder(
+      order,
+      store,
+      {
+        payment: await this.payments.latestFor(order),
+        methods: this.payments.onlineMethods(store),
+      },
+      await this.waits.forOrder(order, store)
+    )
+  }
+}

@@ -111,6 +111,17 @@ export default class PaymentService {
     ]
   }
 
+  /** A new online order must pick a method this store takes. */
+  assertCheckoutMethod(store: Store, method: PaymentMethod) {
+    if (!this.checkoutMethods(store).includes(method)) {
+      throw new AppException(
+        'Esta forma de pagamento não está disponível.',
+        422,
+        'E_PAYMENT_METHOD_UNAVAILABLE'
+      )
+    }
+  }
+
   /** Online methods available to pay an existing order. */
   onlineMethods(store: Store): PaymentMethod[] {
     return this.gatewayFor(store)?.methods ?? []

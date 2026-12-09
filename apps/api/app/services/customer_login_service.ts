@@ -1,67 +1,50 @@
-import {
-  createHash,
-  createHmac,
-  randomBytes,
-  randomInt,
-  randomUUID,
-  timingSafeEqual,
-} from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
+import {
+  CHALLENGE_MINUTES,
+  MAX_ATTEMPTS,
+  SENDS_PER_PHONE,
+  SENDS_WINDOW_MINUTES,
+  claimIsOver,
+  codesIn,
+  messageCode,
+  typedCode,
+} from '#customers/login_code'
 import { maskPhone, normalizeBrazilianPhone, phoneFromWaId, phoneVariants } from '#helpers/phone'
-import Customer from '#models/customer'
+import { codeHmac, sameHash, sha256 } from '#helpers/secret_hash'
 import CustomerLoginChallenge, { LoginMethod } from '#models/customer_login_challenge'
-import CustomerSession from '#models/customer_session'
-import Order from '#models/order'
 import type Store from '#models/store'
 import type WhatsAppAccount from '#models/whatsapp_account'
 import { MessageKind } from '#models/whatsapp_message'
+import CustomerSessionService from '#services/customer_session_service'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
-import env from '#start/env'
 import { LOGIN_CODE_MINUTES, loginReply, TEMPLATES } from '#whatsapp/templates'
 
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
+/** Rows a conditional UPDATE changed (pg answers a count, or a list of them). */
+const changedRows = (result: number[] | number) =>
+  Number((Array.isArray(result) ? result[0] : result) ?? 0)
 
-/** Codes the customer sends: no 0/O, 1/I/L, 5/S, 8/B, 2/Z to misread. */
-const ALPHABET = 'ACDEFGHJKMNPQRTUVWXY34679'
-const MESSAGE_CODE_LENGTH = 6
-const CHALLENGE_MINUTES = 10
-const MAX_ATTEMPTS = 5
-/** Codes sent to one phone per 15 minutes (each costs the store a message). */
-const SENDS_PER_PHONE = 3
-const SESSION_DAYS = 90
+const expired = () =>
+  new AppException('Esse pedido de acesso expirou. Comece de novo.', 410, 'E_LOGIN_EXPIRED')
 
-function messageCode() {
-  return Array.from(
-    { length: MESSAGE_CODE_LENGTH },
-    () => ALPHABET[randomInt(ALPHABET.length)]
-  ).join('')
-}
-
-/** Codes we send have 10⁶ values: an HMAC keyed by APP_KEY keeps a leaked row useless. */
-function codeHash(challengeId: string, code: string) {
-  return createHmac('sha256', env.get('APP_KEY')).update(`${challengeId}:${code}`).digest('hex')
-}
-
-function sameHash(a: string, b: string) {
-  const left = Buffer.from(a, 'hex')
-  const right = Buffer.from(b, 'hex')
-  return left.length === right.length && timingSafeEqual(left, right)
-}
+const locked = () =>
+  new AppException('Muitas tentativas. Peça outro código.', 429, 'E_LOGIN_LOCKED')
 
 /**
- * A customer's order history behind a verified phone (ADR 0025). Customers
- * have no account: proving the phone once (by sending us a code from their
- * WhatsApp, or typing one we sent) opens a session for that store.
+ * Proving a customer's phone to open their order history (ADR 0025).
+ * Customers have no account: sending us a code from their WhatsApp, or
+ * typing one we sent, opens a session for that store (`CustomerSessionService`).
  */
 @inject()
 export default class CustomerLoginService {
   constructor(
     private accounts: WhatsAppAccountService,
-    private messages: WhatsAppMessageService
+    private messages: WhatsAppMessageService,
+    private sessions: CustomerSessionService
   ) {}
 
   private async loginAccount(store: Store) {
@@ -174,7 +157,7 @@ export default class CustomerLoginService {
 
     // The id first, so the row is written once with its code's HMAC.
     const id = randomUUID()
-    const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
+    const code = typedCode()
     const secret = randomBytes(32).toString('base64url')
     let challenge: CustomerLoginChallenge
     try {
@@ -187,7 +170,7 @@ export default class CustomerLoginService {
         const recent = await CustomerLoginChallenge.query({ client: trx })
           .where({ storeId: store.id, method: LoginMethod.CODE })
           .whereIn('phone', phoneVariants(phone))
-          .where('createdAt', '>', DateTime.now().minus({ minutes: 15 }).toSQL()!)
+          .where('createdAt', '>', DateTime.now().minus({ minutes: SENDS_WINDOW_MINUTES }).toSQL()!)
           .count('* as total')
           .first()
         if (Number(recent?.$extras.total ?? 0) >= SENDS_PER_PHONE) {
@@ -203,7 +186,7 @@ export default class CustomerLoginService {
             storeId: store.id,
             method: LoginMethod.CODE,
             phone,
-            codeHash: codeHash(id, code),
+            codeHash: codeHmac(id, code),
             secretHash: sha256(secret),
             startKeyHash: key ? sha256(key) : null,
             attempts: 0,
@@ -253,11 +236,7 @@ export default class CustomerLoginService {
     if (!from) return false
     const phone = phoneFromWaId(from)
     if (!phone) return false
-    const candidates = [
-      ...new Set(
-        text.toUpperCase().match(new RegExp(`[${ALPHABET}]{${MESSAGE_CODE_LENGTH}}`, 'g'))
-      ),
-    ]
+    const candidates = codesIn(text)
     if (candidates.length === 0) return false
 
     const challenge = await CustomerLoginChallenge.query()
@@ -274,7 +253,7 @@ export default class CustomerLoginService {
       .where('id', challenge.id)
       .whereNull('verifiedAt')
       .update({ verifiedAt: DateTime.now().toJSDate(), phone })
-    if (Number(updated[0] ?? updated) === 0) return true
+    if (changedRows(updated) === 0) return true
 
     const store = await account.related('store').query().firstOrFail()
     await this.messages.queue({
@@ -309,9 +288,6 @@ export default class CustomerLoginService {
     if (!challenge || !sameHash(challenge.secretHash, sha256(secret))) {
       throw new AppException('Pedido de acesso não encontrado.', 404, 'E_LOGIN_NOT_FOUND')
     }
-    const expired = () =>
-      new AppException('Esse pedido de acesso expirou. Comece de novo.', 410, 'E_LOGIN_EXPIRED')
-
     if (challenge.claimedAt) {
       const sameRequest =
         key &&
@@ -319,18 +295,16 @@ export default class CustomerLoginService {
         challenge.sessionId &&
         sameHash(challenge.claimKeyHash, sha256(key))
       if (!sameRequest) throw expired()
-      return await this.reissue(store, challenge)
+      // The answer got lost: the same session, with a new token (the old one never arrived).
+      const reissued = await this.sessions.reissue(store.id, challenge.sessionId!)
+      if (!reissued) throw expired()
+      return await this.verified(store, reissued.session.phone, reissued.token)
     }
-    // A verified one may be claimed a little after it expired (the message
-    // arrived just in time, the page was in the background).
-    const over = challenge.verifiedAt
-      ? challenge.verifiedAt < DateTime.now().minus({ minutes: 30 })
-      : challenge.isExpired
-    if (over) throw expired()
+    if (claimIsOver(challenge)) throw expired()
 
     if (challenge.method === LoginMethod.CODE && !challenge.verifiedAt) {
       if (!code) {
-        if (challenge.attempts >= MAX_ATTEMPTS) throw this.locked()
+        if (challenge.attempts >= MAX_ATTEMPTS) throw locked()
         return { status: 'pending' as const }
       }
       await this.checkCode(challenge, code)
@@ -338,38 +312,29 @@ export default class CustomerLoginService {
 
     if (!challenge.verifiedAt || !challenge.phone) return { status: 'pending' as const }
 
-    const token = `cs_${randomBytes(32).toString('base64url')}`
-    const opened = await db.transaction(async (trx) => {
+    const token = await db.transaction(async (trx) => {
       // Conditional: two polls at once get one session.
       const claimed = await CustomerLoginChallenge.query({ client: trx })
         .where('id', challenge.id)
         .whereNull('claimedAt')
         .update({ claimedAt: DateTime.now().toJSDate(), claimKeyHash: key ? sha256(key) : null })
-      if (Number(claimed[0] ?? claimed) === 0) return false
-      const session = await CustomerSession.create(
-        {
-          storeId: store.id,
-          phone: challenge.phone!,
-          tokenHash: sha256(token),
-          expiresAt: DateTime.now().plus({ days: SESSION_DAYS }),
-        },
-        { client: trx }
-      )
+      if (changedRows(claimed) === 0) return null
+      const opened = await this.sessions.open(store.id, challenge.phone!, trx)
       await CustomerLoginChallenge.query({ client: trx })
         .where('id', challenge.id)
-        .update({ sessionId: session.id })
-      return true
+        .update({ sessionId: opened.session.id })
+      return opened.token
     })
-    if (!opened) throw expired()
-    return {
-      status: 'verified' as const,
-      customerToken: token,
-      customer: await this.customerOf(store.id, challenge.phone),
-    }
+    if (!token) throw expired()
+    return await this.verified(store, challenge.phone, token)
   }
 
-  private locked() {
-    return new AppException('Muitas tentativas. Peça outro código.', 429, 'E_LOGIN_LOCKED')
+  private async verified(store: Store, phone: string, customerToken: string) {
+    return {
+      status: 'verified' as const,
+      customerToken,
+      customer: await this.sessions.customerOf(store.id, phone),
+    }
   }
 
   /**
@@ -389,10 +354,10 @@ export default class CustomerLoginService {
       // Out of attempts, or a guess at the same time got it right.
       await challenge.refresh()
       if (challenge.verifiedAt) return
-      throw this.locked()
+      throw locked()
     }
     const attempts = Number((taken as { attempts: number }).attempts ?? taken)
-    const right = challenge.codeHash && sameHash(challenge.codeHash, codeHash(challenge.id, code))
+    const right = challenge.codeHash && sameHash(challenge.codeHash, codeHmac(challenge.id, code))
     if (!right) {
       throw new AppException('Código incorreto.', 422, 'E_LOGIN_CODE_INVALID', {
         attemptsLeft: Math.max(0, MAX_ATTEMPTS - attempts),
@@ -403,76 +368,5 @@ export default class CustomerLoginService {
       .whereNull('verifiedAt')
       .update({ verifiedAt: DateTime.now().toJSDate() })
     challenge.verifiedAt = DateTime.now()
-  }
-
-  /** The claim's answer got lost: the same session, with a new token (the old one never arrived). */
-  private async reissue(store: Store, challenge: CustomerLoginChallenge) {
-    const session = await CustomerSession.query()
-      .where({ id: challenge.sessionId!, storeId: store.id })
-      .where('expiresAt', '>', DateTime.now().toSQL()!)
-      .first()
-    if (!session) {
-      throw new AppException(
-        'Esse pedido de acesso expirou. Comece de novo.',
-        410,
-        'E_LOGIN_EXPIRED'
-      )
-    }
-    const token = `cs_${randomBytes(32).toString('base64url')}`
-    session.tokenHash = sha256(token)
-    await session.save()
-    return {
-      status: 'verified' as const,
-      customerToken: token,
-      customer: await this.customerOf(store.id, session.phone),
-    }
-  }
-
-  /** The session behind a `Customer-Token`, renewed by use (90 days from the last day used). */
-  async session(storeId: string, token: string | null | undefined) {
-    if (!token) return null
-    const session = await CustomerSession.query()
-      .where({ storeId, tokenHash: sha256(token) })
-      .where('expiresAt', '>', DateTime.now().toSQL()!)
-      .first()
-    if (!session) return null
-    const now = DateTime.now()
-    if (!session.lastUsedAt || session.lastUsedAt < now.minus({ days: 1 })) {
-      session.lastUsedAt = now
-      session.expiresAt = now.plus({ days: SESSION_DAYS })
-      await session.save()
-    }
-    return session
-  }
-
-  async signOut(storeId: string, token: string | null | undefined) {
-    if (!token) return
-    await CustomerSession.query()
-      .where({ storeId, tokenHash: sha256(token) })
-      .delete()
-  }
-
-  /** The store's orders of the verified phone, counter ones included, newest first. */
-  async history(storeId: string, phone: string, limit = 30) {
-    const customers = Customer.query()
-      .where('storeId', storeId)
-      .whereIn('phone', phoneVariants(phone))
-      .select('id')
-    return await Order.query()
-      .where('storeId', storeId)
-      .whereIn('customerId', customers)
-      .preload('items', (items) => items.preload('addons').orderBy('id'))
-      .orderBy('createdAt', 'desc')
-      .limit(limit)
-  }
-
-  /** The name the store knows the phone by (the newest), masked phone. */
-  async customerOf(storeId: string, phone: string) {
-    const customer = await Customer.query()
-      .where('storeId', storeId)
-      .whereIn('phone', phoneVariants(phone))
-      .orderBy('updatedAt', 'desc')
-      .first()
-    return { name: customer?.name ?? null, phone: maskPhone(phone) }
   }
 }

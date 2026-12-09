@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import db from '@adonisjs/lucid/services/db'
 import limiter from '@adonisjs/limiter/services/main'
 import mail from '@adonisjs/mail/services/main'
@@ -8,9 +8,9 @@ import AppException from '#exceptions/app_exception'
 import PasswordResetToken from '#models/password_reset_token'
 import User from '#models/user'
 import ResetPasswordNotification from '#mails/reset_password_notification'
+import { sha256 } from '#helpers/secret_hash'
 
 const TOKEN_TTL = { hours: 1 }
-const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
 
 /**
  * "Esqueci minha senha": a single-use link by e-mail (1 hour). The answer
@@ -46,7 +46,7 @@ export default class PasswordResetService {
     await db.transaction(async (trx) => {
       await PasswordResetToken.query({ client: trx }).where('userId', user.id).delete()
       await PasswordResetToken.create(
-        { userId: user.id, tokenHash: hashToken(token), expiresAt: DateTime.now().plus(ttl) },
+        { userId: user.id, tokenHash: sha256(token), expiresAt: DateTime.now().plus(ttl) },
         { client: trx }
       )
     })
@@ -58,7 +58,7 @@ export default class PasswordResetService {
   async reset(token: string, password: string) {
     await db.transaction(async (trx) => {
       const record = await PasswordResetToken.query({ client: trx })
-        .where('tokenHash', hashToken(token))
+        .where('tokenHash', sha256(token))
         .whereNull('usedAt')
         .where('expiresAt', '>', DateTime.now().toSQL()!)
         .forUpdate()

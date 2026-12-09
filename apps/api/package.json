@@ -50,7 +50,8 @@
     "#partners/*": "./app/partners/*.js",
     "#whatsapp/*": "./app/whatsapp/*.js",
     "#menu/*": "./app/menu/*.js",
-    "#security/*": "./app/security/*.js"
+    "#security/*": "./app/security/*.js",
+    "#customers/*": "./app/customers/*.js"
   },
   "devDependencies": {
     "@adonisjs/assembler": "^8.6.1",

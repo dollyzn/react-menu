@@ -2,6 +2,7 @@ import Store from '#models/store'
 import type { ModelAdapterOptions, ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import AppException from '#exceptions/app_exception'
+import StoreStatus from '#enums/store_status'
 import { whereEqOrInColumn, whereLikeAnyColumn } from '#helpers/list_filter_query'
 import type {
   StoreFindOptions,
@@ -95,35 +96,45 @@ export default class StoreRepository {
     return await query
   }
 
-  async findForPublicMenu(slug: string | undefined) {
-    const query = this.query().preload('categories', (categoryQuery) => {
-      categoryQuery
-        .orderBy('order', 'asc')
-        .preload('items', (itemQuery) => itemQuery.orderBy('order', 'asc').preload('addons'))
-    })
+  /** Menus a search engine may list (sitemap): every store not under maintenance. */
+  async listPublic() {
+    return await this.query()
+      .whereNot('status', StoreStatus.MAINTENANCE)
+      .orderBy('isDefault', 'desc')
+      .orderBy('name', 'asc')
+  }
 
-    if (slug) {
-      query.where('slug', slug)
-    } else {
-      query.where('is_default', true)
-    }
-
-    const store = await query.first()
+  /** A store by its menu's slug (404 when none). */
+  async findBySlug(slug: string) {
+    const store = await this.query().where('slug', slug).first()
     if (!store) throw new AppException('Loja não encontrada', 404)
     return store
   }
 
-  async findForPublicMenuByStoreId(storeId: string) {
-    const query = this.query().preload('categories', (categoryQuery) => {
-      categoryQuery
-        .orderBy('order', 'asc')
-        .preload('items', (itemQuery) => itemQuery.orderBy('order', 'asc').preload('addons'))
-    })
-
-    query.where('id', storeId)
-
-    const store = await query.first()
-    if (!store) throw new AppException('Loja não encontrada', 404)
+  /**
+   * A store with its whole menu loaded, in menu order: by slug, the default
+   * store when slug is null, or by id. 404 when none.
+   */
+  async findWithMenu(where: { slug: string | null } | { id: string }) {
+    const query = this.query()
+    if ('id' in where) query.where('id', where.id)
+    else if (where.slug) query.where('slug', where.slug)
+    else query.where('isDefault', true)
+    const store = await query
+      .preload('categories', (categories) =>
+        categories.orderBy('order', 'asc').preload('items', (items) =>
+          items
+            .orderBy('order', 'asc')
+            .preload('addons', (addons) => addons.orderBy('name', 'asc'))
+            .preload('optionGroups', (groups) =>
+              groups
+                .orderBy('item_option_groups.order', 'asc')
+                .preload('options', (opts) => opts.orderBy('option_group_addons.order', 'asc'))
+            )
+        )
+      )
+      .first()
+    if (!store) throw new AppException('Cardápio não encontrado', 404)
     return store
   }
 }

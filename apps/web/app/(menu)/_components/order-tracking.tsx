@@ -36,6 +36,7 @@ import { RecentOrdersButton } from "./recent-orders";
 import { useReorder } from "../_lib/customer-orders";
 import { useReadyAlert } from "../_lib/use-ready-alert";
 import { addonLabels } from "@/lib/addon-label";
+import { publicOrderTag } from "@/redux/features/public/publicTags";
 
 const STEPS: { status: OrderStatus; label: string; icon: typeof Check }[] = [
   { status: "received", label: "Pedido recebido", icon: ReceiptText },
@@ -69,11 +70,11 @@ export function OrderTracking({ token }: { token: string }) {
     const transmit = getTransmit();
     const subscription = transmit.subscription(`orders/${token}`);
     const stop = subscription.onMessage<OrderTrackingEvent>(() =>
-      dispatch(baseApi.util.invalidateTags([{ type: "PublicOrder", id: token }]))
+      dispatch(baseApi.util.invalidateTags([publicOrderTag(token)]))
     );
     subscription.create().catch(() => undefined);
     // Back online: the events missed meanwhile aren't replayed, so read it again.
-    const refresh = () => dispatch(baseApi.util.invalidateTags([{ type: "PublicOrder", id: token }]));
+    const refresh = () => dispatch(baseApi.util.invalidateTags([publicOrderTag(token)]));
     window.addEventListener("online", refresh);
     return () => {
       stop();

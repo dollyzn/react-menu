@@ -264,6 +264,7 @@ test.group('Payments (in-app checkout)', (group) => {
       .post(`/api/v1/public/menu/${pixOnly.store.slug}/orders`)
       .json({ customer, paymentMethod: 'card', lines: [{ itemId: pixOnly.carne.id, quantity: 1 }] })
     refused.assertStatus(422)
+    refused.assertBodyContains({ code: 'E_PAYMENT_METHOD_UNAVAILABLE' })
   })
 
   test('Pix: the order waits with a QR code; retries reuse it', async ({ client, assert }) => {
