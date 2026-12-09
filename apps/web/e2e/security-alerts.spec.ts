@@ -3,8 +3,12 @@ import { test, expect, signInCode, DEMO_STAFF } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 const FIREFOX_LINUX = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0";
-const SAFARI_IPHONE =
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+/** A device the account never used, another on each retry (the last one is known by then). */
+const NEW_DEVICES = [
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+  "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+];
 
 /** Both steps through the API, as a browser with this user agent. */
 async function signInAs(request: APIRequestContext, credentials: { email: string; password: string }, userAgent: string) {
@@ -19,7 +23,7 @@ async function signInAs(request: APIRequestContext, credentials: { email: string
   expect(second.ok()).toBeTruthy();
 }
 
-test('"Não foi você?" ends every session of the account', async ({ page }) => {
+test('"Não foi você?" ends every session of the account', async ({ page }, testInfo) => {
   // The kitchen's demo account: other specs sign it in again when its session ends.
   const credentials = DEMO_STAFF.kitchen;
   const known = await playwrightRequest.newContext();
@@ -27,7 +31,7 @@ test('"Não foi você?" ends every session of the account', async ({ page }) => 
   try {
     // A device the account already used, then one it never did: that one gets the alert.
     await signInAs(known, credentials, FIREFOX_LINUX);
-    await signInAs(intruder, credentials, SAFARI_IPHONE);
+    await signInAs(intruder, credentials, NEW_DEVICES[testInfo.retry % NEW_DEVICES.length]);
     const link = await intruder.get(`${API_URL}/api/v1/__e2e/secure-account-link`, {
       params: { email: credentials.email },
     });

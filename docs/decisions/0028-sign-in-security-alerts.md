@@ -54,10 +54,15 @@ with a random token (its SHA-256 in `sign_ins.alert_token_hash`, 7 days).
 Opening the link changes nothing (mail scanners open links); the page's
 button POSTs `/auth/secure-account`, which ends every session, trusted
 device and pending second step of the account, then e-mails a password
-reset link. An authenticator app turned on since the alerted sign-in is
-turned off too, with its recovery codes (and a setup left halfway always
-goes): the intruder knew the password and could have set up their own app,
-which would let them back in and lock the owner out after the reset. The link works without a session and only protects: a forwarded
+reset link. It also stops push to the account's browsers and turns off
+the authenticator app, with its recovery codes and any setup left halfway:
+the intruder knew the password and could have set up their own app, from
+that session or an earlier one on a device the account already knew (which
+sent no alert), and it would let them back in and lock the owner out after
+the reset. The second step falls back to the e-mail code until the owner
+sets the app up again. The reset e-mail goes after the commit; a repeated
+click sends it when the first one failed before it went
+(`sign_ins.reset_sent_at`). The link works without a session and only protects: a forwarded
 one can at most sign the person out. Using it again answers success.
 
 **Country**: the e-mails show the country of the IP ("Brasil"), read from a

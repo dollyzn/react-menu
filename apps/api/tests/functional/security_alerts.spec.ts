@@ -9,7 +9,8 @@ import NewSignInNotification from '#mails/new_sign_in_notification'
 import PasswordGuessedNotification from '#mails/password_guessed_notification'
 import ResetPasswordNotification from '#mails/reset_password_notification'
 import SignInCodeNotification from '#mails/sign_in_code_notification'
-import { FAILED_PASSWORDS_PER_HOUR } from '#services/security_alert_service'
+import app from '@adonisjs/core/services/app'
+import SecurityAlertService, { FAILED_PASSWORDS_PER_HOUR } from '#services/security_alert_service'
 import { createStaff } from '#tests/helpers/fixtures'
 import { UserStatusEnum } from '#enums/user_status'
 import { CHALLENGE_COOKIE, SESSION_COOKIE, TRUST_COOKIE } from '#tests/helpers/sign_in'
@@ -96,6 +97,24 @@ test.group('Security alerts: new sign-in', (group) => {
     )
   })
 
+  test('two sign-ins at once from a new device send one alert', async ({ client, assert }) => {
+    const user = await createStaff({ password: PASSWORD })
+    await signInFrom(client, user.email, CHROME_WINDOWS)
+    const alerts = await app.container.make(SecurityAlertService)
+    const request = {
+      ip: () => '203.0.113.7',
+      header: (name: string) => (name === 'user-agent' ? FIREFOX_LINUX : undefined),
+    } as unknown as Parameters<SecurityAlertService['signedIn']>[1]
+
+    const mails = mail.fake()
+    await Promise.all([alerts.signedIn(user, request), alerts.signedIn(user, request)])
+    assert.lengthOf(
+      mails.mails.queued((queued) => queued instanceof NewSignInNotification),
+      1
+    )
+    assert.lengthOf(await db.from('sign_ins').where('user_id', user.id), 3)
+  })
+
   test('a device last used more than 90 days ago is new again, and the old row goes', async ({
     client,
     assert,
@@ -168,60 +187,73 @@ test.group('Security alerts: "Não foi você?"', (group) => {
     assert.lengthOf(mails.mails.queued(), 1)
   })
 
-  test('turns off an authenticator app set up since the alerted sign-in, not one from before', async ({
+  test('turns off the authenticator app, its recovery codes and push to the browsers', async ({
     client,
     assert,
   }) => {
-    const enableApp = (userId: string, at: DateTime) =>
-      db.transaction(async (trx) => {
-        await trx.from('users').where('id', userId).update({
+    const user = await createStaff({ password: PASSWORD })
+    await signInFrom(client, user.email, CHROME_WINDOWS)
+    const intruder = await signInFrom(client, user.email, FIREFOX_LINUX)
+    // Even one turned on before the alerted sign-in: the intruder may have
+    // used a device the account already knew.
+    await db.transaction(async (trx) => {
+      await trx
+        .from('users')
+        .where('id', user.id)
+        .update({
           two_factor_secret: 'encrypted-secret',
           two_factor_pending_secret: 'pending-secret',
-          two_factor_enabled_at: at.toJSDate(),
+          two_factor_enabled_at: DateTime.now().minus({ days: 3 }).toJSDate(),
         })
-        await trx.table('user_recovery_codes').insert({
-          user_id: userId,
-          code_hash: 'x'.repeat(64),
-          created_at: new Date(),
-        })
+      await trx.table('user_recovery_codes').insert({
+        user_id: user.id,
+        code_hash: 'x'.repeat(64),
+        created_at: new Date(),
       })
+      await trx.table('push_registrations').insert({
+        user_id: user.id,
+        fid: 'intruder-browser',
+        created_at: new Date(),
+        updated_at: new Date(),
+      })
+    })
 
-    // The intruder's: turned on after the alerted sign-in.
-    const victim = await createStaff({ password: PASSWORD })
-    await signInFrom(client, victim.email, CHROME_WINDOWS)
-    const intruder = await signInFrom(client, victim.email, FIREFOX_LINUX)
-    await enableApp(victim.id, DateTime.now().plus({ seconds: 1 }))
     const secured = await client
       .post('/api/v1/auth/secure-account')
       .json({ token: tokenOf(intruder.alerts[0]) })
     secured.assertStatus(200)
-    const cleared = await db.from('users').where('id', victim.id).first()
+    const cleared = await db.from('users').where('id', user.id).first()
     assert.isNull(cleared.two_factor_secret)
     assert.isNull(cleared.two_factor_enabled_at)
     assert.isNull(cleared.two_factor_pending_secret)
-    assert.lengthOf(await db.from('user_recovery_codes').where('user_id', victim.id), 0)
+    assert.lengthOf(await db.from('user_recovery_codes').where('user_id', user.id), 0)
+    assert.lengthOf(await db.from('push_registrations').where('user_id', user.id), 0)
+  })
 
-    // The owner's own: turned on before.
-    const owner = await createStaff({ password: PASSWORD })
-    await enableApp(owner.id, DateTime.now().minus({ days: 3 }))
-    await db.table('sign_ins').insert({
-      user_id: owner.id,
-      device: 'Chrome em Windows',
-      created_at: DateTime.now().minus({ days: 1 }).toJSDate(),
-    })
-    const token = randomBytes(32).toString('base64url')
-    await db.table('sign_ins').insert({
-      user_id: owner.id,
-      device: 'Firefox em Linux',
-      alert_token_hash: createHash('sha256').update(token).digest('hex'),
-      created_at: new Date(),
-    })
-    const securedOwner = await client.post('/api/v1/auth/secure-account').json({ token })
-    securedOwner.assertStatus(200)
-    const kept = await db.from('users').where('id', owner.id).first()
-    assert.equal(kept.two_factor_secret, 'encrypted-secret')
-    assert.isNull(kept.two_factor_pending_secret, 'a setup left halfway always goes')
-    assert.lengthOf(await db.from('user_recovery_codes').where('user_id', owner.id), 1)
+  test('again sends the reset e-mail when the first time failed before it went', async ({
+    client,
+    assert,
+  }) => {
+    const user = await createStaff({ password: PASSWORD })
+    await signInFrom(client, user.email, CHROME_WINDOWS)
+    const intruder = await signInFrom(client, user.email, FIREFOX_LINUX)
+    const token = tokenOf(intruder.alerts[0])
+    // Sessions ended, then the e-mail never went (the queue was down).
+    await db
+      .from('sign_ins')
+      .where('alert_token_hash', createHash('sha256').update(token).digest('hex'))
+      .update({ secured_at: new Date() })
+
+    const mails = mail.fake()
+    const again = await client.post('/api/v1/auth/secure-account').json({ token })
+    again.assertStatus(200)
+    assert.lengthOf(
+      mails.mails.queued((queued) => queued instanceof ResetPasswordNotification),
+      1
+    )
+    const third = await client.post('/api/v1/auth/secure-account').json({ token })
+    third.assertStatus(200)
+    assert.lengthOf(mails.mails.queued(), 1)
   })
 
   test('refuses an unknown or expired link', async ({ client }) => {

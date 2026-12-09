@@ -8,7 +8,8 @@ import { BaseSchema } from '@adonisjs/lucid/schema'
  * - device: browser and system without versions ("Chrome em Windows").
  * - country: ISO code from the GeoIP database, when it knew the IP.
  * - alert_token_hash: SHA-256 of the "Não foi você?" link of its e-mail;
- *   secured_at is when that link ended the account's sessions.
+ *   secured_at is when that link ended the account's sessions, reset_sent_at
+ *   when the password reset e-mail went after it (a retry sends it if not).
  *
  * Rows older than 90 days are deleted as the user signs in again, so each
  * account keeps at least its last sign-in (an old account isn't taken for a
@@ -31,6 +32,7 @@ export default class extends BaseSchema {
       table.string('country', 2).nullable()
       table.string('alert_token_hash', 64).nullable().unique()
       table.timestamp('secured_at', { useTz: true }).nullable()
+      table.timestamp('reset_sent_at', { useTz: true }).nullable()
       table.timestamp('created_at', { useTz: true }).notNullable()
       table.index(['user_id', 'created_at'])
     })

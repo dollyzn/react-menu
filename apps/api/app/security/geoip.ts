@@ -74,10 +74,23 @@ export async function installGeoIpDatabase(gzipped: Buffer) {
  */
 export async function updateGeoIpDatabase(now: DateTime = DateTime.utc()) {
   const source = await app.container.make(GeoIpSource)
-  for (const month of [now.startOf('month'), now.startOf('month').minus({ months: 1 })]) {
-    const file = await source.download(month)
+  const thisMonth = now.startOf('month')
+  for (const month of [thisMonth, thisMonth.minus({ months: 1 })]) {
+    // Any failure on this month's file (not published yet, a broken
+    // download) falls back to last month's.
+    const file = await source.download(month).catch((error) => {
+      if (month !== thisMonth) throw error
+      logger.warn({ err: error, month: month.toFormat('yyyy-LL') }, 'GeoIP download failed')
+      return null
+    })
     if (file) {
-      await installGeoIpDatabase(file)
+      try {
+        await installGeoIpDatabase(file)
+      } catch (error) {
+        if (month !== thisMonth) throw error
+        logger.warn({ err: error }, 'GeoIP database refused, trying last month')
+        continue
+      }
       return month.toFormat('yyyy-LL')
     }
   }

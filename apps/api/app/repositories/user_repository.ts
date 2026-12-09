@@ -80,6 +80,24 @@ export default class UserRepository {
     return user
   }
 
+  /**
+   * After "Não foi você?": the second step back to the e-mail code (any
+   * authenticator app off, with its recovery codes and a setup left halfway),
+   * sign-ins waiting for their code dropped, and push to this account's
+   * browsers stopped (the intruder's included).
+   */
+  async lockOutIntruder(userId: string, trx: TransactionClientContract) {
+    await trx.from('login_challenges').where('user_id', userId).whereNull('consumed_at').delete()
+    await trx.from('users').where('id', userId).update({
+      two_factor_secret: null,
+      two_factor_pending_secret: null,
+      two_factor_enabled_at: null,
+      two_factor_last_step: null,
+    })
+    await trx.from('user_recovery_codes').where('user_id', userId).delete()
+    await trx.from('push_registrations').where('user_id', userId).delete()
+  }
+
   async delete(id: string, trx?: TransactionClientContract) {
     const user = await this.requireById(id, trx)
     await user.delete()

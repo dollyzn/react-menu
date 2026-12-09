@@ -24,7 +24,9 @@ import {
 } from '#security/sign_in_device'
 import { endSessions } from '#helpers/membership'
 import SignInRepository from '#repositories/sign_in_repository'
+import UserRepository from '#repositories/user_repository'
 import PasswordResetService from '#services/password_reset_service'
+
 /** Wrong passwords on one account in an hour, from any IP, before alert 3. */
 export const FAILED_PASSWORDS_PER_HOUR = 20
 
@@ -52,7 +54,8 @@ type Request = Pick<HttpContext, 'request'>['request']
 export default class SecurityAlertService {
   constructor(
     private passwordResets: PasswordResetService,
-    private signIns: SignInRepository
+    private signIns: SignInRepository,
+    private users: UserRepository
   ) {}
 
   /** Alert 1, after a session opened (password or Google, any second step). Not for renewals. */
@@ -67,25 +70,29 @@ export default class SecurityAlertService {
   private async recordSignIn(user: User, request: Request) {
     const place = await this.placeOf(request)
     const cutoff = DateTime.now().minus({ days: KNOWN_DEVICE_DAYS }).toJSDate()
-    const knownDevices = await this.signIns.devicesSince(user.id, cutoff)
-    // Older rows go as the user signs in, but the last one stays: an account
-    // back after months isn't mistaken for a first sign-in.
-    const signedInBefore = knownDevices.length > 0 || (await this.signIns.hasAny(user.id))
-    const alert = isUnfamiliarSignIn({ device: place.device, knownDevices, signedInBefore })
-    const token = alert ? randomBytes(32).toString('base64url') : null
+    const token = await this.signIns.lockedForUser(user.id, async (trx) => {
+      const knownDevices = await this.signIns.devicesSince(user.id, cutoff, trx)
+      // Older rows go as the user signs in, but the last one stays: an account
+      // back after months isn't mistaken for a first sign-in.
+      const signedInBefore = knownDevices.length > 0 || (await this.signIns.hasAny(user.id, trx))
+      const alert = isUnfamiliarSignIn({ device: place.device, knownDevices, signedInBefore })
+      const alertToken = alert ? randomBytes(32).toString('base64url') : null
 
-    await this.signIns.record(
-      {
-        userId: user.id,
-        device: place.device,
-        userAgent: request.header('user-agent')?.slice(0, 512) ?? null,
-        ip: place.ip,
-        country: place.country,
-        alertTokenHash: token ? sha256(token) : null,
-        at: place.at,
-      },
-      cutoff
-    )
+      await this.signIns.record(
+        {
+          userId: user.id,
+          device: place.device,
+          userAgent: request.header('user-agent')?.slice(0, 512) ?? null,
+          ip: place.ip,
+          country: place.country,
+          alertTokenHash: alertToken ? sha256(alertToken) : null,
+          at: place.at,
+        },
+        cutoff,
+        trx
+      )
+      return alertToken
+    })
 
     if (token) {
       const url = `${env.get('FRONTEND_URL')}/app/secure-account?${new URLSearchParams({ token })}`
@@ -95,57 +102,43 @@ export default class SecurityAlertService {
   }
 
   /**
-   * "Não foi você?": ends every session of the account, its trusted devices
-   * and any sign-in waiting for its code, then e-mails a password reset link.
-   * An authenticator app turned on since that sign-in is turned off too (with
-   * its recovery codes): the intruder knew the password and may have set up
-   * their own, which would let them back in and lock the owner out.
+   * "Não foi você?": ends every session of the account, its trusted devices,
+   * any sign-in waiting for its code and push to its browsers, turns off the
+   * authenticator app (the intruder knew the password and may have set up
+   * their own, from this session or an earlier one on a known device; the
+   * e-mail code takes over until the owner sets it up again), then e-mails a
+   * password reset link.
    * The link works without a session and only protects, so a forwarded one
-   * can at most sign the person out. Using it again answers success.
+   * can at most sign the person out. Using it again answers success, and
+   * sends the reset e-mail if the first time failed before it went.
    */
   async secure(token: string) {
-    const userId = await db.transaction(async (trx) => {
+    const signIn = await db.transaction(async (trx) => {
       const row = await this.signIns.lockByAlertToken(sha256(token), trx)
       const state = secureLinkState(
         row && { createdAt: new Date(row.created_at), securedAt: row.secured_at }
       )
-      if (state === 'invalid') {
+      if (state === 'invalid' || !row) {
         throw new AppException(
           'Este link expirou. Entre e use "Sair dos outros aparelhos" em Configurações, ou troque a senha em "Esqueci minha senha".',
           422,
           'E_SECURE_LINK_INVALID'
         )
       }
-      if (state === 'done' || !row) return null
+      if (state === 'done') return row.reset_sent_at ? null : row
 
       await this.signIns.markSecured(row.id, trx)
       // Every session and trusted device, and "online" off at once.
       await endSessions(trx, row.user_id)
-      await trx
-        .from('login_challenges')
-        .where('user_id', row.user_id)
-        .whereNull('consumed_at')
-        .delete()
-      await trx.from('users').where('id', row.user_id).update({ two_factor_pending_secret: null })
-      const appSinceThen = await trx
-        .from('users')
-        .where('id', row.user_id)
-        .where('two_factor_enabled_at', '>=', row.created_at)
-        .update({
-          two_factor_secret: null,
-          two_factor_enabled_at: null,
-          two_factor_last_step: null,
-        })
-      if (Number(appSinceThen) > 0) {
-        await trx.from('user_recovery_codes').where('user_id', row.user_id).delete()
-      }
-      return row.user_id as string
+      await this.users.lockOutIntruder(row.user_id, trx)
+      return row
     })
-    if (!userId) return
+    if (!signIn) return
 
-    const user = await User.findOrFail(userId)
+    const user = await User.findOrFail(signIn.user_id)
     const url = await this.passwordResets.issueLink(user, { hours: 1 })
     await mail.sendLater(new ResetPasswordNotification(this.recipient(user), url))
+    await this.signIns.markResetSent(signIn.id)
   }
 
   /** Alert 2: a challenge of this user was just locked by wrong codes. Once a day. */
@@ -173,7 +166,7 @@ export default class SecurityAlertService {
     try {
       const counter = limiter.use({ requests: FAILED_PASSWORDS_PER_HOUR, duration: '1 hour' })
       const { consumed } = await counter.increment(`login_fail_account_${email.toLowerCase()}`)
-      if (consumed !== FAILED_PASSWORDS_PER_HOUR) return
+      if (consumed < FAILED_PASSWORDS_PER_HOUR) return
       const place = await this.placeOf(request)
       await this.oncePerDay(`security_alert_failed_${email.toLowerCase()}`, async () => {
         const user = await User.findByEmail(email)
