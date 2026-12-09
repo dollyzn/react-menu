@@ -4,6 +4,7 @@ import AppException from '#exceptions/app_exception'
 import OrderChannel from '#enums/order_channel'
 import OrderStatus from '#enums/order_status'
 import ExpireUnpaidOrder from '#jobs/expire_unpaid_order'
+import NotifyOrderReady from '#jobs/notify_order_ready'
 import type Order from '#models/order'
 import type Store from '#models/store'
 import { assertNotOver } from '#orders/guards'
@@ -103,6 +104,14 @@ export default class PublicOrderService {
       throw new AppException('Notificações indisponíveis nesta loja.', 409, 'E_PUSH_DISABLED')
     }
     await this.push.subscribeToOrder(order.id, fid)
+    // It may have turned ready between the read above and the insert, when
+    // the kitchen found no subscription to tell: tell it now (once per
+    // `readyAt`: the job's dedup and `ready_notified_at`).
+    await order.refresh()
+    const told = order.readyNotifiedAt && order.readyAt && order.readyNotifiedAt >= order.readyAt
+    if (order.status === OrderStatus.READY && order.readyAt && !told) {
+      await NotifyOrderReady.dispatchFor(order)
+    }
   }
 
   async unsubscribeReady(token: string, fid: string) {

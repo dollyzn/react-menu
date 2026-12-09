@@ -59,17 +59,17 @@ export type PayInput = {
   idempotencyKey?: string
 }
 
-/**
- * In-app checkout (ADR 0015). Orders are paid on their tracking page with
- * the methods the store's gateway offers (Pix, card); each try is a Payment.
- */
-
 const methodUnavailable = () =>
   new AppException(
     'Esta forma de pagamento não está disponível.',
     422,
     'E_PAYMENT_METHOD_UNAVAILABLE'
   )
+
+/**
+ * In-app checkout (ADR 0015). Orders are paid on their tracking page with
+ * the methods the store's gateway offers (Pix, card); each try is a Payment.
+ */
 
 @inject()
 export default class PaymentService {

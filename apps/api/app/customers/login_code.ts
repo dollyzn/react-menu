@@ -32,14 +32,28 @@ export function typedCode() {
   return String(randomInt(0, 1_000_000)).padStart(6, '0')
 }
 
+/** Runs of the code's letters longer than this are text, not a code with a typo around it. */
+const MAX_GLUED_RUN = MESSAGE_CODE_LENGTH + 4
+/** Candidates looked up per message (the webhook sees every text the store gets). */
+const MAX_CANDIDATES = 20
+
 /**
- * Every message code a WhatsApp text may carry ("Código: ab3d7f" counts
- * too): each 6-character window of the code's letters, so one glued to
- * other letters ("CódigoAC3D7F", "VAC3D7F") is still found.
+ * The message codes a WhatsApp text may carry ("Código: ab3d7f" counts too).
+ * A code glued to a few other letters ("VAC3D7F") is still found: every
+ * 6-character window of a short run. Longer runs and long texts give no more
+ * than MAX_CANDIDATES, so a long chat message can't match by chance.
  */
 export function codesIn(text: string) {
-  const window = new RegExp(`(?=([${MESSAGE_CODE_ALPHABET}]{${MESSAGE_CODE_LENGTH}}))`, 'g')
-  return [...new Set([...text.toUpperCase().matchAll(window)].map((match) => match[1]))]
+  const runs = text.toUpperCase().match(new RegExp(`[${MESSAGE_CODE_ALPHABET}]+`, 'g')) ?? []
+  const candidates = new Set<string>()
+  for (const run of runs) {
+    if (run.length < MESSAGE_CODE_LENGTH || run.length > MAX_GLUED_RUN) continue
+    for (let at = 0; at + MESSAGE_CODE_LENGTH <= run.length; at++) {
+      candidates.add(run.slice(at, at + MESSAGE_CODE_LENGTH))
+      if (candidates.size >= MAX_CANDIDATES) return [...candidates]
+    }
+  }
+  return [...candidates]
 }
 
 /**
