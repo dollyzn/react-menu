@@ -29,6 +29,24 @@ export function isUnfamiliarSignIn(input: {
   return input.signedInBefore && !input.knownDevices.includes(input.device)
 }
 
+/** How long the "Não foi você?" link of a new-sign-in e-mail works. */
+export const SECURE_LINK_DAYS = 7
+
+/**
+ * What a "Não foi você?" link does: `secure` the account, answer `done`
+ * (it was used already: clicking again answers the same, even after it
+ * expired), or `invalid` (unknown, or expired before it was used).
+ */
+export function secureLinkState(
+  signIn: { createdAt: Date; securedAt: Date | null } | null,
+  now: Date = new Date()
+): 'secure' | 'done' | 'invalid' {
+  if (!signIn) return 'invalid'
+  if (signIn.securedAt) return 'done'
+  const expiresAt = signIn.createdAt.getTime() + SECURE_LINK_DAYS * 24 * 60 * 60 * 1000
+  return now.getTime() > expiresAt ? 'invalid' : 'secure'
+}
+
 const countryNames = new Intl.DisplayNames(['pt-BR'], { type: 'region', fallback: 'none' })
 
 /** "Brasil" for "BR"; null for no code, "ZZ" (unknown region) or one Intl doesn't know. */

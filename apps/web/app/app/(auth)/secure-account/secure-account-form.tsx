@@ -6,9 +6,9 @@ import { AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useSecureAccountMutation } from "@/redux/features/auth/authApi";
+import { errorCode } from "@/utils/get-error-message";
 import { AuthShell } from "../_components/auth-shell";
 
-const errorCode = (error: unknown) => (error as { data?: { code?: string } } | undefined)?.data?.code;
 /** Expired or unknown (E_SECURE_LINK_INVALID), or cut short (the API's validator refuses it). */
 const linkProblem = (error: unknown) =>
   errorCode(error) === "E_SECURE_LINK_INVALID"

@@ -3,7 +3,12 @@ import { stat } from 'node:fs/promises'
 import { test } from '@japa/runner'
 import app from '@adonisjs/core/services/app'
 import { DateTime } from 'luxon'
-import { countryName, deviceKey, isUnfamiliarSignIn } from '#security/sign_in_device'
+import {
+  countryName,
+  deviceKey,
+  isUnfamiliarSignIn,
+  secureLinkState,
+} from '#security/sign_in_device'
 import { countryOf, geoIpPath, installGeoIpDatabase, updateGeoIpDatabase } from '#security/geoip'
 import GeoIpSource from '#security/geoip_source'
 
@@ -23,6 +28,31 @@ test.group('Sign-in devices', () => {
     )
     assert.isNull(deviceKey(null))
     assert.isNull(deviceKey(''))
+  })
+
+  test('a "Não foi você?" link works for 7 days, and once used answers the same', ({ assert }) => {
+    const sentAt = new Date('2026-12-01T12:00:00Z')
+    const day = 24 * 60 * 60 * 1000
+    assert.equal(secureLinkState(null), 'invalid')
+    assert.equal(
+      secureLinkState({ createdAt: sentAt, securedAt: null }, new Date(sentAt.getTime() + 7 * day)),
+      'secure'
+    )
+    assert.equal(
+      secureLinkState(
+        { createdAt: sentAt, securedAt: null },
+        new Date(sentAt.getTime() + 7 * day + 1)
+      ),
+      'invalid'
+    )
+    // Used in time: clicking again later still answers success.
+    assert.equal(
+      secureLinkState(
+        { createdAt: sentAt, securedAt: sentAt },
+        new Date(sentAt.getTime() + 30 * day)
+      ),
+      'done'
+    )
   })
 
   test('only an account that signed in before hears about a device it did not use', ({

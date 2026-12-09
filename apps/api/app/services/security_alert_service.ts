@@ -16,11 +16,15 @@ import PasswordGuessedNotification from '#mails/password_guessed_notification'
 import ResetPasswordNotification from '#mails/reset_password_notification'
 import type { SignInPlace } from '#mails/sign_in_place'
 import { countryOf } from '#security/geoip'
-import { KNOWN_DEVICE_DAYS, deviceKey, isUnfamiliarSignIn } from '#security/sign_in_device'
+import {
+  KNOWN_DEVICE_DAYS,
+  deviceKey,
+  isUnfamiliarSignIn,
+  secureLinkState,
+} from '#security/sign_in_device'
+import { endSessions } from '#helpers/membership'
+import SignInRepository from '#repositories/sign_in_repository'
 import PasswordResetService from '#services/password_reset_service'
-
-/** How long the "Não foi você?" link of a new-sign-in e-mail works. */
-const SECURE_LINK_DAYS = 7
 /** Wrong passwords on one account in an hour, from any IP, before alert 3. */
 export const FAILED_PASSWORDS_PER_HOUR = 20
 
@@ -46,7 +50,10 @@ type Request = Pick<HttpContext, 'request'>['request']
  */
 @inject()
 export default class SecurityAlertService {
-  constructor(private passwordResets: PasswordResetService) {}
+  constructor(
+    private passwordResets: PasswordResetService,
+    private signIns: SignInRepository
+  ) {}
 
   /** Alert 1, after a session opened (password or Google, any second step). Not for renewals. */
   async signedIn(user: User, request: Request) {
@@ -60,34 +67,25 @@ export default class SecurityAlertService {
   private async recordSignIn(user: User, request: Request) {
     const place = await this.placeOf(request)
     const cutoff = DateTime.now().minus({ days: KNOWN_DEVICE_DAYS }).toJSDate()
-    const known: { device: string | null }[] = await db
-      .from('sign_ins')
-      .where('user_id', user.id)
-      .where('created_at', '>=', cutoff)
-      .distinct('device')
+    const knownDevices = await this.signIns.devicesSince(user.id, cutoff)
     // Older rows go as the user signs in, but the last one stays: an account
     // back after months isn't mistaken for a first sign-in.
-    const signedInBefore =
-      known.length > 0 || Boolean(await db.from('sign_ins').where('user_id', user.id).first())
-    const alert = isUnfamiliarSignIn({
-      device: place.device,
-      knownDevices: known.map((row) => row.device),
-      signedInBefore,
-    })
+    const signedInBefore = knownDevices.length > 0 || (await this.signIns.hasAny(user.id))
+    const alert = isUnfamiliarSignIn({ device: place.device, knownDevices, signedInBefore })
     const token = alert ? randomBytes(32).toString('base64url') : null
 
-    await db.transaction(async (trx) => {
-      await trx.table('sign_ins').insert({
-        user_id: user.id,
+    await this.signIns.record(
+      {
+        userId: user.id,
         device: place.device,
-        user_agent: request.header('user-agent')?.slice(0, 512) ?? null,
-        ip_address: place.ip,
+        userAgent: request.header('user-agent')?.slice(0, 512) ?? null,
+        ip: place.ip,
         country: place.country,
-        alert_token_hash: token ? sha256(token) : null,
-        created_at: place.at,
-      })
-      await trx.from('sign_ins').where('user_id', user.id).where('created_at', '<', cutoff).delete()
-    })
+        alertTokenHash: token ? sha256(token) : null,
+        at: place.at,
+      },
+      cutoff
+    )
 
     if (token) {
       const url = `${env.get('FRONTEND_URL')}/app/secure-account?${new URLSearchParams({ token })}`
@@ -107,25 +105,22 @@ export default class SecurityAlertService {
    */
   async secure(token: string) {
     const userId = await db.transaction(async (trx) => {
-      const row = await trx
-        .from('sign_ins')
-        .where('alert_token_hash', sha256(token))
-        .forUpdate()
-        .first()
-      const expired =
-        row && DateTime.fromJSDate(row.created_at).plus({ days: SECURE_LINK_DAYS }) < DateTime.now()
-      if (!row || (expired && !row.secured_at)) {
+      const row = await this.signIns.lockByAlertToken(sha256(token), trx)
+      const state = secureLinkState(
+        row && { createdAt: new Date(row.created_at), securedAt: row.secured_at }
+      )
+      if (state === 'invalid') {
         throw new AppException(
           'Este link expirou. Entre e use "Sair dos outros aparelhos" em Configurações, ou troque a senha em "Esqueci minha senha".',
           422,
           'E_SECURE_LINK_INVALID'
         )
       }
-      if (row.secured_at) return null
+      if (state === 'done' || !row) return null
 
-      await trx.from('sign_ins').where('id', row.id).update({ secured_at: new Date() })
-      await trx.from('auth_access_tokens').where('tokenable_id', row.user_id).delete()
-      await trx.from('trusted_devices').where('user_id', row.user_id).delete()
+      await this.signIns.markSecured(row.id, trx)
+      // Every session and trusted device, and "online" off at once.
+      await endSessions(trx, row.user_id)
       await trx
         .from('login_challenges')
         .where('user_id', row.user_id)
