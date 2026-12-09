@@ -8,11 +8,13 @@ import User, { SESSION_TTL } from '#models/user'
 import env from '#start/env'
 import db from '@adonisjs/lucid/services/db'
 import { inject } from '@adonisjs/core'
-import TwoFactorService from '#services/two_factor_service'
+import TwoFactorService, { type FirstFactor } from '#services/two_factor_service'
+import SecurityAlertService from '#services/security_alert_service'
 import AppException from '#exceptions/app_exception'
 import StoreRole from '#enums/store_role'
 import { UserStatusEnum } from '#enums/user_status'
 import { hasActiveStore } from '#helpers/membership'
+import { errors as authErrors } from '@adonisjs/auth'
 
 type LoginPayload = {
   email: string
@@ -21,19 +23,23 @@ type LoginPayload = {
 
 @inject()
 export default class AuthService {
-  constructor(private twoFactor: TwoFactorService) {}
+  constructor(
+    private twoFactor: TwoFactorService,
+    private alerts: SecurityAlertService
+  ) {}
 
   private sendCookie = env.get('AUTH_COOKIE_ENABLED', false)
   private cookieName = env.get('AUTH_COOKIE_NAME')
 
   /**
    * Issues an access token for the user and, when enabled, stores it in an
-   * httpOnly cookie that expires together with the token.
+   * httpOnly cookie that expires together with the token. A new sign-in (not
+   * a `renewal`) is recorded for the new-device alert (ADR 0028).
    */
   async createSession(
     user: User,
     ctx: Pick<HttpContext, 'request' | 'response' | 'auth'>,
-    options: { signedInAt?: Date | null; trustedDeviceId?: string | null } = {}
+    options: { signedInAt?: Date | null; trustedDeviceId?: string | null; renewal?: boolean } = {}
   ) {
     if (user.invitePending) {
       user.invitePending = false
@@ -53,6 +59,8 @@ export default class AuthService {
         // Ending this session ends the trust it was opened with.
         trusted_device_id: options.trustedDeviceId ?? null,
       })
+
+    if (!options.renewal) await this.alerts.signedIn(user, ctx.request)
 
     if (this.sendCookie && serializedToken.token) {
       ctx.response.cookie(this.cookieName, serializedToken.token, {
@@ -85,9 +93,15 @@ export default class AuthService {
 
     const key = `login_${request.ip()}_${data.email}`
 
-    const [error, user] = await loginLimiter.penalize(key, () =>
-      User.verifyCredentials(data.email, data.password)
-    )
+    const [error, user] = await loginLimiter
+      .penalize(key, () => User.verifyCredentials(data.email, data.password))
+      .catch(async (failure) => {
+        // Counted per account too, across IPs (alert 3, ADR 0028).
+        if (failure instanceof authErrors.E_INVALID_CREDENTIALS) {
+          await this.alerts.wrongPassword(data.email, request)
+        }
+        throw failure
+      })
 
     if (error) {
       throw new AppException(
@@ -103,10 +117,14 @@ export default class AuthService {
    * Password (or Google) passed: a trusted device signs in now, anything else
    * gets the second step (`twoFactor`: an e-mail code or the authenticator).
    */
-  async afterFirstFactor(user: User, ctx: Pick<HttpContext, 'request' | 'response' | 'auth'>) {
+  async afterFirstFactor(
+    user: User,
+    ctx: Pick<HttpContext, 'request' | 'response' | 'auth'>,
+    firstFactor: FirstFactor = 'password'
+  ) {
     // Before the second step: no code is sent to someone who can't get in.
     await this.assertCanSignIn(user)
-    const next = await this.twoFactor.start(user, ctx)
+    const next = await this.twoFactor.start(user, ctx, firstFactor)
     if ('challenge' in next) return { twoFactor: next.challenge }
     const serializedToken = await this.createSession(user, ctx, {
       trustedDeviceId: next.trustedDeviceId,
@@ -181,6 +199,7 @@ export default class AuthService {
       const renewed = await this.createSession(user, ctx, {
         signedInAt: row?.signed_in_at,
         trustedDeviceId: row?.trusted_device_id,
+        renewal: true,
       })
       await User.accessTokens.delete(user, current.identifier)
       return await this.sessionUser(user, renewed.expiresAt)

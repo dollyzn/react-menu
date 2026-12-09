@@ -175,6 +175,12 @@ export default await Env.create(new URL('../', import.meta.url), {
    */
   TWO_FACTOR_START_LIMIT: Env.schema.number.optional(),
   TWO_FACTOR_FAILURE_LIMIT: Env.schema.number.optional(),
+  /**
+   * The GeoIP country database (ADR 0028), downloaded by the worker every
+   * month. Default `geoip/dbip-country-lite.mmdb` in the API folder; the API
+   * and the worker must see the same file.
+   */
+  GEOIP_DATABASE_PATH: Env.schema.string.optional(),
 
   /**
    * OpenTelemetry (config/otel.ts). On only with an endpoint; the standard

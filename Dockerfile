@@ -42,7 +42,8 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
 # The compiled app (with its own package.json and import map) replaces the sources.
 COPY --from=build-api /repo/apps/api/build apps/api/
 COPY docker/api-entrypoint.sh /usr/local/bin/api-entrypoint
-RUN mkdir -p apps/api/storage && chown -R node:node apps/api/storage
+# storage: uploads; geoip: the country database the worker downloads (ADR 0028).
+RUN mkdir -p apps/api/storage apps/api/geoip && chown -R node:node apps/api/storage apps/api/geoip
 USER node
 WORKDIR /repo/apps/api
 EXPOSE 3333

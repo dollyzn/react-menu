@@ -13,6 +13,10 @@ import OrderReceiptNotification from '#mails/order_receipt_notification'
 import OrderRefundNotification from '#mails/order_refund_notification'
 import NotificationMail from '#mails/notification_mail'
 import DailySummaryMail from '#mails/daily_summary_mail'
+import NewSignInNotification from '#mails/new_sign_in_notification'
+import PasswordGuessedNotification from '#mails/password_guessed_notification'
+import FailedSignInsNotification from '#mails/failed_sign_ins_notification'
+import type { SignInPlace } from '#mails/sign_in_place'
 
 /**
  * Renders every e-mail with sample data into HTML files, to look at them
@@ -56,6 +60,12 @@ export default class MailPreview extends BaseCommand {
       totals: [{ label: 'Total', value: 'R$ 51,00', strong: true }],
     }
     const link = 'https://menu.example.com/app/reset-password?token=exemplo'
+    const place: SignInPlace = {
+      device: 'Chrome em Windows',
+      ip: '189.40.12.7',
+      country: 'BR',
+      at: new Date('2026-12-08T12:14:00Z'),
+    }
 
     const mails: Record<string, BaseMail> = {
       'reset-password': new ResetPasswordNotification(person, link),
@@ -92,6 +102,27 @@ export default class MailPreview extends BaseCommand {
         url: '/app/stores/1/orders',
         brand: store,
       }),
+      'security-new-sign-in': new NewSignInNotification(
+        person,
+        place,
+        'https://menu.example.com/app/secure-account?token=exemplo'
+      ),
+      'security-new-sign-in-no-country': new NewSignInNotification(
+        person,
+        { ...place, country: null },
+        'https://menu.example.com/app/secure-account?token=exemplo'
+      ),
+      'security-password-guessed': new PasswordGuessedNotification(
+        person,
+        { ...place, device: 'Firefox em Linux', ip: '45.155.205.12', country: 'NL' },
+        'https://menu.example.com/app/settings'
+      ),
+      'security-failed-sign-ins': new FailedSignInsNotification(
+        person,
+        20,
+        { ...place, device: null, ip: '103.21.244.9', country: 'VN' },
+        'https://menu.example.com/app/settings'
+      ),
       'daily-summary': new DailySummaryMail(person, {
         dateLabel: 'ontem (06/11)',
         stores: [

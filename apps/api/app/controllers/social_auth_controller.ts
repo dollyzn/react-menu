@@ -86,7 +86,11 @@ export default class SocialAuthController {
       if (socialUser.emailVerificationState === 'verified') await markEmailVerified(user.id)
       // Google is the first factor only: the second step (cookie set here)
       // continues on the login page, unless this device is trusted.
-      const result = await this.authService.afterFirstFactor(user, { request, response, auth })
+      const result = await this.authService.afterFirstFactor(
+        user,
+        { request, response, auth },
+        'google'
+      )
       if ('twoFactor' in result) {
         return response.redirect(`${env.get('FRONTEND_URL')}/app/social?twoFactor=1`)
       }

@@ -21,6 +21,13 @@ const resetPasswordValidator = vine.create(
   })
 )
 
+/** "Não foi você?" from the new-sign-in e-mail (ADR 0028). */
+const secureAccountValidator = vine.create(
+  vine.object({
+    token: vine.string().trim().minLength(20).maxLength(200),
+  })
+)
+
 /** The second step: a 6-digit code, or a recovery code ("ABCD-EFGH"). */
 const twoFactorValidator = vine.create(
   vine.object({
@@ -31,4 +38,10 @@ const twoFactorValidator = vine.create(
   })
 )
 
-export { loginValidator, forgotPasswordValidator, resetPasswordValidator, twoFactorValidator }
+export {
+  loginValidator,
+  forgotPasswordValidator,
+  resetPasswordValidator,
+  secureAccountValidator,
+  twoFactorValidator,
+}

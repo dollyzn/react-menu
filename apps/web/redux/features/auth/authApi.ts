@@ -68,12 +68,21 @@ export const authApi = baseApi.injectEndpoints({
       // The page shows the invalid-link message itself.
       extraOptions: { quiet: true },
     }),
+    /**
+     * "Não foi você?" from the new-sign-in e-mail: ends every session of the
+     * account (this one too) and e-mails a password reset link.
+     */
+    secureAccount: build.mutation<void, { token: string }>({
+      query: (body) => ({ url: "auth/secure-account", method: "POST", body }),
+      extraOptions: { quiet: true },
+    }),
   }),
 });
 
 export const {
   useForgotPasswordMutation,
   useResetPasswordMutation,
+  useSecureAccountMutation,
   useSocialProvidersQuery,
   useResendTwoFactorMutation,
   useLazyTwoFactorChallengeQuery,

@@ -19,6 +19,10 @@ export default function authRoutes() {
         .as('auth.resetPassword')
         .use(throttle)
       router
+        .post('/secure-account', [AuthController, 'secureAccount'])
+        .as('auth.secureAccount')
+        .use(throttle)
+      router
         .group(() => {
           router.get('/', [AuthController, 'twoFactorChallenge']).as('twoFactor.show')
           router.post('/', [AuthController, 'verifyTwoFactor']).as('twoFactor.verify')

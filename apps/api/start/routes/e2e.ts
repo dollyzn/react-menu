@@ -2,10 +2,11 @@ import router from '@adonisjs/core/services/router'
 import app from '@adonisjs/core/services/app'
 import env from '#start/env'
 import { e2eCodes } from '#services/two_factor_service'
+import { e2eSecureLinks } from '#services/security_alert_service'
 
 /**
  * e2e only (E2E_TEST_HOOKS): the e2e run has no mail worker, so it reads the
- * last sign-in code sent to an e-mail here. Never registered otherwise, and
+ * last sign-in code (and "Não foi você?" link) sent to an e-mail here. Never registered otherwise, and
  * the app refuses to boot with it in production.
  */
 export default function e2eRoutes() {
@@ -17,6 +18,14 @@ export default function e2eRoutes() {
       return code ? { code } : response.notFound({ error: 'No code sent to this e-mail' })
     })
     .as('e2e.twoFactorCode')
+
+  // The "Não foi você?" link of the last new-sign-in alert sent to an e-mail (ADR 0028).
+  router
+    .get('/__e2e/secure-account-link', ({ request, response }) => {
+      const url = e2eSecureLinks.get(String(request.input('email', '')).toLowerCase())
+      return url ? { url } : response.notFound({ error: 'No alert sent to this e-mail' })
+    })
+    .as('e2e.secureAccountLink')
 
   // WhatsApp (ADR 0025, fake client): the last login code sent to a phone,
   // and a customer's message reaching the store's number.
