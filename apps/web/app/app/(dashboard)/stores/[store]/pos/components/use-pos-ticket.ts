@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { PublicMenu } from "@react-menu/contracts";
-import { rebuildLine, type CustomizedLine } from "@/app/(menu)/_components/item-detail";
+import { rebuildLine, type CustomizedLine } from "@/lib/item-customization";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { readTicket, saveTicket } from "@/lib/pos-ticket-storage";
 import { POS_TOAST, sameLine } from "@/components/app/pos/ticket-lines";

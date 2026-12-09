@@ -59,10 +59,18 @@ export type PayInput = {
   idempotencyKey?: string
 }
 
+const methodUnavailable = () =>
+  new AppException(
+    'Esta forma de pagamento não está disponível.',
+    422,
+    'E_PAYMENT_METHOD_UNAVAILABLE'
+  )
+
 /**
  * In-app checkout (ADR 0015). Orders are paid on their tracking page with
  * the methods the store's gateway offers (Pix, card); each try is a Payment.
  */
+
 @inject()
 export default class PaymentService {
   constructor(
@@ -109,6 +117,11 @@ export default class PaymentService {
       ...(this.gatewayFor(store)?.methods ?? []),
       ...(store.counterPaymentEnabled ? [PaymentMethod.COUNTER] : []),
     ]
+  }
+
+  /** A new online order must pick a method this store takes. */
+  assertCheckoutMethod(store: Store, method: PaymentMethod) {
+    if (!this.checkoutMethods(store).includes(method)) throw methodUnavailable()
   }
 
   /** Online methods available to pay an existing order. */
@@ -180,9 +193,7 @@ export default class PaymentService {
   async pay(order: Order, store: Store, input: PayInput) {
     assertAwaitingPayment(order)
     const gateway = this.gatewayFor(store)
-    if (!gateway || !gateway.methods.includes(input.method)) {
-      throw new AppException('Esta forma de pagamento não está disponível.', 422)
-    }
+    if (!gateway || !gateway.methods.includes(input.method)) throw methodUnavailable()
 
     if (input.method === PaymentMethod.CARD) {
       assertInstallments(input.card?.installments ?? 1, store.maxInstallments, 'online')

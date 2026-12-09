@@ -27,6 +27,7 @@ import { money } from '#helpers/money'
 import PaymentAttemptStatus from '#enums/payment_attempt_status'
 import PaymentMethod from '#enums/payment_method'
 import { emptyDatabase } from '#tests/helpers/database'
+import PublicOrderService from '#services/public_order_service'
 
 const TOKEN = 'TEST-1234567890-abcdef'
 const PUBLIC_KEY = 'TEST-0b7c6a2e-3d4f-4a1b-9c8d-123456789abc'
@@ -264,6 +265,29 @@ test.group('Payments (in-app checkout)', (group) => {
       .post(`/api/v1/public/menu/${pixOnly.store.slug}/orders`)
       .json({ customer, paymentMethod: 'card', lines: [{ itemId: pixOnly.carne.id, quantity: 1 }] })
     refused.assertStatus(422)
+    refused.assertBodyContains({ code: 'E_PAYMENT_METHOD_UNAVAILABLE' })
+  })
+
+  test('a repeated key answers the order it created, even after the method was turned off', async ({
+    assert,
+  }) => {
+    const { store, carne } = await onlinePaymentStore()
+    const orders = await app.container.make(PublicOrderService)
+    const input = {
+      customer,
+      paymentMethod: PaymentMethod.PIX,
+      lines: [{ itemId: carne.id, quantity: 1 }],
+    }
+    const first = await orders.place(store, input, 'checkout-key')
+
+    // The answer got lost and the replay window passed; meanwhile Pix went off.
+    store.mercadoPagoAccessToken = null
+    await store.save()
+    const again = await orders.place(store, input, 'checkout-key')
+    assert.equal(again.publicToken, first.publicToken)
+
+    const refused = await orders.place(store, input, 'another-key').catch((error) => error)
+    assert.equal(refused.code, 'E_PAYMENT_METHOD_UNAVAILABLE')
   })
 
   test('Pix: the order waits with a QR code; retries reuse it', async ({ client, assert }) => {

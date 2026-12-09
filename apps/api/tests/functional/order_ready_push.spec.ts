@@ -95,6 +95,12 @@ test.group('"Avise quando ficar pronto" (customer push)', (group) => {
     assert.equal(fcm.sent[0].data.title, `Pedido #${order.number} pronto!`)
     assert.equal(fcm.sent[0].data.url, `/pedido/${order.publicToken}`)
 
+    // Ready, already told: a new installation ID subscribes again, nothing is sent twice.
+    const again = await client.post(url).json({ fid: 'another-browser' })
+    again.assertStatus(200)
+    await runJob(NotifyOrderReady, { orderId: order.id })
+    assert.lengthOf(fcm.sent, 1)
+
     // Delivered: nothing more to tell this browser.
     await client.post(`/api/v1/stores/${store.id}/orders/${order.id}/complete`).loginAs(cashier)
     const left = await db.from('order_push_subscriptions').where('order_id', order.id)
@@ -133,6 +139,13 @@ test.group('"Avise quando ficar pronto" (customer push)', (group) => {
     off.assertStatus(200)
     assert.lengthOf(await db.from('order_push_subscriptions').where('order_id', order.id), 0)
 
+    // A server without Firebase says so instead of pretending.
+    fcm.configured = false
+    const disabled = await client.post(url).json({ fid: FID })
+    disabled.assertStatus(409)
+    disabled.assertBodyContains({ code: 'E_PUSH_DISABLED' })
+    fcm.configured = true
+
     const line = await OrderItem.findByOrFail('orderId', order.id)
     await client
       .post(`/api/v1/stores/${store.id}/kitchen/prepare`)
@@ -140,11 +153,10 @@ test.group('"Avise quando ficar pronto" (customer push)', (group) => {
       .loginAs(cook)
     queue.assertNotPushed('NotifyOrderReady')
 
-    // A server without Firebase says so instead of pretending.
-    fcm.configured = false
-    const disabled = await client.post(url).json({ fid: FID })
-    disabled.assertStatus(409)
-    disabled.assertBodyContains({ code: 'E_PUSH_DISABLED' })
+    // Subscribed just after it turned ready (the kitchen found no one to tell): told now.
+    const late = await client.post(url).json({ fid: FID })
+    late.assertStatus(200)
+    queue.assertPushed('NotifyOrderReady', { payload: { orderId: order.id } })
   })
 
   test('an FCM outage is retried: the order is not marked as told', async ({ client, assert }) => {

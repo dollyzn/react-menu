@@ -24,6 +24,7 @@ import { formatCurrencyBRL } from "@/utils/string";
 import { cardFee, formatPercent, withCardFee, type CardType } from "@/lib/card-fee";
 import { CHECKOUT_METHODS, cardRejection } from "@/lib/payment-methods";
 import { CardChallenge } from "./card-challenge";
+import { publicOrderTag } from "@/redux/features/public/publicTags";
 
 const CardPaymentForm = dynamic(() => import("./card-payment-form"), {
   ssr: false,
@@ -256,7 +257,7 @@ function CardPayment({
       // another type (and given back): read the order again, so the total
       // shown is current and the next try sends it.
       if (errorCode(err) === "E_AMOUNT_CHANGED" || errorCode(err) === "E_CARD_TYPE_CHANGED") {
-        dispatch(publicApi.util.invalidateTags([{ type: "PublicOrder", id: order.publicToken }]));
+        dispatch(publicApi.util.invalidateTags([publicOrderTag(order.publicToken)]));
       }
     }
   };

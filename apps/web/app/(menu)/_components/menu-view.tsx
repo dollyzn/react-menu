@@ -13,7 +13,7 @@ import { StoreHero } from "./store-hero";
 import { CategoryNav, categoryAnchor } from "./category-nav";
 import { MenuItemCard } from "./menu-item-card";
 import { ItemDetail } from "./item-detail";
-import { Cart } from "./cart";
+import { Cart } from "./cart/cart";
 import { OrderAgain } from "./order-again";
 import { InstallAppCard } from "@/components/app/pwa/install-app";
 import { countVisit } from "@/lib/install-prompt-storage";

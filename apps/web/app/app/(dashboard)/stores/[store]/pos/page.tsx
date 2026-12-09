@@ -8,7 +8,7 @@ import { ReceiptText } from "lucide-react";
 import type { Order, PointCharge, PublicMenuItem } from "@react-menu/contracts";
 import { ReceivePaymentDialog } from "@/components/app/payments/receive-payment-dialog";
 import { SendUnpaidDialog } from "@/components/app/payments/send-unpaid-dialog";
-import { ItemCustomizer } from "@/app/(menu)/_components/item-detail";
+import { ItemCustomizer } from "@/components/app/item-customizer/item-customizer";
 import { AnimatedPrice } from "@/components/app/animated-price";
 import { ResponsiveModal } from "@/components/app/responsive-modal";
 import { SearchInput } from "@/components/app/search-input";

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { CustomizedLine } from "@/app/(menu)/_components/item-detail";
+import type { CustomizedLine } from "@/lib/item-customization";
 import { randomId } from "@/lib/idempotency";
 import { unitsLeft } from "@/lib/stock";
 import { ticketTotal, type TicketLine } from "@/components/app/pos/ticket-lines";

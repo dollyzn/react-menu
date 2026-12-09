@@ -14,6 +14,7 @@ import type {
   WaitEstimate,
 } from "@react-menu/contracts";
 import { publicMenuTag } from "@/redux/features/catalog/catalogTags";
+import { customerOrdersTag, publicOrderTag } from "./publicTags";
 
 /** Header with the history session of a verified phone (see customer slice, ADR 0025). */
 const CUSTOMER_TOKEN_HEADER = "Customer-Token";
@@ -48,7 +49,7 @@ export const publicApi = baseApi.injectEndpoints({
         body: input,
         headers: { [IDEMPOTENCY_HEADER]: idempotencyKey },
       }),
-      invalidatesTags: [{ type: "PublicOrder", id: "HISTORY" }],
+      invalidatesTags: [customerOrdersTag],
     }),
 
     /** Every order of the verified phone behind the session, in one store. */
@@ -57,7 +58,7 @@ export const publicApi = baseApi.injectEndpoints({
         url: `public/menu/${slug}/my-orders`,
         headers: { [CUSTOMER_TOKEN_HEADER]: token },
       }),
-      providesTags: [{ type: "PublicOrder", id: "HISTORY" }],
+      providesTags: [customerOrdersTag],
     }),
 
     /**
@@ -96,7 +97,7 @@ export const publicApi = baseApi.injectEndpoints({
         const sorted = [...orders.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         return { data: { orders: sorted, customers, staleLinks } };
       },
-      providesTags: [{ type: "PublicOrder", id: "HISTORY" }],
+      providesTags: [customerOrdersTag],
     }),
 
     /**
@@ -139,18 +140,18 @@ export const publicApi = baseApi.injectEndpoints({
         headers: { [CUSTOMER_TOKEN_HEADER]: token },
       }),
       extraOptions: { quiet: true, background: true },
-      invalidatesTags: [{ type: "PublicOrder", id: "HISTORY" }],
+      invalidatesTags: [customerOrdersTag],
     }),
 
     /** Live status of the orders placed on this device. */
     lookupOrders: build.query<PublicOrderSummary[], string[]>({
       query: (tokens) => `public/orders?tokens=${tokens.join(",")}`,
-      providesTags: [{ type: "PublicOrder", id: "HISTORY" }],
+      providesTags: [customerOrdersTag],
     }),
 
     getPublicOrder: build.query<PublicOrder, string>({
       query: (token) => `public/orders/${token}`,
-      providesTags: (_res, _err, token) => [{ type: "PublicOrder", id: token }],
+      providesTags: (_res, _err, token) => [publicOrderTag(token)],
     }),
 
     /** Pix QR code or a tokenized card for an order waiting for payment. */

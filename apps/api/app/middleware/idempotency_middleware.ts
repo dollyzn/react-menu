@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto'
 import redis from '@adonisjs/redis/services/main'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
 import AppException from '#exceptions/app_exception'
+import { sha256 } from '#helpers/secret_hash'
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const KEY_FORMAT = /^[\w.:-]{8,128}$/
@@ -14,8 +14,6 @@ const LOCK_TTL_SECONDS = 60
 type Entry =
   | { state: 'processing'; fingerprint: string }
   | { state: 'done'; fingerprint: string; status: number; body: unknown }
-
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
 
 /**
  * `Idempotency-Key` support for every write (IETF draft

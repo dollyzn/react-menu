@@ -10,6 +10,7 @@ import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { containing } from '#helpers/like'
 import { money } from '#helpers/money'
 import Order from '#models/order'
+import type Customer from '#models/customer'
 import { debtorOf } from '#orders/guards'
 import { ACTIVE_STATUSES } from '#orders/order_state'
 import type { orderListValidator } from '#validators/order'
@@ -102,6 +103,20 @@ export default class OrderRepository {
       .preload('items', (items) => items.preload('addons').orderBy('id'))
       .preload('store')
       .orderBy('createdAt', 'desc')
+  }
+
+  /** The store's orders of these customers (a phone's history), newest first. */
+  async findByCustomersInStore(
+    storeId: string,
+    customerIds: ModelQueryBuilderContract<typeof Customer>,
+    limit: number
+  ) {
+    return await Order.query()
+      .where('storeId', storeId)
+      .whereIn('customerId', customerIds)
+      .preload('items', (items) => items.preload('addons').orderBy('id'))
+      .orderBy('createdAt', 'desc')
+      .limit(limit)
   }
 
   /** One of a partner's orders (404 for anyone else's). */

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { HttpContext } from '@adonisjs/core/http'
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
@@ -26,11 +26,10 @@ import { endSessions } from '#helpers/membership'
 import SignInRepository from '#repositories/sign_in_repository'
 import UserRepository from '#repositories/user_repository'
 import PasswordResetService from '#services/password_reset_service'
+import { sha256 } from '#helpers/secret_hash'
 
 /** Wrong passwords on one account in an hour, from any IP, before alert 3. */
 export const FAILED_PASSWORDS_PER_HOUR = 20
-
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
 
 /**
  * "Não foi você?" links of the e2e run, readable by the e2e hook route only

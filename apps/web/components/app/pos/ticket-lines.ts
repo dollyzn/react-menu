@@ -1,4 +1,4 @@
-import type { CustomizedLine } from "@/app/(menu)/_components/item-detail";
+import type { CustomizedLine } from "@/lib/item-customization";
 import { lineAddonsInput } from "@/redux/slices/cart";
 
 /** A line of the POS ticket: what `ItemCustomizer` built, with a key of its own. */

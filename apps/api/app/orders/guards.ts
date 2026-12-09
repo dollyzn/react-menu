@@ -130,3 +130,14 @@ export function assertPayLaterPhone(phone: string | null): asserts phone is stri
     throw new AppException('Informe o telefone de quem vai pagar depois.', 422, 'E_PHONE_REQUIRED')
   }
 }
+
+/**
+ * "Avise quando ficar pronto" until the order is handed over or cancelled.
+ * A ready one still takes it: it may go back to the kitchen and be ready
+ * again, and the browser subscribes again when its installation ID changes.
+ */
+export function assertNotOver(order: Pick<Order, 'status'>) {
+  if (order.status === OrderStatus.COMPLETED || order.status === OrderStatus.CANCELLED) {
+    throw new AppException('Este pedido já foi encerrado.', 409, 'E_ORDER_OVER')
+  }
+}

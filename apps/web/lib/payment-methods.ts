@@ -1,5 +1,6 @@
 import { CreditCard, QrCode, Store as StoreIcon } from "lucide-react";
-import type { CheckoutPaymentMethod } from "@react-menu/contracts";
+import type { CardFees, CheckoutPaymentMethod } from "@react-menu/contracts";
+import { formatPercent } from "@/lib/card-fee";
 
 /**
  * How each checkout method is presented. The API decides which ones a store
@@ -14,6 +15,22 @@ export const CHECKOUT_METHODS: Record<
   card: { label: "Cartão", hint: "Crédito ou débito, aqui mesmo no app", icon: CreditCard },
   counter: { label: "Pagar na retirada", hint: "Dinheiro, cartão ou Pix no balcão", icon: StoreIcon },
 };
+
+/**
+ * The methods a store offers, as the checkout lists them (the API's order):
+ * a card fee passed on is told here, before the order is placed.
+ */
+export function checkoutOptions(methods: CheckoutPaymentMethod[], fees: CardFees | null) {
+  return methods.map((value) => {
+    const method = { value, ...CHECKOUT_METHODS[value] };
+    if (value !== "card" || !fees) return method;
+    const parts = [
+      fees.credit > 0 && `${formatPercent(fees.credit)} no crédito`,
+      fees.debit > 0 && `${formatPercent(fees.debit)} no débito`,
+    ].filter(Boolean);
+    return { ...method, hint: `Aqui mesmo no app · taxa de ${parts.join(" e ")}` };
+  });
+}
 
 /** The store's installment limit (online and on the card machine): 1 to 12, as a select lists it. */
 export const INSTALLMENT_LIMITS = Array.from({ length: 12 }, (_, index) => ({

@@ -1,0 +1,89 @@
+import type { DateTime } from 'luxon'
+import type Addon from '#models/addon'
+import type Category from '#models/category'
+import type Item from '#models/item'
+import { optionPrice } from '#models/option_group'
+import { isNewItem } from '#menu/badges'
+
+/**
+ * The public menu's categories as customers see them, without I/O: what is
+ * on sale given the stock, each choice group's prices and the badges.
+ * Unit-tested in `tests/unit/menu_present.spec.ts`.
+ */
+
+/** Units the stock still makes per item and add-on id (absent: no limit). */
+export type StockLeft = { items: Map<string, number>; addons: Map<string, number> }
+
+export type MenuContext = {
+  left: StockLeft
+  /** Today's best sellers (`popularToday`). */
+  popular: Set<string>
+  /** When the store's menu opened (`openingMenuAt`), for "Novo". */
+  openedAt: DateTime | null
+  now: DateTime
+  /** Items to keep (a partner's POS sells only some); categories left empty go. */
+  include?: (item: Item) => boolean
+}
+
+/** An add-on as an option: on sale only while switched on and not out of stock. */
+export function presentOption(addon: Addon, left: StockLeft) {
+  const stockLeft = left.addons.get(addon.id) ?? null
+  return {
+    id: addon.id,
+    name: addon.name,
+    description: addon.description,
+    price: addon.price,
+    photoUrl: addon.photoUrl,
+    photoBlur: addon.photoBlur,
+    isAvailable: addon.isAvailable && stockLeft !== 0,
+    stockLeft,
+  }
+}
+
+export function presentItem(item: Item, context: MenuContext) {
+  const optionGroups = item.optionGroups.map((group) => ({
+    id: group.id,
+    name: group.name,
+    minChoices: group.minChoices,
+    maxChoices: group.maxChoices,
+    allowRepeat: group.allowRepeat,
+    pickPrices: group.pickPrices?.length ? group.pickPrices.map(Number) : null,
+    // The group's price for each option (null there = the add-on's own).
+    options: group.options.map((option) => ({
+      ...presentOption(option, context.left),
+      price: optionPrice(option),
+    })),
+  }))
+  // A required group without enough options left makes the item unorderable.
+  const groupsOk = optionGroups.every(
+    (group) => group.options.filter((option) => option.isAvailable).length >= group.minChoices
+  )
+  const stockLeft = context.left.items.get(item.id) ?? null
+  return {
+    id: item.id,
+    name: item.name,
+    description: item.description,
+    price: item.price,
+    photoUrl: item.photoUrl,
+    photoBlur: item.photoBlur,
+    isAvailable: item.isAvailable && stockLeft !== 0 && groupsOk,
+    stockLeft,
+    popularToday: context.popular.has(item.id),
+    isNew: context.openedAt !== null && isNewItem(item.createdAt, context.openedAt, context.now),
+    addons: item.addons.map((addon) => presentOption(addon, context.left)),
+    optionGroups,
+  }
+}
+
+export function presentCategories(categories: Category[], context: MenuContext) {
+  const include = context.include ?? (() => true)
+  return categories
+    .map((category) => ({ category, items: category.items.filter(include) }))
+    .filter(({ items }) => items.length > 0)
+    .map(({ category, items }) => ({
+      id: category.id,
+      name: category.name,
+      description: category.description,
+      items: items.map((item) => presentItem(item, context)),
+    }))
+}
