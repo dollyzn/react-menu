@@ -150,6 +150,8 @@ jobs:
           cat > .env <<ENV
           SITE_ADDRESS=:80
           PUBLIC_URL=http://localhost
+          # Only plain HTTP is tested; the runner's 443 is sometimes taken.
+          HTTPS_PORT=8443
           APP_KEY=$(openssl rand -base64 32)
           ADMIN_USER=admin@example.com
           ADMIN_PASS=ci-admin-password
