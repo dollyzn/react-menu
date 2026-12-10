@@ -34,6 +34,21 @@ export interface SalesReport {
     revenue: number;
   }[];
   channels: { channel: OrderChannel; orders: number; revenue: number }[];
+  /**
+   * What the sales gave away (ADR 0029): coupons and manual discounts off
+   * the orders, promotions off the lines (price before − price sold).
+   */
+  discounts: {
+    total: number;
+    /** Orders with any discount. */
+    orders: number;
+    coupon: number;
+    manual: number;
+    promotions: number;
+    /** The coupons used most. */
+    byCoupon: { code: string; orders: number; discount: number }[];
+    byPromotion: { name: string; units: number; discount: number }[];
+  };
   /** Net stock the sales took (cancellations put back). */
   stock: { ingredientId: string; name: string; unit: IngredientUnit; badge: IngredientBadge; consumed: number }[];
 }

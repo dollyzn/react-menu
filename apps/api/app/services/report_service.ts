@@ -52,6 +52,7 @@ export default class ReportService {
       payments,
       channels,
       stock,
+      discounts,
     ] = await Promise.all([
       totals(period),
       totals(previous),
@@ -159,6 +160,7 @@ export default class ReportService {
         )
         .havingRaw('-sum(stock_movements.quantity) > 0')
         .orderBy('consumed', 'desc'),
+      this.discounts(sales(period)),
     ])
 
     const byDate = new Map(daily.map((row) => [row.date, row]))
@@ -213,6 +215,77 @@ export default class ReportService {
           iconLabel: row.icon_label,
         }),
         consumed: Math.round(Number(row.consumed) * 1000) / 1000,
+      })),
+      discounts,
+    }
+  }
+
+  /**
+   * What the sales gave away (ADR 0029): the coupons' and the manual
+   * discounts (on the order), the promotions' (price before − price on each
+   * line), the orders that got any, and the coupons and promotions used most.
+   */
+  private async discounts(sales: ReturnType<typeof db.from>) {
+    const promoLines = () =>
+      sales
+        .clone()
+        .join('order_items', 'order_items.order_id', 'orders.id')
+        .whereNotNull('order_items.list_unit_price')
+    const [[orderLevel], [promotion], coupons, promotions] = await Promise.all([
+      sales.clone().select(
+        db.raw('coalesce(sum(coupon_discount), 0) as coupon'),
+        db.raw('coalesce(sum(manual_discount), 0) as manual'),
+        db.raw(
+          `count(*) filter (where coupon_discount > 0 or manual_discount > 0 or exists (
+              select 1 from order_items oi where oi.order_id = orders.id and oi.list_unit_price is not null
+            )) as orders`
+        )
+      ),
+      promoLines().select(
+        db.raw(
+          'coalesce(sum((order_items.list_unit_price - order_items.unit_price) * order_items.quantity), 0) as savings'
+        )
+      ),
+      sales
+        .clone()
+        .whereNotNull('coupon_code')
+        .select('coupon_code')
+        .count('* as orders')
+        .sum('coupon_discount as discount')
+        .groupBy('coupon_code')
+        .orderBy('orders', 'desc')
+        .orderBy('coupon_code', 'asc')
+        .limit(10),
+      promoLines()
+        .select('order_items.promotion_name as name')
+        .sum('order_items.quantity as units')
+        .select(
+          db.raw(
+            'sum((order_items.list_unit_price - order_items.unit_price) * order_items.quantity) as discount'
+          )
+        )
+        .groupBy('order_items.promotion_name')
+        .orderBy('units', 'desc')
+        .limit(10),
+    ])
+    const coupon = money(orderLevel?.coupon)
+    const manual = money(orderLevel?.manual)
+    const promotionTotal = money(promotion?.savings)
+    return {
+      total: money(coupon + manual + promotionTotal),
+      orders: Number(orderLevel?.orders ?? 0),
+      coupon,
+      manual,
+      promotions: promotionTotal,
+      byCoupon: coupons.map((row) => ({
+        code: row.coupon_code as string,
+        orders: Number(row.orders),
+        discount: money(row.discount),
+      })),
+      byPromotion: promotions.map((row) => ({
+        name: (row.name as string | null) ?? 'Promoção',
+        units: Number(row.units),
+        discount: money(row.discount),
       })),
     }
   }

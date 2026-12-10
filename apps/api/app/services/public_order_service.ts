@@ -14,7 +14,11 @@ import OrderService from '#services/order_service'
 import PaymentService from '#services/payment_service'
 import PushService from '#services/push_service'
 import WaitTimeService from '#services/wait_time_service'
-import type { publicOrderValidator, publicPaymentValidator } from '#validators/order'
+import type {
+  publicOrderValidator,
+  publicPaymentValidator,
+  publicQuoteValidator,
+} from '#validators/order'
 
 /**
  * A customer's order seen from the outside (no login): placed on the menu,
@@ -50,6 +54,11 @@ export default class PublicOrderService {
     if (order.status === OrderStatus.PENDING_PAYMENT) await ExpireUnpaidOrder.scheduleFor(order)
     await order.load('history')
     return await this.present(order, store)
+  }
+
+  /** The bag's totals before placing it: the same pricing as `place`. */
+  async quote(store: Store, input: Infer<typeof publicQuoteValidator>) {
+    return await this.orders.quote(store, { ...input, channel: OrderChannel.ONLINE })
   }
 
   async show(token: string) {

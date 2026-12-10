@@ -104,8 +104,31 @@ export default class Order extends BaseModel {
   @column(decimal)
   declare subtotal: number
 
+  /** `subtotal` − `couponDiscount` − `manualDiscount` (ADR 0029). */
   @column(decimal)
   declare total: number
+
+  /** The coupon it used (null after the coupon is deleted: `couponCode` stays). */
+  @column()
+  declare couponId: string | null
+
+  /** The coupon's code when it was placed. */
+  @column()
+  declare couponCode: string | null
+
+  /** What the coupon took off the subtotal. */
+  @column(decimal)
+  declare couponDiscount: number
+
+  /** What the staff took off by hand (POS or board), after the coupon. */
+  @column(decimal)
+  declare manualDiscount: number
+
+  @column()
+  declare manualDiscountReason: string | null
+
+  @column({ serializeAs: null })
+  declare manualDiscountById: string | null
 
   /**
    * What was received so far (the sum of its receipts). Paid when it covers
@@ -158,6 +181,10 @@ export default class Order extends BaseModel {
   @belongsTo(() => User, { foreignKey: 'paidById' })
   declare paidBy: BelongsTo<typeof User>
 
+  /** Who gave the manual discount (the detail shows the name). */
+  @belongsTo(() => User, { foreignKey: 'manualDiscountById' })
+  declare manualDiscountBy: BelongsTo<typeof User>
+
   @belongsTo(() => User, { foreignKey: 'payLaterById' })
   declare payLaterBy: BelongsTo<typeof User>
 
@@ -195,6 +222,12 @@ export default class Order extends BaseModel {
 
   @hasMany(() => OrderReceipt)
   declare receipts: HasMany<typeof OrderReceipt>
+
+  /** Everything taken off the subtotal: the coupon and the manual discount. */
+  @computed()
+  get discount() {
+    return Math.round(((this.couponDiscount ?? 0) + (this.manualDiscount ?? 0)) * 100) / 100
+  }
 
   /** Still to receive: what was added after it was paid, or all of it. */
   @computed()

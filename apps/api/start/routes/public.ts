@@ -4,6 +4,7 @@ import {
   customerLoginThrottle,
   orderThrottle,
   paymentSyncThrottle,
+  quoteThrottle,
   throttle,
 } from '#start/limiter'
 
@@ -17,6 +18,11 @@ export default function publicRoutes() {
       router.get('/menu', [PublicMenuController, 'show']).as('public.menu.default')
       router.get('/menu/:slug', [PublicMenuController, 'show']).as('public.menu')
       router.get('/menu/:slug/wait', [PublicMenuController, 'wait']).as('public.menu.wait')
+      // The bag's totals with promotions and a coupon (ADR 0029).
+      router
+        .post('/menu/:slug/quote', [PublicMenuController, 'quote'])
+        .as('public.menu.quote')
+        .use(quoteThrottle)
       router
         .post('/menu/:slug/orders', [PublicMenuController, 'placeOrder'])
         .as('public.orders.store')

@@ -11,6 +11,7 @@ import {
   orderPushValidator,
   publicOrderValidator,
   publicPaymentValidator,
+  publicQuoteValidator,
   waitQueryValidator,
 } from '#validators/order'
 import { customerLoginClaimValidator, customerLoginStartValidator } from '#validators/customer'
@@ -45,6 +46,13 @@ export default class PublicMenuController {
       lines: itemQuantityPairs(request.qs().lines),
     })
     return ok(await this.menus.wait(params.slug, input.lines))
+  }
+
+  /** The bag's totals: promotions and the coupon, as the order will be priced (a 422 says why a coupon doesn't apply). */
+  async quote({ params, request }: HttpContext) {
+    const store = await this.menus.findBySlug(params.slug)
+    const input = await request.validateUsing(publicQuoteValidator)
+    return ok(await this.orders.quote(store, input))
   }
 
   async placeOrder({ params, request }: HttpContext) {

@@ -6,6 +6,7 @@ import { optionPrice, pickPrice } from '#models/option_group'
 import type Addon from '#models/addon'
 import type Item from '#models/item'
 import type OptionGroup from '#models/option_group'
+import { bestPromotion, type PromotionRule } from '#discounts/promotions'
 
 /**
  * Pricing an order line from the current menu (rule 6 in AGENTS.md): pure,
@@ -21,7 +22,7 @@ export type PricingGroup = Pick<
   OptionGroup,
   'id' | 'name' | 'minChoices' | 'maxChoices' | 'allowRepeat' | 'pickPrices' | 'replacesInName'
 > & { options: PricingAddon[] }
-export type PricingItem = Pick<Item, 'id' | 'name' | 'price' | 'isAvailable'> & {
+export type PricingItem = Pick<Item, 'id' | 'name' | 'price' | 'isAvailable' | 'categoryId'> & {
   addons: PricingAddon[]
   optionGroups: PricingGroup[]
 }
@@ -31,6 +32,11 @@ export type Unavailable = { items: Set<string>; addons: Set<string> }
 
 export type PricedLine<I extends PricingItem = PricingItem> = {
   item: I
+  /** One unit of the item as sold: its price, or the promotion's (ADR 0029). */
+  unitPrice: number
+  /** The item's price when a promotion lowered it (null: none). */
+  listUnitPrice: number | null
+  promotion: { id: string; name: string } | null
   addons: { id: string; name: string; price: number; groupName: string | null }[]
   displayName: string | null
   quantity: number
@@ -43,12 +49,15 @@ type Picked = { addon: PricingAddon; group: PricingGroup | null }
 /**
  * Prices one line: the item must exist and be available, the quantity sane,
  * every pick valid for its group (and each group's minimum and maximum
- * met). Throws the 422 the customer sees.
+ * met). Throws the 422 the customer sees. `promotions`: the ones running
+ * now for this order (none for a partner's sale); the best one lowers the
+ * item's own price, never its add-ons'.
  */
 export function priceLine<I extends PricingItem>(
   item: I | undefined,
   line: OrderLineInput,
-  unavailable: Unavailable
+  unavailable: Unavailable,
+  promotions: PromotionRule[] = []
 ): PricedLine<I> {
   if (!item) throw new AppException('Um dos itens não existe mais no cardápio.', 422)
   if (!item.isAvailable || unavailable.items.has(item.id)) {
@@ -157,9 +166,14 @@ export function priceLine<I extends PricingItem>(
     }
   })
 
-  const unitTotal = item.price + addons.reduce((sum, addon) => sum + addon.price, 0)
+  const promoted = bestPromotion(item, promotions)
+  const unitPrice = promoted?.price ?? item.price
+  const unitTotal = unitPrice + addons.reduce((sum, addon) => sum + addon.price, 0)
   return {
     item,
+    unitPrice,
+    listUnitPrice: promoted ? item.price : null,
+    promotion: promoted?.promotion ?? null,
     addons,
     // "Pastel de Frango com Catupiry" on the staff screens (see OptionGroup.replacesInName).
     displayName: displayName(
@@ -179,6 +193,21 @@ export function priceLine<I extends PricingItem>(
 /** The sum of priced lines, to the cent. */
 export function linesTotal(priced: Pick<PricedLine, 'total'>[]) {
   return money(priced.reduce((sum, line) => sum + line.total, 0))
+}
+
+/** What the promotions took off the lines (list price − price, per unit). */
+export function promotionSavings(
+  priced: Pick<PricedLine, 'unitPrice' | 'listUnitPrice' | 'quantity'>[]
+) {
+  return money(
+    priced.reduce(
+      (sum, line) =>
+        line.listUnitPrice === null
+          ? sum
+          : sum + (line.listUnitPrice - line.unitPrice) * line.quantity,
+      0
+    )
+  )
 }
 
 /** What the stock is checked and consumed against. */

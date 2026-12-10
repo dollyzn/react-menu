@@ -104,6 +104,8 @@ const updateValidator = vine.create(
     stalledAfterMinutes: vine.number().withoutDecimals().min(3).max(240).nullable().optional(),
     inventoryEnabled: vine.boolean().optional(),
     counterPaymentEnabled: vine.boolean().optional(),
+    // Percent of an order's subtotal attendants may take off by hand (0: managers only).
+    attendantDiscountLimit: vine.number().withoutDecimals().min(0).max(100).optional(),
     kitchenBatchLookahead: vine
       .number()
       .withoutDecimals()

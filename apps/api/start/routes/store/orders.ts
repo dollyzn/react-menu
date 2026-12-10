@@ -8,6 +8,8 @@ const CustomersController = () => import('#controllers/customers_controller')
 export default function registerStoreOrderRoutes() {
   router.get('/orders', [OrdersController, 'index']).as('orders.index')
   router.post('/orders', [OrdersController, 'store']).as('orders.store').use(frontOfHouse)
+  // The POS ticket's totals with promotions, coupon and discount (ADR 0029).
+  router.post('/orders/quote', [OrdersController, 'quote']).as('orders.quote').use(frontOfHouse)
   // "Pagar depois" (fiado) still open, any day: managers (before /:orderId).
   router
     .get('/orders/pay-later', [OrdersController, 'payLaterList'])
@@ -50,6 +52,11 @@ export default function registerStoreOrderRoutes() {
   router
     .post('/orders/:orderId/pay-later', [OrdersController, 'markPayLater'])
     .as('orders.payLater')
+    .use(frontOfHouse)
+  // "Dar desconto" before anything is received (attendants within the store's limit).
+  router
+    .put('/orders/:orderId/discount', [OrdersController, 'discount'])
+    .as('orders.discount')
     .use(frontOfHouse)
   router
     .post('/orders/:orderId/payment', [OrdersController, 'markPaid'])

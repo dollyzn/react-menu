@@ -39,8 +39,20 @@ export default class OrderItem extends BaseModel {
   @column({ serializeAs: null })
   declare additionKey: string | null
 
+  /** The item's price as sold (a promotion applied). */
   @column(decimal)
   declare unitPrice: number
+
+  /** The item's price before the promotion (null: none applied). ADR 0029. */
+  @column(decimal)
+  declare listUnitPrice: number | null
+
+  @column({ serializeAs: null })
+  declare promotionId: string | null
+
+  /** The promotion's name when it was sold ("Terça do pastel"). */
+  @column()
+  declare promotionName: string | null
 
   @column()
   declare quantity: number
