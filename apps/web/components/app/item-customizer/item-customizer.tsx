@@ -6,6 +6,7 @@ import Image from "@/components/app/image";
 import { Check, Minus, Plus, TriangleAlert } from "lucide-react";
 import type { PublicMenuItem } from "@react-menu/contracts";
 import { AnimatedPrice } from "@/components/app/animated-price";
+import { PromoBadge, PromoPrice } from "@/components/app/discounts/promo-price";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { formatCurrencyBRL } from "@/utils/string";
@@ -139,7 +140,11 @@ export function ItemCustomizer({
         <div className="flex flex-col gap-1">
           <h2 className={cn("text-xl font-bold text-balance", !item.photoUrl && "pr-10")}>{item.name}</h2>
           {item.description && <p className="text-sm text-muted-foreground">{item.description}</p>}
-          <p className="text-lg font-semibold text-primary">{formatCurrencyBRL(item.price)}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <PromoPrice price={item.price} listPrice={item.listPrice} priceClassName="text-lg font-semibold text-primary" />
+            {item.promotion && <PromoBadge promotion={item.promotion} />}
+          </div>
+          {item.promotion && <p className="text-xs text-muted-foreground">{item.promotion.name}</p>}
         </div>
 
         {groups.map((group) => (

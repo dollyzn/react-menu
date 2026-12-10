@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { Clock, ListPlus, Minus, Pencil, Phone, Plus, ReceiptText, SmartphoneNfc, Trash2, X } from "lucide-react";
+import { BadgePercent, Clock, Gift, ListPlus, Minus, Pencil, Phone, Plus, ReceiptText, SmartphoneNfc, Trash2, X } from "lucide-react";
 import type { CounterPaymentMethod, Order } from "@react-menu/contracts";
 import { COUNTER_METHOD_ORDER, COUNTER_METHODS } from "@/components/app/payments/counter-methods";
 import { AnimatedPrice } from "@/components/app/animated-price";
@@ -10,6 +10,64 @@ import { addonLabels } from "@/lib/addon-label";
 import { cn } from "@/lib/utils";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 import { lineTotal, unitTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
+
+/** A new order's coupon and discount by hand, as the ticket shows them. */
+export type TicketDiscounts = {
+  /** Items, promotions applied. */
+  subtotal: number;
+  coupon: { code: string; off: number; /** R$ still missing for its minimum. */ missing: number } | null;
+  manual: { off: number; label: string; reason: string | null } | null;
+};
+
+/** Subtotal, coupon and discount above the total, each one removable. */
+function DiscountRows({
+  discounts,
+  onRemoveCoupon,
+  onRemoveDiscount,
+}: {
+  discounts: TicketDiscounts;
+  onRemoveCoupon: () => void;
+  onRemoveDiscount: () => void;
+}) {
+  const { coupon, manual } = discounts;
+  return (
+    <dl className="flex flex-col gap-1 text-sm">
+      <div className="flex justify-between text-muted-foreground">
+        <dt>Subtotal</dt>
+        <dd className="tabular-nums">{formatCurrencyBRL(discounts.subtotal)}</dd>
+      </div>
+      {coupon && (
+        <div className="flex items-center justify-between gap-2">
+          <dt className="flex min-w-0 items-center gap-1">
+            <span className="truncate">
+              Cupom <span className="font-mono font-medium tracking-wider">{coupon.code}</span>
+            </span>
+            <Button variant="ghost" size="icon-xs" aria-label={`Tirar o cupom ${coupon.code}`} onClick={onRemoveCoupon}>
+              <X />
+            </Button>
+          </dt>
+          <dd className={cn("tabular-nums", coupon.missing ? "text-xs text-warning" : "text-success")}>
+            {coupon.missing ? `faltam ${formatCurrencyBRL(coupon.missing)}` : `−${formatCurrencyBRL(coupon.off)}`}
+          </dd>
+        </div>
+      )}
+      {manual && (
+        <div className="flex items-center justify-between gap-2">
+          <dt className="flex min-w-0 items-center gap-1">
+            <span className="truncate">
+              Desconto {manual.label}
+              {manual.reason && <span className="text-muted-foreground"> · {manual.reason}</span>}
+            </span>
+            <Button variant="ghost" size="icon-xs" aria-label="Tirar o desconto" onClick={onRemoveDiscount}>
+              <X />
+            </Button>
+          </dt>
+          <dd className="text-success tabular-nums">−{formatCurrencyBRL(manual.off)}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
 
 /** The POS ticket: the customer, the lines and how it is sent (side panel, or the phone drawer). */
 export function Ticket({
@@ -33,6 +91,11 @@ export function Ticket({
   addingTo,
   onLeaveAdding,
   inModal,
+  discounts,
+  onDiscount,
+  onRemoveCoupon,
+  onRemoveDiscount,
+  onSendFree,
 }: {
   storeId: string;
   lines: TicketLine[];
@@ -62,7 +125,16 @@ export function Ticket({
   onLeaveAdding: () => void;
   /** In the phone drawer/dialog the parent scrolls, so the footer sticks. */
   inModal?: boolean;
+  /** A new order's coupon and discount; null when it has none. */
+  discounts: TicketDiscounts | null;
+  /** Opens "Desconto ou cupom" (new orders only). */
+  onDiscount?: () => void;
+  onRemoveCoupon: () => void;
+  onRemoveDiscount: () => void;
+  /** Total 0 (a courtesy): sent paid, nothing to receive. */
+  onSendFree: () => void;
 }) {
+  const free = !addingTo && lines.length > 0 && total === 0;
   return (
     <div className={cn("flex flex-col", !inModal && "h-full min-h-0")}>
       <div className={cn("flex items-center justify-between gap-2 px-4 pt-4", inModal && "pr-14")}>
@@ -199,10 +271,35 @@ export function Ticket({
       )}
 
       <div className={cn("flex flex-col gap-3 border-t bg-card p-4", inModal && "tall:sticky tall:bottom-0")}>
+        {onDiscount && lines.length > 0 && !discounts && (
+          <Button variant="outline" size="sm" className="w-full justify-start border-dashed text-muted-foreground" onClick={onDiscount}>
+            <BadgePercent className="text-primary" /> Desconto ou cupom
+          </Button>
+        )}
+        {discounts && lines.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <DiscountRows discounts={discounts} onRemoveCoupon={onRemoveCoupon} onRemoveDiscount={onRemoveDiscount} />
+            {onDiscount && (
+              <Button variant="link" size="xs" className="self-start px-0" onClick={onDiscount}>
+                Alterar desconto
+              </Button>
+            )}
+          </div>
+        )}
         <div className="flex items-center justify-between font-semibold">
           <span>{addingTo ? "A adicionar" : "Total"}</span>
-          <AnimatedPrice value={total} className="text-xl" />
+          {free ? (
+            <span className="text-xl text-success">Cortesia</span>
+          ) : (
+            <AnimatedPrice value={total} className="text-xl" />
+          )}
         </div>
+        {free ? (
+          <Button size="lg" className="h-12 w-full rounded-xl text-base" loading={sending} disabled={blocked} onClick={onSendFree}>
+            <Gift /> Enviar como cortesia
+          </Button>
+        ) : (
+          <>
         {onSendAndCharge && (
           <Button size="lg" className="h-12 w-full rounded-xl text-base" disabled={lines.length === 0 || sending || blocked} onClick={onSendAndCharge}>
             <SmartphoneNfc />{" "}
@@ -246,6 +343,8 @@ export function Ticket({
         >
           <Clock /> {addingTo ? "Adicionar e receber depois" : "Enviar e receber depois"}
         </Button>
+          </>
+        )}
       </div>
     </div>
   );

@@ -26,15 +26,19 @@ export type FlowInput = {
  *   partner's machine (ADR 0024).
  * - `whatsappOptIn`: only online customers ask for notices, with a phone.
  *
- * Online orders need a phone to be followed.
+ * Online orders need a phone to be followed. A free order (`free`) is paid
+ * as placed and goes to the kitchen, whatever way it was to be paid.
  */
 export function orderFlow(
   input: FlowInput,
   store: { pointKitchenAfterPayment: boolean },
-  phone: string | null
+  phone: string | null,
+  /** Nothing to pay (discounts took it all, ADR 0029): paid as placed, to the kitchen at once. */
+  free = false
 ) {
   const pos = input.channel === OrderChannel.POS
-  const payLater = pos && Boolean(input.payLater) && !input.counterMethod && !input.payOnMachine
+  const payLater =
+    pos && !free && Boolean(input.payLater) && !input.counterMethod && !input.payOnMachine
   if (payLater) assertPayLaterPhone(phone)
   if (input.channel === OrderChannel.ONLINE && !phone) {
     throw new AppException('Informe um telefone para acompanhar o pedido.', 422, 'E_INVALID_PHONE')
@@ -44,9 +48,10 @@ export function orderFlow(
   return {
     payLater,
     entersKitchen:
-      !isOnlinePayment(input.paymentMethod) &&
-      !waitsForMachine &&
-      input.channel !== OrderChannel.PARTNER,
+      free ||
+      (!isOnlinePayment(input.paymentMethod) &&
+        !waitsForMachine &&
+        input.channel !== OrderChannel.PARTNER),
     whatsappOptIn: input.channel === OrderChannel.ONLINE && Boolean(input.whatsappOptIn && phone),
   }
 }

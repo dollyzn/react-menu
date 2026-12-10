@@ -4,6 +4,12 @@ import type Category from '#models/category'
 import type Item from '#models/item'
 import { optionPrice } from '#models/option_group'
 import { isNewItem } from '#menu/badges'
+import {
+  bestPromotion,
+  promotionEndsAt,
+  promotionLabel,
+  type PromotionRule,
+} from '#discounts/promotions'
 
 /**
  * The public menu's categories as customers see them, without I/O: what is
@@ -23,6 +29,25 @@ export type MenuContext = {
   now: DateTime
   /** Items to keep (a partner's POS sells only some); categories left empty go. */
   include?: (item: Item) => boolean
+  /** Promotions running now (ADR 0029); none on a partner's POS. */
+  promotions?: PromotionRule[]
+}
+
+/** The best running promotion on an item: its price now, the one before and the badge. */
+function promotionOf(item: Item, context: MenuContext) {
+  const promoted = bestPromotion(item, context.promotions ?? [])
+  if (!promoted) return null
+  const rule = context.promotions!.find((candidate) => candidate.id === promoted.promotion.id)!
+  return {
+    price: promoted.price,
+    listPrice: promoted.listPrice,
+    promotion: {
+      name: rule.name,
+      label: promotionLabel(rule),
+      /** When it stops next (today's hours or its last day); null: no end. */
+      endsAt: promotionEndsAt(rule, context.now)?.toISO() ?? null,
+    },
+  }
 }
 
 /** An add-on as an option: on sale only while switched on and not out of stock. */
@@ -59,11 +84,16 @@ export function presentItem(item: Item, context: MenuContext) {
     (group) => group.options.filter((option) => option.isAvailable).length >= group.minChoices
   )
   const stockLeft = context.left.items.get(item.id) ?? null
+  const promoted = promotionOf(item, context)
   return {
     id: item.id,
     name: item.name,
     description: item.description,
-    price: item.price,
+    /** What it costs now: with a promotion, its price (the order is priced the same way). */
+    price: promoted?.price ?? item.price,
+    /** The price before the promotion (null: none running). */
+    listPrice: promoted?.listPrice ?? null,
+    promotion: promoted?.promotion ?? null,
     photoUrl: item.photoUrl,
     photoBlur: item.photoBlur,
     isAvailable: item.isAvailable && stockLeft !== 0 && groupsOk,

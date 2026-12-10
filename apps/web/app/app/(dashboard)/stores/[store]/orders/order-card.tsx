@@ -10,6 +10,7 @@ import {
   Globe,
   HandCoins,
   Handshake,
+  BadgePercent,
   ListPlus,
   MoreHorizontal,
   Store as StoreIcon,
@@ -39,6 +40,7 @@ import { ReceivePayment } from "./receive-payment";
 import { CancelRequestBanner } from "./cancel-request-banner";
 import { CancelOrderDialog, isDiscard } from "./cancel-order-dialog";
 import { paymentSummary, stalledMinutes } from "./order-labels";
+import { canDiscount, OrderDiscountDialog } from "./order-discount";
 
 /** The card's "Pagar depois (fiado)": already sent, only who to charge is asked. */
 const PAY_LATER_ONLY = ["payLater" as const];
@@ -100,6 +102,9 @@ export function OrderCard({
   // Items can join it until the kitchen makes the first one.
   const canAdd = order.status === "received" && !partnerOrder;
   const canReceive = !paid && !partnerOrder;
+  // A discount by hand before anything is received (counter orders).
+  const discountable = canDiscount(order);
+  const [discounting, setDiscounting] = useState(false);
   const router = useRouter();
 
   return (
@@ -199,7 +204,15 @@ export function OrderCard({
 
       <footer className="mt-3 flex items-center justify-between gap-2 border-t pt-3">
         <div className="text-sm">
-          <p className="font-semibold tabular-nums">{formatCurrencyBRL(order.total)}</p>
+          <p className="flex items-baseline gap-1.5 font-semibold tabular-nums">
+            {formatCurrencyBRL(order.total)}
+            {order.discount > 0 && (
+              <span className="inline-flex items-center gap-0.5 text-xs font-medium text-success">
+                <BadgePercent aria-hidden className="size-3" />
+                <span className="sr-only">com desconto de </span>−{formatCurrencyBRL(order.discount)}
+              </span>
+            )}
+          </p>
           <p className={cn("text-xs", payment.tone)}>{payment.label}</p>
         </div>
         {canOperate && order.status !== "completed" && order.status !== "cancelled" && (
@@ -207,7 +220,7 @@ export function OrderCard({
             {order.status === "ready" && !cancelRequested && (
               <DeliverOrderButton order={order} storeId={storeId} />
             )}
-            {(canReceive || canCancel || canAdd) && (
+            {(canReceive || canCancel || canAdd || discountable) && (
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={<Button variant="ghost" size="icon" aria-label={`Mais ações do pedido ${order.number}`} />}
@@ -223,6 +236,11 @@ export function OrderCard({
                   {canReceive && (
                     <DropdownMenuItem onClick={() => setReceiving(true)}>
                       <Banknote /> Receber pagamento
+                    </DropdownMenuItem>
+                  )}
+                  {discountable && (
+                    <DropdownMenuItem onClick={() => setDiscounting(true)}>
+                      <BadgePercent /> {order.manualDiscount > 0 ? "Alterar desconto" : "Dar desconto"}
                     </DropdownMenuItem>
                   )}
                   {canPayLater && (
@@ -277,6 +295,10 @@ export function OrderCard({
       {/* Mounted while the order turns paid, so it closes smoothly (closed, it fetches nothing). */}
       {canOperate && (
         <ReceivePayment order={order} storeId={storeId} open={receiving} onClose={() => setReceiving(false)} />
+      )}
+
+      {canOperate && discountable && (
+        <OrderDiscountDialog order={order} storeId={storeId} open={discounting} onOpenChange={setDiscounting} />
       )}
 
       <CancelOrderDialog order={order} storeId={storeId} open={confirmCancel} onOpenChange={setConfirmCancel} />

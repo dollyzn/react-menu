@@ -29,6 +29,12 @@ import {
   settlePartnerCommission,
 } from '#assistant/tools/partners'
 import { updateWhatsAppSettings, whatsappStatus } from '#assistant/tools/whatsapp'
+import {
+  createCoupon,
+  createPromotion,
+  discountsTool,
+  pauseDiscount,
+} from '#assistant/tools/discounts'
 
 export { ToolError, type ToolDefinition } from '#assistant/tools/shared'
 
@@ -66,6 +72,10 @@ export const TOOLS: ToolDefinition[] = [
   // Added last: the list is part of the cached prefix.
   whatsappStatus,
   updateWhatsAppSettings,
+  discountsTool,
+  createPromotion,
+  createCoupon,
+  pauseDiscount,
 ]
 
 /**

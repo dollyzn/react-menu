@@ -56,6 +56,12 @@ function titleOf(preview: AssistantApprovalPreview) {
       return preview.rows.length === 1
         ? `Mudar os grupos e adicionais de ${preview.rows[0].name}`
         : `Mudar os grupos e adicionais de ${preview.rows.length} itens`;
+    case "new_promotion":
+      return `Criar a promoção "${preview.name}" (${preview.label})`;
+    case "new_coupon":
+      return `Criar o cupom ${preview.code}`;
+    case "pause_discount":
+      return `${preview.paused ? "Pausar" : "Retomar"} ${preview.target === "coupon" ? "o cupom" : "a promoção"} ${preview.target === "coupon" ? preview.name : `"${preview.name}"`}`;
     case "whatsapp_settings":
       return preview.rows.length === 1
         ? `${preview.rows[0].after ? "Ligar" : "Desligar"} no WhatsApp: ${preview.rows[0].label}`
@@ -111,6 +117,15 @@ function descriptionOf(preview: AssistantApprovalPreview) {
     }
     case "item_extras":
       return "Muda no cardápio online e no PDV.";
+    case "new_promotion":
+      return `${preview.when}. O cardápio online e o PDV aplicam sozinhos nesses horários; não vale para parceiros.`;
+    case "new_coupon":
+      return "Vale no checkout e no PDV a partir de agora. Dá para pausar em Promoções e cupons.";
+    case "pause_discount":
+      if (preview.target === "coupon") {
+        return preview.paused ? "Deixa de ser aceito até ser retomado; os pedidos que já usaram continuam." : "Volta a ser aceito no checkout e no PDV.";
+      }
+      return preview.paused ? "Os preços voltam ao normal no cardápio e no PDV até ser retomada." : "Volta a baixar os preços nos dias e horários dela.";
     case "whatsapp_settings": {
       const login = preview.rows.find((row) => row.key === "customerLogin");
       const notices = preview.rows.some((row) => row.key !== "customerLogin");
@@ -419,6 +434,49 @@ function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
             </li>
           ))}
         </ul>
+      );
+    case "new_promotion":
+      return (
+        <div className="flex flex-col gap-2 text-xs">
+          {preview.categories.length > 0 && (
+            <p className="text-muted-foreground">
+              {preview.categories.length === 1 ? "Categoria inteira" : "Categorias inteiras"}: {preview.categories.join(", ")}
+            </p>
+          )}
+          <ul className="flex flex-col divide-y">
+            {preview.items.map((item) => (
+              <li key={item.name} className="flex items-center justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
+                <span className="min-w-0 truncate font-medium">{item.name}</span>
+                <PriceChange before={item.price} after={item.promotedPrice} />
+              </li>
+            ))}
+          </ul>
+          {preview.moreItems > 0 && <p className="text-muted-foreground">e mais {preview.moreItems} {preview.moreItems === 1 ? "item" : "itens"}</p>}
+        </div>
+      );
+    case "new_coupon":
+      return (
+        <div className="flex flex-col gap-1.5 rounded-md border border-dashed border-primary/50 bg-primary/5 p-2.5 text-xs">
+          <span className="font-mono text-base font-semibold tracking-wider text-primary">{preview.code}</span>
+          <span className="font-medium">{preview.off}</span>
+          <span className="text-muted-foreground">{preview.rules.length > 0 ? preview.rules.join(" · ") : "Sem outras regras"}</span>
+          {preview.description && <span className="text-muted-foreground">{preview.description}</span>}
+        </div>
+      );
+    case "pause_discount":
+      return (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-muted-foreground">{preview.detail}</span>
+          <span className="inline-flex items-center gap-1">
+            <Badge variant={preview.paused ? "outline" : "secondary"} className={cn(preview.paused && "text-success")}>
+              {preview.paused ? "Ativo" : "Pausado"}
+            </Badge>
+            <ArrowRight className="size-3 text-muted-foreground" />
+            <Badge variant={preview.paused ? "secondary" : "outline"} className={cn(!preview.paused && "text-success")}>
+              {preview.paused ? "Pausado" : "Ativo"}
+            </Badge>
+          </span>
+        </div>
       );
     case "whatsapp_settings":
       return (

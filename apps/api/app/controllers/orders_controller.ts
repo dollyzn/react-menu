@@ -3,7 +3,7 @@ import { inject } from '@adonisjs/core'
 import { DateTime } from 'luxon'
 import OrderChannel from '#enums/order_channel'
 import PaymentMethod from '#enums/payment_method'
-import { ok, updated, created } from '#helpers/api_response'
+import { created, noStore, ok, updated } from '#helpers/api_response'
 import OrderService from '#services/order_service'
 import OrderRepository from '#repositories/order_repository'
 import { BUSINESS_TIMEZONE, businessDayOf } from '#helpers/business_time'
@@ -26,8 +26,10 @@ import {
   receivePayLaterValidator,
   payLaterValidator,
   posOrderValidator,
+  posQuoteValidator,
   receivePaymentValidator,
 } from '#validators/order'
+import { orderDiscountValidator } from '#validators/discount'
 
 @inject()
 export default class OrdersController {
@@ -108,6 +110,7 @@ export default class OrdersController {
     const [payments] = await Promise.all([
       this.payments.listFor(order),
       order.load('paidBy'),
+      order.load('manualDiscountBy'),
       order.load('receipts', (receipts) => receipts.preload('receivedBy').orderBy('id')),
     ])
     const refundPending =
@@ -120,9 +123,10 @@ export default class OrdersController {
    * kitchen; charged on the card machine, it may wait for the approval
    * (`Store.pointKitchenAfterPayment`).
    */
-  async store({ params, request, auth }: HttpContext) {
+  async store({ params, request, auth, bouncer }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
     const input = await request.validateUsing(posOrderValidator)
+    const manager = await bouncer.allows('hasStoreRole', storeId, [StoreRole.MANAGER])
 
     const order = await this.orders.create(
       storeId,
@@ -133,6 +137,9 @@ export default class OrdersController {
         counterMethod: input.counterMethod,
         payOnMachine: input.payOnMachine,
         payLater: input.payLater,
+        couponCode: input.couponCode,
+        discount: input.discount ? { ...input.discount, manager } : null,
+        expectedTotal: input.amount,
         idempotencyKey: request.header('idempotency-key'),
       },
       auth.getUserOrFail()
@@ -141,6 +148,49 @@ export default class OrdersController {
     if (order.status === OrderStatus.PENDING_PAYMENT) await ExpireUnpaidOrder.scheduleFor(order)
 
     return created(order, `Pedido #${order.number} criado`)
+  }
+
+  /**
+   * The POS ticket's totals (ADR 0029): today's promotions, the coupon (its
+   * 422 says why it doesn't apply) and the discount by hand within the
+   * attendant's limit, exactly as the order will be priced.
+   */
+  async quote({ params, request, response, bouncer }: HttpContext) {
+    const storeId = await storeExistValidator.validate(params.storeId)
+    const input = await request.validateUsing(posQuoteValidator)
+    const manager = await bouncer.allows('hasStoreRole', storeId, [StoreRole.MANAGER])
+
+    const quote = await this.orders.quote(await Store.findOrFail(storeId), {
+      channel: OrderChannel.POS,
+      lines: input.lines,
+      phone: input.phone,
+      couponCode: input.couponCode,
+      discount: input.discount ? { ...input.discount, manager } : null,
+    })
+    // A read sent as POST: never kept for a replay (it changes with the menu).
+    noStore(response)
+    return ok(quote)
+  }
+
+  /** "Dar desconto" on the board: before anything is received; null takes it off. */
+  async discount({ params, request, auth, bouncer }: HttpContext) {
+    const storeId = await storeExistValidator.validate(params.storeId)
+    const orderId = await uuidValidator.validate(params.orderId)
+    const { discount } = await request.validateUsing(orderDiscountValidator)
+    const manager = await bouncer.allows('hasStoreRole', storeId, [StoreRole.MANAGER])
+
+    const order = await this.orders.setDiscount(
+      storeId,
+      orderId,
+      discount ? { ...discount, manager } : null,
+      auth.getUserOrFail()
+    )
+    return updated(
+      order,
+      discount
+        ? `Desconto aplicado ao pedido #${order.number}`
+        : `Desconto retirado do pedido #${order.number}`
+    )
   }
 
   async complete({ params, auth }: HttpContext) {

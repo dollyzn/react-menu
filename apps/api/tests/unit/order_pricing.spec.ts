@@ -44,6 +44,7 @@ const item = (extra: Partial<PricingItem> = {}): PricingItem => ({
   name: 'Pastel de Queijo',
   price: 10,
   isAvailable: true,
+  categoryId: 1,
   addons: [],
   optionGroups: [],
   ...extra,

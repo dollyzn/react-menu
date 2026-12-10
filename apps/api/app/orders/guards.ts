@@ -1,6 +1,7 @@
 import AppException from '#exceptions/app_exception'
 import OrderChannel from '#enums/order_channel'
 import OrderStatus from '#enums/order_status'
+import PaymentMethod from '#enums/payment_method'
 import PaymentStatus from '#enums/payment_status'
 import { brl } from '#helpers/money'
 import { normalizeBrazilianPhone } from '#helpers/phone'
@@ -139,5 +140,36 @@ export function assertPayLaterPhone(phone: string | null): asserts phone is stri
 export function assertNotOver(order: Pick<Order, 'status'>) {
   if (order.status === OrderStatus.COMPLETED || order.status === OrderStatus.CANCELLED) {
     throw new AppException('Este pedido já foi encerrado.', 409, 'E_ORDER_OVER')
+  }
+}
+
+/**
+ * A discount by hand on the board (ADR 0029) goes in before anything is
+ * received: an order paid (in part, or approved online) would need a refund
+ * instead. Online payments (Pix, card) take the total of their attempt, so
+ * only orders paid at the counter take one.
+ */
+export function assertDiscountable(
+  order: Pick<Order, 'status' | 'paymentStatus' | 'paymentMethod' | 'amountPaid'>
+) {
+  if (order.status === OrderStatus.CANCELLED) {
+    throw new AppException('Este pedido foi cancelado.', 409, 'E_ORDER_CANCELLED')
+  }
+  if (order.status === OrderStatus.COMPLETED) {
+    throw new AppException('Este pedido já foi entregue.', 409, 'E_ORDER_OVER')
+  }
+  if (order.amountPaid > 0 || order.paymentStatus === PaymentStatus.PAID) {
+    throw new AppException(
+      'Este pedido já tem pagamento: o desconto entra antes de receber.',
+      409,
+      'E_ALREADY_PAID'
+    )
+  }
+  if (order.paymentMethod !== PaymentMethod.COUNTER) {
+    throw new AppException(
+      'Pedido pago online: o desconto não muda o valor da cobrança.',
+      409,
+      'E_NOT_DISCOUNTABLE'
+    )
   }
 }

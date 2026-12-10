@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { CreatePublicOrderInput } from "@react-menu/contracts";
 import { useRouter } from "next/navigation";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -20,13 +21,15 @@ import { addRecentOrder, rememberCustomer, rememberWhatsAppOptIn } from "@/redux
 import { Checkbox } from "@/components/ui/checkbox";
 import { Icons } from "@/components/app/icons";
 import { usePlaceOrderMutation } from "@/redux/features/public/publicApi";
-import { isConnectionError } from "@/utils/get-error-message";
+import { errorCode, isConnectionError } from "@/utils/get-error-message";
 import { releaseIdempotencyKey, stableIdempotencyKey } from "@/lib/idempotency";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 import { getErrorMessage } from "@/utils/get-error-message";
 import { checkoutOptions } from "@/lib/payment-methods";
 import { useMenuWait } from "../../_lib/use-menu-wait";
+import { useQuotePublicOrderQuery } from "@/redux/features/discount/discountApi";
 import type { Step, Store } from "./cart";
+import { CouponField, QuoteBreakdown } from "./coupon-field";
 
 const CheckoutSchema = z.object({
   name: z.string().trim().min(2, "Como podemos te chamar?").max(80),
@@ -40,14 +43,25 @@ const CheckoutSchema = z.object({
 });
 type CheckoutValues = z.infer<typeof CheckoutSchema>;
 
+/** The bag as the API takes it (the order and its quote). */
+const orderLines = (lines: CartLine[]) =>
+  lines.map((line) => ({
+    itemId: line.itemId,
+    quantity: line.quantity,
+    ...lineAddonsInput(line.addons),
+    notes: line.notes || undefined,
+  }));
+
 /** Steps 2 and 3 share one form, so going back keeps what was typed. */
 export function CheckoutFlow({
   store,
   lines,
-  total,
+  total: bagTotal,
   step,
   onStep,
   onPlaced,
+  couponCode,
+  onCouponCodeChange,
 }: {
   store: Store;
   lines: CartLine[];
@@ -55,6 +69,9 @@ export function CheckoutFlow({
   step: "details" | "review";
   onStep: (step: Step) => void;
   onPlaced: (order: { number: number }) => void;
+  /** Kept by the bag, so going back and forth keeps it. */
+  couponCode: string | null;
+  onCouponCodeChange: (code: string | null) => void;
 }) {
   const router = useRouter();
   const dispatch = useAppDispatch();
@@ -79,6 +96,30 @@ export function CheckoutFlow({
     },
   });
 
+  const [name, phone] = useWatch({ control: form.control, name: ["name", "phone"] });
+  // At review the API prices the bag as the order will be: a promotion that
+  // ended since the menu was read, and the coupon. The order alone checks
+  // the coupon against the phone's past orders (per customer, first order):
+  // a code it refused for this phone is left out of the quote and of the
+  // order, and the field says why.
+  const phoneDigits = phone.replace(/\D/g, "");
+  const [refusedAtOrder, setRefusedAtOrder] = useState<{ code: string; phone: string; error: unknown } | null>(null);
+  const refusedHere = couponCode !== null && couponCode === refusedAtOrder?.code && phoneDigits === refusedAtOrder.phone;
+  const quoteInput = { lines: orderLines(lines), couponCode: (!refusedHere && couponCode) || undefined, phone: phoneDigits || undefined };
+  const quoted = useQuotePublicOrderQuery({ slug: store.slug, input: quoteInput }, { skip: step !== "review" });
+  const quote = !quoted.isError ? quoted.currentData : undefined;
+  // A coupon the quote refused is not sent: the order goes at the bag's
+  // price. Any other failure (offline, 5xx) still sends it: the API decides,
+  // and a refusal there is answered below.
+  const couponRefused = refusedHere || String(errorCode(quoted.error) ?? "").startsWith("E_COUPON");
+  const couponApplies = Boolean(couponCode) && !couponRefused;
+  // The last attempt, resent as it was while its key is held: a coupon
+  // dropped after a lost answer must not turn the retry into another order.
+  const [lastAttempt, setLastAttempt] = useState<{ key: string; input: CreatePublicOrderInput } | null>(null);
+  // Never sent while the coupon is being checked: it would go without it.
+  const checkingCoupon = Boolean(couponCode) && quoted.isFetching;
+  const total = quote?.total ?? bagTotal;
+
   const continueToReview = async () => {
     if (await form.trigger(["name", "phone"])) onStep("review");
   };
@@ -86,28 +127,27 @@ export function CheckoutFlow({
   const submit = async (values: CheckoutValues) => {
     setError(null);
     const notices = store.whatsapp.notifications && values.whatsappOptIn;
-    const input = {
+    const core = {
       customer: { name: values.name, phone: values.phone },
       paymentMethod: values.paymentMethod,
       notes: values.notes || undefined,
       ...(notices && { whatsappOptIn: true }),
-      lines: lines.map((line) => ({
-        itemId: line.itemId,
-        quantity: line.quantity,
-        ...lineAddonsInput(line.addons),
-        notes: line.notes || undefined,
-      })),
+      lines: orderLines(lines),
     };
     // Same order, same key: tapping again after a dropped connection (or
-    // reopening the app) returns the order that may already exist.
+    // reopening the app) returns the order that may already exist. The key
+    // follows the order, not the coupon.
     const keyScope = `checkout:${store.slug}`;
+    const idempotencyKey = stableIdempotencyKey(keyScope, core);
+    const input: CreatePublicOrderInput =
+      lastAttempt?.key === idempotencyKey
+        ? lastAttempt.input
+        : { ...core, ...(couponApplies && couponCode && { couponCode }) };
+    setLastAttempt({ key: idempotencyKey, input });
     try {
-      const order = await placeOrder({
-        slug: store.slug,
-        input,
-        idempotencyKey: stableIdempotencyKey(keyScope, input),
-      }).unwrap();
+      const order = await placeOrder({ slug: store.slug, input, idempotencyKey }).unwrap();
       releaseIdempotencyKey(keyScope);
+      setLastAttempt(null);
 
       dispatch(rememberCustomer({ name: values.name, phone: values.phone }));
       if (store.whatsapp.notifications) dispatch(rememberWhatsAppOptIn(values.whatsappOptIn));
@@ -127,6 +167,20 @@ export function CheckoutFlow({
       dispatch(clearCart());
       router.push(`/pedido/${order.publicToken}`);
     } catch (err) {
+      // The coupon ran out (or the bag changed) meanwhile: the field says why, the order waits.
+      const code = String(errorCode(err) ?? "");
+      if (code.startsWith("E_COUPON")) {
+        // Refused, so nothing was created: the next tap may go without it.
+        setLastAttempt(null);
+        if (couponCode) setRefusedAtOrder({ code: couponCode, phone: phoneDigits, error: err });
+        else quoted.refetch();
+        setError("O cupom não vale para este pedido (veja o motivo acima). Envie de novo para pedir sem ele, ou remova-o.");
+        return;
+      }
+      if (code === "E_IDEMPOTENCY_KEY_REUSED") {
+        setError("Este pedido pode já ter sido enviado. Confira em Meus pedidos antes de enviar de novo.");
+        return;
+      }
       setError(
         isConnectionError(err)
           ? "A conexão caiu antes da confirmação. Toque em enviar de novo: se o pedido já chegou, ele não será duplicado."
@@ -136,8 +190,6 @@ export function CheckoutFlow({
       router.refresh();
     }
   };
-
-  const [name, phone] = useWatch({ control: form.control, name: ["name", "phone"] });
 
   return (
     <form onSubmit={form.handleSubmit(submit)} className="flex flex-col">
@@ -223,6 +275,20 @@ export function CheckoutFlow({
                 : `fica pronto em cerca de ${wait.minutes} min${wait.live ? ", pela fila da cozinha agora" : ""}`}
             </p>
           </section>
+
+          <div className="flex flex-col gap-3">
+            <CouponField
+              code={couponCode}
+              onCodeChange={(code) => {
+                setError(null);
+                onCouponCodeChange(code);
+              }}
+              quote={quote}
+              error={refusedHere ? refusedAtOrder?.error : quoted.error}
+              checking={quoted.isFetching}
+            />
+            {quote && <QuoteBreakdown quote={quote} />}
+          </div>
 
           <FieldSet>
             <FieldLegend variant="label">Como você prefere pagar?</FieldLegend>
@@ -315,7 +381,7 @@ export function CheckoutFlow({
             size="lg"
             className="h-12 w-full justify-between rounded-full px-5"
             loading={isLoading}
-            disabled={methods.length === 0}
+            disabled={methods.length === 0 || checkingCoupon}
           >
             {isLoading ? "Enviando…" : "Fazer pedido"}
             <AnimatedPrice value={total} className="font-semibold" />

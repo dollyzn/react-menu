@@ -3,6 +3,7 @@ import PaymentMethod from '#enums/payment_method'
 import OrderStatus from '#enums/order_status'
 import OrderChannel from '#enums/order_channel'
 import { COUNTER_PAYMENT_METHODS } from '#enums/counter_payment_method'
+import { couponCode, manualDiscount } from '#validators/discount'
 
 const lines = vine
   .array(
@@ -38,6 +39,21 @@ const publicOrderValidator = vine.create(
     notes,
     /** "Receber avisos pelo WhatsApp" (ADR 0025); ignored where the store can't send them. */
     whatsappOptIn: vine.boolean().optional(),
+    /** A coupon (ADR 0029): refused with the reason when it doesn't apply. */
+    couponCode: couponCode.clone().optional(),
+  })
+)
+
+/**
+ * The bag's totals before placing it (ADR 0029): promotions and the coupon
+ * worked out by the API, the same way as the order will be.
+ */
+const publicQuoteValidator = vine.create(
+  vine.object({
+    lines,
+    couponCode: couponCode.clone().optional(),
+    /** Per-customer coupons need it. */
+    phone: vine.string().trim().maxLength(25).optional(),
   })
 )
 
@@ -85,6 +101,22 @@ const posOrderValidator = vine.create(
     payOnMachine: vine.boolean().optional(),
     /** "Pagar depois" (fiado): handed over unpaid, settled another day (needs the phone). */
     payLater: vine.boolean().optional(),
+    /** A coupon the customer showed (ADR 0029). */
+    couponCode: couponCode.clone().optional(),
+    /** A discount by hand: attendants up to the store's limit. */
+    discount: manualDiscount.clone().optional(),
+    /** The total the cashier showed: taken with `counterMethod`, or 0 for a courtesy (409 if the API's differs). */
+    amount: vine.number().min(0).max(999999.99).optional(),
+  })
+)
+
+/** The POS ticket's totals (ADR 0029): promotions, the coupon and the discount by hand. */
+const posQuoteValidator = vine.create(
+  vine.object({
+    lines,
+    couponCode: couponCode.clone().optional(),
+    phone: vine.string().trim().maxLength(25).optional(),
+    discount: manualDiscount.clone().optional(),
   })
 )
 
@@ -215,6 +247,8 @@ const partnerOrderValidator = vine.create(
 )
 
 export {
+  publicQuoteValidator,
+  posQuoteValidator,
   partnerOrderValidator,
   publicPaymentValidator,
   publicOrderValidator,

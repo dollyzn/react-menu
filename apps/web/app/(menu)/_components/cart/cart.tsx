@@ -134,6 +134,8 @@ function CartContent({
 }) {
   const remembered = useAppSelector((state) => Boolean(state.customer.name && state.customer.phone));
   const [step, setStep] = useState<Step>("bag");
+  // The coupon typed at the review, kept while the bag is open.
+  const [couponCode, setCouponCode] = useState<string | null>(null);
 
   if (lines.length === 0) {
     return (
@@ -159,6 +161,8 @@ function CartContent({
           step={step}
           onStep={setStep}
           onPlaced={onPlaced}
+          couponCode={couponCode}
+          onCouponCodeChange={setCouponCode}
         />
       )}
     </div>

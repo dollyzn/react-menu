@@ -25,6 +25,7 @@ import { formatCurrencyBRL } from "@/utils/string";
 import { CHECKOUT_METHODS } from "@/lib/payment-methods";
 import { PeriodFilter } from "./components/period-filter";
 import { RankedList, type RankedRow } from "@/components/app/ranked-list";
+import { DiscountsCard } from "./components/discounts-card";
 import { DailyRevenueChart, HourlyOrdersChart } from "./components/sales-charts";
 import { StatTiles } from "./components/stat-tiles";
 import { COUNTER_METHODS } from "@/components/app/payments/counter-methods";
@@ -195,10 +196,16 @@ function questionsFor(report: SalesReport) {
       "O que vai acabar no estoque nos próximos dias?",
       `Quais ingredientes mais gastei ${period}?`,
     ],
+    discounts: asked([
+      report.discounts.total > 0 && `Quanto dei de desconto ${period}, e em quê?`,
+      report.discounts.byCoupon[0] && `O cupom ${report.discounts.byCoupon[0].code} trouxe mais vendas ${period}?`,
+      "Quais promoções e cupons estão ativos agora?",
+      report.hourly.length > 0 && `Que promoção ajudaria nos horários mais fracos ${period}?`,
+    ]),
   };
 }
 
-function Report({ report }: { report: SalesReport }) {
+function Report({ report, storeId }: { report: SalesReport; storeId: string }) {
   const { summary } = report;
   const singleDay = report.period.days === 1;
   const ask = questionsFor(report);
@@ -314,6 +321,12 @@ function Report({ report }: { report: SalesReport }) {
           />
         </Section>
       </div>
+
+      <DiscountsCard
+        storeId={storeId}
+        discounts={report.discounts}
+        ask={<AskPipo about="os descontos" questions={ask.discounts} managers />}
+      />
     </div>
   );
 }
@@ -333,7 +346,7 @@ export default function ReportsPage() {
     <div className="flex flex-col gap-4 p-4 md:p-6">
       <PageHeader
         title="Relatórios"
-        description="Vendas, mais vendidos, pagamentos e consumo de estoque."
+        description="Vendas, mais vendidos, pagamentos, descontos e consumo de estoque."
         actions={<ExportMenu report={data} />}
       />
 
@@ -359,7 +372,7 @@ export default function ReportsPage() {
         <ReportSkeleton />
       ) : (
         <div className={cn("transition-opacity", stale && "pointer-events-none opacity-60")} aria-busy={stale}>
-          <Report report={data} />
+          <Report report={data} storeId={storeId} />
         </div>
       )}
     </div>

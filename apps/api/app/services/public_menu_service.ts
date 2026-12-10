@@ -14,6 +14,7 @@ import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { openingMenuAt, popularToday } from '#menu/badges'
 import { presentCategories } from '#menu/present'
 import WaitTimeService from '#services/wait_time_service'
+import PromotionService from '#services/promotion_service'
 import type { WaitEstimate } from '#kitchen/wait_estimate'
 
 /** Public store fields; never includes credentials or internal settings. */
@@ -67,7 +68,8 @@ export default class PublicMenuService {
     private whatsapp: WhatsAppAccountService,
     private orders: OrderRepository,
     private stores: StoreRepository,
-    private waits: WaitTimeService
+    private waits: WaitTimeService,
+    private promotions: PromotionService
   ) {}
 
   /** Menus a search engine may list (sitemap): every store not under maintenance. */
@@ -87,12 +89,13 @@ export default class PublicMenuService {
     // The live wait, also on refreshes not counted as visits (`preview`):
     // the menu re-reads itself every couple of minutes. A partner's POS
     // (`menuOf`) has no use for it.
-    return await this.present(store, undefined, { wait: true })
+    return await this.present(store, undefined, { wait: true, promotions: true })
   }
 
   /**
    * A store's menu by id, with only the items `include` keeps (a partner's
    * POS, ADR 0024: what the partner may sell). Not counted as a visit.
+   * No promotions: a partner sells at the menu's prices (ADR 0029).
    */
   async menuOf(storeId: string, include: (item: Item) => boolean) {
     return await this.present(await this.stores.findWithMenu({ id: storeId }), include)
@@ -101,17 +104,19 @@ export default class PublicMenuService {
   private async present(
     store: Store,
     include?: (item: Item) => boolean,
-    options = { wait: false }
+    options = { wait: false, promotions: false }
   ) {
-    const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()!
+    const now = DateTime.now()
+    const today = now.setZone(BUSINESS_TIMEZONE).toISODate()!
     const categories = presentCategories(store.categories, {
       left: await this.inventory.capacities(store),
       popular: popularToday(await this.orders.unitsSoldInStore(store.id, today)),
       openedAt: openingMenuAt(
         store.categories.flatMap((category) => category.items).map((item) => item.createdAt)
       ),
-      now: DateTime.now(),
+      now,
       include,
+      promotions: options.promotions ? await this.promotions.runningInStore(store.id, now) : [],
     })
     return {
       store: publicStore(

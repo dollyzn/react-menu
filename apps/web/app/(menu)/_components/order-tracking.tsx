@@ -27,6 +27,7 @@ import { baseApi } from "@/redux/api/baseApi";
 import { useGetPublicOrderQuery } from "@/redux/features/public/publicApi";
 import { getTransmit } from "@/lib/transmit";
 import { formatCurrencyBRL } from "@/utils/string";
+import { hasOrderDiscount, LinePromotion, OrderDiscountLines } from "@/components/app/discounts/order-discount-lines";
 import { cn } from "@/lib/utils";
 import { InstallAppCard } from "@/components/app/pwa/install-app";
 import { format, parseISO } from "date-fns";
@@ -260,12 +261,14 @@ export function OrderTracking({ token }: { token: string }) {
                   <p className="text-xs text-muted-foreground">+ {addonLabels(line.addons).join(", ")}</p>
                 )}
                 {line.notes && <p className="text-xs text-muted-foreground italic">“{line.notes}”</p>}
+                <LinePromotion line={line} />
               </div>
               <span className="tabular-nums">{formatCurrencyBRL(line.total)}</span>
             </li>
           ))}
         </ul>
-        <div className="flex justify-between border-t px-4 py-3 font-semibold">
+        <OrderDiscountLines order={order} className="border-t px-4 pt-3" />
+        <div className={cn("flex justify-between px-4 py-3 font-semibold", !hasOrderDiscount(order) && "border-t")}>
           <span>Total</span>
           <span className="tabular-nums">{formatCurrencyBRL(order.total)}</span>
         </div>

@@ -14,7 +14,7 @@ export function payLaterOrder(order: Order) {
 /**
  * The staff's order detail: the status history with who did it, every
  * amount received and the payment attempts. Needs `history` (with `user`),
- * `paidBy` and `receipts` (with `receivedBy`) loaded.
+ * `paidBy`, `manualDiscountBy` and `receipts` (with `receivedBy`) loaded.
  */
 export function staffOrderDetail(order: Order, payments: Payment[], refundPending: boolean) {
   return {
@@ -30,6 +30,8 @@ export function staffOrderDetail(order: Order, payments: Payment[], refundPendin
     /** Paid online and cancelled, but the money hasn't gone back yet. */
     refundPending,
     paidBy: person(order.paidBy),
+    /** Who gave the discount by hand (ADR 0029). */
+    manualDiscountBy: person(order.manualDiscountBy),
     receipts: order.receipts.map((receipt) => ({
       amount: receipt.amount,
       fee: receipt.fee,

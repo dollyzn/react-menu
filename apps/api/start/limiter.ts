@@ -83,3 +83,12 @@ export const customerLoginClaimThrottle = limiter.define('customer_login_claim',
       .usingKey(`customer_login_claim_${ctx.request.ip()}_${ctx.params.challengeId}`)
   )
 })
+
+/**
+ * The bag's quote with a coupon (ADR 0029): a customer tries a code or two
+ * and the bag re-asks as it changes; this stops guessing codes in bulk.
+ * Keyed by IP.
+ */
+export const quoteThrottle = limiter.define('public_quote', (ctx) => {
+  return limiter.allowRequests(60).every('10 minutes').usingKey(`quote_${ctx.request.ip()}`)
+})

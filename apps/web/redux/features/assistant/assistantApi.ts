@@ -13,6 +13,7 @@ import type {
   AssistantStatus,
 } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
+import { couponsTag, promotionsTag } from "@/redux/features/discount/discountApi";
 import { kitchenTag, ordersTag } from "@/redux/features/order/orderTags";
 import { requestsTag, salesTag } from "@/redux/features/partner/partnersApi";
 import { storeApi } from "@/redux/features/store/storeApi";
@@ -133,6 +134,9 @@ export const panelTagsAfterWrite = (storeId: string) => [
   kitchenTag(storeId),
   // WhatsApp (ADR 0025): the notices turned on or off, as the tab shows them.
   { type: "WhatsApp" as const, id: storeId },
+  // Promotions and coupons (ADR 0029): created, paused or resumed.
+  promotionsTag(storeId),
+  couponsTag(storeId),
 ];
 
 export const {

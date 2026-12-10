@@ -1,3 +1,4 @@
+import type { ManualDiscountInput } from './discounts.ts';
 import type { OrderCancelRequest } from './partners.ts';
 import type { OpeningInterval } from './entities.ts';
 export type OrderStatus =
@@ -53,6 +54,10 @@ export type OrderItem = {
   requiresPreparation: boolean;
   notes: string | null;
   total: number;
+  /** The item's price before a promotion (null: none applied; `unitPrice` is the one sold). */
+  listUnitPrice: number | null;
+  /** The promotion's name when it was sold. */
+  promotionName: string | null;
   /** Added while the order waited in the queue (null: placed with it). */
   addedAt: string | null;
   addedById: string | null;
@@ -84,7 +89,18 @@ export type Order = {
    * settled another day; open while `paymentStatus` isn't `paid`.
    */
   payLaterAt: string | null;
+  /** The items (promotions applied). */
   subtotal: number;
+  /** The coupon used (ADR 0029); the code stays after the coupon is deleted. */
+  couponId: string | null;
+  couponCode: string | null;
+  couponDiscount: number;
+  /** Given by hand (POS or board), after the coupon. */
+  manualDiscount: number;
+  manualDiscountReason: string | null;
+  /** `couponDiscount` + `manualDiscount`. */
+  discount: number;
+  /** `subtotal` − `discount`. */
   total: number;
   /** Received so far (all receipts); paid when it covers the total. */
   amountPaid: number;
@@ -120,6 +136,8 @@ export type Order = {
   refundPending?: boolean;
   /** Only on GET /orders/:id: who received the counter payment. */
   paidBy?: { id: string; name: string | null } | null;
+  /** Only on GET /orders/:id: who gave the discount by hand. */
+  manualDiscountBy?: { id: string; name: string | null } | null;
   /** Only on GET /orders/:id: every amount received, oldest first. */
   receipts?: OrderReceipt[];
 };
@@ -164,6 +182,9 @@ export type PublicOrder = Pick<
   | 'paymentMethod'
   | 'paymentStatus'
   | 'subtotal'
+  | 'couponCode'
+  | 'couponDiscount'
+  | 'manualDiscount'
   | 'total'
   | 'amountDue'
   | 'notes'
@@ -185,7 +206,10 @@ export type PublicOrder = Pick<
   };
   /** Status changes, oldest first. */
   timeline: { status: OrderStatus; at: string }[];
-  items: (Pick<OrderItem, 'itemId' | 'name' | 'unitPrice' | 'quantity' | 'notes' | 'total'> & {
+  items: (Pick<
+    OrderItem,
+    'itemId' | 'name' | 'unitPrice' | 'listUnitPrice' | 'promotionName' | 'quantity' | 'notes' | 'total'
+  > & {
     addons: Pick<OrderItemAddon, 'addonId' | 'name' | 'groupName' | 'unitPrice'>[];
   })[];
   /** Latest payment attempt (Pix or card), if any. */
@@ -335,6 +359,8 @@ export type CreatePublicOrderInput = {
   notes?: string;
   /** "Receber avisos pelo WhatsApp" (only when the menu's `whatsapp.notifications`). */
   whatsappOptIn?: boolean;
+  /** A coupon (ADR 0029): a 422 says why it doesn't apply. */
+  couponCode?: string;
 };
 
 export type CreatePosOrderInput = {
@@ -347,6 +373,12 @@ export type CreatePosOrderInput = {
   payOnMachine?: boolean;
   /** "Pagar depois" (fiado): handed over unpaid, settled another day; needs the phone. */
   payLater?: boolean;
+  /** A coupon the customer showed (ADR 0029). */
+  couponCode?: string;
+  /** A discount by hand: attendants up to the store's limit (403 `E_DISCOUNT_LIMIT`). */
+  discount?: ManualDiscountInput;
+  /** With `counterMethod`: the total the cashier showed and took (409 `E_AMOUNT_CHANGED` when it differs). */
+  amount?: number;
 };
 
 /** GET /orders/pay-later (managers, paginated): open "pagar depois" orders, any day, oldest first by default. */
@@ -572,7 +604,17 @@ export type PublicMenuItem = {
   id: string;
   name: string;
   description: string | null;
+  /** What it costs now: a running promotion's price when there is one (ADR 0029). */
   price: number;
+  /** The price before the promotion; null: none running. */
+  listPrice: number | null;
+  promotion: {
+    name: string;
+    /** "-20%", "-R$ 2,00". */
+    label: string;
+    /** When it stops next (today's hours or its last day); null: no end. */
+    endsAt: string | null;
+  } | null;
   photoUrl: string | null;
   photoBlur: string | null;
   /** False when switched off or (with stock tracking) out of an ingredient. */

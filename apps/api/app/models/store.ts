@@ -85,6 +85,10 @@ export default class Store extends BaseModel {
   @column()
   declare kitchenBatchLookahead: number
 
+  /** How much attendants may take off an order by hand, percent of its subtotal (ADR 0029). */
+  @column()
+  declare attendantDiscountLimit: number
+
   /** Encrypted at rest with APP_KEY; never serialized. */
   @column({ serializeAs: null, prepare: encryptNullable, consume: decryptNullable })
   declare mercadoPagoAccessToken: string | null

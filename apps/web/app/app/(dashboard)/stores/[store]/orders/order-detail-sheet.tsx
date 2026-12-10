@@ -14,6 +14,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { useGetOrderQuery, useRefundOrderMutation } from "@/redux/features/order/orderApi";
 import { useStoreRole } from "@/hooks/use-store-role";
+import { hasOrderDiscount, LinePromotion, OrderDiscountLines } from "@/components/app/discounts/order-discount-lines";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 import { cn } from "@/lib/utils";
 import { ATTEMPT, CHANNEL, PAYMENT, STATUS, paymentSummary } from "./order-labels";
@@ -150,6 +151,7 @@ export function OrderDetailSheet({
                         {line.notes && (
                           <p className="text-xs font-medium text-warning">“{line.notes}”</p>
                         )}
+                        <LinePromotion line={line} />
                         {line.addedAt && (
                           <p className="text-xs text-muted-foreground tabular-nums">
                             Adicionado às {format(parseISO(line.addedAt), "HH:mm")}
@@ -164,9 +166,17 @@ export function OrderDetailSheet({
                       <span className="shrink-0 tabular-nums">{formatCurrencyBRL(line.total)}</span>
                     </li>
                   ))}
+                  {hasOrderDiscount(show) && (
+                    <li className="p-3">
+                      <OrderDiscountLines order={show} showReason />
+                      {show.manualDiscount > 0 && show.manualDiscountBy && (
+                        <p className="mt-1 text-xs text-muted-foreground">Desconto dado por {show.manualDiscountBy.name ?? "alguém da equipe"}</p>
+                      )}
+                    </li>
+                  )}
                   <li className="flex justify-between p-3 font-semibold">
                     <span>Total</span>
-                    <span className="tabular-nums">{formatCurrencyBRL(show.total)}</span>
+                    <span className="tabular-nums">{show.total === 0 ? "Cortesia" : formatCurrencyBRL(show.total)}</span>
                   </li>
                   {cardFeePaid > 0 && (
                     // Paid on top by the customer: covers the gateway's fee, not part of the sale.

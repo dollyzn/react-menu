@@ -26,13 +26,30 @@ import type User from '#models/user'
 import { orderFlow } from '#orders/flow'
 import {
   assertDiscardable,
+  assertDiscountable,
   assertExpected,
   assertInQueue,
   assertNotPartnerOrder,
   customerPhone,
 } from '#orders/guards'
 import { ACTIVE_STATUSES, canTransition } from '#orders/order_state'
-import { linesTotal, priceLine, stockLines, type PricedLine } from '#orders/pricing'
+import {
+  linesTotal,
+  priceLine,
+  promotionSavings,
+  stockLines,
+  type PricedLine,
+} from '#orders/pricing'
+import type { PromotionRule } from '#discounts/promotions'
+import {
+  assertManualDiscountAllowed,
+  manualDiscountAmount,
+  orderTotals,
+  type ManualDiscountInput,
+} from '#discounts/manual'
+import type Coupon from '#models/coupon'
+import CouponService from '#services/coupon_service'
+import PromotionService from '#services/promotion_service'
 import { commissionFor } from '#partners/commission'
 import OrderRepository from '#repositories/order_repository'
 import InventoryService from '#services/inventory_service'
@@ -67,6 +84,24 @@ export type CreateOrderInput = {
   partnerId?: string
   /** Online: the customer asked for WhatsApp notices (ADR 0025). */
   whatsappOptIn?: boolean
+} & OrderDiscounts
+
+/**
+ * What takes money off a new order besides the promotions (ADR 0029): a
+ * coupon, and at the POS a discount by hand (`manager` decides the limit).
+ */
+export type OrderDiscounts = {
+  couponCode?: string | null
+  discount?: (ManualDiscountInput & { manager: boolean }) | null
+  /** POS paid as sent: the total the cashier showed and took (409 when it differs). */
+  expectedTotal?: number
+}
+
+/** The quote's input: an order not placed yet. */
+export type QuoteInput = OrderDiscounts & {
+  channel: OrderChannel
+  lines: OrderLineInput[]
+  phone?: string | null
 }
 
 @inject()
@@ -76,7 +111,9 @@ export default class OrderService {
     private events: OrderEventsService,
     private inventory: InventoryService,
     private partners: PartnerService,
-    private kitchen: KitchenRepository
+    private kitchen: KitchenRepository,
+    private promotions: PromotionService,
+    private coupons: CouponService
   ) {}
 
   /**
@@ -110,7 +147,9 @@ export default class OrderService {
       this.assertCanOrder(store, input)
       const partner = await this.lockPartner(store, input, trx)
 
-      const priced = await this.priceLines(store, input.lines, trx)
+      const phone = customerPhone(input.customer.phone)
+      const pricing = await this.priceOrder(store, { ...input, phone }, trx)
+      const { priced, subtotal, total } = pricing
       if (partner) {
         const catalog = await this.partners.catalog(partner, trx)
         const refused = priced.find(
@@ -125,10 +164,15 @@ export default class OrderService {
         }
       }
       await this.inventory.assertStock(store, stockLines(priced), trx)
-      const subtotal = linesTotal(priced)
+      // Paid as sent (or sent as a courtesy): what the cashier showed must still be the total.
+      if (input.counterMethod || input.expectedTotal !== undefined) {
+        assertExpected(total, input.expectedTotal)
+      }
 
-      const phone = customerPhone(input.customer.phone)
-      const flow = orderFlow(input, store, phone)
+      // Nothing to pay: paid at once and to the kitchen. A partner's sale
+      // always waits for its machine (partners get no discounts, ADR 0024).
+      const free = total <= 0 && input.channel !== OrderChannel.PARTNER
+      const flow = orderFlow(input, store, phone, free)
       // A partner's customers aren't the store's (ADR 0024).
       const customer =
         phone && !partner
@@ -157,18 +201,25 @@ export default class OrderService {
           whatsappOptIn: flow.whatsappOptIn,
           status: OrderStatus.PENDING_PAYMENT,
           paymentMethod: input.paymentMethod,
-          ...(input.counterMethod
+          ...(input.counterMethod || free
             ? {
                 paymentStatus: PaymentStatus.PAID,
-                counterMethod: input.counterMethod,
+                // Nothing was received for a free order: no method to record.
+                counterMethod: free ? null : input.counterMethod,
                 paidAt: DateTime.now(),
                 paidById: actor?.id ?? null,
-                amountPaid: subtotal,
+                amountPaid: total,
               }
             : { paymentStatus: PaymentStatus.PENDING, amountPaid: 0 }),
           ...(flow.payLater && { payLaterAt: DateTime.now(), payLaterById: actor?.id ?? null }),
           subtotal,
-          total: subtotal,
+          total,
+          couponId: pricing.coupon?.id ?? null,
+          couponCode: pricing.coupon?.code ?? null,
+          couponDiscount: pricing.couponDiscount,
+          manualDiscount: pricing.manualDiscount,
+          manualDiscountReason: pricing.manualDiscount > 0 ? input.discount?.reason || null : null,
+          manualDiscountById: pricing.manualDiscount > 0 ? (actor?.id ?? null) : null,
           notes: input.notes || null,
           createdById: actor?.id ?? null,
           idempotencyKey: key,
@@ -183,11 +234,11 @@ export default class OrderService {
         },
         { client: trx }
       )
-      if (input.counterMethod) {
+      if (input.counterMethod && !free) {
         await OrderReceipt.create(
           {
             orderId: created.id,
-            amount: subtotal,
+            amount: total,
             paymentMethod: input.paymentMethod,
             counterMethod: input.counterMethod,
             receivedById: actor?.id ?? null,
@@ -378,7 +429,10 @@ export default class OrderService {
       )
 
       const store = await Store.findOrFail(storeId, { client: trx })
-      const priced = await this.priceLines(store, input.lines, trx)
+      // Today's promotions on the new lines; the order's coupon and manual
+      // discount stay the amounts they were.
+      const promotions = await this.promotions.runningInStore(storeId, DateTime.now(), trx)
+      const priced = await this.priceLines(store, input.lines, trx, promotions)
       const stock = stockLines(priced)
       await this.inventory.assertStock(store, stock, trx)
       await this.createLines(order.id, priced, trx, {
@@ -420,7 +474,10 @@ export default class OrderService {
           itemId: line.item.id,
           name: line.item.name,
           displayName: line.displayName,
-          unitPrice: line.item.price,
+          unitPrice: line.unitPrice,
+          listUnitPrice: line.listUnitPrice,
+          promotionId: line.promotion?.id ?? null,
+          promotionName: line.promotion?.name ?? null,
           quantity: line.quantity,
           preparedQuantity: 0,
           requiresPreparation: line.item.category.requiresPreparation,
@@ -747,8 +804,131 @@ export default class OrderService {
     }
   }
 
+  /**
+   * A new order's money (ADR 0029): the lines with today's promotions (none
+   * for a partner's sale: the commission is on the subtotal), the coupon off
+   * the subtotal, then the discount by hand off what is left, within the
+   * attendants' limit. The same for the order and its quote.
+   */
+  private async priceOrder(
+    store: Store,
+    input: QuoteInput & { phone: string | null; checkCustomer?: boolean },
+    trx: TransactionClientContract
+  ) {
+    const now = DateTime.now()
+    const partner = input.channel === OrderChannel.PARTNER
+    if (partner && (input.couponCode || input.discount)) {
+      throw new AppException('Vendas de parceiro não têm desconto.', 422, 'E_PARTNER_ORDER')
+    }
+    const promotions = partner ? [] : await this.promotions.runningInStore(store.id, now, trx)
+    const priced = await this.priceLines(store, input.lines, trx, promotions)
+    const subtotal = linesTotal(priced)
+    const redeemed = input.couponCode
+      ? await this.coupons.redeem(
+          store.id,
+          input.couponCode,
+          { subtotal, phone: input.phone, now, checkCustomer: input.checkCustomer },
+          trx
+        )
+      : null
+    const manual = input.discount
+      ? manualDiscountAmount(input.discount, money(subtotal - (redeemed?.discount ?? 0)))
+      : 0
+    if (input.discount) {
+      assertManualDiscountAllowed({
+        amount: manual,
+        subtotal,
+        manager: input.discount.manager,
+        limitPercent: store.attendantDiscountLimit,
+      })
+    }
+    const totals = orderTotals(subtotal, redeemed?.discount ?? 0, manual)
+    return {
+      priced,
+      coupon: redeemed?.coupon ?? null,
+      promotionSavings: promotionSavings(priced),
+      ...totals,
+    }
+  }
+
+  /**
+   * An order's totals before it is placed (the bag's review, the POS
+   * ticket): promotions, coupon and discount by hand worked out exactly as
+   * `create` will, with the coupon's 422 when it doesn't apply. The public
+   * quote passes `checkCustomer: false` (see `CouponService.redeem`).
+   */
+  async quote(store: Store, input: QuoteInput, options: { checkCustomer?: boolean } = {}) {
+    return await db.transaction(async (trx) => {
+      const phone = customerPhone(input.phone)
+      const pricing = await this.priceOrder(store, { ...input, phone, ...options }, trx)
+      return quoteOf(pricing)
+    })
+  }
+
+  /**
+   * A discount by hand on an order already sent, before anything is received
+   * ("Dar desconto" on the board): replaces the one it had (null takes it
+   * off), within the attendants' limit. An order left at zero is paid.
+   */
+  async setDiscount(
+    storeId: string,
+    orderId: string,
+    input: (ManualDiscountInput & { manager: boolean }) | null,
+    actor: User
+  ) {
+    const order = await this.orders.findInStore(storeId, orderId)
+    assertNotPartnerOrder(order)
+    const changed = await db.transaction(async (trx) => {
+      await this.lock(order, trx)
+      const base = money(order.subtotal - order.couponDiscount)
+      const amount = input ? manualDiscountAmount(input, base) : 0
+      const reason = amount > 0 ? input?.reason || null : null
+      // The same discount again (a retry, even after it left the order at
+      // zero and paid): nothing changes.
+      if (amount === order.manualDiscount && reason === order.manualDiscountReason) return false
+      assertDiscountable(order)
+      await Payment.assertNoChargeWaiting(
+        order.id,
+        trx,
+        'Há uma cobrança na maquininha para este pedido. Termine ou cancele essa cobrança antes de dar desconto.'
+      )
+      const store = await Store.findOrFail(storeId, { client: trx })
+      if (input) {
+        assertManualDiscountAllowed({
+          amount,
+          subtotal: order.subtotal,
+          manager: input.manager,
+          limitPercent: store.attendantDiscountLimit,
+        })
+      }
+      order.manualDiscount = amount
+      order.manualDiscountReason = reason
+      order.manualDiscountById = amount > 0 ? actor.id : null
+      order.total = orderTotals(order.subtotal, order.couponDiscount, amount).total
+      await order.useTransaction(trx).save()
+      if (order.total <= 0) await this.settleFree(order, trx, actor)
+      return true
+    })
+    if (changed) await this.events.afterChange(order)
+    return await this.orders.findInStore(storeId, orderId)
+  }
+
+  /** Nothing left to pay: paid with no receipt, and to the kitchen if it was waiting. */
+  private async settleFree(order: Order, trx: TransactionClientContract, actor?: User) {
+    order.paymentStatus = PaymentStatus.PAID
+    order.paidAt ??= DateTime.now()
+    order.paidById ??= actor?.id ?? null
+    await order.useTransaction(trx).save()
+    if (order.status === OrderStatus.PENDING_PAYMENT) await this.enterKitchen(order, trx, actor)
+  }
+
   /** Loads the lines' items as the menu shows them, and prices each one (`#orders/pricing`). */
-  private async priceLines(store: Store, lines: OrderLineInput[], trx: TransactionClientContract) {
+  private async priceLines(
+    store: Store,
+    lines: OrderLineInput[],
+    trx: TransactionClientContract,
+    promotions: PromotionRule[]
+  ) {
     const itemIds = [...new Set(lines.map((line) => line.itemId))]
     const items = await Item.query({ client: trx })
       .whereIn('id', itemIds)
@@ -767,7 +947,8 @@ export default class OrderService {
       priceLine(
         items.find((candidate) => candidate.id === line.itemId),
         line,
-        unavailable
+        unavailable,
+        promotions
       )
     )
   }
@@ -838,5 +1019,34 @@ export default class OrderService {
       { orderId: order.id, fromStatus: from, toStatus: to, userId: actor?.id ?? null },
       { client: trx }
     )
+  }
+}
+
+/** An order's money before it is placed (`OrderService.quote`): the OrderQuote contract. */
+export function quoteOf(pricing: {
+  subtotal: number
+  promotionSavings: number
+  coupon: Coupon | null
+  couponDiscount: number
+  manualDiscount: number
+  total: number
+}) {
+  const { coupon } = pricing
+  return {
+    subtotal: pricing.subtotal,
+    promotionSavings: pricing.promotionSavings,
+    coupon: coupon
+      ? {
+          code: coupon.code,
+          description: coupon.description,
+          discountType: coupon.discountType,
+          value: coupon.value,
+          maxDiscount: coupon.maxDiscount,
+          minSubtotal: coupon.minSubtotal,
+        }
+      : null,
+    couponDiscount: pricing.couponDiscount,
+    manualDiscount: pricing.manualDiscount,
+    total: pricing.total,
   }
 }

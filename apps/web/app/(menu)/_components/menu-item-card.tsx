@@ -7,6 +7,7 @@ import type { PublicMenuItem } from "@react-menu/contracts";
 import { formatCurrencyBRL } from "@/utils/string";
 import { cn } from "@/lib/utils";
 import { stockHint } from "@/lib/stock";
+import { PromoBadge, PromoPrice } from "@/components/app/discounts/promo-price";
 
 interface MenuItemCardProps {
   item: PublicMenuItem;
@@ -29,6 +30,7 @@ export function MenuItemCard({ item, onSelect }: MenuItemCardProps) {
       aria-label={[
         item.name,
         formatCurrencyBRL(item.price),
+        item.promotion && !disabled && `em promoção, de ${formatCurrencyBRL(item.listPrice ?? item.price)}`,
         ...badges.map((badge) => String(badge).toLowerCase()),
         disabled ? "esgotado" : hint?.toLowerCase(),
       ]
@@ -45,7 +47,8 @@ export function MenuItemCard({ item, onSelect }: MenuItemCardProps) {
           <p className="line-clamp-2 text-sm text-muted-foreground">{item.description}</p>
         )}
         <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
-          <span className="font-semibold text-primary">{formatCurrencyBRL(item.price)}</span>
+          <PromoPrice price={item.price} listPrice={disabled ? null : item.listPrice} />
+          {item.promotion && !disabled && <PromoBadge promotion={item.promotion} />}
           {item.popularToday && !disabled && (
             <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
               <Flame className="size-3 fill-current/30" aria-hidden /> Mais pedido hoje

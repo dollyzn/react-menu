@@ -65,7 +65,7 @@ function TimeSelect({
       <SelectTrigger aria-label={label} aria-invalid={invalid} className="w-24 tabular-nums">
         <SelectValue />
       </SelectTrigger>
-      <SelectContent className="max-h-64">
+      <SelectContent alignItemWithTrigger={false} className="max-h-64">
         {items.map((item) => (
           <SelectItem key={item.value} value={item.value} className="tabular-nums">
             {item.label}

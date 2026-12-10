@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import type { PublicMenu } from "@react-menu/contracts";
-import { rebuildLine, type CustomizedLine } from "@/lib/item-customization";
+import type { CouponTerms, ManualDiscountInput, PublicMenu } from "@react-menu/contracts";
+import { couponDiscount, manualDiscountAmount, orderTotals } from "@/lib/discounts";
+import { rebuildLine, repriceLine, type CustomizedLine } from "@/lib/item-customization";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { readTicket, saveTicket } from "@/lib/pos-ticket-storage";
 import { POS_TOAST, sameLine } from "@/components/app/pos/ticket-lines";
@@ -23,6 +24,9 @@ export function usePosTicket({
 }) {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  /** A discount by hand and a coupon (checked by the API when applied; ADR 0029). Not when adding to an order. */
+  const [discount, setDiscount] = useState<ManualDiscountInput | null>(null);
+  const [coupon, setCoupon] = useState<CouponTerms | null>(null);
 
   const itemsById = useMemo(
     () => new Map((menu?.categories ?? []).flatMap((category) => category.items).map((item) => [item.id, item])),
@@ -39,11 +43,37 @@ export function usePosTicket({
       });
     },
   });
+  /**
+   * Prices follow the menu: when it is read again (every minute, or after
+   * the API refused a total) a promotion that started or ended reprices
+   * the lines, so the ticket shows what the API will charge. Only prices
+   * change: picks stay as the customer asked, and a line whose item or pick
+   * can't be sold now stays as it was (sending says why).
+   */
+  const [pricedWith, setPricedWith] = useState(menu);
+  if (menu !== pricedWith) {
+    setPricedWith(menu);
+    if (menu && pricedWith && lines.length > 0) {
+      const repriced = lines.map((line) => {
+        const item = itemsById.get(line.itemId);
+        return item ? repriceLine(item, line) : line;
+      });
+      const changed = repriced.some(
+        (line, index) =>
+          line.unitPrice !== lines[index].unitPrice ||
+          line.addons.some((addon, at) => addon.price !== lines[index].addons[at]?.price)
+      );
+      if (changed) setLines(repriced);
+    }
+  }
+
   /** No lines, no customer: after the ticket went, or "Limpar". */
   const emptyTicket = useCallback(() => {
     setLines([]);
     setCustomerName("");
     setCustomerPhone("");
+    setDiscount(null);
+    setCoupon(null);
   }, [setLines]);
 
   /**
@@ -129,6 +159,16 @@ export function usePosTicket({
         );
     });
 
+  /**
+   * The ticket's money, as the API will price it: the coupon off the items
+   * (only from its minimum on), then the discount by hand off the rest.
+   */
+  const discounted = !addingToId && (discount || coupon);
+  const couponMissing = coupon?.minSubtotal && total < coupon.minSubtotal ? coupon.minSubtotal - total : 0;
+  const couponOff = discounted && coupon && !couponMissing ? couponDiscount(coupon, total) : 0;
+  const manualOff = discounted && discount ? manualDiscountAmount(discount, total - couponOff) : 0;
+  const totals = orderTotals(total, couponOff, manualOff);
+
   return {
     lines,
     setLines,
@@ -140,7 +180,15 @@ export function usePosTicket({
     inTicket,
     leftFor,
     unitsElsewhere,
+    /** The items (what the ticket adds to an order, or the subtotal of a new one). */
     total,
+    /** A new order's money with its coupon and discount. */
+    totals,
+    couponMissing,
+    discount: addingToId ? null : discount,
+    setDiscount,
+    coupon: addingToId ? null : coupon,
+    setCoupon,
     count,
     addToTicket,
     saveLine,

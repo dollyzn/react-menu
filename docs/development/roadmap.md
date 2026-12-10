@@ -19,6 +19,10 @@ picked from Product below, one PR at a time.
 
 ## Product
 
+- **Discounts, next steps (ADR 0029)**: buy-X-get-Y, coupons limited to
+  some items or categories, a discount per line at the POS, and a
+  `menu.changed` hint when a promotion's window opens or closes (today
+  screens see it on their next menu read).
 - **Reviews**: the 5-star rating on the menu and store page is an
   intentional placeholder for a future review system (not backed by data).
 - **Customers on the store's WhatsApp (ADR 0025 follow-up)**: today the

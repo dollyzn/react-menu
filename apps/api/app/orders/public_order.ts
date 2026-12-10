@@ -57,6 +57,10 @@ export function publicOrder(
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
     subtotal: order.subtotal,
+    /** The coupon used (ADR 0029) and what each discount took off the subtotal. */
+    couponCode: order.couponCode,
+    couponDiscount: order.couponDiscount,
+    manualDiscount: order.manualDiscount,
     total: order.total,
     /** Still to receive at the counter (items added after it was paid). */
     amountDue: order.amountDue,
@@ -83,6 +87,9 @@ export function publicOrder(
       itemId: line.itemId,
       name: line.name,
       unitPrice: line.unitPrice,
+      /** The price before a promotion, and its name (null: none). */
+      listUnitPrice: line.listUnitPrice,
+      promotionName: line.promotionName,
       quantity: line.quantity,
       notes: line.notes,
       total: line.total,

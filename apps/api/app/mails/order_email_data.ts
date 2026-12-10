@@ -31,6 +31,16 @@ export function orderEmailData(
   if (order.subtotal !== order.total || cardFee > 0) {
     totals.push({ label: 'Subtotal', value: formatMoney(order.subtotal) })
   }
+  // Discounts (ADR 0029): what the customer saved, before the total.
+  if (order.couponDiscount > 0) {
+    totals.push({
+      label: order.couponCode ? `Cupom ${order.couponCode}` : 'Cupom',
+      value: `− ${formatMoney(order.couponDiscount)}`,
+    })
+  }
+  if (order.manualDiscount > 0) {
+    totals.push({ label: 'Desconto', value: `− ${formatMoney(order.manualDiscount)}` })
+  }
   if (cardFee > 0) totals.push({ label: 'Taxa do cartão', value: formatMoney(cardFee) })
   const paid = addMoney(order.total, cardFee)
   totals.push({ label: 'Total', value: formatMoney(paid), strong: true })

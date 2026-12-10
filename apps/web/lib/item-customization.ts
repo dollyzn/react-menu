@@ -1,6 +1,6 @@
 import type { PublicMenuItem } from "@react-menu/contracts";
 import type { CartLine } from "@/redux/slices/cart";
-import { pricedPicks } from "@/lib/choice-pricing";
+import { pickPrice, pricedPicks } from "@/lib/choice-pricing";
 import { unitsLeft } from "@/lib/stock";
 
 /**
@@ -61,6 +61,30 @@ export function rebuildLine<L extends CustomizedLine>(item: PublicMenuItem, line
       .map((addon) => ({ id: addon.id, name: addon.name, price: addon.price })),
   ];
   return { ...line, name: item.name, unitPrice: item.price, addons };
+}
+
+/**
+ * A line at today's prices, picks untouched (the POS ticket when a
+ * promotion starts or ends): the item's price, each pick at its group's
+ * price in the order chosen, free add-ons at theirs. An option no longer
+ * offered keeps its old price: sending says what changed, never this.
+ */
+export function repriceLine<L extends CustomizedLine>(item: PublicMenuItem, line: L): L {
+  const groups = item.optionGroups ?? [];
+  const picksSeen = new Map<string, number>();
+  const addons = line.addons.map((addon) => {
+    if (addon.groupId) {
+      const group = groups.find((candidate) => candidate.id === addon.groupId);
+      const option = group?.options.find((candidate) => candidate.id === addon.id);
+      const index = picksSeen.get(addon.groupId) ?? 0;
+      picksSeen.set(addon.groupId, index + 1);
+      if (!group || !option) return addon;
+      return { ...addon, price: pickPrice(group, index) ?? option.price };
+    }
+    const offered = item.addons.find((candidate) => candidate.id === addon.id);
+    return offered ? { ...addon, price: offered.price } : addon;
+  });
+  return { ...line, unitPrice: item.price, addons };
 }
 
 /**

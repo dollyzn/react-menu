@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis } from "recharts";
 import type {
   AssistantCancelRequests,
+  AssistantDiscounts,
   AssistantPartners,
   AssistantOptionGroups,
   AssistantFoundOrders,
@@ -21,6 +22,7 @@ import type {
   AssistantWhatsAppStatus,
 } from "@react-menu/contracts";
 import { Delta } from "@/components/app/stat-tile";
+import { DiscountStatusBadge } from "@/components/app/discounts/discount-status-badge";
 import { IngredientBadge } from "@/components/app/ingredient-badge";
 import { RankedList } from "@/components/app/ranked-list";
 import { Badge } from "@/components/ui/badge";
@@ -164,6 +166,16 @@ export function SalesCard({ data }: { data: AssistantSalesSummary }) {
           detail: formatCurrencyBRL(item.revenue),
         }))}
       />
+      {/* Conversations saved before discounts were in the summary have none. */}
+      {data.discounts && data.discounts.total > 0 && (
+        <p className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-muted-foreground">
+          <span>
+            Descontos em {data.discounts.orders === 1 ? "1 pedido" : `${data.discounts.orders} pedidos`}
+            {data.discounts.promotions > 0 && ` · promoções ${formatCurrencyBRL(data.discounts.promotions)}`}
+          </span>
+          <span className="font-medium text-foreground tabular-nums">−{formatCurrencyBRL(data.discounts.total)}</span>
+        </p>
+      )}
     </ResultCard>
   );
 }
@@ -693,6 +705,56 @@ export function WhatsAppCard({ data }: { data: AssistantWhatsAppStatus }) {
   );
 }
 
+/** Promotions and coupons, the ones on first. */
+export function DiscountsCard({ data }: { data: AssistantDiscounts }) {
+  const on = (rows: { status: string }[]) => rows.filter((row) => row.status === "active").length;
+  return (
+    <ResultCard
+      title="Promoções e cupons"
+      description={`${on(data.promotions)} ${on(data.promotions) === 1 ? "promoção ativa" : "promoções ativas"} · ${on(data.coupons)} ${on(data.coupons) === 1 ? "cupom ativo" : "cupons ativos"}`}
+    >
+      {data.promotions.length === 0 && data.coupons.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Nenhuma promoção ou cupom criado ainda.</p>
+      ) : (
+        <ItemGroup className="gap-1">
+          {data.promotions.map((promotion) => (
+            <Item key={promotion.id} variant="muted" size="xs">
+              <ItemContent className="min-w-0">
+                <ItemTitle className="w-full">
+                  <span className="truncate">{promotion.name}</span>
+                  <DiscountStatusBadge status={promotion.status} running={promotion.running} />
+                </ItemTitle>
+                <ItemDescription className="line-clamp-1">
+                  {promotion.when} · {[...promotion.categories, ...promotion.items].join(", ")}
+                </ItemDescription>
+              </ItemContent>
+              <span className="shrink-0 text-sm font-semibold text-primary tabular-nums">{promotion.label}</span>
+            </Item>
+          ))}
+          {data.coupons.map((coupon) => (
+            <Item key={coupon.id} variant="muted" size="xs">
+              <ItemContent className="min-w-0">
+                <ItemTitle className="w-full">
+                  <span className="truncate font-mono tracking-wide">{coupon.code}</span>
+                  <DiscountStatusBadge status={coupon.status} coupon />
+                </ItemTitle>
+                <ItemDescription className="line-clamp-1">{[coupon.off, ...coupon.rules].join(" · ")}</ItemDescription>
+              </ItemContent>
+              <div className="flex shrink-0 flex-col items-end text-xs tabular-nums">
+                <span className="font-semibold">
+                  {coupon.uses}
+                  {coupon.usageLimit !== null && `/${coupon.usageLimit}`} {coupon.uses === 1 ? "uso" : "usos"}
+                </span>
+                {coupon.discountTotal > 0 && <span className="text-muted-foreground">−{formatCurrencyBRL(coupon.discountTotal)}</span>}
+              </div>
+            </Item>
+          ))}
+        </ItemGroup>
+      )}
+    </ResultCard>
+  );
+}
+
 /** The card of a read tool's output (writes are shown by their approval card). */
 export function ToolResult({ name, output }: { name: AssistantToolName; output: unknown }) {
   switch (name) {
@@ -724,6 +786,8 @@ export function ToolResult({ name, output }: { name: AssistantToolName; output: 
       return <CancelRequestsCard data={output as AssistantCancelRequests} />;
     case "whatsapp_status":
       return <WhatsAppCard data={output as AssistantWhatsAppStatus} />;
+    case "discounts":
+      return <DiscountsCard data={output as AssistantDiscounts} />;
     default:
       return null;
   }

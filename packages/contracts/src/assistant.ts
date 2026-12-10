@@ -8,7 +8,7 @@ import type {
   PaymentStatus,
   StockMovementType,
 } from './orders.ts';
-import type { DashboardToday } from './reports.ts';
+import type { DashboardToday, SalesReport } from './reports.ts';
 import type {
   WhatsAppMessageKind,
   WhatsAppMessageLog,
@@ -17,6 +17,7 @@ import type {
   WhatsAppTemplateStatus,
 } from './whatsapp.ts';
 import type { AssistantMessageFeedback } from './assistant_feedback.ts';
+import type { DiscountStatus, DiscountType } from './discounts.ts';
 
 /**
  * Store assistant (`/stores/:id/assistant`). The chat itself streams the AI
@@ -280,7 +281,74 @@ export type AssistantTools = {
     input: WhatsAppSettingsInput;
     output: { notifyOrders: boolean; customerLogin: boolean; notices: Record<WhatsAppNoticeKind, boolean> };
   };
+  /** Promotions and coupons (ADR 0029), managers only. */
+  discounts: { input: Record<string, never>; output: AssistantDiscounts };
+  create_promotion: {
+    input: {
+      name: string;
+      discountType: DiscountType;
+      value: number;
+      weekdays?: number[];
+      startTime?: string;
+      endTime?: string;
+      startsOn?: string;
+      endsOn?: string;
+      itemIds?: string[];
+      categories?: string[];
+    };
+    output: { id: string; name: string; status: DiscountStatus; running: boolean };
+  };
+  create_coupon: {
+    input: {
+      code: string;
+      description?: string;
+      discountType: DiscountType;
+      value: number;
+      maxDiscount?: number;
+      minSubtotal?: number;
+      startsOn?: string;
+      endsOn?: string;
+      usageLimit?: number;
+      perCustomerLimit?: number;
+      firstOrderOnly?: boolean;
+    };
+    output: { id: string; code: string; status: DiscountStatus };
+  };
+  pause_discount: {
+    input: { kind: 'promotion' | 'coupon'; id: string; paused: boolean };
+    output: { name: string; paused: boolean; status: DiscountStatus };
+  };
 };
+
+/** `discounts`: the store's promotions and coupons, the ones on first. */
+export interface AssistantDiscounts {
+  promotions: {
+    id: string;
+    name: string;
+    /** "-20%". */
+    label: string;
+    status: DiscountStatus;
+    /** Lowering prices right now. */
+    running: boolean;
+    /** "Seg a Sex · 14:00–17:00 · até 31/12". */
+    when: string;
+    categories: string[];
+    items: string[];
+  }[];
+  coupons: {
+    id: string;
+    code: string;
+    description: string | null;
+    status: DiscountStatus;
+    /** "20% de desconto (até R$ 10,00)". */
+    off: string;
+    /** "pedido mínimo de R$ 30,00", "só no primeiro pedido"… */
+    rules: string[];
+    uses: number;
+    usageLimit: number | null;
+    discountTotal: number;
+  }[];
+}
 
 export interface AssistantSalesSummary {
   period: { from: string; to: string; days: number };
@@ -301,6 +369,8 @@ export interface AssistantSalesSummary {
   topAddons: { name: string; quantity: number; revenue: number }[];
   payments: { method: PaymentMethod; paid: boolean; orders: number; revenue: number }[];
   channels: { channel: OrderChannel; orders: number; revenue: number }[];
+  /** What the sales gave away (ADR 0029), as the report's discounts card. */
+  discounts: SalesReport['discounts'];
 }
 
 export interface AssistantItemSalesPeriod {
@@ -618,6 +688,33 @@ export type AssistantApprovalPreview =
       kind: 'create_menu_items';
       toolCallId: string;
       categories: { name: string; isNew: boolean; items: { name: string; price: number; description: string | null }[] }[];
+    }
+  | {
+      kind: 'new_promotion';
+      toolCallId: string;
+      name: string;
+      label: string;
+      when: string;
+      categories: string[];
+      /** Up to 30 of the items it lowers, with the price before and during it. */
+      items: { name: string; price: number; promotedPrice: number }[];
+      moreItems: number;
+    }
+  | {
+      kind: 'new_coupon';
+      toolCallId: string;
+      code: string;
+      description: string | null;
+      off: string;
+      rules: string[];
+    }
+  | {
+      kind: 'pause_discount';
+      toolCallId: string;
+      target: 'promotion' | 'coupon';
+      name: string;
+      detail: string;
+      paused: boolean;
     }
   | {
       kind: 'whatsapp_settings';

@@ -21,6 +21,9 @@ import {
   Handshake,
   BellRing,
   MessageCircle,
+  BadgePercent,
+  TicketPercent,
+  CirclePause,
 } from "lucide-react";
 import type {
   AssistantApprovalPreview,
@@ -73,6 +76,10 @@ export const TOOL_LABELS: Record<AssistantToolName, { running: string; done: str
   answer_cancel_request: { running: "Respondendo o cancelamento", done: "Respondeu o cancelamento", icon: Ban },
   whatsapp_status: { running: "Olhando o WhatsApp", done: "Olhou o WhatsApp", icon: MessageCircle },
   update_whatsapp_settings: { running: "Mudando os avisos do WhatsApp", done: "Mudou os avisos do WhatsApp", icon: BellRing },
+  discounts: { running: "Olhando promoções e cupons", done: "Olhou promoções e cupons", icon: BadgePercent },
+  create_promotion: { running: "Criando a promoção", done: "Criou a promoção", icon: BadgePercent },
+  create_coupon: { running: "Criando o cupom", done: "Criou o cupom", icon: TicketPercent },
+  pause_discount: { running: "Pausando ou retomando", done: "Pausou ou retomou", icon: CirclePause },
 };
 
 /** The panel screen of a path (`/app/stores/:id/reports` → "Relatórios"), for the assistant's context. */
@@ -90,6 +97,7 @@ const PAGES: Record<string, string> = {
   reports: "Relatórios",
   members: "Equipe",
   partners: "Parceiros",
+  promotions: "Promoções e cupons",
 };
 
 /** The store page's tabs (`?aba=`), named in the context like "Loja · WhatsApp". */
@@ -157,6 +165,13 @@ const BY_PAGE: Record<string, string[]> = {
     "Tem cancelamento de parceiro esperando?",
     "Marca como paga a comissão do Açaí até ontem",
   ],
+  "Promoções e cupons": [
+    "Quais promoções e cupons estão ativos?",
+    "Quanto o cupom mais usado já descontou?",
+    "Cria 15% nos pastéis doces de segunda a sexta, das 14h às 17h",
+    "Cria um cupom de boas-vindas de 10% só no primeiro pedido",
+    "Quanto dei de desconto este mês?",
+  ],
   PDV: ["Tem pedido atrasado agora?", "Quais itens estão pausados?", "A loja está aberta?"],
 };
 
@@ -173,6 +188,7 @@ const MANAGER_GENERAL = [
   "Quais grupos de escolha cada pastel usa?",
   "Quanto devo de comissão aos parceiros?",
   "Como está o WhatsApp da loja?",
+  "Quais promoções e cupons estão ativos?",
 ];
 
 /** Attendants: what their tools answer (orders now, the menu, whether it's open). */
