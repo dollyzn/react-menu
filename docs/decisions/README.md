@@ -34,6 +34,7 @@ an accepted ADR, supersede it with a new one.
 | [0026](0026-live-wait-and-stalled-orders.md) | Live wait time from the kitchen's pace, and stalled orders | Accepted |
 | [0027](0027-pipo-feedback-and-usage.md) | Ratings of Pipo's answers, kept for review, and who uses Pipo | Accepted |
 | [0028](0028-sign-in-security-alerts.md) | Security e-mails about sign-ins, with the country from a local GeoIP database | Accepted |
+| [0029](0029-discounts.md) | Promotions, coupons and discounts by hand, priced by the API | Accepted |
 
 ## Template
 

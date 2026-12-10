@@ -14,8 +14,10 @@ that connect their WhatsApp (ADR 0025) send order notices to customers who
 ask for them, and customers open their whole history by proving the phone
 on WhatsApp. Staff
 work by store role: managers run catalog, inventory and settings;
-attendants use the POS and the orders board; cooks use the kitchen
-display, which batches identical pastries from nearby orders. Partners
+attendants use the POS and the orders board (with discounts up to the
+store's limit); cooks use the kitchen
+display, which batches identical pastries from nearby orders. Managers
+also run promotions (prices by day and hour) and coupons (ADR 0029). Partners
 (ADR 0024) sell the menu outside the store on a machine the store lent
 them, for a commission the managers mark paid.
 
@@ -83,7 +85,11 @@ Tests need Postgres and Redis reachable with `apps/api/.env`; see README.
    R$ 3, the rest R$ 5) and is snapshotted by name ("Recheio extra: Carne"). Status changes go through
    `OrderService` (state machine in `app/orders/order_state.ts`), never by
    updating `status` directly. Kitchen grouping lives in the pure
-   `app/kitchen/production_queue.ts` (unit-tested).
+   `app/kitchen/production_queue.ts` (unit-tested). Discounts (ADR 0029):
+   `total = subtotal − coupon − discount by hand`; promotions lower the
+   line's price (snapshotting the list price); clients send a coupon code
+   or the discount's rule, never amounts, and the pure rules live in
+   `app/discounts/`.
 7. **Store roles** (`manager | attendant | kitchen | partner`, pivot `store_user.role`):
    guard routes with `managersOnly` / `frontOfHouse` / `kitchenStaff` from
    `start/routes/store/shared.ts` after `storeAccess`. Partners (ADR 0024)
