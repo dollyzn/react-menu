@@ -58,7 +58,13 @@ export default class PublicOrderService {
 
   /** The bag's totals before placing it: the same pricing as `place`. */
   async quote(store: Store, input: Infer<typeof publicQuoteValidator>) {
-    return await this.orders.quote(store, { ...input, channel: OrderChannel.ONLINE })
+    // The coupon's rules about the phone's past orders are left to the order:
+    // anyone may type any phone here (see `CouponService.redeem`).
+    return await this.orders.quote(
+      store,
+      { ...input, channel: OrderChannel.ONLINE },
+      { checkCustomer: false }
+    )
   }
 
   async show(token: string) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { CreatePublicOrderInput } from "@react-menu/contracts";
 import { useRouter } from "next/navigation";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -20,7 +21,7 @@ import { addRecentOrder, rememberCustomer, rememberWhatsAppOptIn } from "@/redux
 import { Checkbox } from "@/components/ui/checkbox";
 import { Icons } from "@/components/app/icons";
 import { usePlaceOrderMutation } from "@/redux/features/public/publicApi";
-import { isConnectionError } from "@/utils/get-error-message";
+import { errorCode, isConnectionError } from "@/utils/get-error-message";
 import { releaseIdempotencyKey, stableIdempotencyKey } from "@/lib/idempotency";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 import { getErrorMessage } from "@/utils/get-error-message";
@@ -97,13 +98,24 @@ export function CheckoutFlow({
 
   const [name, phone] = useWatch({ control: form.control, name: ["name", "phone"] });
   // At review the API prices the bag as the order will be: a promotion that
-  // ended since the menu was read, and the coupon (its rules need the
-  // phone: per customer, first order).
-  const quoteInput = { lines: orderLines(lines), couponCode: couponCode ?? undefined, phone: phone.replace(/\D/g, "") || undefined };
+  // ended since the menu was read, and the coupon. The order alone checks
+  // the coupon against the phone's past orders (per customer, first order):
+  // a code it refused for this phone is left out of the quote and of the
+  // order, and the field says why.
+  const phoneDigits = phone.replace(/\D/g, "");
+  const [refusedAtOrder, setRefusedAtOrder] = useState<{ code: string; phone: string; error: unknown } | null>(null);
+  const refusedHere = couponCode !== null && couponCode === refusedAtOrder?.code && phoneDigits === refusedAtOrder.phone;
+  const quoteInput = { lines: orderLines(lines), couponCode: (!refusedHere && couponCode) || undefined, phone: phoneDigits || undefined };
   const quoted = useQuotePublicOrderQuery({ slug: store.slug, input: quoteInput }, { skip: step !== "review" });
-  // A coupon that doesn't apply (any more) is not sent: the order goes at the bag's price.
   const quote = !quoted.isError ? quoted.currentData : undefined;
-  const couponApplies = Boolean(couponCode && quote?.coupon);
+  // A coupon the quote refused is not sent: the order goes at the bag's
+  // price. Any other failure (offline, 5xx) still sends it: the API decides,
+  // and a refusal there is answered below.
+  const couponRefused = refusedHere || String(errorCode(quoted.error) ?? "").startsWith("E_COUPON");
+  const couponApplies = Boolean(couponCode) && !couponRefused;
+  // The last attempt, resent as it was while its key is held: a coupon
+  // dropped after a lost answer must not turn the retry into another order.
+  const [lastAttempt, setLastAttempt] = useState<{ key: string; input: CreatePublicOrderInput } | null>(null);
   // Never sent while the coupon is being checked: it would go without it.
   const checkingCoupon = Boolean(couponCode) && quoted.isFetching;
   const total = quote?.total ?? bagTotal;
@@ -115,24 +127,27 @@ export function CheckoutFlow({
   const submit = async (values: CheckoutValues) => {
     setError(null);
     const notices = store.whatsapp.notifications && values.whatsappOptIn;
-    const input = {
+    const core = {
       customer: { name: values.name, phone: values.phone },
       paymentMethod: values.paymentMethod,
       notes: values.notes || undefined,
       ...(notices && { whatsappOptIn: true }),
-      ...(couponApplies && couponCode && { couponCode }),
       lines: orderLines(lines),
     };
     // Same order, same key: tapping again after a dropped connection (or
-    // reopening the app) returns the order that may already exist.
+    // reopening the app) returns the order that may already exist. The key
+    // follows the order, not the coupon.
     const keyScope = `checkout:${store.slug}`;
+    const idempotencyKey = stableIdempotencyKey(keyScope, core);
+    const input: CreatePublicOrderInput =
+      lastAttempt?.key === idempotencyKey
+        ? lastAttempt.input
+        : { ...core, ...(couponApplies && couponCode && { couponCode }) };
+    setLastAttempt({ key: idempotencyKey, input });
     try {
-      const order = await placeOrder({
-        slug: store.slug,
-        input,
-        idempotencyKey: stableIdempotencyKey(keyScope, input),
-      }).unwrap();
+      const order = await placeOrder({ slug: store.slug, input, idempotencyKey }).unwrap();
       releaseIdempotencyKey(keyScope);
+      setLastAttempt(null);
 
       dispatch(rememberCustomer({ name: values.name, phone: values.phone }));
       if (store.whatsapp.notifications) dispatch(rememberWhatsAppOptIn(values.whatsappOptIn));
@@ -153,9 +168,17 @@ export function CheckoutFlow({
       router.push(`/pedido/${order.publicToken}`);
     } catch (err) {
       // The coupon ran out (or the bag changed) meanwhile: the field says why, the order waits.
-      if ((err as { data?: { code?: string } }).data?.code?.startsWith("E_COUPON")) {
-        quoted.refetch();
-        setError("O cupom não vale mais para este pedido. Remova o cupom ou veja o motivo acima.");
+      const code = String(errorCode(err) ?? "");
+      if (code.startsWith("E_COUPON")) {
+        // Refused, so nothing was created: the next tap may go without it.
+        setLastAttempt(null);
+        if (couponCode) setRefusedAtOrder({ code: couponCode, phone: phoneDigits, error: err });
+        else quoted.refetch();
+        setError("O cupom não vale para este pedido (veja o motivo acima). Envie de novo para pedir sem ele, ou remova-o.");
+        return;
+      }
+      if (code === "E_IDEMPOTENCY_KEY_REUSED") {
+        setError("Este pedido pode já ter sido enviado. Confira em Meus pedidos antes de enviar de novo.");
         return;
       }
       setError(
@@ -261,7 +284,7 @@ export function CheckoutFlow({
                 onCouponCodeChange(code);
               }}
               quote={quote}
-              error={quoted.error}
+              error={refusedHere ? refusedAtOrder?.error : quoted.error}
               checking={quoted.isFetching}
             />
             {quote && <QuoteBreakdown quote={quote} />}

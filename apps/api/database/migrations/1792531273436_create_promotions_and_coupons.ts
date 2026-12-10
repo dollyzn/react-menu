@@ -101,7 +101,7 @@ export default class extends BaseSchema {
       table.index(['coupon_id'])
     })
     this.schema.raw(
-      'ALTER TABLE orders ADD CONSTRAINT orders_discounts_check CHECK (coupon_discount >= 0 AND manual_discount >= 0)'
+      'ALTER TABLE orders ADD CONSTRAINT orders_discounts_check CHECK (coupon_discount >= 0 AND manual_discount >= 0 AND coupon_discount + manual_discount <= subtotal)'
     )
 
     this.schema.alterTable('order_items', (table) => {

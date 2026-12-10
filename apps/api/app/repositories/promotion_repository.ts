@@ -1,7 +1,9 @@
+import { DateTime } from 'luxon'
 import db from '@adonisjs/lucid/services/db'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 import AppException from '#exceptions/app_exception'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { containing } from '#helpers/like'
 import Promotion from '#models/promotion'
 import { discountStatusSql, statusesOf } from '#repositories/discount_status'
@@ -41,11 +43,17 @@ export default class PromotionRepository {
     return promotion
   }
 
-  /** Promotions that may run (not paused): the pure rules pick the ones running now. */
+  /**
+   * Promotions that may run (not paused, not over): the pure rules pick the
+   * ones running now. One that ended yesterday may still be in its hours
+   * past midnight.
+   */
   async liveInStore(storeId: string, trx?: TransactionClientContract) {
+    const yesterday = DateTime.now().setZone(BUSINESS_TIMEZONE).minus({ days: 1 }).toISODate()!
     return await Promotion.query({ client: trx })
       .where('store_id', storeId)
       .whereNull('paused_at')
+      .where((query) => query.whereNull('ends_on').orWhere('ends_on', '>=', yesterday))
       .preload('items', (items) => items.select('id'))
       .preload('categories', (categories) => categories.select('id'))
       .orderBy('created_at', 'asc')

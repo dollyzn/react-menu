@@ -3,7 +3,7 @@ import { inject } from '@adonisjs/core'
 import { DateTime } from 'luxon'
 import OrderChannel from '#enums/order_channel'
 import PaymentMethod from '#enums/payment_method'
-import { ok, updated, created } from '#helpers/api_response'
+import { created, noStore, ok, updated } from '#helpers/api_response'
 import OrderService from '#services/order_service'
 import OrderRepository from '#repositories/order_repository'
 import { BUSINESS_TIMEZONE, businessDayOf } from '#helpers/business_time'
@@ -155,7 +155,7 @@ export default class OrdersController {
    * 422 says why it doesn't apply) and the discount by hand within the
    * attendant's limit, exactly as the order will be priced.
    */
-  async quote({ params, request, bouncer }: HttpContext) {
+  async quote({ params, request, response, bouncer }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
     const input = await request.validateUsing(posQuoteValidator)
     const manager = await bouncer.allows('hasStoreRole', storeId, [StoreRole.MANAGER])
@@ -167,6 +167,8 @@ export default class OrdersController {
       couponCode: input.couponCode,
       discount: input.discount ? { ...input.discount, manager } : null,
     })
+    // A read sent as POST: never kept for a replay (it changes with the menu).
+    noStore(response)
     return ok(quote)
   }
 

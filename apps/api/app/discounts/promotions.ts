@@ -109,16 +109,23 @@ export function bestPromotion(
 }
 
 /**
- * When a running promotion stops next: the end of today's hours, or the
+ * When a running promotion stops next: the end of today's hours, the end
+ * of its last weekday in a row (all day, Tuesday only: midnight), or the
  * end of its last day, whichever comes first. Null when it has no end
  * (the menu then says nothing about it).
  */
 export function promotionEndsAt(
-  promotion: Pick<PromotionRule, 'endTime' | 'endsOn' | 'startTime'>,
+  promotion: Pick<PromotionRule, 'endTime' | 'endsOn' | 'startTime' | 'weekdays'>,
   now: DateTime
 ) {
   const today = local(now)
   const candidates: DateTime[] = []
+  if (!promotion.startTime && promotion.weekdays && promotion.weekdays.length < 7) {
+    // All day: it runs until the first day that isn't one of its weekdays.
+    let next = today.plus({ days: 1 }).startOf('day')
+    while (promotion.weekdays.includes(next.weekday % 7)) next = next.plus({ days: 1 })
+    candidates.push(next)
+  }
   if (promotion.startTime && promotion.endTime) {
     const [hour, minute] = promotion.endTime.split(':').map(Number)
     const end = today.set({ hour, minute, second: 0, millisecond: 0 })
@@ -213,10 +220,22 @@ export function assertDateRange(rule: { startsOn: string | null; endsOn: string 
  * (`#repositories/discount_status`): paused, ended, not started yet, or active.
  */
 export function discountStatus(
-  rule: { pausedAt: DateTime | null; startsOn: string | null; endsOn: string | null },
+  rule: {
+    pausedAt: DateTime | null
+    startsOn: string | null
+    endsOn: string | null
+    startTime?: string | null
+    endTime?: string | null
+  },
   now: DateTime
 ) {
-  const today = local(now).toISODate()!
+  // A promotion's hours past midnight belong to the day they started: at
+  // 01:00 after its last day, a 22:00–02:00 one is still running.
+  const day =
+    rule.startTime !== undefined && rule.endTime !== undefined
+      ? (promotionDay({ startTime: rule.startTime, endTime: rule.endTime }, now) ?? local(now))
+      : local(now)
+  const today = day.toISODate()!
   if (rule.pausedAt) return 'paused' as const
   if (rule.endsOn && today > rule.endsOn) return 'ended' as const
   if (rule.startsOn && today < rule.startsOn) return 'scheduled' as const

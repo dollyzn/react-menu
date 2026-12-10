@@ -812,7 +812,7 @@ export default class OrderService {
    */
   private async priceOrder(
     store: Store,
-    input: QuoteInput & { phone: string | null },
+    input: QuoteInput & { phone: string | null; checkCustomer?: boolean },
     trx: TransactionClientContract
   ) {
     const now = DateTime.now()
@@ -827,7 +827,7 @@ export default class OrderService {
       ? await this.coupons.redeem(
           store.id,
           input.couponCode,
-          { subtotal, phone: input.phone, now },
+          { subtotal, phone: input.phone, now, checkCustomer: input.checkCustomer },
           trx
         )
       : null
@@ -854,12 +854,13 @@ export default class OrderService {
   /**
    * An order's totals before it is placed (the bag's review, the POS
    * ticket): promotions, coupon and discount by hand worked out exactly as
-   * `create` will, with the coupon's 422 when it doesn't apply.
+   * `create` will, with the coupon's 422 when it doesn't apply. The public
+   * quote passes `checkCustomer: false` (see `CouponService.redeem`).
    */
-  async quote(store: Store, input: QuoteInput) {
+  async quote(store: Store, input: QuoteInput, options: { checkCustomer?: boolean } = {}) {
     return await db.transaction(async (trx) => {
       const phone = customerPhone(input.phone)
-      const pricing = await this.priceOrder(store, { ...input, phone }, trx)
+      const pricing = await this.priceOrder(store, { ...input, phone, ...options }, trx)
       return quoteOf(pricing)
     })
   }
@@ -879,6 +880,12 @@ export default class OrderService {
     assertNotPartnerOrder(order)
     const changed = await db.transaction(async (trx) => {
       await this.lock(order, trx)
+      const base = money(order.subtotal - order.couponDiscount)
+      const amount = input ? manualDiscountAmount(input, base) : 0
+      const reason = amount > 0 ? input?.reason || null : null
+      // The same discount again (a retry, even after it left the order at
+      // zero and paid): nothing changes.
+      if (amount === order.manualDiscount && reason === order.manualDiscountReason) return false
       assertDiscountable(order)
       await Payment.assertNoChargeWaiting(
         order.id,
@@ -886,8 +893,6 @@ export default class OrderService {
         'Há uma cobrança na maquininha para este pedido. Termine ou cancele essa cobrança antes de dar desconto.'
       )
       const store = await Store.findOrFail(storeId, { client: trx })
-      const base = money(order.subtotal - order.couponDiscount)
-      const amount = input ? manualDiscountAmount(input, base) : 0
       if (input) {
         assertManualDiscountAllowed({
           amount,
@@ -896,9 +901,6 @@ export default class OrderService {
           limitPercent: store.attendantDiscountLimit,
         })
       }
-      const reason = amount > 0 ? input?.reason || null : null
-      // The same discount again (a retry): nothing changes.
-      if (amount === order.manualDiscount && reason === order.manualDiscountReason) return false
       order.manualDiscount = amount
       order.manualDiscountReason = reason
       order.manualDiscountById = amount > 0 ? actor.id : null

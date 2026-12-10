@@ -367,7 +367,7 @@ export function CouponFields({ form, disabled }: { form: UseFormReturn<CouponFor
               value={values.perCustomerLimit ?? 1}
               onChange={(next) => set("perCustomerLimit", next)}
               min={1}
-              max={1000}
+              max={100}
               label="limite por cliente"
               disabled={disabled}
             />

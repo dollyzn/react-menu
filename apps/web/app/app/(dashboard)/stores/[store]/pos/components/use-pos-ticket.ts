@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { CouponTerms, ManualDiscountInput, PublicMenu } from "@react-menu/contracts";
 import { couponDiscount, manualDiscountAmount, orderTotals } from "@/lib/discounts";
-import { rebuildLine, type CustomizedLine } from "@/lib/item-customization";
+import { rebuildLine, repriceLine, type CustomizedLine } from "@/lib/item-customization";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { readTicket, saveTicket } from "@/lib/pos-ticket-storage";
 import { POS_TOAST, sameLine } from "@/components/app/pos/ticket-lines";
@@ -46,8 +46,9 @@ export function usePosTicket({
   /**
    * Prices follow the menu: when it is read again (every minute, or after
    * the API refused a total) a promotion that started or ended reprices
-   * the lines, so the ticket shows what the API will charge. A line whose
-   * item can't be sold now stays as it was (sending says why).
+   * the lines, so the ticket shows what the API will charge. Only prices
+   * change: picks stay as the customer asked, and a line whose item or pick
+   * can't be sold now stays as it was (sending says why).
    */
   const [pricedWith, setPricedWith] = useState(menu);
   if (menu !== pricedWith) {
@@ -55,7 +56,7 @@ export function usePosTicket({
     if (menu && pricedWith && lines.length > 0) {
       const repriced = lines.map((line) => {
         const item = itemsById.get(line.itemId);
-        return (item && rebuildLine(item, line)) || line;
+        return item ? repriceLine(item, line) : line;
       });
       const changed = repriced.some(
         (line, index) =>

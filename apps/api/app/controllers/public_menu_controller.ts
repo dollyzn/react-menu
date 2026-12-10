@@ -48,11 +48,19 @@ export default class PublicMenuController {
     return ok(await this.menus.wait(params.slug, input.lines))
   }
 
-  /** The bag's totals: promotions and the coupon, as the order will be priced (a 422 says why a coupon doesn't apply). */
-  async quote({ params, request }: HttpContext) {
+  /**
+   * The bag's totals: promotions and the coupon, as the order will be priced
+   * (a 422 says why a coupon doesn't apply). The coupon's rules about the
+   * phone's past orders are checked only by the order: here they would tell
+   * anyone whether a number has ordered at the store.
+   */
+  async quote({ params, request, response }: HttpContext) {
     const store = await this.menus.findBySlug(params.slug)
     const input = await request.validateUsing(publicQuoteValidator)
-    return ok(await this.orders.quote(store, input))
+    const quote = await this.orders.quote(store, input)
+    // A read sent as POST: never kept for a replay (it changes with the menu).
+    noStore(response)
+    return ok(quote)
   }
 
   async placeOrder({ params, request }: HttpContext) {

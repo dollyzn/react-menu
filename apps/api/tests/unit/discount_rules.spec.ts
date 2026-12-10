@@ -103,6 +103,11 @@ test.group('promotions: when they run', () => {
       discountStatus(promotion({ startTime: '18:00', endTime: '20:00' }), tuesday),
       'active'
     )
+    // After its last day, in its hours past midnight, it is still running.
+    const lastNight = promotion({ startTime: '22:00', endTime: '02:00', endsOn: '2026-12-08' })
+    const wednesday = tuesday.plus({ days: 1 })
+    assert.equal(discountStatus(lastNight, wednesday.set({ hour: 1, minute: 0 })), 'active')
+    assert.equal(discountStatus(lastNight, wednesday.set({ hour: 2, minute: 0 })), 'ended')
   })
 
   test("ends at today's hours or after its last day, whichever comes first", ({ assert }) => {
@@ -116,6 +121,19 @@ test.group('promotions: when they run', () => {
       '2026-12-09T00:00:00.000-03:00'
     )
     assert.isNull(promotionEndsAt(promotion(), tuesday))
+  })
+
+  test('all day on some weekdays: ends at the first day that is not one of them', ({ assert }) => {
+    assert.equal(
+      promotionEndsAt(promotion({ weekdays: [2] }), tuesday)?.toISO(),
+      '2026-12-09T00:00:00.000-03:00'
+    )
+    // Tuesday and Wednesday: on Thursday.
+    assert.equal(
+      promotionEndsAt(promotion({ weekdays: [2, 3] }), tuesday)?.toISO(),
+      '2026-12-10T00:00:00.000-03:00'
+    )
+    assert.isNull(promotionEndsAt(promotion({ weekdays: [0, 1, 2, 3, 4, 5, 6] }), tuesday))
   })
 })
 

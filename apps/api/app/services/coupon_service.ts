@@ -105,17 +105,21 @@ export default class CouponService {
    * The coupon a customer or cashier typed, checked against this order:
    * the discount it gives, or the 422 that says why not. Run inside the
    * order's transaction (the store row is locked: uses can't race).
+   * `checkCustomer: false` (the public quote) leaves out the rules that
+   * depend on the phone's past orders: anyone may type any phone there, and
+   * the answer would tell whether that number has ordered at the store.
+   * The order itself still checks them.
    */
   async redeem(
     storeId: string,
     typed: string,
-    order: { subtotal: number; phone: string | null; now: DateTime },
+    order: { subtotal: number; phone: string | null; now: DateTime; checkCustomer?: boolean },
     trx?: TransactionClientContract
   ) {
     const coupon = await this.repo.findByCodeInStore(storeId, normalizeCode(typed), trx)
     if (!coupon) throw new AppException('Cupom não encontrado.', 422, 'E_COUPON_INVALID')
     const customer =
-      order.phone && needsPhone(coupon)
+      order.phone && needsPhone(coupon) && order.checkCustomer !== false
         ? await this.repo.customerUsageInStore(storeId, coupon.id, order.phone, trx)
         : { customerOrders: 0, customerUses: 0 }
     const usage = coupon.usageLimit === null ? null : await this.repo.usageOf(coupon.id, trx)

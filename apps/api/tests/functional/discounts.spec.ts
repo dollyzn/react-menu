@@ -333,11 +333,18 @@ test.group('Coupons', (group) => {
     await client
       .post(`/api/v1/public/menu/${store.slug}/orders`)
       .json({ ...order, couponCode: 'PORCLIENTE' })
-    // The same phone, spelled without the ninth digit, is the same customer.
-    const usedByPhone = await quote('PORCLIENTE', { phone: '(11) 8765-4321' })
-    usedByPhone.assertBodyContains({
-      code: 'E_COUPON_USED',
+    // The quote never tells whether a phone has ordered (anyone may type
+    // one); the order does, and the same phone spelled without the ninth
+    // digit is the same customer.
+    const quotedForUsedPhone = await quote('PORCLIENTE', { phone: '(11) 8765-4321' })
+    quotedForUsedPhone.assertStatus(200)
+    const usedByPhone = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      ...order,
+      customer: { ...customer, phone: '(11) 8765-4321' },
+      couponCode: 'PORCLIENTE',
     })
+    usedByPhone.assertStatus(422)
+    usedByPhone.assertBodyContains({ code: 'E_COUPON_USED' })
     const otherPhone = await quote('PORCLIENTE', { phone: '(11) 91234-5678' })
     otherPhone.assertStatus(200)
 
@@ -345,10 +352,23 @@ test.group('Coupons', (group) => {
       .post(`${base}/coupons`)
       .json(couponBody({ code: 'PRIMEIRA', firstOrderOnly: true }))
       .loginAs(manager)
-    const notFirst = await quote('PRIMEIRA', { phone: customer.phone })
-    notFirst.assertBodyContains({
-      code: 'E_COUPON_FIRST_ORDER',
-    })
+    const quotedNotFirst = await quote('PRIMEIRA', { phone: customer.phone })
+    quotedNotFirst.assertStatus(200)
+    const notFirst = await client
+      .post(`/api/v1/public/menu/${store.slug}/orders`)
+      .json({ ...order, couponCode: 'PRIMEIRA' })
+    notFirst.assertBodyContains({ code: 'E_COUPON_FIRST_ORDER' })
+
+    // The POS quote is staff's: it says so before sending.
+    const atCounter = await client
+      .post(`${base}/orders/quote`)
+      .json({
+        lines: [{ itemId: carne.id, quantity: 1 }],
+        couponCode: 'PRIMEIRA',
+        phone: customer.phone,
+      })
+      .loginAs(manager)
+    atCounter.assertBodyContains({ code: 'E_COUPON_FIRST_ORDER' })
   })
 
   test('a cancelled order gives its use back', async ({ client, assert }) => {
@@ -584,6 +604,26 @@ test.group('Discounts by hand', (group) => {
       .loginAs(manager)
     paid.assertStatus(409)
     paid.assertBodyContains({ code: 'E_ALREADY_PAID' })
+  })
+
+  test('a discount that leaves the order at zero pays it, and repeating it is a success', async ({
+    client,
+  }) => {
+    const { carne, manager, base } = await setup()
+    const sent = await client
+      .post(`${base}/orders`)
+      .json({ customer: { name: 'Balcão' }, lines: [{ itemId: carne.id, quantity: 1 }] })
+      .loginAs(manager)
+    const id = sent.body().data.id
+    const body = { discount: { type: 'percent', value: 100, reason: 'Cortesia' } }
+
+    const given = await client.put(`${base}/orders/${id}/discount`).json(body).loginAs(manager)
+    given.assertStatus(200)
+    given.assertBodyContains({ data: { total: 0, paymentStatus: 'paid' } })
+    // A retry after a lost answer finds it paid: the same discount is still a success.
+    const again = await client.put(`${base}/orders/${id}/discount`).json(body).loginAs(manager)
+    again.assertStatus(200)
+    again.assertBodyContains({ data: { total: 0 } })
   })
 
   test("online orders paid online and other stores' orders take none", async ({ client }) => {

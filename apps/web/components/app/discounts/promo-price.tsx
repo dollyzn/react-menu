@@ -18,9 +18,9 @@ export function promoEndsLabel(endsAt: string | null, now = new Date()) {
   const time = TIME.format(end);
   // Midnight: the end of its last day (the day before).
   const lastDay = time === "00:00" ? new Date(end.getTime() - 60_000) : end;
-  const today = DAY.format(lastDay) === DAY.format(now);
-  if (time === "00:00") return today ? "só hoje" : `até ${SHORT_DATE.format(lastDay)}`;
-  return today ? `até ${time}` : `até ${SHORT_DATE.format(end)}`;
+  if (time === "00:00") return DAY.format(lastDay) === DAY.format(now) ? "só hoje" : `até ${SHORT_DATE.format(lastDay)}`;
+  // Within a day it is an hour, also past midnight (22:00–02:00 at 23:00: "até 02:00").
+  return end.getTime() - now.getTime() < 24 * 60 * 60 * 1000 ? `até ${time}` : `até ${SHORT_DATE.format(end)}`;
 }
 
 /** The promotion's chip: "-20% · até 14:00". */

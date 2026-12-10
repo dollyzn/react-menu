@@ -172,11 +172,11 @@ const promotionInput = vine.create(
 
 type PromotionState = { input: PromotionInput }
 
-/** Categories by their names in this store (case and accents of the menu, any case typed). */
+/** Categories by their names in this store (case and accents of the menu, any case typed), each once. */
 async function categoriesByName(ctx: ToolContext, names: string[]) {
   const categories = await app.container.make(CategoryRepository)
   const all = await categories.allWithItemsInStore(ctx.store.id)
-  return names.map((name) => {
+  const matched = names.map((name) => {
     const wanted = name.trim().toLocaleLowerCase('pt-BR')
     const found = all.find((category) => category.name.toLocaleLowerCase('pt-BR') === wanted)
     if (!found) {
@@ -186,6 +186,8 @@ async function categoriesByName(ctx: ToolContext, names: string[]) {
     }
     return found
   })
+  // "Pastéis" and "pastéis" are one category: the promotion takes it once.
+  return [...new Map(matched.map((category) => [category.id, category])).values()]
 }
 
 export const createPromotion: ToolDefinition = {

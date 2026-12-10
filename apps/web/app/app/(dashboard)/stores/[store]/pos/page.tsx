@@ -35,7 +35,7 @@ import { useStoreRole } from "@/hooks/use-store-role";
 import { formatPercent } from "@/lib/card-fee";
 import { couponErrorMessage } from "@/lib/discounts";
 import { useLazyQuotePosOrderQuery } from "@/redux/features/discount/discountApi";
-import { getErrorMessage } from "@/utils/get-error-message";
+import { errorCode, getErrorMessage } from "@/utils/get-error-message";
 
 /** Point of sale: staff build an order fast and send it to the kitchen. */
 export default function PosPage() {
@@ -131,6 +131,29 @@ export default function PosPage() {
       return null;
     } catch (error) {
       return couponErrorMessage(error) ?? getErrorMessage(error, "Não foi possível aplicar o desconto.");
+    }
+  };
+  /**
+   * The total changed on sending (409 E_AMOUNT_CHANGED): the coupon's terms
+   * are read again with the menu. One that no longer applies leaves the
+   * ticket, and the toast says why.
+   */
+  const refreshCoupon = async () => {
+    if (addingTo || !coupon) return;
+    const input = {
+      lines: linesInput(lines),
+      couponCode: coupon.code,
+      ...(customerPhone && { phone: customerPhone.replace(/\D/g, "") }),
+    };
+    try {
+      setCoupon((await quoteTicket({ storeId, input }).unwrap()).coupon);
+    } catch (error) {
+      // Offline or 5xx: the next send tells. Short of its minimum, the
+      // ticket keeps it (it says what is missing).
+      const refused = couponErrorMessage(error);
+      if (!refused || errorCode(error) === "E_COUPON_MIN_SUBTOTAL") return;
+      setCoupon(null);
+      toast.warning(`Cupom ${coupon.code} removido`, { ...POS_TOAST, description: refused });
     }
   };
   const ticketDiscounts: TicketDiscounts | null =
@@ -247,7 +270,10 @@ export default function PosPage() {
     leaveAdding,
     startNew,
     refetchTodays,
-    refetchMenu,
+    refetchMenu: () => {
+      void refreshCoupon();
+      return refetchMenu();
+    },
     closeTicket: () => setTicketOpen(false),
   });
 
@@ -258,6 +284,9 @@ export default function PosPage() {
   const drawerCustomerPhone = useLastValue(customerPhone, () => ticketOpen);
   const drawerTotal = useLastValue(ticketCost, () => ticketOpen);
   const drawerDiscounts = useLastValue(ticketDiscounts, () => ticketOpen);
+  // Applying sets the coupon as the dialog closes: it keeps what it showed.
+  const discountTerms = useMemo(() => ({ discount, coupon }), [discount, coupon]);
+  const discountShown = useLastValue(discountTerms, () => discounting);
 
   const ticketProps = {
     storeId,
@@ -435,8 +464,8 @@ export default function PosPage() {
         title="Desconto ou cupom"
         description="Vale para este pedido. O cupom sai primeiro; o desconto, do que sobrar."
         subtotal={total}
-        initial={{ discount, couponCode: coupon?.code ?? null }}
-        coupon={coupon}
+        initial={{ discount: discountShown.discount, couponCode: discountShown.coupon?.code ?? null }}
+        coupon={discountShown.coupon}
         allowCoupon
         limitPercent={role === "manager" ? null : (store?.attendantDiscountLimit ?? 0)}
         onApply={applyDiscount}

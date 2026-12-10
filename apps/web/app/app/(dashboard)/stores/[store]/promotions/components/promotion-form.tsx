@@ -21,7 +21,7 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Hora inválida.");
 
 const promotionSchema = z
   .object({
-    name: z.string().trim().min(1, "Dê um nome à promoção.").max(NAME_MAX, `No máximo ${NAME_MAX} caracteres.`),
+    name: z.string().trim().min(2, "Dê um nome à promoção (2 letras ou mais).").max(NAME_MAX, `No máximo ${NAME_MAX} caracteres.`),
     discountType: z.enum(["percent", "amount"]),
     value: z.number({ error: "Informe o desconto." }).refine(Number.isFinite, "Informe o desconto."),
     /** Empty: none picked (refused); all seven: every day. */

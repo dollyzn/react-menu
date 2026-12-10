@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { BadgeDollarSign, Percent } from "lucide-react";
 import type { DiscountType } from "@react-menu/contracts";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
@@ -44,6 +45,8 @@ export function DiscountTypeToggle({
   );
 }
 
+const parsePercent = (text: string) => (text === "" || text === "," ? Number.NaN : Number(text.replace(",", ".")));
+
 /** A percentage typed with a comma ("12,5"); NaN while empty, for the form to refuse. */
 export function PercentInput({
   id,
@@ -66,16 +69,23 @@ export function PercentInput({
   className?: string;
   placeholder?: string;
 }) {
+  // The text as typed ("12," on the way to "12,5"), while it still means `value`.
+  const [typed, setTyped] = useState<string | null>(null);
+  const shown = Number.isFinite(value) ? String(value).replace(".", ",") : "";
+  const text = typed !== null && parsePercent(typed) === value ? typed : shown;
   return (
     <InputGroup className={className}>
       <InputGroupInput
         id={id}
         inputMode="decimal"
         placeholder={placeholder}
-        value={Number.isFinite(value) ? String(value).replace(".", ",") : ""}
+        value={text}
         onChange={(event) => {
-          const text = event.target.value.replace(",", ".").replace(/[^\d.]/g, "");
-          onChange(text === "" ? Number.NaN : Number(text));
+          // Digits and one comma, up to two decimals (as the API keeps it).
+          const match = event.target.value.replace(".", ",").replace(/[^\d,]/g, "").match(/^\d*(,\d{0,2})?/);
+          const next = match?.[0] ?? "";
+          setTyped(next);
+          onChange(parsePercent(next));
         }}
         onBlur={onBlur}
         disabled={disabled}
