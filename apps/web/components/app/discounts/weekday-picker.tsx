@@ -1,9 +1,7 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DAY_NAMES, DAY_SHORT, WEEK_ORDER } from "@/lib/opening-hours";
-import { cn } from "@/lib/utils";
 
 const PRESETS = [
   { label: "Todos os dias", days: [0, 1, 2, 3, 4, 5, 6] },
@@ -22,8 +20,8 @@ function summary(days: number[]) {
 }
 
 /**
- * The days a promotion runs: quick choices on top, then each day as a pill
- * that is clearly on (filled) or off.
+ * The days a promotion runs: the system's `ToggleGroup` (outline, joined),
+ * one item per day, and the usual sets as a second group above it.
  */
 export function WeekdayPicker({
   value,
@@ -36,36 +34,38 @@ export function WeekdayPicker({
   disabled?: boolean;
   invalid?: boolean;
 }) {
+  const preset = PRESETS.find((row) => same(value, row.days));
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {PRESETS.map((preset) => {
-          const active = same(value, preset.days);
-          return (
-            <Button
-              key={preset.label}
-              type="button"
-              size="xs"
-              variant={active ? "secondary" : "ghost"}
-              className={cn("rounded-full", active && "text-primary")}
-              aria-pressed={active}
-              disabled={disabled}
-              onClick={() => onChange(preset.days)}
-            >
-              {preset.label}
-            </Button>
-          );
-        })}
-        <span className="ml-auto text-xs text-muted-foreground tabular-nums">{summary(value)}</span>
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ToggleGroup
+          aria-label="Atalhos de dias"
+          variant="outline"
+          size="sm"
+          value={preset ? [preset.label] : []}
+          onValueChange={(next: string[]) => {
+            const picked = PRESETS.find((row) => row.label === next[0]);
+            if (picked) onChange(picked.days);
+          }}
+          disabled={disabled}
+        >
+          {PRESETS.map((row) => (
+            <ToggleGroupItem key={row.label} value={row.label}>
+              {row.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <span className="text-xs text-muted-foreground tabular-nums">{summary(value)}</span>
       </div>
       <ToggleGroup
         aria-label="Dias da semana"
+        variant="outline"
         multiple
+        spacing={0}
         value={value.map(String)}
         onValueChange={(next: string[]) => onChange(next.map(Number))}
         disabled={disabled}
-        spacing={1}
-        className="grid w-full grid-cols-7 gap-1.5"
+        className="w-full"
       >
         {WEEK_ORDER.map((day) => (
           <ToggleGroupItem
@@ -73,10 +73,7 @@ export function WeekdayPicker({
             value={String(day)}
             aria-label={DAY_NAMES[day]}
             aria-invalid={invalid || undefined}
-            className={cn(
-              "h-10 w-full rounded-full border border-input text-xs font-semibold text-muted-foreground transition-colors sm:text-sm",
-              "aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground hover:aria-pressed:bg-primary/90 hover:aria-pressed:text-primary-foreground"
-            )}
+            className="flex-1"
           >
             {DAY_SHORT[day]}
           </ToggleGroupItem>

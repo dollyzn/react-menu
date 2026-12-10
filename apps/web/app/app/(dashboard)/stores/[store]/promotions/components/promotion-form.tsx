@@ -36,8 +36,8 @@ const promotionSchema = z
   })
   .superRefine((values, ctx) => {
     if (values.value <= 0) ctx.addIssue({ code: "custom", path: ["value"], message: "O desconto precisa ser maior que zero." });
-    if (values.discountType === "percent" && values.value >= 100)
-      ctx.addIssue({ code: "custom", path: ["value"], message: "Use menos de 100%." });
+    if (values.discountType === "percent" && values.value > 100)
+      ctx.addIssue({ code: "custom", path: ["value"], message: "A porcentagem vai até 100%." });
     if (!values.allDay && values.startTime === values.endTime)
       ctx.addIssue({ code: "custom", path: ["endTime"], message: "O fim precisa ser diferente do início." });
     if (!values.itemIds.length && !values.categoryIds.length)

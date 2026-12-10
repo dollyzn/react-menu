@@ -2,11 +2,11 @@
 
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { TicketPercent, X } from "lucide-react";
+import { ChevronRight, TicketPercent, X } from "lucide-react";
 import type { OrderQuote } from "@react-menu/contracts";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { couponErrorMessage, couponSummary, normalizeCouponCode } from "@/lib/discounts";
 import { formatCurrencyBRL } from "@/utils/string";
@@ -73,9 +73,20 @@ export function CouponField({
 
   if (!open && !code) {
     return (
-      <Button type="button" variant="outline" className="w-full justify-start rounded-xl border-dashed" onClick={() => setOpen(true)}>
-        <TicketPercent className="text-primary" /> Tenho um cupom de desconto
-      </Button>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="group flex w-full items-center gap-3 rounded-xl border bg-card p-3 text-left transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+          <TicketPercent className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium">Tem um cupom?</span>
+          <span className="block text-xs text-muted-foreground">Toque para adicionar o código</span>
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+      </button>
     );
   }
 
@@ -83,48 +94,60 @@ export function CouponField({
     const next = normalizeCouponCode(draft);
     if (next.length >= 3) onCodeChange(next);
   };
+  const close = () => {
+    setDraft("");
+    setOpen(false);
+    if (code) onCodeChange(null);
+  };
 
   return (
-    <Field data-invalid={Boolean(refusal)}>
-      <FieldLabel htmlFor="checkout-coupon">Cupom de desconto</FieldLabel>
-      <InputGroup>
-        <InputGroupInput
-          id="checkout-coupon"
-          value={draft}
-          autoFocus={!code}
-          autoComplete="off"
-          autoCapitalize="characters"
-          spellCheck={false}
-          maxLength={30}
-          placeholder="Digite o código"
-          aria-invalid={Boolean(refusal)}
-          className="font-mono tracking-wider uppercase"
-          onChange={(event) => {
-            setDraft(normalizeCouponCode(event.target.value));
-            if (code) onCodeChange(null);
-          }}
-          onKeyDown={(event) => {
-            // Enter applies the code; it must not send the order.
-            if (event.key === "Enter") {
-              event.preventDefault();
-              apply();
-            }
-          }}
-        />
-        <InputGroupAddon align="inline-end">
-          <InputGroupButton size="sm" variant="default" disabled={draft.length < 3 || checking} onClick={apply}>
+    <motion.div initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="rounded-xl border bg-card p-3">
+      <Field data-invalid={Boolean(refusal)} className="gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <FieldLabel htmlFor="checkout-coupon" className="gap-2">
+            <TicketPercent className="size-4 text-primary" /> Cupom de desconto
+          </FieldLabel>
+          <Button type="button" variant="ghost" size="xs" className="-my-1 text-muted-foreground" onClick={close}>
+            Cancelar
+          </Button>
+        </div>
+        <div className="flex gap-2">
+          <Input
+            id="checkout-coupon"
+            value={draft}
+            autoFocus={!code}
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            maxLength={30}
+            placeholder="Ex.: BEMVINDO10"
+            aria-invalid={Boolean(refusal)}
+            className="h-10 min-w-0 flex-1 font-mono tracking-wider uppercase placeholder:font-sans placeholder:tracking-normal placeholder:normal-case"
+            onChange={(event) => {
+              setDraft(normalizeCouponCode(event.target.value));
+              if (code) onCodeChange(null);
+            }}
+            onKeyDown={(event) => {
+              // Enter applies the code; it must not send the order.
+              if (event.key === "Enter") {
+                event.preventDefault();
+                apply();
+              }
+            }}
+          />
+          <Button type="button" className="h-10 min-w-22" disabled={draft.length < 3 || checking} onClick={apply}>
             {checking ? <Spinner /> : "Aplicar"}
-          </InputGroupButton>
-        </InputGroupAddon>
-      </InputGroup>
-      <AnimatePresence initial={false}>
-        {refusal && (
-          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
-            <FieldError>{refusal}</FieldError>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </Field>
+          </Button>
+        </div>
+        <AnimatePresence initial={false}>
+          {refusal && (
+            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+              <FieldError>{refusal}</FieldError>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </Field>
+    </motion.div>
   );
 }
 

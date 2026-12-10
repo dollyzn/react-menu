@@ -41,9 +41,11 @@ import { getErrorMessage } from "@/utils/get-error-message";
 export default function PosPage() {
   const { store: storeId } = useParams<{ store: string }>();
   const { data: store } = useGetStoreByIdQuery(storeId);
-  const { data: menu, isLoading } = useGetPublicMenuQuery(
+  // Read again every minute while on screen: a promotion starting or
+  // ending changes prices with no realtime event (ADR 0029).
+  const { data: menu, isLoading, refetch: refetchMenu } = useGetPublicMenuQuery(
     { slug: store?.slug, preview: true },
-    { skip: !store }
+    { skip: !store, pollingInterval: 60_000, skipPollingIfUnfocused: true }
   );
   /**
    * "Adicionar itens" on the orders board opens the POS on an order still in
@@ -245,6 +247,7 @@ export default function PosPage() {
     leaveAdding,
     startNew,
     refetchTodays,
+    refetchMenu,
     closeTicket: () => setTicketOpen(false),
   });
 

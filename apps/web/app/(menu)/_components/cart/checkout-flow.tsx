@@ -96,16 +96,16 @@ export function CheckoutFlow({
   });
 
   const [name, phone] = useWatch({ control: form.control, name: ["name", "phone"] });
-  // With a coupon, the API prices the bag as the order will be (its rules
-  // need the phone: per customer, first order).
+  // At review the API prices the bag as the order will be: a promotion that
+  // ended since the menu was read, and the coupon (its rules need the
+  // phone: per customer, first order).
   const quoteInput = { lines: orderLines(lines), couponCode: couponCode ?? undefined, phone: phone.replace(/\D/g, "") || undefined };
-  const quoted = useQuotePublicOrderQuery(
-    { slug: store.slug, input: quoteInput },
-    { skip: !couponCode || step !== "review" }
-  );
+  const quoted = useQuotePublicOrderQuery({ slug: store.slug, input: quoteInput }, { skip: step !== "review" });
   // A coupon that doesn't apply (any more) is not sent: the order goes at the bag's price.
-  const quote = couponCode && !quoted.isError ? quoted.currentData : undefined;
-  const couponApplies = Boolean(quote?.coupon);
+  const quote = !quoted.isError ? quoted.currentData : undefined;
+  const couponApplies = Boolean(couponCode && quote?.coupon);
+  // Never sent while the coupon is being checked: it would go without it.
+  const checkingCoupon = Boolean(couponCode) && quoted.isFetching;
   const total = quote?.total ?? bagTotal;
 
   const continueToReview = async () => {
@@ -358,7 +358,7 @@ export function CheckoutFlow({
             size="lg"
             className="h-12 w-full justify-between rounded-full px-5"
             loading={isLoading}
-            disabled={methods.length === 0}
+            disabled={methods.length === 0 || checkingCoupon}
           >
             {isLoading ? "Enviando…" : "Fazer pedido"}
             <AnimatedPrice value={total} className="font-semibold" />

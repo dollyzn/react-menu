@@ -69,7 +69,7 @@ test("a promotion and a coupon: created in the panel, on the menu and at checkou
   await page.getByRole("button", { name: "Continuar" }).click();
 
   // …and the coupon at checkout: a wrong code says so, the right one takes R$ 3 off.
-  await page.getByRole("button", { name: "Tenho um cupom de desconto" }).click();
+  await page.getByRole("button", { name: /Tem um cupom/ }).click();
   const code = page.getByLabel("Cupom de desconto");
   await code.fill("NAOEXISTE");
   await page.getByRole("button", { name: "Aplicar" }).click();

@@ -37,6 +37,7 @@ export function usePosSend({
   leaveAdding,
   startNew,
   refetchTodays,
+  refetchMenu,
   closeTicket,
 }: {
   storeId: string;
@@ -63,6 +64,8 @@ export function usePosSend({
   /** Leaves "adding": the ticket stays, as a new order to the same customer. */
   startNew: (order: Order | null) => void;
   refetchTodays: () => unknown;
+  /** The menu again: prices changed (a promotion started or ended). */
+  refetchMenu: () => unknown;
   /** On phones the ticket is a drawer: it closes once the ticket went. */
   closeTicket: () => void;
 }) {
@@ -113,16 +116,19 @@ export function usePosSend({
     {
       payOnMachine = false,
       payLater = false,
+      courtesy = false,
       who,
-    }: { payOnMachine?: boolean; payLater?: boolean; who?: { name: string; phone: string } } = {}
+    }: { payOnMachine?: boolean; payLater?: boolean; courtesy?: boolean; who?: { name: string; phone: string } } = {}
   ) => {
     const input = {
       // "Pagar depois" asks who to charge in its dialog.
       customer: who ?? { name: customerName.trim() || "Balcão", phone: customerPhone || undefined },
       // Paid as it was sent (cash, Pix, credit, debit); left out: received later.
-      // With a discount, `amount` is the total the cashier showed: the API
-      // refuses another (409 E_AMOUNT_CHANGED), e.g. a coupon that changed.
-      ...(counterMethod ? { counterMethod, ...((couponCode || discount) && { amount: total }) } : {}),
+      // `amount` is the total the cashier showed and took: the API refuses
+      // another (409 E_AMOUNT_CHANGED: a promotion ended, a coupon changed).
+      ...(counterMethod ? { counterMethod, amount: total } : {}),
+      // A courtesy goes only while it is still free.
+      ...(courtesy ? { amount: 0 } : {}),
       ...(couponCode ? { couponCode } : {}),
       ...(discount ? { discount } : {}),
       // Charged on the card machine next: the store may hold it from the kitchen until approved.
@@ -197,9 +203,11 @@ export function usePosSend({
    */
   const sendFailed = (error: unknown, { scope, adding }: { scope: string; adding: boolean }) => {
     if (errorCode(error) === "E_AMOUNT_CHANGED" && !adding) {
+      // The ticket takes today's prices from the menu read again.
+      void refetchMenu();
       toast.error(getErrorMessage(error, "O total mudou."), {
         ...POS_TOAST,
-        description: "Os preços ou o desconto mudaram: aplique o desconto de novo e confira a comanda.",
+        description: "Os preços ou o desconto mudaram: a comanda foi atualizada, confira e envie de novo.",
       });
       return;
     }
@@ -315,7 +323,7 @@ export function usePosSend({
   const sendFree = async () => {
     if (blocked || addTo) return;
     try {
-      const order = await createFromTicket();
+      const order = await createFromTicket(undefined, { courtesy: true });
       toast.success(`Pedido #${order.number} enviado · cortesia`, POS_TOAST);
     } catch (error) {
       sendFailed(error, { scope: `pos:${storeId}`, adding: false });

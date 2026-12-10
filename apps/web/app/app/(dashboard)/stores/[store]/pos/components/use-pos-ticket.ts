@@ -43,6 +43,29 @@ export function usePosTicket({
       });
     },
   });
+  /**
+   * Prices follow the menu: when it is read again (every minute, or after
+   * the API refused a total) a promotion that started or ended reprices
+   * the lines, so the ticket shows what the API will charge. A line whose
+   * item can't be sold now stays as it was (sending says why).
+   */
+  const [pricedWith, setPricedWith] = useState(menu);
+  if (menu !== pricedWith) {
+    setPricedWith(menu);
+    if (menu && pricedWith && lines.length > 0) {
+      const repriced = lines.map((line) => {
+        const item = itemsById.get(line.itemId);
+        return (item && rebuildLine(item, line)) || line;
+      });
+      const changed = repriced.some(
+        (line, index) =>
+          line.unitPrice !== lines[index].unitPrice ||
+          line.addons.some((addon, at) => addon.price !== lines[index].addons[at]?.price)
+      );
+      if (changed) setLines(repriced);
+    }
+  }
+
   /** No lines, no customer: after the ticket went, or "Limpar". */
   const emptyTicket = useCallback(() => {
     setLines([]);
