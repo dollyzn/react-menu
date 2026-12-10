@@ -31,6 +31,7 @@ const SECTIONS: Record<string, string> = {
   overview: "Visão geral",
   members: "Equipe",
   partners: "Parceiros",
+  promotions: "Promoções e cupons",
   partner: "Vender",
 };
 

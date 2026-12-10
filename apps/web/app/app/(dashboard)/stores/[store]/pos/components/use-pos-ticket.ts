@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import type { PublicMenu } from "@react-menu/contracts";
+import type { CouponTerms, ManualDiscountInput, PublicMenu } from "@react-menu/contracts";
+import { couponDiscount, manualDiscountAmount, orderTotals } from "@/lib/discounts";
 import { rebuildLine, type CustomizedLine } from "@/lib/item-customization";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { readTicket, saveTicket } from "@/lib/pos-ticket-storage";
@@ -23,6 +24,9 @@ export function usePosTicket({
 }) {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  /** A discount by hand and a coupon (checked by the API when applied; ADR 0029). Not when adding to an order. */
+  const [discount, setDiscount] = useState<ManualDiscountInput | null>(null);
+  const [coupon, setCoupon] = useState<CouponTerms | null>(null);
 
   const itemsById = useMemo(
     () => new Map((menu?.categories ?? []).flatMap((category) => category.items).map((item) => [item.id, item])),
@@ -44,6 +48,8 @@ export function usePosTicket({
     setLines([]);
     setCustomerName("");
     setCustomerPhone("");
+    setDiscount(null);
+    setCoupon(null);
   }, [setLines]);
 
   /**
@@ -129,6 +135,16 @@ export function usePosTicket({
         );
     });
 
+  /**
+   * The ticket's money, as the API will price it: the coupon off the items
+   * (only from its minimum on), then the discount by hand off the rest.
+   */
+  const discounted = !addingToId && (discount || coupon);
+  const couponMissing = coupon?.minSubtotal && total < coupon.minSubtotal ? coupon.minSubtotal - total : 0;
+  const couponOff = discounted && coupon && !couponMissing ? couponDiscount(coupon, total) : 0;
+  const manualOff = discounted && discount ? manualDiscountAmount(discount, total - couponOff) : 0;
+  const totals = orderTotals(total, couponOff, manualOff);
+
   return {
     lines,
     setLines,
@@ -140,7 +156,15 @@ export function usePosTicket({
     inTicket,
     leftFor,
     unitsElsewhere,
+    /** The items (what the ticket adds to an order, or the subtotal of a new one). */
     total,
+    /** A new order's money with its coupon and discount. */
+    totals,
+    couponMissing,
+    discount: addingToId ? null : discount,
+    setDiscount,
+    coupon: addingToId ? null : coupon,
+    setCoupon,
     count,
     addToTicket,
     saveLine,

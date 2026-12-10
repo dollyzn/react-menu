@@ -1,0 +1,110 @@
+"use client";
+
+import { BadgeDollarSign, Percent } from "lucide-react";
+import type { DiscountType } from "@react-menu/contracts";
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
+import MoneyInput from "@/components/ui/money-input";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { cn } from "@/lib/utils";
+
+/** The chosen side stands out (the toggle's own pressed shade is too faint here). */
+const PICKED =
+  "flex-1 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary";
+
+/** "%" or "R$": how a discount is counted. */
+export function DiscountTypeToggle({
+  value,
+  onChange,
+  disabled,
+  label = "Tipo de desconto",
+  className,
+}: {
+  value: DiscountType;
+  onChange: (type: DiscountType) => void;
+  disabled?: boolean;
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <ToggleGroup
+      aria-label={label}
+      variant="outline"
+      value={[value]}
+      onValueChange={(next: string[]) => next[0] && onChange(next[0] as DiscountType)}
+      disabled={disabled}
+      className={cn("w-full", className)}
+    >
+      <ToggleGroupItem value="percent" className={PICKED}>
+        <Percent /> Porcentagem
+      </ToggleGroupItem>
+      <ToggleGroupItem value="amount" className={PICKED}>
+        <BadgeDollarSign /> Valor em R$
+      </ToggleGroupItem>
+    </ToggleGroup>
+  );
+}
+
+/** A percentage typed with a comma ("12,5"); NaN while empty, for the form to refuse. */
+export function PercentInput({
+  id,
+  value,
+  onChange,
+  onBlur,
+  disabled,
+  invalid,
+  className,
+  placeholder = "10",
+  "aria-label": ariaLabel,
+}: {
+  "aria-label"?: string;
+  id?: string;
+  value: number;
+  onChange: (value: number) => void;
+  onBlur?: () => void;
+  disabled?: boolean;
+  invalid?: boolean;
+  className?: string;
+  placeholder?: string;
+}) {
+  return (
+    <InputGroup className={className}>
+      <InputGroupInput
+        id={id}
+        inputMode="decimal"
+        placeholder={placeholder}
+        value={Number.isFinite(value) ? String(value).replace(".", ",") : ""}
+        onChange={(event) => {
+          const text = event.target.value.replace(",", ".").replace(/[^\d.]/g, "");
+          onChange(text === "" ? Number.NaN : Number(text));
+        }}
+        onBlur={onBlur}
+        disabled={disabled}
+        aria-invalid={invalid}
+        aria-label={ariaLabel}
+      />
+      <InputGroupAddon align="inline-end">
+        <InputGroupText>%</InputGroupText>
+      </InputGroupAddon>
+    </InputGroup>
+  );
+}
+
+/** The discount's value, as a percentage or in R$ by `type`. */
+export function DiscountValueInput({
+  type,
+  ...props
+}: {
+  type: DiscountType;
+  "aria-label"?: string;
+  id?: string;
+  value: number;
+  onChange: (value: number) => void;
+  onBlur?: () => void;
+  disabled?: boolean;
+  invalid?: boolean;
+  className?: string;
+}) {
+  if (type === "percent") return <PercentInput {...props} />;
+  const { invalid, value, ...rest } = props;
+  return <MoneyInput {...rest} value={Number.isFinite(value) ? value : 0} aria-invalid={invalid} />;
+}

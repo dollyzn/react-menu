@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import type { CounterPaymentMethod, Order } from "@react-menu/contracts";
+import type { CounterPaymentMethod, ManualDiscountInput, Order } from "@react-menu/contracts";
 import type { UnpaidConfirm } from "@/components/app/payments/send-unpaid-dialog";
 import { paidWith } from "@/components/app/payments/counter-methods";
 import { linesInput, POS_TOAST, type TicketLine } from "@/components/app/pos/ticket-lines";
@@ -44,8 +44,12 @@ export function usePosSend({
     lines: TicketLine[];
     customerName: string;
     customerPhone: string;
+    /** What the order costs: with the coupon and the discount for a new order, the items when adding. */
     total: number;
     count: number;
+    /** A new order's coupon and discount by hand (the API prices them again). */
+    couponCode: string | null;
+    discount: ManualDiscountInput | null;
     /** Lines and customer gone (the ticket went as a new order). */
     emptyTicket: () => void;
     /** Only the lines gone (they went into an order; the customer fields stay as they were). */
@@ -63,7 +67,7 @@ export function usePosSend({
   closeTicket: () => void;
 }) {
   const router = useRouter();
-  const { lines, customerName, customerPhone, total, count, emptyTicket, clearLines } = ticket;
+  const { lines, customerName, customerPhone, total, count, emptyTicket, clearLines, couponCode, discount } = ticket;
   const [createOrder, { isLoading: creating }] = useCreatePosOrderMutation();
   const [addItems, { isLoading: adding }] = useAddOrderItemsMutation();
   const [markPayLater] = useMarkPayLaterMutation();
@@ -116,7 +120,11 @@ export function usePosSend({
       // "Pagar depois" asks who to charge in its dialog.
       customer: who ?? { name: customerName.trim() || "Balcão", phone: customerPhone || undefined },
       // Paid as it was sent (cash, Pix, credit, debit); left out: received later.
-      ...(counterMethod ? { counterMethod } : {}),
+      // With a discount, `amount` is the total the cashier showed: the API
+      // refuses another (409 E_AMOUNT_CHANGED), e.g. a coupon that changed.
+      ...(counterMethod ? { counterMethod, ...((couponCode || discount) && { amount: total }) } : {}),
+      ...(couponCode ? { couponCode } : {}),
+      ...(discount ? { discount } : {}),
       // Charged on the card machine next: the store may hold it from the kitchen until approved.
       ...(payOnMachine ? { payOnMachine } : {}),
       // "Pagar depois" (fiado): handed over unpaid, settled another day.
@@ -188,6 +196,13 @@ export function usePosSend({
    * first send went through (same ticket, same key), so it says so.
    */
   const sendFailed = (error: unknown, { scope, adding }: { scope: string; adding: boolean }) => {
+    if (errorCode(error) === "E_AMOUNT_CHANGED" && !adding) {
+      toast.error(getErrorMessage(error, "O total mudou."), {
+        ...POS_TOAST,
+        description: "Os preços ou o desconto mudaram: aplique o desconto de novo e confira a comanda.",
+      });
+      return;
+    }
     if (errorCode(error) === "E_IDEMPOTENCY_KEY_REUSED") {
       releaseIdempotencyKey(scope);
       resetTicket();
@@ -296,6 +311,17 @@ export function usePosSend({
       },
     });
 
+  /** A new order with nothing to pay (a courtesy): it goes paid, straight to the kitchen. */
+  const sendFree = async () => {
+    if (blocked || addTo) return;
+    try {
+      const order = await createFromTicket();
+      toast.success(`Pedido #${order.number} enviado · cortesia`, POS_TOAST);
+    } catch (error) {
+      sendFailed(error, { scope: `pos:${storeId}`, adding: false });
+    }
+  };
+
   /** The ticket's send buttons. Unpaid: adding to an order goes at once; a new order asks when it is paid. */
   const onSend = (method?: CounterPaymentMethod) => {
     if (method) return setPaying(method);
@@ -307,6 +333,7 @@ export function usePosSend({
   return {
     sending,
     send,
+    sendFree,
     onSend,
     sendAndCharge,
     paying: { open: paying !== null, close: () => setPaying(null), method: payingShown, total: payingTotal, owed: payingOwed, count: payingCount },

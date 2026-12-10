@@ -26,7 +26,9 @@ import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 import { getErrorMessage } from "@/utils/get-error-message";
 import { checkoutOptions } from "@/lib/payment-methods";
 import { useMenuWait } from "../../_lib/use-menu-wait";
+import { useQuotePublicOrderQuery } from "@/redux/features/discount/discountApi";
 import type { Step, Store } from "./cart";
+import { CouponField, QuoteBreakdown } from "./coupon-field";
 
 const CheckoutSchema = z.object({
   name: z.string().trim().min(2, "Como podemos te chamar?").max(80),
@@ -40,14 +42,25 @@ const CheckoutSchema = z.object({
 });
 type CheckoutValues = z.infer<typeof CheckoutSchema>;
 
+/** The bag as the API takes it (the order and its quote). */
+const orderLines = (lines: CartLine[]) =>
+  lines.map((line) => ({
+    itemId: line.itemId,
+    quantity: line.quantity,
+    ...lineAddonsInput(line.addons),
+    notes: line.notes || undefined,
+  }));
+
 /** Steps 2 and 3 share one form, so going back keeps what was typed. */
 export function CheckoutFlow({
   store,
   lines,
-  total,
+  total: bagTotal,
   step,
   onStep,
   onPlaced,
+  couponCode,
+  onCouponCodeChange,
 }: {
   store: Store;
   lines: CartLine[];
@@ -55,6 +68,9 @@ export function CheckoutFlow({
   step: "details" | "review";
   onStep: (step: Step) => void;
   onPlaced: (order: { number: number }) => void;
+  /** Kept by the bag, so going back and forth keeps it. */
+  couponCode: string | null;
+  onCouponCodeChange: (code: string | null) => void;
 }) {
   const router = useRouter();
   const dispatch = useAppDispatch();
@@ -79,6 +95,19 @@ export function CheckoutFlow({
     },
   });
 
+  const [name, phone] = useWatch({ control: form.control, name: ["name", "phone"] });
+  // With a coupon, the API prices the bag as the order will be (its rules
+  // need the phone: per customer, first order).
+  const quoteInput = { lines: orderLines(lines), couponCode: couponCode ?? undefined, phone: phone.replace(/\D/g, "") || undefined };
+  const quoted = useQuotePublicOrderQuery(
+    { slug: store.slug, input: quoteInput },
+    { skip: !couponCode || step !== "review" }
+  );
+  // A coupon that doesn't apply (any more) is not sent: the order goes at the bag's price.
+  const quote = couponCode && !quoted.isError ? quoted.currentData : undefined;
+  const couponApplies = Boolean(quote?.coupon);
+  const total = quote?.total ?? bagTotal;
+
   const continueToReview = async () => {
     if (await form.trigger(["name", "phone"])) onStep("review");
   };
@@ -91,12 +120,8 @@ export function CheckoutFlow({
       paymentMethod: values.paymentMethod,
       notes: values.notes || undefined,
       ...(notices && { whatsappOptIn: true }),
-      lines: lines.map((line) => ({
-        itemId: line.itemId,
-        quantity: line.quantity,
-        ...lineAddonsInput(line.addons),
-        notes: line.notes || undefined,
-      })),
+      ...(couponApplies && couponCode && { couponCode }),
+      lines: orderLines(lines),
     };
     // Same order, same key: tapping again after a dropped connection (or
     // reopening the app) returns the order that may already exist.
@@ -127,6 +152,12 @@ export function CheckoutFlow({
       dispatch(clearCart());
       router.push(`/pedido/${order.publicToken}`);
     } catch (err) {
+      // The coupon ran out (or the bag changed) meanwhile: the field says why, the order waits.
+      if ((err as { data?: { code?: string } }).data?.code?.startsWith("E_COUPON")) {
+        quoted.refetch();
+        setError("O cupom não vale mais para este pedido. Remova o cupom ou veja o motivo acima.");
+        return;
+      }
       setError(
         isConnectionError(err)
           ? "A conexão caiu antes da confirmação. Toque em enviar de novo: se o pedido já chegou, ele não será duplicado."
@@ -136,8 +167,6 @@ export function CheckoutFlow({
       router.refresh();
     }
   };
-
-  const [name, phone] = useWatch({ control: form.control, name: ["name", "phone"] });
 
   return (
     <form onSubmit={form.handleSubmit(submit)} className="flex flex-col">
@@ -223,6 +252,20 @@ export function CheckoutFlow({
                 : `fica pronto em cerca de ${wait.minutes} min${wait.live ? ", pela fila da cozinha agora" : ""}`}
             </p>
           </section>
+
+          <div className="flex flex-col gap-3">
+            <CouponField
+              code={couponCode}
+              onCodeChange={(code) => {
+                setError(null);
+                onCouponCodeChange(code);
+              }}
+              quote={quote}
+              error={quoted.error}
+              checking={quoted.isFetching}
+            />
+            {quote && <QuoteBreakdown quote={quote} />}
+          </div>
 
           <FieldSet>
             <FieldLegend variant="label">Como você prefere pagar?</FieldLegend>

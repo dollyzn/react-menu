@@ -23,12 +23,20 @@ const Schema = z.object({
   counterPaymentEnabled: z.boolean(),
   inventoryEnabled: z.boolean(),
   kitchenBatchLookahead: z.number().int().min(0).max(5),
+  attendantDiscountLimit: z.number().int().min(0).max(100),
 });
 type Values = z.infer<typeof Schema>;
 
 const LOOKAHEAD_ITEMS = [
   { value: "0", label: "Desligado: ordem de chegada" },
   ...[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: `Até ${n} pedido${n > 1 ? "s" : ""} à frente` })),
+];
+
+/** How much attendants give by hand at the POS and on the board (ADR 0029); managers have no limit. */
+const DISCOUNT_LIMIT_ITEMS = [
+  { value: "0", label: "Só gerentes dão desconto" },
+  ...[5, 10, 15, 20, 30, 50].map((n) => ({ value: String(n), label: `Até ${n}% do pedido` })),
+  { value: "100", label: "Sem limite" },
 ];
 
 const toForm = (store: Store): Values => ({
@@ -39,9 +47,10 @@ const toForm = (store: Store): Values => ({
   counterPaymentEnabled: store.counterPaymentEnabled ?? true,
   inventoryEnabled: store.inventoryEnabled ?? false,
   kitchenBatchLookahead: store.kitchenBatchLookahead ?? 3,
+  attendantDiscountLimit: store.attendantDiscountLimit ?? 10,
 });
 
-/** How orders flow: pickup time and frying, stalled orders, paying at the counter, stock and the kitchen's batching. */
+/** How orders flow: pickup time and frying, stalled orders, paying at the counter, stock, attendants' discounts and the kitchen's batching. */
 export function StoreOperationCard({ store }: { store: Store }) {
   const [save, { isLoading }] = useSaveStore();
   const form = useForm<Values>({ resolver: zodResolver(Schema), defaultValues: toForm(store) });
@@ -193,6 +202,42 @@ export function StoreOperationCard({ store }: { store: Store }) {
                   <Switch id="store-inventory" checked={field.value} onCheckedChange={field.onChange} disabled={busy} />
                 </Field>
               )}
+            />
+            <Controller
+              name="attendantDiscountLimit"
+              control={form.control}
+              render={({ field }) => {
+                const items = DISCOUNT_LIMIT_ITEMS.some((item) => item.value === String(field.value))
+                  ? DISCOUNT_LIMIT_ITEMS
+                  : [...DISCOUNT_LIMIT_ITEMS, { value: String(field.value), label: `Até ${field.value}% do pedido` }];
+                return (
+                  <Field orientation="responsive">
+                    <FieldContent>
+                      <FieldLabel htmlFor="store-discount-limit">Desconto dado por atendentes</FieldLabel>
+                      <FieldDescription>
+                        Quanto um atendente pode tirar à mão no PDV e no quadro de pedidos. Gerentes dão qualquer valor.
+                      </FieldDescription>
+                    </FieldContent>
+                    <Select
+                      items={items}
+                      value={String(field.value)}
+                      onValueChange={(value) => field.onChange(Number(value))}
+                      disabled={busy}
+                    >
+                      <SelectTrigger id="store-discount-limit" className="w-full sm:w-60 sm:shrink-0">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {items.map((item) => (
+                          <SelectItem key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                );
+              }}
             />
             <FieldSeparator />
             <Controller

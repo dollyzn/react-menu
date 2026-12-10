@@ -6,6 +6,7 @@ import { Plus, SlidersHorizontal, UtensilsCrossed } from "lucide-react";
 import type { PublicMenuItem } from "@react-menu/contracts";
 import { stockHint } from "@/lib/stock";
 import { formatCurrencyBRL } from "@/utils/string";
+import { PromoPrice } from "@/components/app/discounts/promo-price";
 import { cn } from "@/lib/utils";
 
 /** Per-category color (identity, not status: raw palette on purpose): a dot on the section header and the cards' left edge. */
@@ -49,7 +50,7 @@ export function ProductCard({
       whileTap={{ scale: 0.97 }}
       disabled={!canAdd}
       onClick={onAdd}
-      aria-label={`${item.name} ${price}${quantity ? `, ${quantity} na comanda` : ""}${hint ? `, ${hint.toLowerCase()}` : ""}`}
+      aria-label={`${item.name} ${price}${item.promotion && item.isAvailable ? `, promoção ${item.promotion.label}` : ""}${quantity ? `, ${quantity} na comanda` : ""}${hint ? `, ${hint.toLowerCase()}` : ""}`}
       className={cn(
         "group flex items-center gap-3 rounded-xl border border-l-4 bg-card p-2 pr-3 text-left transition-all outline-none hover:border-primary/50 hover:shadow-sm focus-visible:ring-3 focus-visible:ring-ring/50",
         accent,
@@ -89,7 +90,21 @@ export function ProductCard({
         <span className="line-clamp-2 text-sm leading-tight font-medium">{item.name}</span>
         {/* Wraps instead of squeezing: on a narrow card the stock badge goes below. */}
         <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-          <span className="shrink-0 font-semibold whitespace-nowrap text-primary">{price}</span>
+          {item.isAvailable ? (
+            <PromoPrice
+              price={item.price}
+              listPrice={item.listPrice}
+              className="shrink-0 whitespace-nowrap"
+              priceClassName="font-semibold text-primary"
+            />
+          ) : (
+            <span className="shrink-0 font-semibold whitespace-nowrap text-primary">{price}</span>
+          )}
+          {item.promotion && item.isAvailable && (
+            <span className="shrink-0 rounded-full bg-destructive/10 px-1.5 py-0.5 text-[11px] leading-tight font-semibold whitespace-nowrap text-destructive">
+              {item.promotion.label}
+            </span>
+          )}
           {(item.addons.length > 0 || item.optionGroups.length > 0) && (
             <SlidersHorizontal aria-hidden className="size-3.5 shrink-0 text-muted-foreground">
               <title>Tem adicionais</title>

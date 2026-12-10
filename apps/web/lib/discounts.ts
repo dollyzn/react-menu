@@ -1,0 +1,110 @@
+import type {
+  CouponTerms,
+  DiscountStatus,
+  DiscountType,
+  ManualDiscountInput,
+} from "@react-menu/contracts";
+import { formatCurrencyBRL } from "@/utils/string";
+import { formatPercent } from "@/lib/card-fee";
+
+/**
+ * Discounts as the screens show and preview them (ADR 0029). The math
+ * mirrors the API (`#discounts/coupons`, `#discounts/manual`), which prices
+ * the order and refuses a total that differs (409 `E_AMOUNT_CHANGED`).
+ */
+
+const cents = (value: number) => Math.round(value * 100);
+
+/** What a coupon takes off `subtotal`: percent capped by `maxDiscount`, never more than the subtotal. */
+export function couponDiscount(coupon: Pick<CouponTerms, "discountType" | "value" | "maxDiscount">, subtotal: number) {
+  let off = coupon.discountType === "percent" ? Math.round((cents(subtotal) * coupon.value) / 100) : cents(coupon.value);
+  if (coupon.maxDiscount !== null) off = Math.min(off, cents(coupon.maxDiscount));
+  return Math.min(off, Math.max(0, cents(subtotal))) / 100;
+}
+
+/** What a discount given by hand takes off `base` (what is left after the coupon). */
+export function manualDiscountAmount(input: Pick<ManualDiscountInput, "type" | "value">, base: number) {
+  const off = input.type === "percent" ? Math.round((cents(base) * input.value) / 100) : cents(input.value);
+  return Math.min(Math.max(0, off), Math.max(0, cents(base))) / 100;
+}
+
+/** The coupon off the subtotal, then the manual discount off what is left. */
+export function orderTotals(subtotal: number, couponOff: number, manualOff: number) {
+  const coupon = Math.min(cents(couponOff), cents(subtotal));
+  const manual = Math.min(cents(manualOff), cents(subtotal) - coupon);
+  return {
+    subtotal,
+    couponDiscount: coupon / 100,
+    manualDiscount: manual / 100,
+    total: (cents(subtotal) - coupon - manual) / 100,
+  };
+}
+
+/** The most an attendant may give by hand on `subtotal` (null: no limit, a manager). */
+export function attendantAllowance(subtotal: number, limitPercent: number) {
+  return Math.floor(cents(subtotal) * limitPercent) / 10000;
+}
+
+/** "20%" / "R$ 5,00". */
+export function discountValueLabel(type: DiscountType, value: number) {
+  return type === "percent" ? formatPercent(value) : formatCurrencyBRL(value);
+}
+
+/** A coupon in one line: "20% (até R$ 15,00) · pedidos a partir de R$ 40,00". */
+export function couponSummary(coupon: Pick<CouponTerms, "discountType" | "value" | "maxDiscount" | "minSubtotal">) {
+  const parts = [
+    `${discountValueLabel(coupon.discountType, coupon.value)} de desconto` +
+      (coupon.maxDiscount !== null && coupon.discountType === "percent"
+        ? ` (até ${formatCurrencyBRL(coupon.maxDiscount)})`
+        : ""),
+  ];
+  if (coupon.minSubtotal) parts.push(`pedidos a partir de ${formatCurrencyBRL(coupon.minSubtotal)}`);
+  return parts.join(" · ");
+}
+
+export const DISCOUNT_STATUS_LABELS: Record<DiscountStatus, string> = {
+  active: "Ativa",
+  scheduled: "Agendada",
+  paused: "Pausada",
+  ended: "Encerrada",
+};
+
+/** Coupons are masculine in Portuguese. */
+export const COUPON_STATUS_LABELS: Record<DiscountStatus, string> = {
+  active: "Ativo",
+  scheduled: "Agendado",
+  paused: "Pausado",
+  ended: "Encerrado",
+};
+
+/** Badge colors per status (status tokens, never raw palette classes). */
+export const DISCOUNT_STATUS_CLASS: Record<DiscountStatus, string> = {
+  active: "bg-success/10 text-success",
+  scheduled: "bg-primary/10 text-primary",
+  paused: "bg-warning/10 text-warning",
+  ended: "bg-muted text-muted-foreground",
+};
+
+/** Quick reasons for a discount given by hand (the POS and the board). */
+export const DISCOUNT_REASONS = ["Cliente fiel", "Cortesia", "Pedido com problema", "Funcionário", "Erro de cobrança"];
+
+/** The coupon codes the API refuses, in the customer's words. */
+export function couponErrorMessage(error: unknown) {
+  // The API's errors carry their text in `error` (`app/exceptions/handler.ts`).
+  const data = (
+    error as { data?: { code?: string; error?: string; message?: string; details?: { missing?: number } } } | undefined
+  )?.data;
+  if (!data?.code?.startsWith("E_COUPON")) return null;
+  if (data.code === "E_COUPON_MIN_SUBTOTAL" && typeof data.details?.missing === "number") {
+    return `Faltam ${formatCurrencyBRL(data.details.missing)} para usar este cupom.`;
+  }
+  return data.error ?? data.message ?? "Este cupom não vale para este pedido.";
+}
+
+/** Codes as the API keeps them: capitals, letters, digits, - and _. */
+export const normalizeCouponCode = (value: string) =>
+  value
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "");

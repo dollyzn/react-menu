@@ -25,9 +25,17 @@ import { useGetPointConfigQuery } from "@/redux/features/point/pointApi";
 import { CategoryFilter } from "@/components/app/pos/category-filter";
 import { ProductGrid } from "./components/product-grid";
 import { Ticket } from "./components/ticket";
-import { POS_TOAST, ticketTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
+import { POS_TOAST, type TicketLine } from "@/components/app/pos/ticket-lines";
 import { usePosTicket } from "./components/use-pos-ticket";
 import { usePosSend } from "./components/use-pos-send";
+import type { TicketDiscounts } from "./components/ticket";
+import { DiscountDialog, type DiscountChoice } from "@/components/app/discounts/discount-dialog";
+import { linesInput } from "@/components/app/pos/ticket-lines";
+import { useStoreRole } from "@/hooks/use-store-role";
+import { formatPercent } from "@/lib/card-fee";
+import { couponErrorMessage } from "@/lib/discounts";
+import { useLazyQuotePosOrderQuery } from "@/redux/features/discount/discountApi";
+import { getErrorMessage } from "@/utils/get-error-message";
 
 /** Point of sale: staff build an order fast and send it to the kitchen. */
 export default function PosPage() {
@@ -77,12 +85,66 @@ export default function PosPage() {
     leftFor,
     unitsElsewhere,
     total,
+    totals,
+    couponMissing,
+    discount,
+    setDiscount,
+    coupon,
+    setCoupon,
     count,
     addToTicket,
     saveLine,
     changeQuantity,
     emptyTicket,
   } = usePosTicket({ storeId, menu, addingToId: addingTo });
+  /** What the ticket costs: a new order with its coupon and discount; when adding, its items. */
+  const ticketCost = addTo || addingTo ? total : totals.total;
+
+  /**
+   * "Desconto ou cupom" (ADR 0029): checked by the API's quote before it
+   * shows on the ticket (the coupon's rules, the attendant's limit); the
+   * order is priced again when sent.
+   */
+  const role = useStoreRole(storeId);
+  const [discounting, setDiscounting] = useState(false);
+  const [quoteTicket] = useLazyQuotePosOrderQuery();
+  const applyDiscount = async ({ discount: next, couponCode }: DiscountChoice) => {
+    if (!next && !couponCode) {
+      setDiscount(null);
+      setCoupon(null);
+      return null;
+    }
+    try {
+      const quote = await quoteTicket({
+        storeId,
+        input: {
+          lines: linesInput(lines),
+          ...(couponCode && { couponCode }),
+          ...(next && { discount: next }),
+          ...(customerPhone && { phone: customerPhone.replace(/\D/g, "") }),
+        },
+      }).unwrap();
+      setDiscount(next);
+      setCoupon(quote.coupon);
+      return null;
+    } catch (error) {
+      return couponErrorMessage(error) ?? getErrorMessage(error, "Não foi possível aplicar o desconto.");
+    }
+  };
+  const ticketDiscounts: TicketDiscounts | null =
+    !addingTo && (discount || coupon)
+      ? {
+          subtotal: total,
+          coupon: coupon ? { code: coupon.code, off: totals.couponDiscount, missing: couponMissing } : null,
+          manual: discount
+            ? {
+                off: totals.manualDiscount,
+                label: discount.type === "percent" ? formatPercent(discount.value) : "",
+                reason: discount.reason ?? null,
+              }
+            : null,
+        }
+      : null;
   const [ticketOpen, setTicketOpen] = useState(false);
   // Mercado Pago Point: a machine on lets the ticket be charged right after it is sent.
   const { data: point } = useGetPointConfigQuery(storeId);
@@ -157,6 +219,7 @@ export default function PosPage() {
   const {
     sending,
     send,
+    sendFree,
     onSend,
     sendAndCharge,
     paying,
@@ -165,7 +228,18 @@ export default function PosPage() {
     closeChargingTicket,
   } = usePosSend({
     storeId,
-    ticket: { lines, customerName, customerPhone, total, count, emptyTicket, clearLines: () => setLines([]) },
+    ticket: {
+      lines,
+      customerName,
+      customerPhone,
+      total: ticketCost,
+      count,
+      emptyTicket,
+      clearLines: () => setLines([]),
+      // A coupon short of its minimum stays on the ticket but doesn't go.
+      couponCode: coupon && !couponMissing ? coupon.code : null,
+      discount,
+    },
     addTo,
     blocked,
     leaveAdding,
@@ -179,12 +253,19 @@ export default function PosPage() {
   const drawerLines = useLastValue(lines, () => ticketOpen);
   const drawerCustomerName = useLastValue(customerName, () => ticketOpen);
   const drawerCustomerPhone = useLastValue(customerPhone, () => ticketOpen);
+  const drawerTotal = useLastValue(ticketCost, () => ticketOpen);
+  const drawerDiscounts = useLastValue(ticketDiscounts, () => ticketOpen);
 
   const ticketProps = {
     storeId,
     lines,
     count,
-    total,
+    total: ticketCost,
+    discounts: ticketDiscounts,
+    onDiscount: addingTo ? undefined : () => setDiscounting(true),
+    onRemoveCoupon: () => setCoupon(null),
+    onRemoveDiscount: () => setDiscount(null),
+    onSendFree: () => void sendFree(),
     customerName,
     customerPhone,
     onCustomerName: setCustomerName,
@@ -276,7 +357,7 @@ export default function PosPage() {
               <span className="flex items-center gap-2">
                 <ReceiptText className="size-5" /> Comanda ({count})
               </span>
-              <AnimatedPrice value={total} className="font-semibold" />
+              <AnimatedPrice value={ticketCost} className="font-semibold" />
             </Button>
           </motion.div>
         )}
@@ -287,7 +368,8 @@ export default function PosPage() {
           {...ticketProps}
           lines={drawerLines}
           count={drawerLines.reduce((sum, line) => sum + line.quantity, 0)}
-          total={ticketTotal(drawerLines)}
+          total={drawerTotal}
+          discounts={drawerDiscounts}
           customerName={drawerCustomerName}
           customerPhone={drawerCustomerPhone}
           inModal
@@ -342,6 +424,19 @@ export default function PosPage() {
         busy={sending}
         error={null}
         onConfirm={(choice) => choice !== "machine" && void send(choice)}
+      />
+
+      <DiscountDialog
+        open={discounting}
+        onOpenChange={setDiscounting}
+        title="Desconto ou cupom"
+        description="Vale para este pedido. O cupom sai primeiro; o desconto, do que sobrar."
+        subtotal={total}
+        initial={{ discount, couponCode: coupon?.code ?? null }}
+        coupon={coupon}
+        allowCoupon
+        limitPercent={role === "manager" ? null : (store?.attendantDiscountLimit ?? 0)}
+        onApply={applyDiscount}
       />
 
       <PointChargeDialog
