@@ -164,10 +164,14 @@ export default class OrderService {
         }
       }
       await this.inventory.assertStock(store, stockLines(priced), trx)
-      // Paid as sent: what the cashier showed must still be the total.
-      if (input.counterMethod) assertExpected(total, input.expectedTotal)
+      // Paid as sent (or sent as a courtesy): what the cashier showed must still be the total.
+      if (input.counterMethod || input.expectedTotal !== undefined) {
+        assertExpected(total, input.expectedTotal)
+      }
 
-      const free = total <= 0
+      // Nothing to pay: paid at once and to the kitchen. A partner's sale
+      // always waits for its machine (partners get no discounts, ADR 0024).
+      const free = total <= 0 && input.channel !== OrderChannel.PARTNER
       const flow = orderFlow(input, store, phone, free)
       // A partner's customers aren't the store's (ADR 0024).
       const customer =

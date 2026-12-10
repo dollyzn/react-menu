@@ -510,6 +510,14 @@ test.group('Discounts by hand', (group) => {
       .loginAs(attendant)
     changed.assertStatus(409)
     changed.assertBodyContains({ code: 'E_AMOUNT_CHANGED' })
+
+    // A courtesy (amount 0) that isn't free any more is refused, never sent unpaid.
+    const courtesy = await client
+      .post(`${base}/orders`)
+      .json({ ...ticket({ type: 'amount', value: 1 }), amount: 0 })
+      .loginAs(manager)
+    courtesy.assertStatus(409)
+    courtesy.assertBodyContains({ code: 'E_AMOUNT_CHANGED' })
   })
 
   test('a free order is paid as sent and goes to the kitchen', async ({ client, assert }) => {

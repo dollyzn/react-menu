@@ -69,6 +69,27 @@ test.group('promotions: when they run', () => {
     assert.isTrue(isRunning(promotion({ endsOn: '2026-12-08' }), lateNight))
   })
 
+  test('past midnight: the hours after it belong to the day it started', ({ assert }) => {
+    const night = promotion({ weekdays: [2], startTime: '22:00', endTime: '02:00' })
+    assert.isTrue(isRunning(night, tuesday.set({ hour: 23, minute: 0 })))
+    // Wednesday 01:00 is still Tuesday's promotion; Tuesday 01:00 is Monday's.
+    assert.isTrue(isRunning(night, tuesday.plus({ days: 1 }).set({ hour: 1, minute: 0 })))
+    assert.isFalse(isRunning(night, tuesday.set({ hour: 1, minute: 0 })))
+    assert.isFalse(isRunning(night, tuesday.plus({ days: 1 }).set({ hour: 2, minute: 0 })))
+    assert.isFalse(isRunning(night, tuesday.set({ hour: 21, minute: 59 })))
+    // Until midnight.
+    const evening = promotion({ startTime: '18:00', endTime: '00:00' })
+    assert.isTrue(isRunning(evening, tuesday.set({ hour: 23, minute: 59 })))
+    assert.isFalse(isRunning(evening, tuesday.set({ hour: 0, minute: 0 })))
+    // Its last date counts by the day it started.
+    const lastNight = promotion({ startTime: '22:00', endTime: '02:00', endsOn: '2026-12-08' })
+    assert.isTrue(isRunning(lastNight, tuesday.plus({ days: 1 }).set({ hour: 1, minute: 0 })))
+    assert.equal(
+      promotionEndsAt(lastNight, tuesday.set({ hour: 23, minute: 0 }))?.toISO(),
+      tuesday.plus({ days: 1 }).set({ hour: 2, minute: 0, second: 0, millisecond: 0 }).toISO()
+    )
+  })
+
   test('never while paused', ({ assert }) => {
     assert.isFalse(isRunning(promotion({ pausedAt: tuesday }), tuesday))
   })
@@ -181,8 +202,12 @@ test.group('promotions: prices', () => {
       'E_INVALID_DISCOUNT'
     )
     assert.equal(
-      refusalOf(() => assertPromotionRule({ ...valid, startTime: '18:00', endTime: '15:00' })),
+      refusalOf(() => assertPromotionRule({ ...valid, startTime: '18:00', endTime: '18:00' })),
       'E_INVALID_PROMOTION'
+    )
+    // An end before the start goes past midnight.
+    assert.isUndefined(
+      refusalOf(() => assertPromotionRule({ ...valid, startTime: '22:00', endTime: '02:00' }))
     )
     assert.equal(
       refusalOf(() => assertPromotionRule({ ...valid, startTime: '18:00' })),

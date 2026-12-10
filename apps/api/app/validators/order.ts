@@ -105,7 +105,7 @@ const posOrderValidator = vine.create(
     couponCode: couponCode.clone().optional(),
     /** A discount by hand: attendants up to the store's limit. */
     discount: manualDiscount.clone().optional(),
-    /** With `counterMethod`: the total the cashier showed and took (409 if the API's differs). */
+    /** The total the cashier showed: taken with `counterMethod`, or 0 for a courtesy (409 if the API's differs). */
     amount: vine.number().min(0).max(999999.99).optional(),
   })
 )

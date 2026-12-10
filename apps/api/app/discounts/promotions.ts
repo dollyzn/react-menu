@@ -17,7 +17,7 @@ export type PromotionRule = {
   value: number
   /** 0 = Sunday … 6 = Saturday, like opening hours; null: every day. */
   weekdays: number[] | null
-  /** "HH:mm", end excluded; both null: all day. */
+  /** "HH:mm", end excluded (before the start: past midnight); both null: all day. */
   startTime: string | null
   endTime: string | null
   /** Business dates "YYYY-MM-DD", both included. */
@@ -38,17 +38,34 @@ export type PromotedPrice = {
 const local = (now: DateTime) => now.setZone(BUSINESS_TIMEZONE)
 const hhmm = (now: DateTime) => local(now).toFormat('HH:mm')
 
-/** Running now: not paused, inside its dates, on one of its days and inside its hours. */
+/**
+ * The day a moment belongs to for this promotion: today, or yesterday in
+ * the hours after midnight of a window that goes past it (22:00–02:00 at
+ * 01:00 is Friday's promotion on Saturday morning, like opening hours).
+ * Null when the moment is outside its hours.
+ */
+function promotionDay(promotion: Pick<PromotionRule, 'startTime' | 'endTime'>, now: DateTime) {
+  const today = local(now)
+  if (!promotion.startTime || !promotion.endTime) return today
+  const time = hhmm(now)
+  if (promotion.startTime < promotion.endTime) {
+    return time >= promotion.startTime && time < promotion.endTime ? today : null
+  }
+  // Past midnight (an end at 00:00 is midnight itself).
+  if (time >= promotion.startTime) return today
+  if (time < promotion.endTime) return today.minus({ days: 1 })
+  return null
+}
+
+/** Running now: not paused, inside its hours, on one of its days and inside its dates. */
 export function isRunning(promotion: PromotionRule, now: DateTime) {
   if (promotion.pausedAt) return false
-  const today = local(now).toISODate()!
-  if (promotion.startsOn && today < promotion.startsOn) return false
-  if (promotion.endsOn && today > promotion.endsOn) return false
-  if (promotion.weekdays && !promotion.weekdays.includes(local(now).weekday % 7)) return false
-  if (promotion.startTime && promotion.endTime) {
-    const time = hhmm(now)
-    if (time < promotion.startTime || time >= promotion.endTime) return false
-  }
+  const day = promotionDay(promotion, now)
+  if (!day) return false
+  const date = day.toISODate()!
+  if (promotion.startsOn && date < promotion.startsOn) return false
+  if (promotion.endsOn && date > promotion.endsOn) return false
+  if (promotion.weekdays && !promotion.weekdays.includes(day.weekday % 7)) return false
   return true
 }
 
@@ -104,14 +121,24 @@ export function promotionEndsAt(
   const candidates: DateTime[] = []
   if (promotion.startTime && promotion.endTime) {
     const [hour, minute] = promotion.endTime.split(':').map(Number)
-    candidates.push(today.set({ hour, minute, second: 0, millisecond: 0 }))
+    const end = today.set({ hour, minute, second: 0, millisecond: 0 })
+    // Past midnight and still before it: it ends tomorrow.
+    const overnight = promotion.startTime >= promotion.endTime && hhmm(now) >= promotion.startTime
+    candidates.push(overnight ? end.plus({ days: 1 }) : end)
   }
   if (promotion.endsOn) {
-    candidates.push(
-      DateTime.fromISO(promotion.endsOn, { zone: BUSINESS_TIMEZONE })
-        .plus({ days: 1 })
-        .startOf('day')
-    )
+    // Its last day's hours may go past midnight: they end on the next day.
+    const lastDay = DateTime.fromISO(promotion.endsOn, { zone: BUSINESS_TIMEZONE }).plus({
+      days: 1,
+    })
+    const overnight =
+      promotion.startTime && promotion.endTime && promotion.startTime >= promotion.endTime
+    if (overnight) {
+      const [hour, minute] = promotion.endTime!.split(':').map(Number)
+      candidates.push(lastDay.set({ hour, minute, second: 0, millisecond: 0 }))
+    } else {
+      candidates.push(lastDay.startOf('day'))
+    }
   }
   if (candidates.length === 0) return null
   return DateTime.min(...candidates)!
@@ -140,9 +167,10 @@ export function assertPromotionRule(rule: {
   if (Boolean(rule.startTime) !== Boolean(rule.endTime)) {
     throw new AppException('Informe o início e o fim do horário.', 422, 'E_INVALID_PROMOTION')
   }
-  if (rule.startTime && rule.endTime && rule.startTime >= rule.endTime) {
+  // An end before the start goes past midnight (22:00–02:00; 00:00 is midnight).
+  if (rule.startTime && rule.endTime && rule.startTime === rule.endTime) {
     throw new AppException(
-      'O horário da promoção precisa terminar depois de começar.',
+      'O horário da promoção precisa terminar em outra hora, não na mesma em que começa.',
       422,
       'E_INVALID_PROMOTION'
     )

@@ -20,6 +20,19 @@ import type { couponValidator } from '#validators/discount'
 
 export type CouponInput = Infer<typeof couponValidator>
 
+const CODE_TAKEN = () =>
+  new AppException('Já existe um cupom com este código.', 422, 'E_COUPON_CODE_TAKEN')
+
+/** Two saves of the same code at once: the unique index refuses the second, said as a taken code. */
+async function codeTakenOnRace<T>(write: Promise<T>) {
+  try {
+    return await write
+  } catch (error) {
+    if ((error as { code?: string }).code === '23505') throw CODE_TAKEN()
+    throw error
+  }
+}
+
 /**
  * A store's coupons (ADR 0029): managers create them, customers and
  * cashiers type them (`redeem`, inside the order's transaction, which
@@ -49,7 +62,9 @@ export default class CouponService {
   async create(storeId: string, input: CouponInput, actor: User) {
     const fields = this.fields(input)
     await this.assertFreeCode(storeId, fields.code)
-    const coupon = await Coupon.create({ ...fields, storeId, createdById: actor.id })
+    const coupon = await codeTakenOnRace(
+      Coupon.create({ ...fields, storeId, createdById: actor.id })
+    )
     return this.present(coupon, DateTime.now(), { uses: 0, discountTotal: 0 })
   }
 
@@ -59,7 +74,7 @@ export default class CouponService {
     const fields = this.fields(input)
     await this.assertFreeCode(storeId, fields.code, id)
     coupon.merge(fields)
-    await coupon.save()
+    await codeTakenOnRace(coupon.save())
     return await this.withUsage(coupon)
   }
 
@@ -134,7 +149,7 @@ export default class CouponService {
 
   private async assertFreeCode(storeId: string, code: string, exceptId?: string) {
     if (await this.repo.codeTakenInStore(storeId, code, exceptId)) {
-      throw new AppException('Já existe um cupom com este código.', 422, 'E_COUPON_CODE_TAKEN')
+      throw CODE_TAKEN()
     }
   }
 
