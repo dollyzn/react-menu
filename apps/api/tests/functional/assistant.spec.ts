@@ -26,6 +26,8 @@ import { connectStore } from '#tests/helpers/fake_whatsapp'
 import WhatsAppMessage from '#models/whatsapp_message'
 import WhatsAppAccount from '#models/whatsapp_account'
 import { TEMPLATES } from '#whatsapp/templates'
+import Coupon from '#models/coupon'
+import Promotion from '#models/promotion'
 
 type Chunk = Record<string, any>
 const today = () => DateTime.now().setZone('America/Sao_Paulo').toISODate()!
@@ -1456,5 +1458,156 @@ test.group('Store assistant', (group) => {
     const errors = denied.filter((chunk) => chunk.type === 'tool-output-error')
     assert.lengthOf(errors, 2)
     for (const chunk of errors) assert.include(chunk.errorText, 'Sem permissão')
+  })
+  test('promotions and coupons: listed, created and paused as the cards showed, managers only', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, attendant, coca, turns } = await setup()
+    const other = await createMenuStore()
+    const theirs = await Coupon.create({
+      storeId: other.store.id,
+      code: 'DELES',
+      discountType: 'percent',
+      value: 10,
+      firstOrderOnly: false,
+    })
+    const chat = (body: object, user = manager) =>
+      streamOf(client.post(`/api/v1/stores/${store.id}/assistant/chat`).json(body).loginAs(user))
+
+    // A promotion on a whole category and one item, weekdays in the afternoon.
+    turns.push([
+      ...say.tool('create_promotion', {
+        name: 'Tarde do pastel',
+        discountType: 'percent',
+        value: 20,
+        weekdays: [1, 2, 3, 4, 5],
+        startTime: '14:00',
+        endTime: '17:00',
+        categories: ['pastéis'],
+        itemIds: [coca.id],
+      }),
+    ])
+    const promo = ask('Cria 20% nos pastéis e na coca à tarde durante a semana')
+    const promoCard = await chat(promo)
+    const preview = promoCard.find((chunk) => chunk.type === 'data-approval')!.data
+    assert.equal(preview.kind, 'new_promotion')
+    assert.equal(preview.label, '-20%')
+    assert.equal(preview.when, 'Seg a Sex · 14:00–17:00')
+    assert.deepEqual(preview.categories, ['Pastéis'])
+    const carneRow = preview.items.find((row: any) => row.name === 'Pastel de Carne')
+    assert.deepEqual(carneRow, { name: 'Pastel de Carne', price: 15, promotedPrice: 12 })
+    assert.lengthOf(preview.items, 3)
+    await chat(answer(promo.id, promoCard, true))
+    const created = await Promotion.query()
+      .where('storeId', store.id)
+      .preload('items')
+      .firstOrFail()
+    assert.equal(created.name, 'Tarde do pastel')
+    assert.deepEqual(created.weekdays, [1, 2, 3, 4, 5])
+    assert.deepEqual(
+      created.items.map((item) => item.id),
+      [coca.id]
+    )
+
+    // A category that isn't there is told to the model, with the real ones.
+    turns.push([
+      ...say.tool('create_promotion', {
+        name: 'Doces',
+        discountType: 'amount',
+        value: 2,
+        categories: ['Doces'],
+      }),
+    ])
+    const missing = await chat(ask('Promo nos doces'))
+    assert.isUndefined(missing.find((chunk) => chunk.type === 'data-approval'))
+    assert.include(
+      missing.find((chunk) => chunk.type === 'tool-output-error')?.errorText,
+      'Não achei a categoria "Doces"'
+    )
+
+    // A coupon: the card sums it up; the code is kept in capitals.
+    turns.push([
+      ...say.tool('create_coupon', {
+        code: 'bemvindo10',
+        discountType: 'percent',
+        value: 10,
+        maxDiscount: 8,
+        minSubtotal: 30,
+        firstOrderOnly: true,
+      }),
+    ])
+    const couponAsk = ask('Cria um cupom de boas-vindas')
+    const couponCard = await chat(couponAsk)
+    const couponPreview = couponCard.find((chunk) => chunk.type === 'data-approval')!.data
+    assert.equal(couponPreview.code, 'BEMVINDO10')
+    assert.equal(couponPreview.off, '10% de desconto (até R$\u00a08,00)')
+    assert.deepEqual(couponPreview.rules, [
+      'pedido mínimo de R$\u00a030,00',
+      'só no primeiro pedido',
+    ])
+    await chat(answer(couponAsk.id, couponCard, true))
+    const coupon = await Coupon.findByOrFail({ storeId: store.id, code: 'BEMVINDO10' })
+    assert.equal(coupon.createdById, manager.id)
+
+    // The same code again is refused before any card.
+    turns.push([
+      ...say.tool('create_coupon', { code: 'BEMVINDO10', discountType: 'amount', value: 5 }),
+    ])
+    const taken = await chat(ask('De novo'))
+    assert.include(
+      taken.find((chunk) => chunk.type === 'tool-output-error')?.errorText,
+      'Já existe um cupom BEMVINDO10'
+    )
+
+    // Listed with the ones on first, then paused.
+    turns.push([...say.tool('discounts', {})])
+    const listed = outputsByTool(await chat(ask('Quais promoções e cupons tenho?'))).get(
+      'discounts'
+    )
+    assert.deepEqual(
+      listed.promotions.map((row: any) => [row.name, row.status, row.when]),
+      [['Tarde do pastel', 'active', 'Seg a Sex · 14:00–17:00']]
+    )
+    assert.deepEqual(
+      listed.coupons.map((row: any) => [row.code, row.uses]),
+      [['BEMVINDO10', 0]]
+    )
+    assert.notInclude(JSON.stringify(listed), 'DELES')
+
+    turns.push([...say.tool('pause_discount', { kind: 'coupon', id: coupon.id, paused: true })])
+    const pause = ask('Pausa o cupom')
+    const pauseCard = await chat(pause)
+    const pausePreview = pauseCard.find((chunk) => chunk.type === 'data-approval')!.data
+    assert.deepEqual(
+      [pausePreview.kind, pausePreview.name, pausePreview.paused],
+      ['pause_discount', 'BEMVINDO10', true]
+    )
+    await chat(answer(pause.id, pauseCard, true))
+    await coupon.refresh()
+    assert.isNotNull(coupon.pausedAt)
+
+    // Another store's coupon reads as not found.
+    turns.push([...say.tool('pause_discount', { kind: 'coupon', id: theirs.id, paused: true })])
+    const foreign = await chat(ask('Pausa o DELES'))
+    assert.isUndefined(foreign.find((chunk) => chunk.type === 'data-approval'))
+    assert.include(
+      foreign.find((chunk) => chunk.type === 'tool-output-error')?.errorText,
+      'Não achei o cupom'
+    )
+    await theirs.refresh()
+    assert.isNull(theirs.pausedAt)
+
+    // Promotions and coupons are the managers'.
+    turns.push([
+      ...say.tool('discounts', {}),
+      ...say.tool('create_coupon', { code: 'ATENDE', discountType: 'amount', value: 5 }),
+    ])
+    const denied = await chat(ask('Cria um cupom'), attendant)
+    assert.isUndefined(denied.find((chunk) => chunk.type === 'data-approval'))
+    const errors = denied.filter((chunk) => chunk.type === 'tool-output-error')
+    assert.lengthOf(errors, 2)
+    for (const chunk of errors) assert.include(chunk.errorText, 'Sem permissão')
+    assert.isNull(await Coupon.findBy({ storeId: store.id, code: 'ATENDE' }))
   })
 })

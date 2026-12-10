@@ -67,6 +67,14 @@ export default class CategoryRepository {
     return await this.query({ client: trx }).where('store_id', storeId).whereIn('id', ids)
   }
 
+  /** Every category of the store with its items' names and prices (the assistant matches them by name). */
+  async allWithItemsInStore(storeId: string) {
+    return await this.query()
+      .where('store_id', storeId)
+      .preload('items', (items) => items.select('id', 'name', 'price', 'category_id'))
+      .orderBy('order', 'asc')
+  }
+
   /** Puts the store's categories in the order of `ids` (all of them, once each). */
   async reorderInStore(storeId: string, ids: number[], trx: TransactionClientContract) {
     await applyOrder(this.query().where('store_id', storeId), ids, trx)

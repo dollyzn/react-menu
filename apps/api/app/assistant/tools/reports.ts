@@ -29,7 +29,7 @@ const salesSummaryInput = vine.create(vine.object({ from: isoDate, to: isoDate }
 export const salesSummary: ToolDefinition = {
   name: 'sales_summary',
   description:
-    'Relatório de vendas da loja num período de dias (inclusive): faturamento, pedidos, ticket médio, itens vendidos, cancelados, comparação com o período anterior de mesmo tamanho, vendas por dia e por hora, mais vendidos, adicionais, formas de pagamento e canais (online e PDV). Use para perguntas sobre vendas, faturamento, horário de pico e mais vendidos.',
+    'Relatório de vendas da loja num período de dias (inclusive): faturamento, pedidos, ticket médio, itens vendidos, cancelados, comparação com o período anterior de mesmo tamanho, vendas por dia e por hora, mais vendidos, adicionais, formas de pagamento, canais (online e PDV) e descontos dados (cupons, à mão e promoções, por cupom e por promoção). Use para perguntas sobre vendas, faturamento, horário de pico, mais vendidos e quanto se deu de desconto.',
   inputSchema: object(
     {
       from: dateField('Primeiro dia do período (AAAA-MM-DD, fuso da loja).'),
@@ -58,6 +58,7 @@ export const salesSummary: ToolDefinition = {
         revenue,
       })),
       channels: report.channels,
+      discounts: report.discounts,
     }
   },
 }
