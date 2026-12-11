@@ -108,8 +108,18 @@ connects without Meta, our templates read as approved, messages are only
 logged. The e2e run uses it, with two hooks: `GET /api/v1/__e2e/whatsapp/login-code?phone=`
 and `POST /api/v1/__e2e/whatsapp/inbound` (a customer's message).
 
-To try the real thing locally, expose the API with a tunnel and set
-`WHATSAPP_WEBHOOK_URL` to it; Meta must reach the override to accept it.
+To try the real thing locally, expose the API with a tunnel; Meta must
+reach the override to accept it:
+
+1. `cloudflared tunnel --url http://localhost:3333` (a quick tunnel: a new
+   `*.trycloudflare.com` address each time).
+2. Set `WHATSAPP_WEBHOOK_URL=https://<that address>/api/v1/webhooks/whatsapp`
+   in `apps/api/.env` (no spaces around the value) and restart the API.
+3. Point the store's WABA to it: `node ace whatsapp:webhook --store=<slug>`.
+
+The menu's picture is rendered by the web: the API fetches it from
+`WEB_INTERNAL_URL` (the web as the API reaches it; `http://web:3000` in
+Docker), else `FRONTEND_URL`, so `pnpm dev` needs nothing more.
 
 ## Test numbers and numbers the platform manages
 
@@ -146,13 +156,16 @@ shows it until a message is delivered again.
 ## Attendant (ADR 0030)
 
 Loja › WhatsApp › "Atendimento automático" answers the customers who write
-to the number: rules first (open or not, hours, the menu link, "meu
-pedido", a person), and with "Montar pedidos com IA" the store's assistant
+to the number: rules first (open or not, hours, the menu as a picture,
+"meu pedido", a person), and with "Montar pedidos com IA" the store's assistant
 model builds a cart the customer confirms by button; payment is on the
 tracking page. Audios are transcribed with the store's OpenAI key
 (`gpt-4o-mini-transcribe`), else its Google key; only the transcript is
 kept. Asking for a person pauses the bot on that conversation for 12 hours
-and notifies managers and attendants (Operação › Conversas resumes it).
+and notifies managers and attendants. Operação › Conversas is the inbox:
+staff read every conversation live and answer from the store's number
+(which also pauses the bot for 12 hours), send the menu card, and give the
+conversation back to the bot.
 
 Replies go inside the customer service window, so Meta doesn't charge
 them; the AI's tokens are charged to the store's own key, at most

@@ -107,3 +107,45 @@ review, for little more than a link to the menu gives.
   when asked for a person).
 - Tests: `tests/functional/whatsapp_attendant.spec.ts`,
   `tests/unit/whatsapp_attendant_*.spec.ts`, `apps/web/e2e/whatsapp-attendant.spec.ts`.
+
+## Addendum (2026-12-11): the menu as a picture, quick replies and the inbox
+
+- **The menu goes as a picture.** The link's preview read poorly in the
+  chat. The web renders the whole menu as one PNG (`/<slug>/cardapio.png`,
+  Satori, the same fonts and colors as the Open Graph image: the store's
+  banner and logo, today's highlights with photos, the categories in two
+  balanced columns, long ones across the width, current prices and
+  promotions), so every store gets it without design work. The API fetches
+  it (`WEB_INTERNAL_URL`, else `FRONTEND_URL`), uploads it to Meta as media
+  (`WhatsAppClient.uploadMedia`) and keeps the media id, the PNG's hash and
+  when it was checked on `whatsapp_accounts` (`WhatsAppMenuImageService`):
+  rendered again at most every 30 minutes, uploaded again only when it
+  changed or after 25 days (Meta keeps media 30). It goes as the image
+  header of the welcome and of the menu card (`cta_url` "Abrir
+  cardápio"), so it costs no extra message. If the picture can't be made,
+  the card goes without it.
+- **A professional, proactive attendant.** The prompt asks for short
+  answers that move toward the order (today's best sellers, promotions,
+  one question at a time, a complement offered once), never a link written
+  by the model: the menu only goes through the `enviar_cardapio` tool. The
+  model offers up to three quick replies (`sugerir_respostas`), sent as
+  reply buttons whose tap is read back as the customer's words (`say:<n>`).
+  A short greeting on first contact gets the welcome by rules, without an
+  AI turn.
+- **Answering from the panel.** Conversas is an inbox: the list (all,
+  unread, waiting for a person; search by name or phone), the thread with
+  both sides (customer, bot, staff with the person's name) and the
+  customer's panel (the window, the cart being built, their latest
+  orders). A person answers with text or the menu card
+  (`POST /conversations/:id/messages`, front of house, an Idempotency-Key
+  per message, kind `staff_reply`); answering pauses the bot for 12 hours,
+  like a hand-over, and 409 `E_WINDOW_CLOSED` once the window is over
+  (templates outside it stay out of scope). Outbound messages carry
+  `conversation_id` (and `sent_by_id`), conversations keep `last_message_at`,
+  `last_from` and `seen_at` (`POST /conversations/:id/seen`).
+- **Realtime without new pieces.** Every change to a conversation (a
+  message in, a reply out, a status from Meta, pause/resume) broadcasts
+  `conversation.changed` on the store's existing channel after the commit;
+  the panel refetches the list and the open conversation (rule 4), with a
+  60-second poll for a dropped stream.
+
