@@ -5,6 +5,7 @@ import type { WhatsAppLoginStep, WhatsAppNotice, WhatsAppTemplate } from "@react
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { WhatsAppText } from "@/components/app/whatsapp/whatsapp-text";
 
 const TEMPLATE_STATUS: Record<string, { label: string; tone: string }> = {
   APPROVED: { label: "Aprovado", tone: "bg-success/15 text-success" },
@@ -24,21 +25,6 @@ export function TemplateStatus({ template }: { template: Pick<WhatsAppTemplate, 
     <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap", status.tone)}>
       {status.label}
     </span>
-  );
-}
-
-/** WhatsApp's *bold* as <strong>; everything else as plain text (never HTML). */
-function WhatsAppText({ text }: { text: string }) {
-  return (
-    <>
-      {text.split(/(\*[^*\n]+\*)/g).map((part, index) =>
-        part.startsWith("*") && part.endsWith("*") && part.length > 2 ? (
-          <strong key={index}>{part.slice(1, -1)}</strong>
-        ) : (
-          <span key={index}>{part}</span>
-        )
-      )}
-    </>
   );
 }
 

@@ -42,24 +42,43 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   await expect.poll(async () => (await sentTo(page.request)).some((body) => body.includes("Ver cardápio"))).toBe(true);
   await inbound(page.request, store.slug, "quero falar com um atendente");
   await expect
-    .poll(async () => (await sentTo(page.request)).some((body) => body.includes("Chamei alguém da equipe")))
+    .poll(async () => (await sentTo(page.request)).some((body) => body.includes("chamei alguém da equipe")))
     .toBe(true);
 
-  // Conversas lists it waiting for someone; giving it back resumes the bot.
+  // Conversas: the inbox lists it waiting for someone and unread.
   await attendant.getByRole("link", { name: "Ver conversas" }).click();
   await expect(page).toHaveURL(/\/conversations$/);
-  await page.getByRole("button", { name: "Esperando alguém", exact: true }).click();
-  const row = page.getByRole("button", { name: /Cliente Zap/ });
+  const inbox = page.getByRole("region", { name: "Lista de conversas" });
+  await inbox.getByRole("button", { name: /^Esperando/ }).click();
+  await expect(page).toHaveURL(/filtro=esperando/);
+  const row = inbox.getByRole("button", { name: /Cliente Zap/ });
   await expect(row).toContainText("Esperando alguém");
+  await expect(row).toContainText("Não lida");
   await row.click();
+
+  // The thread shows both sides; opening it reads it.
   const conversation = page.getByRole("region", { name: "Conversa", exact: true });
   await expect(conversation.getByRole("heading", { name: "Cliente Zap" })).toBeVisible();
-  await expect(conversation.getByText("quero falar com um atendente")).toBeVisible();
-  await expect(conversation.getByRole("link", { name: "Responder no WhatsApp" })).toHaveAttribute(
+  const messages = conversation.getByRole("list", { name: "Mensagens" });
+  await expect(messages.getByText("quero falar com um atendente")).toBeVisible();
+  await expect(messages.getByText(/chamei alguém da equipe/)).toBeVisible();
+  await expect(row).not.toContainText("Não lida");
+
+  // A person answers from the panel, through the store's number.
+  await conversation.getByRole("textbox", { name: "Resposta ao cliente" }).fill("Oi! Aqui é da loja, já te ajudo.");
+  await conversation.getByRole("button", { name: "Enviar mensagem" }).click();
+  await expect(messages.getByText("Oi! Aqui é da loja, já te ajudo.")).toBeVisible();
+  await expect
+    .poll(async () => (await sentTo(page.request)).some((body) => body.includes("Aqui é da loja")))
+    .toBe(true);
+
+  // The customer's panel gives it back to the bot.
+  const details = page.getByRole("complementary", { name: "Dados do cliente" });
+  await expect(details.getByRole("link", { name: "Abrir no WhatsApp" })).toHaveAttribute(
     "href",
     `https://wa.me/${waId}`
   );
-  await conversation.getByRole("button", { name: "Devolver ao atendimento automático" }).click();
-  await expect(conversation.getByRole("button", { name: "Assumir a conversa" })).toBeVisible();
-  await expect(conversation.getByText("Atendimento automático", { exact: true })).toBeVisible();
+  await details.getByRole("button", { name: "Devolver ao automático" }).click();
+  await expect(details.getByRole("button", { name: "Assumir a conversa" })).toBeVisible();
+  await expect(conversation.getByText("Automático", { exact: true })).toBeVisible();
 });

@@ -1,0 +1,42 @@
+import { BUSINESS_TIMEZONE } from "@/lib/opening-hours";
+
+const TIME = new Intl.DateTimeFormat("pt-BR", { timeZone: BUSINESS_TIMEZONE, hour: "2-digit", minute: "2-digit" });
+const DAY_KEY = new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TIMEZONE, dateStyle: "short" });
+const SHORT_DATE = new Intl.DateTimeFormat("pt-BR", { timeZone: BUSINESS_TIMEZONE, day: "2-digit", month: "2-digit" });
+const LONG_DATE = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: BUSINESS_TIMEZONE,
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+});
+
+/** "14:05" in the store's time zone (the same on the server and in any browser). */
+export const timeOf = (iso: string) => TIME.format(new Date(iso));
+
+/** The business day of a moment ("2026-12-11"). */
+export const dayOf = (iso: string | number) => DAY_KEY.format(new Date(iso));
+
+const yesterday = (now: number) => dayOf(now - 86_400_000);
+
+/** The inbox's time: "14:05" today, "Ontem", else "09/12". */
+export function listTime(iso: string, now: number) {
+  const day = dayOf(iso);
+  if (day === dayOf(now)) return timeOf(iso);
+  if (day === yesterday(now)) return "Ontem";
+  return SHORT_DATE.format(new Date(iso));
+}
+
+/** The timeline's separators: "Hoje", "Ontem", "quarta-feira, 9 de dezembro". */
+export function dayLabel(iso: string, now: number) {
+  const day = dayOf(iso);
+  if (day === dayOf(now)) return "Hoje";
+  if (day === yesterday(now)) return "Ontem";
+  return LONG_DATE.format(new Date(iso));
+}
+
+/** "5 h 12 min" until a moment, for the 24-hour window. */
+export function timeLeft(iso: string, now: number) {
+  const minutes = Math.max(0, Math.round((new Date(iso).getTime() - now) / 60_000));
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
+}

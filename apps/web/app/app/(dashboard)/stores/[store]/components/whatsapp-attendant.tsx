@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Bot, Mic, MessagesSquare } from "lucide-react";
+import { Bot, ImageIcon, Mic, MessagesSquare } from "lucide-react";
 import type { WhatsAppConnection } from "@react-menu/contracts";
 import { buttonVariants } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -114,6 +114,21 @@ export function WhatsAppAttendantSection({
             {status.transcription
               ? `Áudios: ouvidos com a chave ${PROVIDER[status.transcription]} do assistente e respondidos como texto. O áudio não fica guardado.`
               : "Áudios: precisam de uma chave OpenAI ou Google na aba Assistente. Sem ela, o cliente recebe um pedido para escrever."}
+          </p>
+
+          <p className="flex gap-2 p-3 text-muted-foreground">
+            <ImageIcon className="mt-0.5 size-4 shrink-0" />
+            <span>
+              Cardápio: vai como uma imagem com os itens e preços de agora, feita a partir do cardápio da loja.{" "}
+              <a
+                href={status.menuImageUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-foreground underline-offset-4 hover:underline"
+              >
+                Ver a imagem
+              </a>
+            </span>
           </p>
 
           <dl className="grid grid-cols-2 gap-3 p-3">

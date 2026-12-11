@@ -7,10 +7,10 @@ import type { PublicMenu } from "@react-menu/contracts";
 import { serverAssetUrl } from "@/lib/server-api";
 
 export const OG_SIZE = { width: 1200, height: 630 };
-const BRAND = "#c46014";
+export const BRAND = "#c46014";
 
 /** As a PNG data URL: the image renderer doesn't read WebP, and fetching here avoids its network rules. */
-async function dataUrl(url: string | null, width: number, height: number, fit: "cover" | "contain") {
+export async function dataUrl(url: string | null, width: number, height: number, fit: "cover" | "contain") {
   if (!url) return null;
   try {
     const response = await fetch(serverAssetUrl(url), { cache: "no-store" });
@@ -25,7 +25,7 @@ async function dataUrl(url: string | null, width: number, height: number, fit: "
   }
 }
 
-const fonts = () =>
+export const fonts = () =>
   Promise.all(
     (["Regular", "Bold"] as const).map(async (weight) => ({
       name: "Geist",

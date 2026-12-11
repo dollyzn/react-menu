@@ -21,6 +21,7 @@ export const KIND: Record<WhatsAppMessageLog["kind"], string> = {
   login_code: "Código de acesso",
   login_reply: "Confirmação de acesso",
   chat_reply: "Resposta do atendimento",
+  staff_reply: "Resposta da equipe",
 };
 
 /** Each status the way WhatsApp shows it: a clock, one tick, two ticks, two colored ticks. */

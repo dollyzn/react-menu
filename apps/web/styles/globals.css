@@ -28,6 +28,8 @@
   --font-heading: var(--font-sans);
   /* Ingredient icons (kitchen, inventory): see lib/fonts.ts */
   --font-emoji: var(--font-noto-emoji), "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+  /* Customers' messages (Conversas): the system's emoji first, Noto where there is none */
+  --font-chat: var(--font-geist-sans), "Apple Color Emoji", "Segoe UI Emoji", var(--font-noto-emoji), sans-serif;
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
