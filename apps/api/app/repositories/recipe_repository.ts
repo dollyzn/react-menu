@@ -15,14 +15,20 @@ const KEYS = { item: 'item_id', addon: 'addon_id' } as const
  * checks), so reads by the owner's ids stay in its store.
  */
 export default class RecipeRepository {
-  /** The recipe rows of these items or add-ons. */
-  async rowsOf(
+  /** The recipe rows of these items or add-ons, with the store's ingredients only. */
+  async rowsInStore(
+    storeId: string,
     kind: 'item' | 'addon',
     ids: string[],
     trx?: TransactionClientContract
   ): Promise<RecipeRow[]> {
     if (ids.length === 0) return []
-    const rows = await (trx ?? db).from(TABLES[kind]).whereIn(KEYS[kind], ids)
+    const rows = await (trx ?? db)
+      .from(`${TABLES[kind]} as r`)
+      .join('ingredients as i', 'i.id', 'r.ingredient_id')
+      .where('i.store_id', storeId)
+      .whereIn(`r.${KEYS[kind]}`, ids)
+      .select('r.*')
     return rows.map((row) => ({
       ownerId: row[KEYS[kind]],
       ingredientId: Number(row.ingredient_id),

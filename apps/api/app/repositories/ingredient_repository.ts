@@ -23,6 +23,9 @@ export type IngredientListOptions = {
 const RECIPE_COUNT = `(select count(*) from item_ingredients r where r.ingredient_id = ingredients.id)
   + (select count(*) from addon_ingredients r where r.ingredient_id = ingredients.id)`
 
+/** Whether the ingredient has any stock movement: `$extras.has_history`. */
+const HAS_HISTORY = `exists (select 1 from stock_movements m where m.ingredient_id = ingredients.id)`
+
 export default class IngredientRepository {
   private query(options?: ModelAdapterOptions): ModelQueryBuilderContract<typeof Ingredient> {
     return Ingredient.query(options)
@@ -32,6 +35,7 @@ export default class IngredientRepository {
     const query = this.filtered(storeId, options.filters)
       .select('ingredients.*')
       .select(db.raw(`(${RECIPE_COUNT})::int as recipe_count`))
+      .select(db.raw(`(${HAS_HISTORY}) as has_history`))
     for (const { column, direction } of options.sort ?? []) query.orderBy(column, direction)
     return await query.orderBy('name', 'asc').paginate(options.page ?? 1, options.perPage ?? 10)
   }
@@ -116,7 +120,12 @@ export default class IngredientRepository {
     quantity: number,
     trx: TransactionClientContract
   ) {
-    await this.query({ client: trx }).where({ id, storeId }).increment('stock_quantity', quantity)
+    const changed: unknown = await trx
+      .from('ingredients')
+      .where({ id, store_id: storeId })
+      .increment('stock_quantity', quantity)
+    // Whether the ingredient was there to change (pg answers the row count).
+    return Number(Array.isArray(changed) ? changed[0] : changed) > 0
   }
 
   /**

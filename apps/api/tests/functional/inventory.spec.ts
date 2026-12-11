@@ -417,6 +417,28 @@ test.group('Inventory', (group) => {
     )
     assert.equal(counts.get('Carne moída'), 1)
     assert.equal(counts.get('Orégano'), 0)
+    const history = new Map(
+      list
+        .body()
+        .data.map((row: { name: string; hasHistory: boolean }) => [row.name, row.hasHistory])
+    )
+    assert.isFalse(history.get('Orégano'))
+
+    // Counted down to zero and in no recipe: its history is still in grams.
+    const sal = await client
+      .post(`/api/v1/stores/${store.id}/ingredients`)
+      .json({ name: 'Sal', unit: 'g', stockQuantity: 5 })
+      .loginAs(manager)
+    await client
+      .post(`/api/v1/stores/${store.id}/ingredients/${sal.body().data.id}/movements`)
+      .json({ type: 'adjustment', quantity: 0 })
+      .loginAs(manager)
+    const counted = await client
+      .put(`/api/v1/stores/${store.id}/ingredients/${sal.body().data.id}`)
+      .json({ unit: 'kg' })
+      .loginAs(manager)
+    counted.assertStatus(409)
+    counted.assertBodyContains({ code: 'E_UNIT_IN_USE' })
   })
 
   test("add-on recipes: each ingredient once, only the store's", async ({ client, assert }) => {

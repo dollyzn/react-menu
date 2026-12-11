@@ -46,18 +46,30 @@ test.group('Manual stock entries', () => {
     assert.isUndefined(refusalOf(entry(StockMovementType.WASTE, 500)))
     assert.equal(refusalOf(entry(StockMovementType.PURCHASE, 0)), 'E_INVALID_QUANTITY')
     assert.equal(refusalOf(entry(StockMovementType.WASTE, 0)), 'E_INVALID_QUANTITY')
+    // Less than three decimals keep: it would record nothing.
+    assert.equal(refusalOf(entry(StockMovementType.PURCHASE, 0.0004)), 'E_INVALID_QUANTITY')
     // A count of zero is a count.
     assert.isUndefined(refusalOf(entry(StockMovementType.ADJUSTMENT, 0)))
   })
 
-  test('the unit changes only with no stock and no recipe', ({ assert }) => {
-    assert.isUndefined(refusalOf(() => assertUnitChangeable({ unit: 'g', stockQuantity: 0 }, 0)))
+  test('the unit changes only with no stock, history or recipe', ({ assert }) => {
+    const NONE = { recipes: 0, hasHistory: false }
+    // Counted down to zero, out of every recipe: the history is still in grams.
     assert.equal(
-      refusalOf(() => assertUnitChangeable({ unit: 'g', stockQuantity: 0.001 }, 0)),
+      refusalOf(() =>
+        assertUnitChangeable({ unit: 'g', stockQuantity: 0 }, { ...NONE, hasHistory: true })
+      ),
+      'E_UNIT_IN_USE'
+    )
+    assert.isUndefined(refusalOf(() => assertUnitChangeable({ unit: 'g', stockQuantity: 0 }, NONE)))
+    assert.equal(
+      refusalOf(() => assertUnitChangeable({ unit: 'g', stockQuantity: 0.001 }, NONE)),
       'E_UNIT_IN_USE'
     )
     assert.equal(
-      refusalOf(() => assertUnitChangeable({ unit: 'g', stockQuantity: 0 }, 2)),
+      refusalOf(() =>
+        assertUnitChangeable({ unit: 'g', stockQuantity: 0 }, { ...NONE, recipes: 2 })
+      ),
       'E_UNIT_IN_USE'
     )
   })

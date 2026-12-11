@@ -26,7 +26,8 @@ export function assertMovement(
   entry: { type: StockMovementType; quantity: number },
   ingredient: { name: string; unit: string; stockQuantity: number }
 ) {
-  if (entry.type !== StockMovementType.ADJUSTMENT && entry.quantity <= 0) {
+  // Rounded like the stock: 0.0004 would be recorded as nothing.
+  if (entry.type !== StockMovementType.ADJUSTMENT && roundQuantity(entry.quantity) <= 0) {
     throw new AppException('Informe uma quantidade maior que zero.', 422, 'E_INVALID_QUANTITY')
   }
   if (
@@ -44,18 +45,20 @@ export function assertMovement(
 }
 
 /**
- * The unit gives the stock and every recipe their meaning (200 is grams of
- * a kilo): an ingredient with stock or in a recipe keeps it. Another unit is
- * another ingredient.
+ * The unit gives the stock, its history and every recipe their meaning (200
+ * is grams of a kilo; the forecast reads past consumption): an ingredient
+ * with any of them keeps it. Another unit is another ingredient.
  */
 export function assertUnitChangeable(
   ingredient: { unit: string; stockQuantity: number },
-  recipeCount: number
+  uses: { recipes: number; hasHistory: boolean }
 ) {
-  if (roundQuantity(ingredient.stockQuantity) === 0 && recipeCount === 0) return
+  const stock = roundQuantity(ingredient.stockQuantity) !== 0
+  const { recipes } = uses
+  if (!stock && !uses.hasHistory && recipes === 0) return
   const where = [
-    roundQuantity(ingredient.stockQuantity) !== 0 ? 'o estoque' : null,
-    recipeCount > 0 ? (recipeCount === 1 ? 'uma receita' : `${recipeCount} receitas`) : null,
+    stock ? 'o estoque' : uses.hasHistory ? 'o histórico' : null,
+    recipes > 0 ? (recipes === 1 ? 'uma receita' : `${recipes} receitas`) : null,
   ]
     .filter(Boolean)
     .join(' e ')

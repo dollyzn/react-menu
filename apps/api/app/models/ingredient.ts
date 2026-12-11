@@ -66,10 +66,15 @@ export default class Ingredient extends BaseModel {
    * how many recipes use it when the list counted them.
    */
   serializeExtras() {
-    const { pivot_quantity: quantity, recipe_count: recipeCount } = this.$extras
+    const {
+      pivot_quantity: quantity,
+      recipe_count: recipeCount,
+      has_history: hasHistory,
+    } = this.$extras
     return {
       ...(quantity === undefined ? {} : { quantity: Number(quantity) }),
       ...(recipeCount === undefined ? {} : { recipeCount: Number(recipeCount) }),
+      ...(hasHistory === undefined ? {} : { hasHistory: Boolean(hasHistory) }),
     }
   }
 }

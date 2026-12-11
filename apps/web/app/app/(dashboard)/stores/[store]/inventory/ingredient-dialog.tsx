@@ -80,7 +80,7 @@ function unitLock(ingredient: Ingredient | null | undefined) {
   if (!ingredient) return null;
   const recipes = ingredient.recipeCount ?? 0;
   const parts = [
-    ingredient.stockQuantity !== 0 ? "o estoque" : null,
+    ingredient.stockQuantity !== 0 ? "o estoque" : ingredient.hasHistory ? "o histórico" : null,
     recipes > 0 ? (recipes === 1 ? "uma receita" : `${recipes} receitas`) : null,
   ].filter(Boolean);
   if (parts.length === 0) return null;

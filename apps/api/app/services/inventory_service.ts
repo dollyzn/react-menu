@@ -131,7 +131,10 @@ export default class InventoryService {
           if (await this.repo.nameTakenInStore(storeId, data.name, id, trx)) throw nameTaken()
         }
         if (data.unit !== undefined && data.unit !== ingredient.unit) {
-          assertUnitChangeable(ingredient, await this.repo.recipeCount(id, trx))
+          assertUnitChangeable(ingredient, {
+            recipes: await this.repo.recipeCount(id, trx),
+            hasHistory: await this.stockMovements.anyInStore(storeId, id, trx),
+          })
         }
         // Badge parts left null stay automatic: they follow a rename.
         ingredient.merge(data)
@@ -262,12 +265,16 @@ export default class InventoryService {
    * Ingredient needs of order lines: item recipes × quantity plus add-on
    * recipes × the quantity of the line they belong to.
    */
-  async needsOf(lines: StockLine[], trx?: TransactionClientContract): Promise<Needs> {
+  async needsOf(
+    storeId: string,
+    lines: StockLine[],
+    trx?: TransactionClientContract
+  ): Promise<Needs> {
     const needs: Needs = new Map()
     const itemIds = [...new Set(lines.flatMap((line) => (line.itemId ? [line.itemId] : [])))]
     const addonIds = [...new Set(lines.flatMap((line) => line.addonIds))]
-    const itemRecipes = await this.recipes.rowsOf('item', itemIds, trx)
-    const addonRecipes = await this.recipes.rowsOf('addon', addonIds, trx)
+    const itemRecipes = await this.recipes.rowsInStore(storeId, 'item', itemIds, trx)
+    const addonRecipes = await this.recipes.rowsInStore(storeId, 'addon', addonIds, trx)
 
     const add = (ingredientId: number, quantity: number, itemId: string | null) => {
       const need = needs.get(ingredientId) ?? { quantity: 0, itemIds: new Set<string>() }
@@ -292,6 +299,7 @@ export default class InventoryService {
   async requirementsFor(order: Order, trx: TransactionClientContract) {
     const lines = await order.related('items').query().useTransaction(trx).preload('addons')
     return await this.needsOf(
+      order.storeId,
       lines.map((line) => ({
         itemId: line.itemId,
         addonIds: line.addons.flatMap((addon) => (addon.addonId ? [addon.addonId] : [])),
@@ -312,7 +320,7 @@ export default class InventoryService {
     trx: TransactionClientContract
   ) {
     if (!store.inventoryEnabled) return
-    const needs = await this.needsOf(lines, trx)
+    const needs = await this.needsOf(store.id, lines, trx)
     if (needs.size === 0) return
 
     for (const ingredient of await this.repo.lockInStore(store.id, [...needs.keys()], trx)) {
@@ -349,13 +357,17 @@ export default class InventoryService {
     trx: TransactionClientContract
   ) {
     if (!store.inventoryEnabled) return
-    await this.consume(order, await this.needsOf(lines, trx), trx)
+    await this.consume(order, await this.needsOf(store.id, lines, trx), trx)
   }
 
   /** Puts back what an order consumed (used when it is cancelled). */
   async reverseForOrder(order: Order, trx: TransactionClientContract) {
     if (!order.stockConsumedAt) return
-    for (const movement of await this.stockMovements.consumedByOrder(order.id, trx)) {
+    for (const movement of await this.stockMovements.consumedByOrderInStore(
+      order.storeId,
+      order.id,
+      trx
+    )) {
       await this.move(
         { id: movement.ingredientId, storeId: movement.storeId },
         StockMovementType.REVERSAL,
@@ -390,7 +402,8 @@ export default class InventoryService {
   ) {
     const quantity = roundQuantity(delta)
     if (quantity === 0) return
-    await this.repo.addStockInStore(ingredient.storeId, ingredient.id, quantity, trx)
+    // An ingredient gone meanwhile (deleted with its recipes): nothing to record.
+    if (!(await this.repo.addStockInStore(ingredient.storeId, ingredient.id, quantity, trx))) return
     await this.stockMovements.record(
       {
         storeId: ingredient.storeId,

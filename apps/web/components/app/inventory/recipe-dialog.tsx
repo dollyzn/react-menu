@@ -81,7 +81,12 @@ export function RecipeDialog({
 function RecipeLoader({ owner, onDone }: { owner: Owner; onDone: () => void }) {
   const { store: storeId } = useParams<{ store: string }>();
   const { data: ingredientsRes, isLoading: loadingIngredients } = useGetIngredientsQuery(storeListPrefetchArg(storeId));
-  const { data: recipe, isLoading: loadingRecipe } = useGetRecipeQuery({ storeId, owner });
+  // Read again on every opening and waited for: the form copies it once, so a
+  // cached recipe from before the last save would be saved back over it.
+  const { data: recipe, isFetching: loadingRecipe } = useGetRecipeQuery(
+    { storeId, owner },
+    { refetchOnMountOrArgChange: true },
+  );
 
   if (loadingIngredients || loadingRecipe) return <Skeleton className="m-4 h-40" />;
   const ingredients = ingredientsRes?.data ?? [];

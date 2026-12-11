@@ -493,6 +493,8 @@ export type Ingredient = {
   quantity?: number;
   /** How many recipes (items and add-ons) use it; in the panel's list. */
   recipeCount?: number;
+  /** Whether it has any stock movement (its unit is then fixed); in the panel's list. */
+  hasHistory?: boolean;
   createdAt: string;
   updatedAt: string;
 };

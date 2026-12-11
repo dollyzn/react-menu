@@ -16,6 +16,16 @@ export default class StockMovementRepository {
     return await StockMovement.create(movement, { client: trx })
   }
 
+  /** Whether the ingredient has any history (its quantities are in its unit). */
+  async anyInStore(storeId: string, ingredientId: number, trx?: TransactionClientContract) {
+    const row = await (trx ?? db)
+      .from('stock_movements')
+      .where({ store_id: storeId, ingredient_id: ingredientId })
+      .select(db.raw('1'))
+      .first()
+    return Boolean(row)
+  }
+
   /** The ingredient's latest movements, with the order's number and who recorded it. */
   async recentInStore(storeId: string, ingredientId: number, limit = 50) {
     return await StockMovement.query()
@@ -28,9 +38,9 @@ export default class StockMovementRepository {
   }
 
   /** What an order consumed, in ingredient id order (the order stock writes lock rows in). */
-  async consumedByOrder(orderId: string, trx: TransactionClientContract) {
+  async consumedByOrderInStore(storeId: string, orderId: string, trx: TransactionClientContract) {
     return await StockMovement.query({ client: trx })
-      .where({ orderId, type: StockMovementType.CONSUMPTION })
+      .where({ storeId, orderId, type: StockMovementType.CONSUMPTION })
       .orderBy('ingredient_id')
       .orderBy('id')
   }
