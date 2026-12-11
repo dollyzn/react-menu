@@ -82,7 +82,8 @@ const MAX_STEPS = 8
 /** A voice note this size is ~4 minutes of WhatsApp's opus. */
 const MAX_AUDIO_BYTES = 1_000_000
 
-type Lease = { until: Date }
+/** The conversation's lease; `lost` once another turn took it over (this one ran past it). */
+type Lease = { until: Date; lost?: boolean }
 
 /** The model of the attendant's turns ("fake:…" in development, without a choice). */
 type AttendantModel = { id: string; model: LanguageModel; choice: AssistantModelChoice | null }
@@ -114,6 +115,13 @@ function inboundOf(message: InboundMessage): {
   }
   return { type: 'other', text: null, buttonId: null, mediaId: null }
 }
+
+/** The Idempotency-Key of the order placed from a cart version. */
+const orderKey = (conversation: WhatsAppConversation, version: number) =>
+  `whatsapp:${conversation.id}:${version}`
+
+/** Webhook message types the attendant neither answers nor shows. */
+const SILENT_TYPES = new Set(['reaction', 'system', 'ephemeral'])
 
 const firstName = (name: string | null) => name?.trim().split(/\s+/)[0] || null
 
@@ -182,6 +190,8 @@ export default class WhatsAppAttendantService {
    */
   async receive(account: WhatsAppAccount, message: InboundMessage, profileName?: string | null) {
     if (!account.attendantEnabled || !account.isUsable || !message.from) return null
+    // Reactions (and their removal) and system notices aren't the customer talking.
+    if (SILENT_TYPES.has(message.type)) return null
     const phone = phoneFromWaId(message.from)
     if (!phone) return null
     const inbound = inboundOf(message)
@@ -211,8 +221,17 @@ export default class WhatsAppAttendantService {
       .ignore()
       .returning('id')
     if (row) changedConversation(conversation)
-    // Meta delivered it again, or a person has the conversation.
-    if (!row || conversation.humanNow()) return null
+    if (conversation.humanNow()) return null
+    // Meta delivered it again: run the turn only if it was never answered
+    // (the dispatch failed after the insert, and the webhook answered 500).
+    if (!row) {
+      const pending = await db
+        .from('whatsapp_inbound_messages')
+        .where('wamid', message.id)
+        .where('status', InboundStatus.PENDING)
+        .first()
+      if (!pending) return null
+    }
 
     const { default: RunAttendantTurn } = await import('#jobs/run_attendant_turn')
     await RunAttendantTurn.afterMessage(conversation.id)
@@ -290,7 +309,7 @@ export default class WhatsAppAttendantService {
         const pending = await WhatsAppInboundMessage.query()
           .where({ conversationId, status: InboundStatus.PENDING })
           .orderBy('id')
-        if (pending.length === 0) break
+        if (pending.length === 0 || lease.lost) break
         await this.#answer(conversationId, pending, lease)
       }
     } finally {
@@ -368,6 +387,24 @@ export default class WhatsAppAttendantService {
       await this.#extend(conversationId, lease)
     }
     await flush()
+
+    // Ran past its lease: the turn that took it over answers these messages.
+    if (!(await this.#extend(conversationId, lease))) {
+      logger.warn(
+        { conversationId },
+        'WhatsApp attendant: a turn lost its lease; its answer is dropped'
+      )
+      return
+    }
+    // A person took the conversation while the turn ran (answered from the
+    // panel, or paused it): the bot keeps quiet.
+    // (Not this turn's own hand-over: its notice still goes.)
+    const now = await WhatsAppConversation.findOrFail(conversationId)
+    if (now.humanNow() && !conversation.humanNow()) {
+      await markAll(InboundStatus.IGNORED)
+      await conversation.save()
+      return
+    }
 
     // Handled before sending: a turn run again never answers twice (the
     // replies' dedup keys also come from these messages).
@@ -601,9 +638,19 @@ export default class WhatsAppAttendantService {
         // The customer is talking to the store on WhatsApp: the notices go there.
         whatsappOptIn: true,
       },
-      `whatsapp:${conversation.id}:${version}`
+      orderKey(conversation, version)
     )
     return placed
+  }
+
+  /** Whether the cart of `version` became an order. */
+  async placedVersion(store: Store, conversation: WhatsAppConversation, version: number) {
+    const order = await db
+      .from('orders')
+      .where({ store_id: store.id, idempotency_key: orderKey(conversation, version) })
+      .select('id')
+      .first()
+    return Boolean(order)
   }
 
   // ─── Hand-over ──────────────────────────────────────────────────────────
@@ -693,17 +740,28 @@ export default class WhatsAppAttendantService {
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
     })
-    const result = await generateText({
-      model: choice.model,
-      system: ATTENDANT_PROMPT,
-      messages: [...conversation.aiMessages, user],
-      tools: attendantTools(session),
-      stopWhen: stepCountIs(MAX_STEPS),
-      maxOutputTokens: 2000,
-      reasoning: 'low',
-      providerOptions: choice.choice ? this.models.providerOptions(choice.choice, 'fast') : {},
-      abortSignal: AbortSignal.timeout(90_000),
-    })
+    // The tools change the cart as the model goes: a failed turn puts it back,
+    // so the cart never holds what the customer was never told about.
+    const before = { cart: conversation.cart, cartVersion: conversation.cartVersion }
+    let result: Awaited<ReturnType<typeof generateText<ReturnType<typeof attendantTools>>>>
+    try {
+      result = await generateText({
+        model: choice.model,
+        system: ATTENDANT_PROMPT,
+        messages: [...conversation.aiMessages, user],
+        tools: attendantTools(session),
+        stopWhen: stepCountIs(MAX_STEPS),
+        maxOutputTokens: 2000,
+        reasoning: 'low',
+        providerOptions: choice.choice ? this.models.providerOptions(choice.choice, 'fast') : {},
+        abortSignal: AbortSignal.timeout(90_000),
+      })
+    } catch (error) {
+      conversation.merge(before)
+      // Nothing answered: it doesn't count toward the limits.
+      await usage.delete()
+      throw error
+    }
     const tokens = tokensOf(result.totalUsage)
     usage.merge({
       inputTokens: tokens.input,
@@ -744,13 +802,20 @@ export default class WhatsAppAttendantService {
     return changed(updated) ? { until } : null
   }
 
+  /** Holds the lease a while longer; false when another turn took it meanwhile. */
   async #extend(id: string, lease: Lease) {
+    if (lease.lost) return false
     const until = DateTime.now().plus({ seconds: BUSY_SECONDS }).toJSDate()
-    await db
+    const updated = await db
       .from('whatsapp_conversations')
       .where({ id, busy_until: lease.until })
       .update({ busy_until: until })
+    if (!changed(updated)) {
+      lease.lost = true
+      return false
+    }
     lease.until = until
+    return true
   }
 
   async #release(id: string, lease: Lease) {
@@ -978,7 +1043,7 @@ class Turn {
     if (sendMenu) out.push(await this.menu())
     if (summary) {
       if (said) out.push(text(said))
-      out.push(await this.summary())
+      out.push(...(await this.summary()))
     } else if (said) {
       out.push(...withQuickReplies(said, quickReplies))
     }
@@ -987,8 +1052,8 @@ class Turn {
   }
 
   /** The cart priced by the API with its buttons, or why it can't be ordered. */
-  private async summary(): Promise<Reply> {
-    if (this.conversation.cart.length === 0) return replies.emptyCart()
+  private async summary(): Promise<Reply[]> {
+    if (this.conversation.cart.length === 0) return [replies.emptyCart()]
     try {
       const reviewed = await this.service.review(this.store, this.conversation.cart)
       return cartSummary(
@@ -1001,7 +1066,7 @@ class Turn {
         this.conversation.cartVersion
       )
     } catch (error) {
-      if (error instanceof AppException || error instanceof CartError) return text(error.message)
+      if (error instanceof AppException || error instanceof CartError) return [text(error.message)]
       throw error
     }
   }
@@ -1052,7 +1117,12 @@ class Turn {
    */
   private async place(method: PayChoice, version: number): Promise<Reply[]> {
     const conversation = this.conversation
-    const again = version === conversation.cartVersion - 1 && conversation.cart.length === 0
+    // The version just before an empty cart is a replay only when it became an
+    // order (the cart was cancelled or emptied otherwise: the button is old).
+    const again =
+      version === conversation.cartVersion - 1 &&
+      conversation.cart.length === 0 &&
+      (await this.service.placedVersion(this.store, conversation, version))
     if (version !== conversation.cartVersion && !again) return [replies.staleButton()]
     if (!again && conversation.cart.length === 0) return [replies.emptyCart()]
     if (!this.service.payChoices(this.store).includes(method)) {

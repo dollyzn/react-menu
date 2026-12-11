@@ -220,7 +220,10 @@ export default class WhatsAppConversationService {
       .slice(0, 40)
     const dedupKey = `staff:${id}:${tag}`
     const repeated = await this.conversations.replyByKey(store.id, dedupKey)
-    if (repeated) return outboundMessage(repeated)
+    if (repeated) {
+      await this.messages.resumeStuck(repeated)
+      return outboundMessage(repeated)
+    }
 
     const conversation = await this.conversations.findInStore(store.id, id)
     const account = await WhatsAppAccount.findBy('storeId', store.id)

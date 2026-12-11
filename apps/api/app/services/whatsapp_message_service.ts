@@ -82,6 +82,9 @@ function paymentLabel(order: Order) {
  * once per `dedup_key`, then sent by `SendWhatsAppMessage`; Meta's status
  * webhooks update it.
  */
+/** A reply still queued this long after it was saved was never handed to Meta (the send times out first). */
+const STUCK_AFTER_SECONDS = 60
+
 @inject()
 export default class WhatsAppMessageService {
   constructor(
@@ -228,7 +231,11 @@ export default class WhatsAppMessageService {
       .onConflict('dedup_key')
       .ignore()
       .returning('id')
-    if (!row) return null
+    if (!row) {
+      const existing = await WhatsAppMessage.findBy('dedupKey', input.dedupKey)
+      if (existing) await this.resumeStuck(existing)
+      return existing
+    }
     const id = row.id ?? row
     try {
       await this.deliver(id)
@@ -238,6 +245,18 @@ export default class WhatsAppMessageService {
       logger.warn({ err: error, messageId: id }, 'WhatsApp reply left to the queue')
     }
     return await WhatsAppMessage.find(id)
+  }
+
+  /**
+   * A reply asked for again (same key). Still queued well after its own send
+   * would have ended: that process died before handing it to Meta, so the
+   * queue sends it.
+   */
+  async resumeStuck(message: WhatsAppMessage) {
+    if (message.status !== MessageStatus.QUEUED) return
+    if (message.createdAt > DateTime.now().minus({ seconds: STUCK_AFTER_SECONDS })) return
+    const { default: SendWhatsAppMessage } = await import('#jobs/send_whatsapp_message')
+    await SendWhatsAppMessage.dispatchFor(message)
   }
 
   /** The job gave up (Meta kept not answering): the row says so instead of staying queued. */

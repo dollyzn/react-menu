@@ -248,21 +248,27 @@ export type CartSummary = {
 }
 
 /** The cart as the API priced it, with Confirmar / Alterar / Cancelar for this version. */
-export function cartSummary(summary: CartSummary, version: number): Reply {
+/**
+ * The cart with its total and the confirm buttons. A long cart (many lines,
+ * notes) passes the interactive body's limit: the lines go as a text first,
+ * so the total is never cut off above "Confirmar pedido".
+ */
+export function cartSummary(summary: CartSummary, version: number): Reply[] {
   const lines = summary.lines.map((line) => {
     const details = line.details.length ? `\n   _${line.details.join(' · ')}_` : ''
     return `• ${line.quantity}x ${line.name}: ${brl(line.total)}${details}`
   })
   const savings =
-    summary.promotionSavings > 0 ? `\n🏷️ Promoção: −${brl(summary.promotionSavings)}` : ''
-  return buttons(
-    `🧾 *Resumo do pedido*\n\n${lines.join('\n')}\n${savings}\n💰 *Total: ${brl(summary.total)}*\n\nRetirada no balcão. Posso confirmar?`,
-    [
-      { id: buttonId.confirm(version), title: 'Confirmar pedido' },
-      { id: buttonId.edit(version), title: 'Alterar' },
-      { id: buttonId.cancel(version), title: 'Cancelar' },
-    ]
-  )
+    summary.promotionSavings > 0 ? `🏷️ Promoção: −${brl(summary.promotionSavings)}\n` : ''
+  const close = `${savings}💰 *Total: ${brl(summary.total)}*\n\nRetirada no balcão. Posso confirmar?`
+  const choices = [
+    { id: buttonId.confirm(version), title: 'Confirmar pedido' },
+    { id: buttonId.edit(version), title: 'Alterar' },
+    { id: buttonId.cancel(version), title: 'Cancelar' },
+  ]
+  const whole = `🧾 *Resumo do pedido*\n\n${lines.join('\n')}\n\n${close}`
+  if (whole.length <= BODY_MAX) return [buttons(whole, choices)]
+  return [text(`🧾 *Resumo do pedido*\n\n${lines.join('\n')}`), buttons(close, choices)]
 }
 
 const PAY_LABEL: Record<PayChoice, string> = {

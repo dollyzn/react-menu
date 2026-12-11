@@ -161,6 +161,43 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'handled')), 4)
   })
 
+  test('a redelivered message never answered gets its turn; reactions get no answer', async ({
+    client,
+    assert,
+  }) => {
+    const { account } = await setup()
+    const dispatched: string[] = []
+    const original = RunAttendantTurn.afterMessage
+    RunAttendantTurn.afterMessage = async (conversationId: string) => {
+      dispatched.push(conversationId)
+    }
+    try {
+      // Saved, but the turn's dispatch was lost (the webhook answered 500): Meta delivers it again.
+      await customerSays(client, account, says('oi'), { id: 'wamid.LOST', run: false })
+      await customerSays(client, account, says('oi'), { id: 'wamid.LOST', run: false })
+      assert.lengthOf(dispatched, 2)
+      const answered = await customerSays(client, account, says('oi'), { id: 'wamid.LOST' })
+      assert.lengthOf(answered, 1)
+      // Answered: a later redelivery runs nothing.
+      await customerSays(client, account, says('oi'), { id: 'wamid.LOST', run: false })
+      assert.lengthOf(dispatched, 3)
+    } finally {
+      RunAttendantTurn.afterMessage = original
+    }
+
+    // A reaction (and taking it back) isn't the customer talking.
+    const reacted = await customerSays(client, account, {
+      type: 'reaction',
+      reaction: { message_id: 'wamid.OUT1', emoji: '👍' },
+    })
+    const unreacted = await customerSays(client, account, {
+      type: 'reaction',
+      reaction: { message_id: 'wamid.OUT1', emoji: '' },
+    })
+    assert.lengthOf([...reacted, ...unreacted], 0)
+    assert.equal(await count(WhatsAppInboundMessage.query()), 1)
+  })
+
   test("with the AI: the cart through the tools, the API's summary and the order on the customer's tap, once", async ({
     client,
     assert,

@@ -34,7 +34,8 @@ export function useStoreRealtime(storeId: string) {
           ordersTag(storeId),
           payLaterTag(storeId),
           kitchenTag(storeId),
-          conversationsTag(storeId),
+          // The inbox and the open conversation (tagged by its id).
+          "Conversation",
           ...menuTags,
         ])
       );

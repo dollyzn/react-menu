@@ -124,7 +124,7 @@ test.group('WhatsApp attendant: replies', () => {
         total: 42,
       },
       5
-    ) as any
+    )[0] as any
     assert.include(reply.interactive.body.text, '• 2x Pastel de Carne: R$')
     assert.include(reply.interactive.body.text, '_Catupiry_')
     assert.include(reply.interactive.body.text, '*Total: R$')
@@ -132,6 +132,26 @@ test.group('WhatsApp attendant: replies', () => {
       reply.interactive.action.buttons.map((button: any) => button.reply.id),
       ['confirm:5', 'edit:5', 'cancel:5']
     )
+    // A long cart: the lines go first as a text, the total stays above the buttons.
+    const long = cartSummary(
+      {
+        lines: Array.from({ length: 8 }, (_, index) => ({
+          quantity: 1,
+          name: `Pastel ${index}`,
+          details: ['Recheio extra: Catupiry', 'x'.repeat(150)],
+          total: 20,
+        })),
+        subtotal: 160,
+        promotionSavings: 0,
+        total: 160,
+      },
+      6
+    ) as any[]
+    assert.lengthOf(long, 2)
+    assert.equal(long[0].type, 'text')
+    assert.include(long[0].body, 'Pastel 7')
+    assert.include(long[1].interactive.body.text, '*Total: R$')
+    assert.equal(long[1].interactive.action.buttons[0].reply.id, 'confirm:6')
     const pay = payChoice(['pix', 'counter'], 5) as any
     assert.deepEqual(
       pay.interactive.action.buttons.map((button: any) => button.reply.id),
