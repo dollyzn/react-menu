@@ -1,6 +1,7 @@
 import { test } from '@japa/runner'
 import { DateTime } from 'luxon'
 import StoreRole from '#enums/store_role'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import Category from '#models/category'
 import Item from '#models/item'
 import Order from '#models/order'
@@ -37,11 +38,14 @@ test.group('Public menu badges', (group) => {
     const toCancel = await publicOrder([{ itemId: queijo.id, quantity: 5 }])
     const cancelled = await Order.findByOrFail('publicToken', toCancel.body().data.publicToken)
     await client.post(`/api/v1/stores/${store.id}/orders/${cancelled.id}/cancel`).loginAs(manager)
-    // Yesterday's sales don't count today.
+    // Yesterday's sales don't count today (yesterday in São Paulo: after
+    // 21:00 there, UTC is already on the next day).
     const yesterday = await publicOrder([{ itemId: queijo.id, quantity: 6 }])
     await Order.query()
       .where('publicToken', yesterday.body().data.publicToken)
-      .update({ businessDate: DateTime.now().minus({ days: 1 }).toISODate() })
+      .update({
+        businessDate: DateTime.now().setZone(BUSINESS_TIMEZONE).minus({ days: 1 }).toISODate(),
+      })
 
     const menu = await client.get(`/api/v1/public/menu/${store.slug}`)
     menu.assertStatus(200)
