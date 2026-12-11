@@ -142,3 +142,23 @@ customers send us cost nothing, and the reply to "Entrar pelo WhatsApp"
 is a service message (1,000 free per number per month). Without a payment
 method in WhatsApp Manager, Meta refuses the templates (131042): the tab
 shows it until a message is delivered again.
+
+## Attendant (ADR 0030)
+
+Loja › WhatsApp › "Atendimento automático" answers the customers who write
+to the number: rules first (open or not, hours, the menu link, "meu
+pedido", a person), and with "Montar pedidos com IA" the store's assistant
+model builds a cart the customer confirms by button; payment is on the
+tracking page. Audios are transcribed with the store's OpenAI key
+(`gpt-4o-mini-transcribe`), else its Google key; only the transcript is
+kept. Asking for a person pauses the bot on that conversation for 12 hours
+and notifies managers and attendants (Operação › Conversas resumes it).
+
+Replies go inside the customer service window, so Meta doesn't charge
+them; the AI's tokens are charged to the store's own key, at most
+`WHATSAPP_ATTENDANT_DAILY_LIMIT` (300) AI turns a day per store (40 per
+phone), then rules only. Turns run in the job worker (`RunAttendantTurn`,
+3 s after the last message, so a burst is one turn): without the worker
+customers get no answer. In development, `ASSISTANT_FAKE_MODEL` stands in
+for the AI and `POST /api/v1/__e2e/whatsapp/inbound` (`{ slug, from, text
+| button | audio }`) plays a customer.
