@@ -1,4 +1,5 @@
 import { SUGGESTIONS_MARKER } from '#assistant/prompt'
+import { COPILOT_MARKER } from '#attendant/copilot'
 import { DateTime } from 'luxon'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { type ModelCall, say, scriptedModel, type StreamPart } from '#assistant/scripted_model'
@@ -39,6 +40,7 @@ export function fakeModel() {
     ({ prompt }) => {
       if (isSuggestionsRequest(prompt))
         return say.text(JSON.stringify({ suggestions: nextQuestions(prompt) }))
+      if (isCopilotRequest(prompt)) return say.text(JSON.stringify(copilotReading(prompt)))
       const last = prompt.at(-1)
       if (last?.role === 'tool') {
         const results = last.content.filter((part) => part.type === 'tool-result') as ToolResult[]
@@ -54,6 +56,35 @@ const isSuggestionsRequest = (prompt: Message[]) =>
   prompt.some(
     (message) => message.role === 'system' && message.content.includes(SUGGESTIONS_MARKER)
   )
+
+const isCopilotRequest = (prompt: Message[]) =>
+  prompt.some((message) => message.role === 'system' && message.content.includes(COPILOT_MARKER))
+
+/** The WhatsApp copilot's reading: the customer's last words, and replies around them. */
+function copilotReading(prompt: Message[]) {
+  const transcript = prompt
+    .filter((message) => message.role === 'user')
+    .flatMap((message) => message.content)
+    .map((part) => (part.type === 'text' ? part.text : ''))
+    .join('\n')
+  const lastCustomer =
+    transcript
+      .split('\n')
+      .filter((line) => line.startsWith('Cliente:'))
+      .at(-1)
+      ?.slice('Cliente:'.length)
+      .trim() ?? ''
+  return {
+    resumo: lastCustomer
+      ? `O cliente escreveu por último: "${lastCustomer.slice(0, 120)}".`
+      : 'A conversa ainda não tem mensagens do cliente.',
+    proximoPasso: lastCustomer ? 'Responder o cliente' : '',
+    respostas: [
+      'Oi! Aqui é da loja, já vou te ajudar. 😊',
+      'Quer que eu te mande o cardápio com os preços de agora?',
+    ],
+  }
+}
 
 /** The follow-ups of the last answer, by the tools it used. */
 function nextQuestions(prompt: Message[]) {

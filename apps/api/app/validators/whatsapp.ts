@@ -61,3 +61,13 @@ export const conversationReplyValidator = vine.create(
     menu: vine.boolean().optional(),
   })
 )
+
+/** POST /conversations/:id/copilot: `refresh` reads it again even with nothing new. */
+export const conversationCopilotValidator = vine.create(
+  vine.object({ refresh: vine.boolean().optional() })
+)
+
+/** GET /conversations/:id/media/:messageId */
+export const conversationMediaValidator = vine.create(
+  vine.object({ messageId: vine.number().withoutDecimals().positive() })
+)

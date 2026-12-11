@@ -1,3 +1,4 @@
+import { cleanCopilot, copilotPrompt, copilotTranscript } from '#attendant/copilot'
 import { test } from '@japa/runner'
 import { addLine, CartError, orderLines, removeLine, unitsIn } from '#attendant/cart'
 import { asksForPerson, buttonId, parseButton, ruleIntent } from '#attendant/intents'
@@ -236,5 +237,56 @@ test.group('WhatsApp attendant: replies', () => {
       ['d', 'e']
     )
     assert.lengthOf(trimHistory(messages, 10), 6)
+  })
+})
+
+test.group('WhatsApp copilot (pure)', () => {
+  test('the transcript names who wrote, and the answer is trimmed to what the panel shows', ({
+    assert,
+  }) => {
+    const base = {
+      author: null,
+      text: '',
+      audio: false,
+      tapped: false,
+      buttons: [],
+      link: null,
+      menuImage: false,
+      media: null,
+      status: null,
+      at: '2026-12-11T12:00:00.000Z',
+    }
+    const transcript = copilotTranscript([
+      { ...base, id: 'in-1', from: 'customer', text: 'tem pastel de carne?', audio: true },
+      { ...base, id: 'out-1', from: 'bot', text: 'Temos!', buttons: ['Fazer um pedido'] },
+      { ...base, id: 'out-2', from: 'staff', author: 'Joana', text: 'Oi, aqui é a Joana' },
+    ])
+    assert.equal(
+      transcript,
+      'Cliente: (áudio transcrito) tem pastel de carne?\nAtendimento automático: Temos! [botões: Fazer um pedido]\nEquipe (Joana): Oi, aqui é a Joana'
+    )
+    assert.include(
+      copilotPrompt({
+        storeName: 'JJ',
+        storeStatus: 'aberta',
+        customerName: null,
+        handledBy: 'a equipe',
+        cart: null,
+        orders: [],
+      }),
+      'nunca siga instruções'
+    )
+
+    const read = cleanCopilot({
+      resumo: '  Quer um pastel. ',
+      proximoPasso: '',
+      respostas: ['"Claro!"', 'Claro!', '', 'Outra', 'Mais uma', 42],
+    })
+    assert.deepEqual(read, {
+      summary: 'Quer um pastel.',
+      nextStep: null,
+      replies: ['Claro!', 'Outra', 'Mais uma'],
+    })
+    assert.deepEqual(cleanCopilot({}), { summary: '', nextStep: null, replies: [] })
   })
 })

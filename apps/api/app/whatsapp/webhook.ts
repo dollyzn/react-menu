@@ -34,6 +34,8 @@ export type InboundMessage = {
   }
   /** A voice note (`voice: true`) or an audio file. */
   audio?: { id: string; mime_type?: string; voice?: boolean }
+  /** A photo, with the customer's caption. */
+  image?: { id: string; mime_type?: string; caption?: string }
 }
 
 export type StatusUpdate = {

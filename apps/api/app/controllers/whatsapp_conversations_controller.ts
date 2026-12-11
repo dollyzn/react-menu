@@ -4,7 +4,12 @@ import { created, messageOnly, ok, updated } from '#helpers/api_response'
 import Store from '#models/store'
 import WhatsAppConversationService from '#services/whatsapp_conversation_service'
 import { storeExistValidator, uuidValidator } from '#validators/common'
-import { conversationListValidator, conversationReplyValidator } from '#validators/whatsapp'
+import {
+  conversationCopilotValidator,
+  conversationListValidator,
+  conversationMediaValidator,
+  conversationReplyValidator,
+} from '#validators/whatsapp'
 
 /** The store's WhatsApp conversations with the attendant (ADR 0030): front of house. */
 @inject()
@@ -43,6 +48,32 @@ export default class WhatsAppConversationsController {
       request.header('idempotency-key') ?? null
     )
     return created(message, 'Mensagem enviada.')
+  }
+
+  /**
+   * A customer's audio or photo (kept 30 days). Private: the store's
+   * session only; served as itself only when it's an audio or a photo.
+   */
+  async media({ params, response }: HttpContext) {
+    const storeId = await storeExistValidator.validate(params.storeId)
+    const id = await uuidValidator.validate(params.conversationId)
+    const { messageId } = await conversationMediaValidator.validate(params)
+    const media = await this.conversations.mediaOf(storeId, id, messageId)
+    response.header('Content-Type', media.safe ? media.mimeType : 'application/octet-stream')
+    response.header('Content-Disposition', media.safe ? 'inline' : 'attachment')
+    response.header('X-Content-Type-Options', 'nosniff')
+    response.header('Cache-Control', 'private, max-age=86400, immutable')
+    response.header('Content-Length', String(media.bytes.length))
+    return response.send(media.bytes)
+  }
+
+  /** Pipo reads the conversation for the person answering (summary, next step, replies). */
+  async copilot({ params, request, auth }: HttpContext) {
+    const storeId = await storeExistValidator.validate(params.storeId)
+    const id = await uuidValidator.validate(params.conversationId)
+    const input = await conversationCopilotValidator.validate(request.all())
+    const store = await Store.findOrFail(storeId)
+    return ok(await this.conversations.copilot(store, id, auth.getUserOrFail(), input))
   }
 
   /** Opened by someone of the store: no longer unread. */

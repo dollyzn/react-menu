@@ -1,11 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { inject } from '@adonisjs/core'
+import app from '@adonisjs/core/services/app'
+import logger from '@adonisjs/core/services/logger'
+import { generateText, Output } from 'ai'
+import { z } from 'zod'
 import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import type {
   WhatsAppAttendantPeriod,
   WhatsAppAttendantStatus,
   WhatsAppConversationCart,
+  WhatsAppConversationCopilot,
   WhatsAppConversationDetail,
   WhatsAppConversationMessage,
   WhatsAppConversationSummary,
@@ -33,6 +38,10 @@ import { usageCost } from '#assistant/pricing'
 import { CartError, unitsIn } from '#attendant/cart'
 import { menuCard, type Reply } from '#attendant/replies'
 import Transcriber from '#attendant/transcriber'
+import { cleanCopilot, copilotPrompt, copilotTranscript } from '#attendant/copilot'
+import { tokensOf } from '#assistant/messages'
+import AssistantUsage from '#models/assistant_usage'
+import WhatsAppMediaService from '#services/whatsapp_media_service'
 
 /** What one of our replies showed: its text, buttons, link and the menu's picture. */
 export function replyParts(content: MessageContent | null) {
@@ -63,19 +72,32 @@ export function replyParts(content: MessageContent | null) {
   }
 }
 
-function inboundMessage(row: WhatsAppInboundMessage): WhatsAppConversationMessage {
+function inboundMessage(
+  row: WhatsAppInboundMessage,
+  kept: Set<number>
+): WhatsAppConversationMessage {
+  const media =
+    row.type === 'audio' || row.type === 'image'
+      ? {
+          kind: row.type,
+          path: kept.has(row.id)
+            ? `stores/${row.storeId}/conversations/${row.conversationId}/media/${row.id}`
+            : null,
+          problem: row.mediaProblem,
+        }
+      : null
   return {
     id: `in-${row.id}`,
     from: 'customer',
     author: null,
-    text:
-      row.text ??
-      (row.type === 'audio' ? 'Áudio (não transcrito)' : 'Mensagem que o atendimento não lê'),
+    // An audio: its transcript (empty while it is heard); a photo: its caption.
+    text: row.text ?? (media ? '' : 'Mensagem que o atendimento não lê'),
     audio: row.type === 'audio',
     tapped: row.type === 'button',
     buttons: [],
     link: null,
     menuImage: false,
+    media,
     status: null,
     at: row.createdAt.toISO()!,
   }
@@ -84,6 +106,7 @@ function inboundMessage(row: WhatsAppInboundMessage): WhatsAppConversationMessag
 function outboundMessage(row: WhatsAppMessage): WhatsAppConversationMessage {
   const staff = row.kind === MessageKind.STAFF_REPLY
   return {
+    media: null,
     id: `out-${row.id}`,
     from: staff ? 'staff' : 'bot',
     author: staff ? (row.sentBy?.name ?? 'Equipe') : null,
@@ -110,7 +133,8 @@ export default class WhatsAppConversationService {
     private models: AssistantModels,
     private transcriber: Transcriber,
     private customers: CustomerRepository,
-    private orders: OrderRepository
+    private orders: OrderRepository,
+    private media: WhatsAppMediaService
   ) {}
 
   summary(conversation: WhatsAppConversation): WhatsAppConversationSummary {
@@ -141,7 +165,13 @@ export default class WhatsAppConversationService {
   async detail(store: Store, id: string): Promise<WhatsAppConversationDetail> {
     const conversation = await this.conversations.findInStore(store.id, id)
     const { inbound, outbound } = await this.conversations.messagesInStore(store.id, conversation)
-    const messages = [...inbound.map(inboundMessage), ...outbound.map(outboundMessage)]
+    const kept = await this.media.keptAmong(
+      inbound.filter((row) => row.mediaId).map((row) => row.id)
+    )
+    const messages = [
+      ...inbound.map((row) => inboundMessage(row, kept)),
+      ...outbound.map(outboundMessage),
+    ]
       .sort((a, b) => a.at.localeCompare(b.at))
       .slice(-80)
     const orders = await this.orders.findByCustomersInStore(
@@ -164,7 +194,156 @@ export default class WhatsAppConversationService {
         total: order.total,
         createdAt: order.createdAt.toISO()!,
       })),
+      customer: await this.#customer(store, conversation),
+      copilot: this.models.choices(store).defaultModel !== null,
     }
+  }
+
+  async #customer(store: Store, conversation: WhatsAppConversation) {
+    const stats = await this.orders.customerStatsInStore(store.id, () =>
+      this.customers.idsByPhoneInStore(store.id, conversation.phone)
+    )
+    return {
+      firstContactAt: conversation.createdAt.toISO()!,
+      orders: stats.orders,
+      spent: stats.spent,
+      averageTicket: stats.orders ? Math.round((stats.spent / stats.orders) * 100) / 100 : null,
+      firstOrderAt: stats.firstOrderAt,
+      lastOrderAt: stats.lastOrderAt,
+      favorites: stats.favorites,
+    }
+  }
+
+  /** A customer's audio or photo for the team (404 when not kept, or another store's). */
+  async mediaOf(storeId: string, conversationId: string, messageId: number) {
+    const media = await this.media.forMessageInStore(storeId, conversationId, messageId)
+    if (!media) throw new AppException('Mídia não encontrada', 404)
+    return media
+  }
+
+  /**
+   * Pipo reads the conversation for the person answering: a summary, the
+   * next step and up to 3 replies to send. Kept with the last message it
+   * read: asking again costs nothing until someone writes (`refresh` asks
+   * anew). Counts toward the store's assistant messages of the day.
+   */
+  async copilot(
+    store: Store,
+    id: string,
+    user: User,
+    input: { refresh?: boolean }
+  ): Promise<WhatsAppConversationCopilot> {
+    const conversation = await this.conversations.findInStore(store.id, id)
+    const detail = await this.detail(store, id)
+    const upTo = detail.messages.at(-1)?.id ?? null
+    if (!upTo) {
+      throw new AppException('Ainda não há mensagens para ler.', 422, 'E_COPILOT_EMPTY')
+    }
+    if (!input.refresh && conversation.copilot?.upTo === upTo) {
+      return { ...conversation.copilot.result, cached: true }
+    }
+    const resolved = this.models.resolve(store)
+    if (!resolved) {
+      throw new AppException(
+        'O Pipo ainda não foi configurado nesta loja. Um gerente pode ligá-lo na aba Assistente.',
+        503,
+        'E_ASSISTANT_DISABLED'
+      )
+    }
+    const { default: AssistantService } = await import('#services/assistant_service')
+    const assistant = await app.container.make(AssistantService)
+    const usage = await assistant.usage(store.id)
+    if (usage.used >= usage.limit) {
+      throw new AppException(
+        `A loja usou as ${usage.limit} mensagens de hoje do assistente. Amanhã libera de novo.`,
+        429,
+        'E_ASSISTANT_LIMIT'
+      )
+    }
+
+    const facts = await this.attendant.storeFacts(store)
+    const system = copilotPrompt({
+      storeName: store.name,
+      storeStatus: facts.isOpen
+        ? `aberta${facts.closesAt ? ` até ${facts.closesAt}` : ''}`
+        : `fechada${facts.opensAt ? `, abre ${facts.opensAt}` : ''}`,
+      customerName: conversation.profileName,
+      handledBy:
+        detail.state === 'human'
+          ? 'a equipe (o automático está pausado)'
+          : 'o atendimento automático',
+      cart: detail.cart?.lines.length
+        ? `${detail.cart.lines.map((line) => `${line.quantity}x ${line.name}`).join(', ')} (total R$ ${detail.cart.total.toFixed(2)})`
+        : null,
+      orders: detail.orders.map(
+        (order) =>
+          `#${order.number} ${order.status} R$ ${order.total.toFixed(2)} em ${DateTime.fromISO(order.createdAt).setZone(BUSINESS_TIMEZONE).toFormat('dd/MM HH:mm')}`
+      ),
+    })
+    let result
+    try {
+      result = await generateText({
+        model: resolved.model,
+        system,
+        prompt: copilotTranscript(detail.messages),
+        output: Output.object({
+          // No length limits in the schema (not every provider takes them): trimmed after.
+          schema: z.object({
+            resumo: z.string(),
+            proximoPasso: z.string(),
+            respostas: z.array(z.string()),
+          }),
+        }),
+        reasoning: 'low',
+        maxOutputTokens: 4000,
+        abortSignal: AbortSignal.timeout(45_000),
+      })
+    } catch (error) {
+      logger.warn(
+        {
+          err: { name: (error as Error)?.name, message: (error as Error)?.message },
+          storeId: store.id,
+        },
+        'WhatsApp copilot: model call failed'
+      )
+      throw new AppException(
+        'O Pipo não conseguiu ler a conversa agora. Tente de novo em instantes.',
+        502,
+        'E_COPILOT_FAILED'
+      )
+    }
+    const total = tokensOf(result.totalUsage)
+    await AssistantUsage.create({
+      storeId: store.id,
+      userId: user.id,
+      conversationId: null,
+      model: resolved.choice.id,
+      question: true,
+      inputTokens: total.input,
+      outputTokens: total.output,
+      reasoningTokens: total.reasoning,
+      cacheReadTokens: total.cachedInput,
+      cacheWriteTokens: result.totalUsage.inputTokenDetails?.cacheWriteTokens ?? 0,
+    })
+    const read = cleanCopilot(result.output)
+    if (!read.summary && read.replies.length === 0) {
+      throw new AppException(
+        'O Pipo não conseguiu ler a conversa agora. Tente de novo em instantes.',
+        502,
+        'E_COPILOT_FAILED'
+      )
+    }
+    const out = {
+      ...read,
+      model: resolved.choice.name,
+      generatedAt: DateTime.now().toISO()!,
+      upTo,
+    }
+    // Only this column: the turn may be saving the conversation meanwhile.
+    await WhatsAppConversation.query()
+      .where('id', conversation.id)
+      .update({ copilot: JSON.stringify({ upTo, result: out }) })
+    return { ...out, cached: false }
   }
 
   menuImageUrl(store: Store) {

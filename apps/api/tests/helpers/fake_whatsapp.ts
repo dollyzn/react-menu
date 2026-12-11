@@ -128,6 +128,8 @@ export class FakeGraph extends WhatsAppClient {
 
   /** Media ids the tests "uploaded": their bytes. */
   media = new Map<string, Buffer>()
+  /** A media's type (default audio/ogg). */
+  mediaTypes = new Map<string, string>()
 
   /** Files we uploaded to Meta (the menu's picture). */
   uploads: { mimeType: string; filename: string; bytes: Buffer }[] = []
@@ -148,7 +150,7 @@ export class FakeGraph extends WhatsAppClient {
     return {
       id: mediaId,
       url: `https://lookaside.fbsbx.com/test/${mediaId}`,
-      mime_type: 'audio/ogg',
+      mime_type: this.mediaTypes.get(mediaId) ?? 'audio/ogg',
     }
   }
 

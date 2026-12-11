@@ -39,6 +39,12 @@ export function registerStoreConversationRoutes() {
         .post('/:conversationId/messages', [WhatsAppConversationsController, 'reply'])
         .as('reply')
       router.post('/:conversationId/seen', [WhatsAppConversationsController, 'seen']).as('seen')
+      router
+        .get('/:conversationId/media/:messageId', [WhatsAppConversationsController, 'media'])
+        .as('media')
+      router
+        .post('/:conversationId/copilot', [WhatsAppConversationsController, 'copilot'])
+        .as('copilot')
     })
     .prefix('/conversations')
     .as('stores.conversations')

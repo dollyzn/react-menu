@@ -1,4 +1,5 @@
 import { DateTime } from 'luxon'
+import type { CopilotCache } from '#attendant/copilot'
 import type { ModelMessage } from 'ai'
 import { BaseModel, belongsTo, column } from '@adonisjs/lucid/orm'
 import type { BelongsTo } from '@adonisjs/lucid/types/relations'
@@ -76,6 +77,10 @@ export default class WhatsAppConversation extends BaseModel {
   /** Who wrote `lastText`. */
   @column()
   declare lastFrom: 'customer' | 'bot' | 'staff' | null
+
+  /** Pipo's last reading of the conversation (`#attendant/copilot`), up to `upTo`. */
+  @column({ prepare: (value: unknown) => (value ? JSON.stringify(value) : null) })
+  declare copilot: CopilotCache | null
 
   /** Someone of the store opened it after this. */
   @column.dateTime()

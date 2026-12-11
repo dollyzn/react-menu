@@ -27,6 +27,7 @@ import PublicMenuService from '#services/public_menu_service'
 import PublicOrderService from '#services/public_order_service'
 import WaitTimeService from '#services/wait_time_service'
 import WhatsAppMenuImageService from '#services/whatsapp_menu_image_service'
+import WhatsAppMediaService from '#services/whatsapp_media_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
 import { broadcastStoreEvent } from '#helpers/realtime'
 import env from '#start/env'
@@ -80,7 +81,6 @@ export const PHONE_DAILY_LIMIT = 40
 /** Model calls per turn. */
 const MAX_STEPS = 8
 /** A voice note this size is ~4 minutes of WhatsApp's opus. */
-const MAX_AUDIO_BYTES = 1_000_000
 
 /** The conversation's lease; `lost` once another turn took it over (this one ran past it). */
 type Lease = { until: Date; lost?: boolean }
@@ -113,6 +113,10 @@ function inboundOf(message: InboundMessage): {
   if (message.type === 'audio' && message.audio?.id) {
     return { type: 'audio', text: null, buttonId: null, mediaId: message.audio.id }
   }
+  if (message.type === 'image' && message.image?.id) {
+    const caption = message.image.caption?.trim().slice(0, 2000) || null
+    return { type: 'image', text: caption, buttonId: null, mediaId: message.image.id }
+  }
   return { type: 'other', text: null, buttonId: null, mediaId: null }
 }
 
@@ -122,6 +126,13 @@ const orderKey = (conversation: WhatsAppConversation, version: number) =>
 
 /** Webhook message types the attendant neither answers nor shows. */
 const SILENT_TYPES = new Set(['reaction', 'system', 'ephemeral'])
+
+/** The inbox's preview of a customer's message. */
+function previewOf(inbound: { type: InboundType; text: string | null }) {
+  if (inbound.type === 'audio') return '🎤 Áudio'
+  if (inbound.type === 'image') return `📷 ${inbound.text ?? 'Foto'}`.slice(0, 300)
+  return inbound.text?.slice(0, 300) ?? null
+}
 
 const firstName = (name: string | null) => name?.trim().split(/\s+/)[0] || null
 
@@ -178,7 +189,8 @@ export default class WhatsAppAttendantService {
     private notifications: NotificationService,
     private customers: CustomerRepository,
     private orderRepo: OrderRepository,
-    private menuImages: WhatsAppMenuImageService
+    private menuImages: WhatsAppMenuImageService,
+    private media: WhatsAppMediaService
   ) {}
 
   // ─── Inbound ────────────────────────────────────────────────────────────
@@ -200,7 +212,7 @@ export default class WhatsAppAttendantService {
     const conversation = await this.#upsertConversation(account.storeId, phone, message.from, {
       at,
       profileName: profileName?.trim().slice(0, 120) || null,
-      lastText: inbound.text?.slice(0, 300) ?? (inbound.type === 'audio' ? '🎤 Áudio' : null),
+      lastText: previewOf(inbound),
     })
 
     const [row] = await db
@@ -221,7 +233,14 @@ export default class WhatsAppAttendantService {
       .ignore()
       .returning('id')
     if (row) changedConversation(conversation)
-    if (conversation.humanNow()) return null
+    if (conversation.humanNow()) {
+      // No turn will read it: its audio or photo is kept (and heard) for the team.
+      if (row && inbound.mediaId) {
+        const { default: SaveWhatsAppMedia } = await import('#jobs/save_whatsapp_media')
+        await SaveWhatsAppMedia.forMessage(Number(row.id ?? row))
+      }
+      return null
+    }
     // Meta delivered it again: run the turn only if it was never answered
     // (the dispatch failed after the insert, and the webhook answered 500).
     if (!row) {
@@ -373,6 +392,14 @@ export default class WhatsAppAttendantService {
         if (row.text) words.push(row.text)
       } else if (row.type === 'text') {
         if (row.text?.trim()) words.push(row.text.trim())
+      } else if (row.type === 'image') {
+        // Kept for the team; its caption is read like text.
+        await this.#keep(row)
+        if (row.text?.trim()) words.push(row.text.trim())
+        else {
+          await flush()
+          out.push(replies.unsupported())
+        }
       } else if (row.type === 'audio') {
         const heard = await this.#transcribe(store, conversation, row)
         if (typeof heard === 'string') words.push(heard)
@@ -453,36 +480,82 @@ export default class WhatsAppAttendantService {
     conversation: WhatsAppConversation,
     row: WhatsAppInboundMessage
   ): Promise<string | Reply> {
-    if (!this.transcriber.providerFor(store) || !row.mediaId) return replies.audioUnavailable()
-    const account = (await WhatsAppAccount.findBy('storeId', store.id))!
+    if (!this.transcriber.providerFor(store) || !row.mediaId) {
+      await this.#keep(row)
+      return replies.audioUnavailable()
+    }
     try {
-      const media = await this.client.mediaInfo(account.accessToken, row.mediaId)
-      if ((media.file_size ?? 0) > MAX_AUDIO_BYTES) return replies.audioTooLong()
-      const audio = await this.client.downloadMedia(account.accessToken, media.url, MAX_AUDIO_BYTES)
-      const vocabulary = await this.#menuNames(store)
-      const heard = await this.transcriber.transcribe(store, audio, vocabulary)
-      if (!heard) return replies.audioUnavailable()
-      await WhatsAppBotUsage.create({
-        storeId: store.id,
-        conversationId: conversation.id,
-        kind: 'transcription',
-        model: heard.model,
-        inputTokens: 0,
-        outputTokens: 0,
-        reasoningTokens: 0,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-      })
-      if (!heard.text) return replies.audioNotUnderstood()
-      // Only the transcript is kept; the audio was never stored.
-      row.text = heard.text.slice(0, 2000)
-      await row.save()
-      conversation.lastText = `🎤 ${heard.text}`.slice(0, 300)
-      return heard.text
+      const heard = await this.#hear(store, conversation.id, row)
+      if (heard === null) return replies.audioUnavailable()
+      if (!heard) return replies.audioNotUnderstood()
+      conversation.lastText = `🎤 ${heard}`.slice(0, 300)
+      return heard
     } catch (error) {
       if (error instanceof MediaTooLargeError) return replies.audioTooLong()
       logger.warn({ err: error, storeId: store.id }, 'WhatsApp attendant: audio not transcribed')
       return replies.audioNotUnderstood()
+    }
+  }
+
+  /**
+   * An audio's transcript, saved on its row; the audio itself is kept for
+   * the team to hear (`WhatsAppMediaService`). Null: no key to hear it with,
+   * or no audio; '' when nothing was understood.
+   */
+  async #hear(store: Store, conversationId: string, row: WhatsAppInboundMessage) {
+    if (row.text) return row.text
+    const audio = await this.media.bytesOf(row)
+    if (!audio || !this.transcriber.providerFor(store)) return null
+    const heard = await this.transcriber.transcribe(
+      store,
+      audio.bytes,
+      await this.#menuNames(store)
+    )
+    if (!heard) return null
+    await WhatsAppBotUsage.create({
+      storeId: store.id,
+      conversationId,
+      kind: 'transcription',
+      model: heard.model,
+      inputTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    })
+    if (!heard.text) return ''
+    row.text = heard.text.slice(0, 2000)
+    await row.save()
+    return row.text
+  }
+
+  /**
+   * An audio that arrived while a person had the conversation: transcribed
+   * all the same, so the team reads it next to the audio (no answer goes out).
+   */
+  async hearForTeam(row: WhatsAppInboundMessage) {
+    const store = await Store.find(row.storeId)
+    if (!store) return
+    const heard = await this.#hear(store, row.conversationId, row)
+    if (!heard) return
+    const conversation = await WhatsAppConversation.find(row.conversationId)
+    if (!conversation) return
+    // The preview reads it, unless something newer came since.
+    if (conversation.lastFrom === 'customer' && conversation.lastText === '🎤 Áudio') {
+      conversation.lastText = `🎤 ${heard}`.slice(0, 300)
+      await conversation.save()
+    }
+    changedConversation(conversation)
+  }
+
+  /** Best effort: a customer's photo or audio kept for the team. */
+  async #keep(row: WhatsAppInboundMessage) {
+    try {
+      await this.media.bytesOf(row)
+    } catch (error) {
+      if (!(error instanceof MediaTooLargeError)) {
+        logger.warn({ err: error, storeId: row.storeId }, 'WhatsApp: media not kept')
+      }
     }
   }
 

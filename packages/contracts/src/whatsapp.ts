@@ -242,6 +242,13 @@ export type WhatsAppConversationMessage = {
   link: { label: string; url: string } | null;
   /** The menu's picture on top (`menuImageUrl`). */
   menuImage: boolean;
+  /**
+   * The customer's audio or photo, kept 30 days for the team (ADR 0030):
+   * `path` under the API (`stores/:storeId/conversations/:id/media/:n`, the
+   * session's cookie), null while it is fetched or when it couldn't be kept
+   * (`problem`) or was pruned.
+   */
+  media: { kind: 'audio' | 'image'; path: string | null; problem: 'too_large' | 'failed' | null } | null;
   /** Ours: WhatsApp's ticks; null for the customer's. */
   status: 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'skipped' | null;
   at: string;
@@ -262,6 +269,38 @@ export type WhatsAppConversationOrder = {
   createdAt: string;
 };
 
+/** The customer at the store, for the contact panel (orders not cancelled nor unpaid). */
+export type WhatsAppConversationCustomer = {
+  /** First message on WhatsApp. */
+  firstContactAt: string;
+  orders: number;
+  spent: number;
+  averageTicket: number | null;
+  firstOrderAt: string | null;
+  lastOrderAt: string | null;
+  /** What they order most. */
+  favorites: { name: string; quantity: number }[];
+};
+
+/**
+ * POST /stores/:storeId/conversations/:id/copilot: Pipo reads the
+ * conversation for the person answering (the store's assistant model).
+ */
+export type WhatsAppConversationCopilot = {
+  summary: string;
+  /** What the team could do now; null when nothing is pending. */
+  nextStep: string | null;
+  /** Up to 3 answers to send (the composer takes them to be edited). */
+  replies: string[];
+  /** The model's name. */
+  model: string;
+  generatedAt: string;
+  /** The last message it read. */
+  upTo: string | null;
+  /** Read before and nothing new since: it cost nothing. */
+  cached: boolean;
+};
+
 /** GET /stores/:storeId/conversations/:id */
 export type WhatsAppConversationDetail = WhatsAppConversationSummary & {
   /** The whole phone ("(11) 91234-5678"): the staff calls or writes back. */
@@ -278,6 +317,9 @@ export type WhatsAppConversationDetail = WhatsAppConversationSummary & {
   cart: WhatsAppConversationCart | null;
   /** The phone's latest orders at the store. */
   orders: WhatsAppConversationOrder[];
+  customer: WhatsAppConversationCustomer;
+  /** Pipo can read the conversation (the store has an assistant model). */
+  copilot: boolean;
 };
 
 /** POST /stores/:storeId/conversations/:id/messages: a person answers (text, or the menu's card). */

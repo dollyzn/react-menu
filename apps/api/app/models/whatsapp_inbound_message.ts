@@ -9,7 +9,7 @@ export const InboundStatus = {
 } as const
 export type InboundStatus = (typeof InboundStatus)[keyof typeof InboundStatus]
 
-export type InboundType = 'text' | 'audio' | 'button' | 'other'
+export type InboundType = 'text' | 'audio' | 'image' | 'button' | 'other'
 
 /** A customer's message to a store's number (ADR 0030), once per wamid. */
 export default class WhatsAppInboundMessage extends BaseModel {
@@ -30,7 +30,7 @@ export default class WhatsAppInboundMessage extends BaseModel {
   @column()
   declare type: InboundType
 
-  /** Typed text, a button's label, or an audio's transcript. */
+  /** Typed text, a button's label, a photo's caption, or an audio's transcript. */
   @column()
   declare text: string | null
 
@@ -42,6 +42,10 @@ export default class WhatsAppInboundMessage extends BaseModel {
 
   @column()
   declare status: InboundStatus
+
+  /** Why its audio or photo couldn't be kept (`too_large`, `failed`); null when kept or none. */
+  @column()
+  declare mediaProblem: 'too_large' | 'failed' | null
 
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime

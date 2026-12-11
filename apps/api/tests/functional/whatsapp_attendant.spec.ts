@@ -4,6 +4,10 @@ import app from '@adonisjs/core/services/app'
 import type { ApiClient } from '@japa/api-client'
 import StoreRole from '#enums/store_role'
 import RunAttendantTurn from '#jobs/run_attendant_turn'
+import SaveWhatsAppMedia from '#jobs/save_whatsapp_media'
+import AssistantUsage from '#models/assistant_usage'
+import WhatsAppMediaService from '#services/whatsapp_media_service'
+import { DateTime } from 'luxon'
 import Notification from '#models/notification'
 import Order from '#models/order'
 import type Store from '#models/store'
@@ -479,6 +483,145 @@ test.group('WhatsApp attendant', (group) => {
       .firstOrFail()
     assert.equal(row.text, 'que horas vocês abrem?')
     assert.equal(await count(WhatsAppBotUsage.query().where('kind', 'transcription')), 1)
+  })
+
+  test('media: audios and photos kept for the team, heard while a person has it, served only to the store', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const attendant = await createStaff()
+    await linkUser(store, attendant, StoreRole.ATTENDANT)
+    const cook = await createStaff()
+    await linkUser(store, cook, StoreRole.KITCHEN)
+    class HearingTranscriber extends Transcriber {
+      providerFor() {
+        return 'openai' as const
+      }
+      async transcribe() {
+        return { text: 'é o pedido 12, já saiu?', model: 'openai:gpt-4o-mini-transcribe' }
+      }
+    }
+    app.container.swap(Transcriber, () => new HearingTranscriber())
+
+    // A photo with a caption, to the bot: the caption is read, the photo kept.
+    meta.graph.media.set('img-1', Buffer.from('fake-jpeg'))
+    meta.graph.mediaTypes.set('img-1', 'image/jpeg')
+    const photo = await customerSays(client, account, {
+      type: 'image',
+      image: { id: 'img-1', caption: 'que horas vocês abrem?' },
+    })
+    assert.include(photo[0].text, 'Abertos agora')
+
+    // A person takes it; an audio arrives: no answer, but kept and heard for the team.
+    await customerSays(client, account, says('quero falar com um atendente'))
+    meta.graph.media.set('voice-1', Buffer.from('fake-ogg'))
+    const quiet = await customerSays(client, account, {
+      type: 'audio',
+      audio: { id: 'voice-1', voice: true },
+    })
+    assert.lengthOf(quiet, 0)
+    const audio = await WhatsAppInboundMessage.findByOrFail('mediaId', 'voice-1')
+    await runJob(SaveWhatsAppMedia, { inboundId: audio.id })
+
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    const detail = await client
+      .get(`/api/v1/stores/${store.id}/conversations/${conversation.id}`)
+      .loginAs(attendant)
+    detail.assertStatus(200)
+    const messages = detail.body().data.messages as any[]
+    const image = messages.find((message) => message.media?.kind === 'image')
+    assert.equal(image.text, 'que horas vocês abrem?')
+    const voice = messages.find((message) => message.media?.kind === 'audio')
+    assert.equal(voice.text, 'é o pedido 12, já saiu?')
+    assert.equal(detail.body().data.lastText, '🎤 é o pedido 12, já saiu?')
+    // No sales yet: the contact panel's numbers start at zero.
+    assert.deepInclude(detail.body().data.customer, { orders: 0, spent: 0, averageTicket: null })
+
+    const heard = await client.get(`/api/v1/${voice.media.path}`).loginAs(attendant)
+    heard.assertStatus(200)
+    assert.include(heard.header('content-type'), 'audio/ogg')
+    assert.equal(heard.header('x-content-type-options'), 'nosniff')
+    const seen = await client.get(`/api/v1/${image.media.path}`).loginAs(attendant)
+    seen.assertStatus(200)
+    assert.include(seen.header('content-type'), 'image/jpeg')
+
+    // The kitchen and other stores don't see it; another conversation's path is a 404.
+    const fromKitchen = await client.get(`/api/v1/${voice.media.path}`).loginAs(cook)
+    fromKitchen.assertStatus(403)
+    const outsider = await createStaff()
+    const elsewhere = await createMenuStore()
+    await linkUser(elsewhere.store, outsider, StoreRole.MANAGER)
+    const foreignPath = (voice.media.path as string).replace(store.id, elsewhere.store.id)
+    const foreign = await client.get(`/api/v1/${foreignPath}`).loginAs(outsider)
+    foreign.assertStatus(404)
+    const elsewhereInStore = await client
+      .get(`/api/v1/stores/${store.id}/conversations/${randomUUID()}/media/${audio.id}`)
+      .loginAs(attendant)
+    elsewhereInStore.assertStatus(404)
+
+    // Kept 30 days.
+    const media = await app.container.make(WhatsAppMediaService)
+    assert.equal(await media.prune(DateTime.now().plus({ days: 31 })), 2)
+  })
+
+  test('Pipo reads the conversation for the team: summary, next step and replies, kept until someone writes', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const { turns } = testModel()
+    const attendant = await createStaff()
+    await linkUser(store, attendant, StoreRole.ATTENDANT)
+    const cook = await createStaff()
+    await linkUser(store, cook, StoreRole.KITCHEN)
+    await customerSays(client, account, says('oi, meu pedido 12 já saiu?'))
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    const url = `/api/v1/stores/${store.id}/conversations/${conversation.id}/copilot`
+
+    turns.push(
+      say.text(
+        JSON.stringify({
+          resumo: 'Quer saber se o pedido 12 já saiu.',
+          proximoPasso: 'Conferir o pedido 12 no quadro',
+          respostas: ['Vou conferir agora!', 'Vou conferir agora!', '"Já está pronto, pode vir."'],
+        })
+      )
+    )
+    const first = await client.post(url).json({}).loginAs(attendant)
+    first.assertStatus(200)
+    const read = first.body().data
+    assert.equal(read.summary, 'Quer saber se o pedido 12 já saiu.')
+    assert.equal(read.nextStep, 'Conferir o pedido 12 no quadro')
+    assert.deepEqual(read.replies, ['Vou conferir agora!', 'Já está pronto, pode vir.'])
+    assert.isFalse(read.cached)
+    assert.equal(read.model, 'Test')
+    assert.equal(await count(AssistantUsage.query().where('question', true)), 1)
+
+    // Nothing new: the same reading, for free.
+    const again = await client.post(url).json({}).loginAs(attendant)
+    assert.isTrue(again.body().data.cached)
+    assert.equal(await count(AssistantUsage.query()), 1)
+    // Asked anew, and the model answers nothing usable: a 502 the panel retries.
+    const failed = await client.post(url).json({ refresh: true }).loginAs(attendant)
+    failed.assertStatus(502)
+    assert.equal(failed.body().code, 'E_COPILOT_FAILED')
+
+    // The kitchen doesn't; other stores don't see it.
+    const fromKitchen = await client.post(url).json({}).loginAs(cook)
+    fromKitchen.assertStatus(403)
+    const outsider = await createStaff()
+    const elsewhere = await createMenuStore()
+    await linkUser(elsewhere.store, outsider, StoreRole.MANAGER)
+    const foreign = await client
+      .post(`/api/v1/stores/${elsewhere.store.id}/conversations/${conversation.id}/copilot`)
+      .json({})
+      .loginAs(outsider)
+    foreign.assertStatus(404)
+    const detail = await client
+      .get(`/api/v1/stores/${store.id}/conversations/${conversation.id}`)
+      .loginAs(attendant)
+    assert.isTrue(detail.body().data.copilot)
   })
 
   test('settings: managers switch it on, choose a model of the store, and read its usage', async ({
