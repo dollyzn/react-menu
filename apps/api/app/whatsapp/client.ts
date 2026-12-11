@@ -62,6 +62,17 @@ export type TemplateInfo = {
   rejected_reason?: string | null
 }
 
+/** GET /<media-id> */
+export type MediaInfo = { url: string; mime_type?: string; file_size?: number; id?: string }
+
+/** A customer's media over the size we take (a long audio). */
+export class MediaTooLargeError extends Error {
+  constructor() {
+    super('Media too large')
+    this.name = 'MediaTooLargeError'
+  }
+}
+
 export type SendResult = {
   messages?: { id: string; message_status?: string }[]
   contacts?: { input?: string; wa_id?: string }[]
@@ -230,6 +241,83 @@ export default class WhatsAppClient {
       type: 'text',
       text: { preview_url: true, body },
     })
+  }
+
+  /**
+   * Buttons, a list or a link button (ADR 0030): like free text, only inside
+   * the customer service window. `interactive` is Graph's object as is.
+   */
+  async sendInteractive(
+    token: string,
+    phoneNumberId: string,
+    to: string,
+    interactive: Record<string, unknown>
+  ) {
+    return await this.send(token, phoneNumberId, {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: 'interactive',
+      interactive,
+    })
+  }
+
+  /**
+   * Marks the customer's message read (blue ticks) and, with `typing`, shows
+   * "digitando…" until we answer (or 25 seconds pass).
+   */
+  async markRead(token: string, phoneNumberId: string, wamid: string, typing = false) {
+    await this.request(token, 'POST', `/${encode(phoneNumberId)}/messages`, {
+      messaging_product: 'whatsapp',
+      status: 'read',
+      message_id: wamid,
+      ...(typing && { typing_indicator: { type: 'text' } }),
+    })
+  }
+
+  /** A received media's download URL (valid for a few minutes), type and size. */
+  async mediaInfo(token: string, mediaId: string) {
+    return await this.request<MediaInfo>(token, 'GET', `/${encode(mediaId)}`)
+  }
+
+  /**
+   * The media's bytes, with the business token. Larger than `maxBytes`
+   * (by the header or as it arrives) is refused without reading the rest.
+   */
+  async downloadMedia(token: string, url: string, maxBytes: number): Promise<Buffer> {
+    const host = new URL(url).host
+    // Meta's CDN only: the token never goes anywhere else.
+    if (!/(^|\.)(fbsbx|facebook|whatsapp)\.(com|net)$/.test(host)) {
+      throw new WhatsAppApiError('Unexpected media host', 502, null)
+    }
+    let response: Response
+    try {
+      response = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(20_000),
+      })
+    } catch {
+      throw new WhatsAppApiError('Meta did not answer', 0, null)
+    }
+    if (!response.ok || !response.body) {
+      throw new WhatsAppApiError(
+        `Media download failed (HTTP ${response.status})`,
+        response.status,
+        null
+      )
+    }
+    if (Number(response.headers.get('content-length') ?? 0) > maxBytes) {
+      await response.body.cancel()
+      throw new MediaTooLargeError()
+    }
+    const chunks: Buffer[] = []
+    let size = 0
+    for await (const chunk of response.body) {
+      size += chunk.length
+      if (size > maxBytes) throw new MediaTooLargeError()
+      chunks.push(Buffer.from(chunk))
+    }
+    return Buffer.concat(chunks)
   }
 
   protected async send(token: string, phoneNumberId: string, body: Record<string, unknown>) {

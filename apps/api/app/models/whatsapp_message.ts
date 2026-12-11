@@ -20,7 +20,10 @@ export type TextContent = { type: 'text'; body: string }
 /** A login code (authentication template), sent in the request; the code itself is never kept. */
 export type CodeContent = { type: 'code'; name: string }
 
-export type MessageContent = TemplateContent | TextContent | CodeContent
+/** Buttons, a list or a link button (ADR 0030): Graph's `interactive` object, inside the window too. */
+export type InteractiveContent = { type: 'interactive'; interactive: Record<string, unknown> }
+
+export type MessageContent = TemplateContent | TextContent | CodeContent | InteractiveContent
 
 export const MessageKind = {
   ORDER_RECEIVED: 'order_received',
@@ -30,6 +33,8 @@ export const MessageKind = {
   ORDER_CANCELLED: 'order_cancelled',
   LOGIN_CODE: 'login_code',
   LOGIN_REPLY: 'login_reply',
+  /** The attendant's answers in a conversation (ADR 0030). */
+  CHAT_REPLY: 'chat_reply',
 } as const
 export type MessageKind = (typeof MessageKind)[keyof typeof MessageKind]
 

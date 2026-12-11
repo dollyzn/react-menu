@@ -24,7 +24,16 @@ export type InboundMessage = {
   timestamp: string
   type: string
   text?: { body?: string }
+  /** A template's quick reply. */
   button?: { text?: string; payload?: string }
+  /** A tap on our reply buttons or list (ADR 0030). */
+  interactive?: {
+    type?: 'button_reply' | 'list_reply' | string
+    button_reply?: { id: string; title?: string }
+    list_reply?: { id: string; title?: string; description?: string }
+  }
+  /** A voice note (`voice: true`) or an audio file. */
+  audio?: { id: string; mime_type?: string; voice?: boolean }
 }
 
 export type StatusUpdate = {
