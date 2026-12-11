@@ -1,7 +1,7 @@
 "use client";
 
-import { format, parseISO } from "date-fns";
-import type { Ingredient, StockMovementType } from "@react-menu/contracts";
+import type { Ingredient, StockMovement, StockMovementType } from "@react-menu/contracts";
+import { formatDateTime } from "@/lib/date-time";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useGetStockMovementsQuery } from "@/redux/features/inventory/inventoryApi";
@@ -16,6 +16,12 @@ const TYPE_LABELS: Record<StockMovementType, string> = {
   consumption: "Pedido",
   reversal: "Pedido cancelado",
 };
+
+/** "Pedido #12" for an order's movement; the type alone for a manual one. */
+function movementTitle(movement: StockMovement) {
+  const label = TYPE_LABELS[movement.type];
+  return movement.orderNumber !== null ? `${label} #${movement.orderNumber}` : label;
+}
 
 export function HistorySheet({
   storeId,
@@ -50,9 +56,10 @@ export function HistorySheet({
               {movements.map((movement) => (
                 <li key={movement.id} className="flex items-start justify-between gap-3 py-3 text-sm">
                   <div>
-                    <p className="font-medium">{TYPE_LABELS[movement.type]}</p>
+                    <p className="font-medium">{movementTitle(movement)}</p>
                     <p className="text-xs text-muted-foreground">
-                      {format(parseISO(movement.createdAt), "dd/MM HH:mm")}
+                      {formatDateTime(movement.createdAt)}
+                      {movement.userName && ` · ${movement.userName}`}
                       {movement.note && ` · ${movement.note}`}
                     </p>
                   </div>

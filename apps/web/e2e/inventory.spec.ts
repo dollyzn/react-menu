@@ -1,4 +1,4 @@
-import { test, expect, signIn } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 
 test("inventory: cards by default, paginated, searchable, counts and low-stock filter", async ({ page }) => {
   await signIn(page);
@@ -64,4 +64,58 @@ test("an ingredient's badge: automatic from the name, then an icon found by sear
   await dialog.getByRole("button", { name: "Salvar" }).click();
   await expect(card).toContainText("🧀");
   await expect(card).toContainText("CAT");
+});
+
+test("stock entries: a waste never goes past the stock, the history names it, add-ons get recipes and the unit stays", async ({
+  page,
+}) => {
+  const store = await createStoreViaApi(page, "Estoque");
+  const api = storeApi(page, store.id);
+  await api.post("/ingredients", { name: "Orégano", unit: "g", stockQuantity: 100 });
+  await api.post("/addons", { name: "Orégano extra", price: 1 });
+
+  await page.context().clearCookies();
+  await signIn(page);
+  await page.goto(`/app/stores/${store.id}/inventory`);
+  const card = page.getByRole("article", { name: "Orégano" });
+
+  // More than there is: the dialog says so and doesn't send.
+  await card.getByRole("button", { name: "Perda: Orégano" }).click();
+  const waste = page.getByRole("dialog", { name: "Registrar perda" });
+  await waste.getByLabel(/Quantidade perdida/).fill("150");
+  await expect(waste.getByText(/Só há 100 g em estoque/)).toBeVisible();
+  await expect(waste.getByRole("button", { name: "Descontar do estoque" })).toBeDisabled();
+  await waste.getByLabel(/Quantidade perdida/).fill("40");
+  await waste.getByRole("button", { name: "Descontar do estoque" }).click();
+  await expect(waste).toBeHidden();
+  await expect(card).toContainText("60 g");
+
+  await card.getByRole("button", { name: "Ações de Orégano" }).click();
+  await page.getByRole("menuitem", { name: "Histórico" }).click();
+  const history = page.getByRole("dialog", { name: /Histórico · Orégano/ });
+  await expect(history.getByText("Perda", { exact: true })).toBeVisible();
+  await expect(history.getByText("Contagem", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+
+  // An add-on's recipe, from its row like an item's.
+  await page.goto(`/app/stores/${store.id}/addons`);
+  await page.getByRole("button", { name: "Abrir menu" }).first().click();
+  await page.getByRole("menuitem", { name: "Receita" }).click();
+  const recipe = page.getByRole("dialog", { name: "Receita · Orégano extra" });
+  await recipe.getByRole("button", { name: "Adicionar ingrediente" }).click();
+  await recipe.getByLabel("Ingrediente 1", { exact: true }).selectOption({ label: "Orégano" });
+  await recipe.getByLabel("Quantidade do ingrediente 1").fill("2,5");
+  // Each ingredient once: the only one is taken.
+  await expect(recipe.getByRole("button", { name: "Adicionar ingrediente" })).toBeDisabled();
+  await recipe.getByRole("button", { name: "Salvar receita" }).click();
+  await expect(recipe).toBeHidden();
+
+  // With stock and a recipe, its unit stays.
+  await page.goto(`/app/stores/${store.id}/inventory`);
+  await card.getByRole("button", { name: "Ações de Orégano" }).click();
+  await page.getByRole("menuitem", { name: "Editar" }).click();
+  const edit = page.getByRole("dialog", { name: "Editar ingrediente" });
+  await expect(edit.getByLabel("Unidade")).toBeDisabled();
+  await expect(edit.getByText(/o estoque e uma receita já estão em g/)).toBeVisible();
 });

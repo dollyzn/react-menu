@@ -318,4 +318,155 @@ test.group('Inventory', (group) => {
 
     response.assertStatus(422)
   })
+
+  test('a waste over the stock is refused; a count fixes it instead', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, carneMoida } = await stockedStore()
+    const url = `/api/v1/stores/${store.id}/ingredients/${carneMoida.id}/movements`
+
+    const tooMuch = await client.post(url).json({ type: 'waste', quantity: 600 }).loginAs(manager)
+    tooMuch.assertStatus(422)
+    tooMuch.assertBodyContains({ code: 'E_NOT_ENOUGH_STOCK', details: { stockQuantity: 500 } })
+    const nothing = await client.post(url).json({ type: 'purchase', quantity: 0 }).loginAs(manager)
+    nothing.assertBodyContains({ code: 'E_INVALID_QUANTITY' })
+
+    const all = await client.post(url).json({ type: 'waste', quantity: 500 }).loginAs(manager)
+    all.assertStatus(200)
+    await carneMoida.refresh()
+    assert.equal(carneMoida.stockQuantity, 0)
+  })
+
+  test('the history names the order and who recorded each entry', async ({ client, assert }) => {
+    const { store, manager, carne, massa } = await stockedStore()
+    const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer,
+      paymentMethod: 'counter',
+      lines: [{ itemId: carne.id, quantity: 1 }],
+    })
+    const order = await Order.findByOrFail('publicToken', placed.body().data.publicToken)
+    await client
+      .post(`/api/v1/stores/${store.id}/ingredients/${massa.id}/movements`)
+      .json({ type: 'purchase', quantity: 10 })
+      .loginAs(manager)
+
+    const history = await client
+      .get(`/api/v1/stores/${store.id}/ingredients/${massa.id}/movements`)
+      .loginAs(manager)
+    history.assertStatus(200)
+    const [purchase, consumption] = history.body().data
+    assert.include(purchase, { type: 'purchase', quantity: 10, userName: manager.name })
+    assert.include(consumption, { type: 'consumption', orderNumber: order.number })
+  })
+
+  test('names are unique in any case, with a code', async ({ client, assert }) => {
+    const { store, manager, massa } = await stockedStore()
+    const created = await client
+      .post(`/api/v1/stores/${store.id}/ingredients`)
+      .json({ name: 'MASSA', unit: 'un' })
+      .loginAs(manager)
+    created.assertStatus(422)
+    created.assertBodyContains({ code: 'E_INGREDIENT_NAME_TAKEN' })
+    const renamed = await client
+      .put(`/api/v1/stores/${store.id}/ingredients/${massa.id}`)
+      .json({ name: 'carne moída' })
+      .loginAs(manager)
+    renamed.assertBodyContains({ code: 'E_INGREDIENT_NAME_TAKEN' })
+
+    // Two at once that differ only in case: one of them is refused.
+    const both = await Promise.all(
+      ['Tomate', 'tomate'].map((name) =>
+        client
+          .post(`/api/v1/stores/${store.id}/ingredients`)
+          .json({ name, unit: 'g' })
+          .loginAs(manager)
+      )
+    )
+    assert.sameMembers(
+      both.map((response) => response.status()),
+      [200, 422]
+    )
+  })
+
+  test('the unit changes only while nothing depends on it', async ({ client, assert }) => {
+    const { store, manager, carneMoida } = await stockedStore()
+    const inUse = await client
+      .put(`/api/v1/stores/${store.id}/ingredients/${carneMoida.id}`)
+      .json({ unit: 'kg' })
+      .loginAs(manager)
+    inUse.assertStatus(409)
+    inUse.assertBodyContains({ code: 'E_UNIT_IN_USE' })
+
+    const fresh = await client
+      .post(`/api/v1/stores/${store.id}/ingredients`)
+      .json({ name: 'Orégano', unit: 'g' })
+      .loginAs(manager)
+    const changed = await client
+      .put(`/api/v1/stores/${store.id}/ingredients/${fresh.body().data.id}`)
+      .json({ unit: 'kg' })
+      .loginAs(manager)
+    changed.assertStatus(200)
+    assert.equal(changed.body().data.unit, 'kg')
+
+    const list = await client.get(`/api/v1/stores/${store.id}/ingredients`).loginAs(manager)
+    const counts = new Map(
+      list
+        .body()
+        .data.map((row: { name: string; recipeCount: number }) => [row.name, row.recipeCount])
+    )
+    assert.equal(counts.get('Carne moída'), 1)
+    assert.equal(counts.get('Orégano'), 0)
+  })
+
+  test("add-on recipes: each ingredient once, only the store's", async ({ client, assert }) => {
+    const { store, manager, catupiry, catupiryStock, massa } = await stockedStore()
+    const other = await stockedStore()
+    const url = `/api/v1/stores/${store.id}/addons/${catupiry.id}/recipe`
+
+    const twice = await client
+      .put(url)
+      .json({
+        ingredients: [
+          { ingredientId: catupiryStock.id, quantity: 30 },
+          { ingredientId: catupiryStock.id, quantity: 10 },
+        ],
+      })
+      .loginAs(manager)
+    twice.assertBodyContains({ code: 'E_DUPLICATE_INGREDIENT' })
+    const theirs = await client
+      .put(url)
+      .json({ ingredients: [{ ingredientId: other.massa.id, quantity: 1 }] })
+      .loginAs(manager)
+    theirs.assertBodyContains({ code: 'E_INVALID_INGREDIENT' })
+    // Below what three decimals keep: it would be saved as nothing.
+    const tiny = await client
+      .put(url)
+      .json({ ingredients: [{ ingredientId: massa.id, quantity: 0.0004 }] })
+      .loginAs(manager)
+    tiny.assertStatus(422)
+
+    const saved = await client
+      .put(url)
+      .json({
+        ingredients: [
+          { ingredientId: catupiryStock.id, quantity: 25 },
+          { ingredientId: massa.id, quantity: 1 },
+        ],
+      })
+      .loginAs(manager)
+    saved.assertStatus(200)
+    const recipe = await client.get(url).loginAs(manager)
+    assert.sameMembers(
+      recipe
+        .body()
+        .data.map((row: { name: string; quantity: number }) => `${row.name}:${row.quantity}`),
+      ['Catupiry:25', 'Massa:1']
+    )
+    // Another store's add-on is not found from here.
+    const foreign = await client
+      .get(`/api/v1/stores/${store.id}/addons/${other.catupiry.id}/recipe`)
+      .loginAs(manager)
+    foreign.assertStatus(404)
+  })
 })

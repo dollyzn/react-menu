@@ -1,14 +1,12 @@
 import app from '@adonisjs/core/services/app'
-import db from '@adonisjs/lucid/services/db'
 import vine from '@vinejs/vine'
 import type { Infer } from '@vinejs/vine/types'
 import type { AssistantStockForecast, AssistantStockStatus } from '@react-menu/contracts'
 import StockMovementType from '#enums/stock_movement_type'
-import Ingredient from '#models/ingredient'
 import InventoryService from '#services/inventory_service'
 import IngredientRepository from '#repositories/ingredient_repository'
-import { assertOneEntryPerIngredient, stockAfter } from '#inventory/movements'
-import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import StockMovementRepository from '#repositories/stock_movement_repository'
+import { assertMovement, assertOneEntryPerIngredient, stockAfter } from '#inventory/movements'
 import {
   type ToolDefinition,
   ToolError,
@@ -57,20 +55,10 @@ export const stockForecast: ToolDefinition = {
     if (!ctx.store.inventoryEnabled) return empty
 
     // One after the other: inside a transaction they share one connection.
-    const ingredients = await Ingredient.query().where('storeId', ctx.store.id).orderBy('name')
-    const used = await db
-      .from('stock_movements')
-      .where('store_id', ctx.store.id)
-      .whereIn('type', [StockMovementType.CONSUMPTION, StockMovementType.REVERSAL])
-      .whereRaw('(created_at at time zone ?)::date between ? and ?', [
-        BUSINESS_TIMEZONE,
-        base.from,
-        base.to,
-      ])
-      .select('ingredient_id')
-      .select(db.raw('-sum(quantity) as consumed'))
-      .groupBy('ingredient_id')
-    const consumed = new Map(used.map((row) => [Number(row.ingredient_id), Number(row.consumed)]))
+    const ingredientRepo = await app.container.make(IngredientRepository)
+    const movementRepo = await app.container.make(StockMovementRepository)
+    const ingredients = await ingredientRepo.allInStore(ctx.store.id)
+    const consumed = await movementRepo.consumedBetweenInStore(ctx.store.id, base.from, base.to)
     return {
       ...empty,
       base: { ...empty.base, consumed: [...consumed.values()].some((value) => value > 0) },
@@ -178,6 +166,12 @@ export const recordStock: ToolDefinition = {
           toolCallId,
           rows: input.movements.map((entry) => {
             const ingredient = byId.get(entry.ingredientId)!
+            // A waste over the stock is refused here, not after the approval.
+            try {
+              assertMovement(entry, ingredient)
+            } catch (error) {
+              throw new ToolError((error as Error).message)
+            }
             return {
               ingredientId: ingredient.id,
               name: ingredient.name,

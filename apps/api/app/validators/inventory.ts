@@ -78,12 +78,14 @@ const badgePreviewValidator = vine.create(
 
 const recipeValidator = vine.create(
   vine.object({
-    ingredients: vine.array(
-      vine.object({
-        ingredientId: vine.number(),
-        quantity: vine.number().positive().max(100_000),
-      })
-    ),
+    ingredients: vine
+      .array(
+        vine.object({
+          ingredientId: vine.number().withoutDecimals().positive(),
+          quantity: vine.number().min(0.001).max(100_000),
+        })
+      )
+      .maxLength(100),
   })
 )
 

@@ -18,6 +18,7 @@ import { kitchenTag, ordersTag } from "@/redux/features/order/orderTags";
 import { requestsTag, salesTag } from "@/redux/features/partner/partnersApi";
 import { storeApi } from "@/redux/features/store/storeApi";
 import { catalogTags } from "@/redux/features/catalog/catalogTags";
+import { ingredientsTag } from "@/redux/features/inventory/inventoryTags";
 
 const statusTag = (storeId: string) => ({ type: "Assistant" as const, id: `status-${storeId}` });
 const listTag = (storeId: string) => ({ type: "Assistant" as const, id: `list-${storeId}` });
@@ -126,7 +127,7 @@ export const panelTagsAfterWrite = (storeId: string) => [
   { type: "Store" as const, id: storeId },
   // Prices, items, add-ons and choice groups, the menu included.
   ...catalogTags(storeId),
-  { type: "Ingredient" as const, id: `store-${storeId}` },
+  ingredientsTag(storeId),
   ordersTag(storeId),
   // Partners (ADR 0024): a settlement, a cancellation answered.
   salesTag(storeId),

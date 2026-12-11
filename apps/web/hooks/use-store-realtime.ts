@@ -7,6 +7,7 @@ import { kitchenTag, orderTag, ordersTag, payLaterTag } from "@/redux/features/o
 import { getTransmit } from "@/lib/transmit";
 import type { StoreEvent } from "@/types/realtime";
 import { publicMenuTag } from "@/redux/features/catalog/catalogTags";
+import { ingredientsTag } from "@/redux/features/inventory/inventoryTags";
 
 /**
  * Keeps the store's cached data fresh from server-sent events. Events are
@@ -21,7 +22,7 @@ export function useStoreRealtime(storeId: string) {
     const subscription = transmit.subscription(`stores/${storeId}`);
 
     // The menu as the panel sees it (availability, "Restam N") and the stock list.
-    const menuTags = [publicMenuTag, { type: "Ingredient" as const, id: `store-${storeId}` }];
+    const menuTags = [publicMenuTag, ingredientsTag(storeId)];
     // "Pagar depois" (managers): the summary is cheap, the list is read only
     // while its tab is open; an order paid, marked or cancelled elsewhere changes them.
     // Back after a gap: anything missed is read again, the menu included.
