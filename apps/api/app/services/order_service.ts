@@ -866,6 +866,38 @@ export default class OrderService {
   }
 
   /**
+   * An online cart's lines as the order will price them, with the totals
+   * (the WhatsApp attendant's summary, ADR 0030): availability, choice
+   * groups and promotions checked exactly as `create` does, the 422 of the
+   * first line that can't be ordered. No coupon, no discount.
+   */
+  async review(store: Store, lines: OrderLineInput[]) {
+    return await db.transaction(async (trx) => {
+      const pricing = await this.priceOrder(
+        store,
+        { channel: OrderChannel.ONLINE, lines, phone: null },
+        trx
+      )
+      return {
+        ...quoteOf(pricing),
+        lines: pricing.priced.map((line) => ({
+          itemId: line.item.id,
+          name: line.displayName ?? line.item.name,
+          quantity: line.quantity,
+          unitPrice: line.unitPrice,
+          details: [
+            ...line.addons.map((addon) =>
+              addon.groupName ? `${addon.groupName}: ${addon.name}` : addon.name
+            ),
+            ...(line.notes ? [`obs.: ${line.notes}`] : []),
+          ],
+          total: line.total,
+        })),
+      }
+    })
+  }
+
+  /**
    * A discount by hand on an order already sent, before anything is received
    * ("Dar desconto" on the board): replaces the one it had (null takes it
    * off), within the attendants' limit. An order left at zero is paid.

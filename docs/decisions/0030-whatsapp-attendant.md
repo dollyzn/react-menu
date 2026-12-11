@@ -1,0 +1,109 @@
+# 0030. WhatsApp attendant: answers, orders in the chat and an AI on the store's number
+
+- Status: Accepted (extends 0025, uses 0023)
+- Date: 2026-12-11
+
+## Context
+
+Since ADR 0025 a store's number sends order notices and proves a customer's
+phone for the history, and every other message a customer writes is ignored:
+the store answers on the phone (coexistence) or not at all. Most of those
+messages ask the same things (is it open, the menu, where is my order, how
+long it takes), and many are orders typed or spoken ("2 de carne e uma coca").
+
+The Cloud API offers catalogs (Commerce Manager), multi-product messages and
+Flows. They were considered and left out: the native cart has no add-ons nor
+choice groups (most pastries have them), a catalog per store needs its own
+permission and sync, and Flows need an encrypted endpoint and their own
+review, for little more than a link to the menu gives.
+
+## Decision
+
+- **An attendant per store, off by default** (`whatsapp_accounts.attendant_enabled`),
+  with the AI as a second switch (`attendant_ai`) and the model to use
+  (`attendant_model`, one of the store's models of ADR 0023, else its
+  default). Without the AI, the attendant answers by rules only.
+- **Conversations** (`whatsapp_conversations`, one per store and phone):
+  the bot's state (`bot`, or `human` until `human_until`), the 24-hour
+  customer service window (`last_inbound_at`), the cart being built and its
+  version, and the AI's history (AI SDK model messages, the last turns
+  only). Inbound messages are rows (`whatsapp_inbound_messages`, once per
+  `wamid`: Meta delivers again), handled in order.
+- **Webhook → job → one turn at a time.** The webhook saves the message and
+  dispatches `RunAttendantTurn` a few seconds later (dedup per
+  conversation), so a burst ("oi" / "quero 2 de carne" / "e uma coca") is
+  one turn. The turn takes the conversation's lease (`busy_until`), reads
+  every pending message, answers, and runs again if more arrived meanwhile.
+  Replies go out inside the turn, in order, each a `whatsapp_messages` row
+  (`kind = chat_reply`, `dedup_key` from the inbound message), sent at once
+  instead of by `SendWhatsAppMessage`: a queue would not keep their order.
+  Only service messages are sent (free, inside the window); a turn that
+  starts after the window closed answers nothing.
+- **Rules first.** Buttons (the welcome's "Ver cardápio", "Meu pedido",
+  "Horário" and "Falar com atendente", the cart's "Confirmar", "Alterar",
+  "Cancelar" and the payment choice) are handled by code, never by the
+  model. Without the AI, keywords map to the same answers; anything else
+  gets the welcome. "Ver cardápio" sends the menu's link with its preview
+  (the Open Graph image we already have): no PDF, no catalog.
+- **The AI only fills a cart.** Its tools are the customer's own: the menu
+  (what is on sale now, with choice groups), the store (open, hours, wait,
+  address, payment methods), the cart (add, remove, clear, show), the
+  phone's own orders, and calling a person. It has no tool that places an
+  order: "mostrar_resumo" makes the server send the summary priced by the
+  API (`OrderService.review`, rule 6) with the buttons, and the order is
+  created only when the customer taps "Confirmar" for that cart version,
+  then picks how to pay. The Idempotency-Key is the conversation and the
+  cart version, so a second tap or a redelivered webhook never orders
+  twice. Customers are untrusted input: the tools enforce every rule (the
+  store, the phone, availability, prices), the prompt none. Nothing from
+  other customers or from the staff side is reachable.
+- **Payment stays on the tracking page** (ADR 0015): the order's link goes
+  in a button ("Pagar e acompanhar"); "Pagar na retirada" when the store
+  takes it. The customer's name is the WhatsApp profile's; notices
+  (ADR 0025) are on for these orders, as the customer is already talking to
+  the store there.
+- **Audio** is transcribed before the turn: the media is fetched through
+  `WhatsAppClient` (`/<media-id>`, then the file with the store's token),
+  capped in size, sent to the store's OpenAI (`gpt-4o-mini-transcribe`) or
+  Google (`gemini-3.5-transcribe`) key with the menu's names as vocabulary,
+  and dropped; only the transcript is kept on the inbound row. A store with
+  neither key answers that audios can't be heard yet. The confirmation
+  step guards against a wrong transcript.
+- **Hand-over without echoes.** Messages the store sends from the WhatsApp
+  Business app (`smb_message_echoes`) don't reach our override callback,
+  so the bot can't see a person answering. The bot steps aside on its own
+  when the customer asks for a person, or the model calls for one, for 12
+  hours (`human_until`), and tells the attendants and managers
+  (`whatsapp.handoff`). The panel's "Conversas" page (front of house) lists
+  the store's conversations and pauses or resumes the bot in each.
+- **Limits and cost.** Each AI turn and transcription is a
+  `whatsapp_bot_usages` row with the model and tokens; the store's turns per
+  day are capped (`WHATSAPP_ATTENDANT_DAILY_LIMIT`, 300) and so are a
+  phone's (40). Past a limit the attendant answers by rules. The panel
+  shows today's and the month's turns and estimated cost, at the model
+  prices of ADR 0023.
+
+## Alternatives considered
+
+- **Catalog and native cart**: no add-ons or choice groups, a sync per
+  store and another permission; kept out.
+- **WhatsApp Flows** for the choice groups: an encrypted endpoint and a
+  review of their own, for what a list message or the menu link does.
+- **A PDF or picture of the menu**: stale as soon as a price, a pause or a
+  promotion changes; the link is always current.
+- **Placing the order from a tool**: one hallucinated call away from a
+  wrong order; the button is the customer's own yes.
+- **Audio straight into the chat model**: not every provider takes audio
+  (Anthropic doesn't), and it costs more per turn than a transcript.
+- **Sending replies through the queue**: several workers would deliver them
+  out of order.
+
+## Consequences
+
+- Stores choose: rules only (free), or the AI with their own key and limit.
+- The cart lives in the conversation; the menu changing under it is caught
+  by the review and by `OrderService` when the order is placed.
+- A person answering from the phone must pause the bot (it pauses itself
+  when asked for a person).
+- Tests: `tests/functional/whatsapp_attendant.spec.ts`,
+  `tests/unit/whatsapp_attendant_*.spec.ts`, `apps/web/e2e/whatsapp-attendant.spec.ts`.

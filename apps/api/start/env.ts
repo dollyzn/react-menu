@@ -79,6 +79,8 @@ export default await Env.create(new URL('../', import.meta.url), {
   */
   /** Messages a store may send the assistant per business day (default 200). */
   ASSISTANT_DAILY_LIMIT: Env.schema.number.optional(),
+  /** AI turns the WhatsApp attendant may take per store and business day (default 300; ADR 0030). */
+  WHATSAPP_ATTENDANT_DAILY_LIMIT: Env.schema.number.optional(),
   /**
    * Development and e2e only (ignored in production): a scripted model that
    * calls the tools by keyword, to try the assistant without a key.

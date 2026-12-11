@@ -61,6 +61,14 @@ export type WhatsAppConnection = {
     } | null;
     notifyOrders: boolean;
     customerLogin: boolean;
+    /** The attendant that answers customers' messages (ADR 0030). */
+    attendant: {
+      enabled: boolean;
+      /** With the AI (the store's own model), not only by rules. */
+      ai: boolean;
+      /** One of the store's assistant models; null: its default. */
+      model: string | null;
+    };
     /** The token stopped working: connect again. */
     broken: boolean;
     lastError: string | null;
@@ -113,6 +121,9 @@ export type WhatsAppLoginStep = {
 export type WhatsAppSettingsInput = {
   notifyOrders?: boolean;
   customerLogin?: boolean;
+  attendantEnabled?: boolean;
+  attendantAi?: boolean;
+  attendantModel?: string | null;
   notices?: Partial<Record<WhatsAppNoticeKind, boolean>>;
 };
 
@@ -123,7 +134,8 @@ export type WhatsAppMessageKind =
   | 'order_completed'
   | 'order_cancelled'
   | 'login_code'
-  | 'login_reply';
+  | 'login_reply'
+  | 'chat_reply';
 
 /** GET /stores/:storeId/whatsapp/messages: the last 30 sent through the number. */
 export type WhatsAppMessageLog = {
@@ -144,4 +156,69 @@ export type WhatsAppMessageLog = {
 /** `meta` of GET /stores/:storeId/whatsapp/messages: today's messages per status. */
 export type WhatsAppMessagesMeta = {
   today: Record<WhatsAppMessageLog['status'], number>;
+};
+
+/** Turns and audios of the attendant in a period, with the AI's estimated US$. */
+export type WhatsAppAttendantPeriod = {
+  turns: number;
+  audios: number;
+  /** null: none of the models had a price. */
+  cost: number | null;
+  /** Some tokens had no price: the cost is short. */
+  partial: boolean;
+};
+
+/** GET /stores/:storeId/whatsapp/attendant (managers): what the attendant's settings show. */
+export type WhatsAppAttendantStatus = {
+  /** The store has an assistant model the AI can use (ADR 0023). */
+  aiAvailable: boolean;
+  /** The models it can choose (the store's assistant models) and the store's default. */
+  models: { id: string; name: string }[];
+  defaultModel: string | null;
+  /** Whose key hears the audios (OpenAI first); null: audios can't be heard. */
+  transcription: 'openai' | 'google' | 'fake' | null;
+  /** AI turns per store a day; past it, rules only. */
+  dailyLimit: number;
+  today: WhatsAppAttendantPeriod;
+  month: WhatsAppAttendantPeriod;
+};
+
+export type WhatsAppConversationState = 'bot' | 'human';
+
+/** GET /stores/:storeId/conversations (front of house): the store's WhatsApp conversations. */
+export type WhatsAppConversationSummary = {
+  id: string;
+  /** The WhatsApp profile's name, when it has one. */
+  name: string | null;
+  /** The phone, partly hidden. */
+  phone: string;
+  /** "human": a person has it (the bot keeps quiet) until `humanUntil`. */
+  state: WhatsAppConversationState;
+  humanUntil: string | null;
+  /** Why the bot handed it over. */
+  handoffReason: string | null;
+  lastText: string | null;
+  lastInboundAt: string;
+  /** Replies are allowed until then (24 hours after the customer's last message). */
+  windowEndsAt: string;
+  /** Items in the cart being built. */
+  cartUnits: number;
+};
+
+export type WhatsAppConversationMessage = {
+  id: string;
+  /** customer: what they sent (an audio's transcript); bot: the attendant's reply. */
+  from: 'customer' | 'bot';
+  text: string;
+  /** The customer sent an audio (its transcript is the text). */
+  audio: boolean;
+  at: string;
+};
+
+/** GET /stores/:storeId/conversations/:id */
+export type WhatsAppConversationDetail = WhatsAppConversationSummary & {
+  /** Oldest first, the last 50. */
+  messages: WhatsAppConversationMessage[];
+  /** wa.me link to answer from the store's own WhatsApp. */
+  chatLink: string | null;
 };

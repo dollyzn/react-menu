@@ -69,6 +69,18 @@ export default class WhatsAppAccount extends BaseModel {
   @column()
   declare customerLogin: boolean
 
+  /** The attendant answers customers' messages (ADR 0030). */
+  @column()
+  declare attendantEnabled: boolean
+
+  /** …with the AI (the store's own model), not only by rules. */
+  @column()
+  declare attendantAi: boolean
+
+  /** One of the store's models ("openai:gpt-6.2-sol"); null: its default. */
+  @column()
+  declare attendantModel: string | null
+
   @column({ prepare: (value: Record<string, TemplateState>) => JSON.stringify(value ?? {}) })
   declare templates: Record<string, TemplateState>
 

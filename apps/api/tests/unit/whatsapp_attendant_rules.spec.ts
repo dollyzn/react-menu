@@ -1,0 +1,180 @@
+import { test } from '@japa/runner'
+import { addLine, CartError, orderLines, removeLine, unitsIn } from '#attendant/cart'
+import { asksForPerson, buttonId, parseButton, ruleIntent } from '#attendant/intents'
+import {
+  buttons,
+  cartSummary,
+  hoursLines,
+  linkButton,
+  openLine,
+  orderPlaced,
+  payChoice,
+  type StoreFacts,
+} from '#attendant/replies'
+import { trimHistory } from '#attendant/history'
+
+const CARNE = '11111111-1111-4111-8111-111111111111'
+const COCA = '22222222-2222-4222-8222-222222222222'
+const GROUP = '33333333-3333-4333-8333-333333333333'
+const QUEIJO = '44444444-4444-4444-8444-444444444444'
+
+const store: StoreFacts = {
+  name: 'JJ Pastéis',
+  isOpen: true,
+  closesAt: 'hoje às 18:00',
+  opensAt: null,
+  openingHours: null,
+  address: 'Rua A, 1',
+  menuUrl: 'https://menu.test/jj',
+  waitMinutes: 12,
+}
+
+test.group('WhatsApp attendant: the cart', () => {
+  test('the same line again adds up; a different pick is its own line', ({ assert }) => {
+    let cart = addLine([], { itemId: CARNE, quantity: 2 })
+    cart = addLine(cart, { itemId: CARNE, quantity: 1 })
+    assert.deepEqual(cart, [{ itemId: CARNE, quantity: 3 }])
+
+    cart = addLine(cart, {
+      itemId: CARNE,
+      quantity: 1,
+      choices: [{ groupId: GROUP, addonId: QUEIJO }],
+    })
+    cart = addLine(cart, { itemId: COCA, quantity: 1, notes: '  bem gelada ' })
+    assert.lengthOf(cart, 3)
+    assert.equal(cart[2].notes, 'bem gelada')
+    assert.equal(unitsIn(cart), 5)
+    // Empty parts are left out of the order's lines.
+    assert.deepEqual(orderLines([{ itemId: COCA, quantity: 1, addonIds: [], choices: [] }]), [
+      { itemId: COCA, quantity: 1 },
+    ])
+  })
+
+  test('removing: some units, or the whole line by its number', ({ assert }) => {
+    const cart = [
+      { itemId: CARNE, quantity: 3 },
+      { itemId: COCA, quantity: 1 },
+    ]
+    assert.deepEqual(removeLine(cart, 1, 1), [
+      { itemId: CARNE, quantity: 2 },
+      { itemId: COCA, quantity: 1 },
+    ])
+    assert.deepEqual(removeLine(cart, 2), [{ itemId: CARNE, quantity: 3 }])
+    assert.deepEqual(removeLine(cart, 1, 9), [{ itemId: COCA, quantity: 1 }])
+    assert.throws(() => removeLine(cart, 3), CartError)
+  })
+})
+
+test.group('WhatsApp attendant: buttons and words', () => {
+  test('our button ids round-trip; anything else is not ours', ({ assert }) => {
+    assert.deepEqual(parseButton(buttonId.confirm(7)), { kind: 'confirm', version: 7 })
+    assert.deepEqual(parseButton(buttonId.pay('pix', 3)), {
+      kind: 'pay',
+      method: 'pix',
+      version: 3,
+    })
+    assert.deepEqual(parseButton(buttonId.menu()), { kind: 'menu' })
+    assert.isNull(parseButton('pay:boleto:1'))
+    assert.isNull(parseButton('confirm:x'))
+    assert.isNull(parseButton('drop table'))
+    assert.isNull(parseButton(null))
+  })
+
+  test('keywords without the AI, a person first', ({ assert }) => {
+    assert.equal(ruleIntent('Oi, bom dia!'), 'greeting')
+    assert.equal(ruleIntent('me manda o cardápio'), 'menu')
+    assert.equal(ruleIntent('Vocês estão abertos?'), 'hours')
+    assert.equal(ruleIntent('cadê meu pedido?'), 'orders')
+    assert.equal(ruleIntent('quanto tempo demora?'), 'wait')
+    assert.equal(ruleIntent('quero falar com um atendente sobre meu pedido'), 'human')
+    assert.isTrue(asksForPerson('Quero falar com uma PESSOA'))
+    assert.isFalse(asksForPerson('quero 2 pastéis para duas pessoas'))
+    assert.isNull(ruleIntent('2 de carne e uma coca'))
+  })
+})
+
+test.group('WhatsApp attendant: replies', () => {
+  test("Meta's limits: three buttons, 20-character titles", ({ assert }) => {
+    const reply = buttons('Escolha', [
+      { id: 'a', title: 'Um título bem maior que vinte' },
+      { id: 'b', title: 'B' },
+      { id: 'c', title: 'C' },
+      { id: 'd', title: 'D' },
+    ])
+    const action = (reply as any).interactive.action
+    assert.lengthOf(action.buttons, 3)
+    assert.isAtMost(action.buttons[0].reply.title.length, 20)
+    const link = linkButton('Pague', 'Pagar e acompanhar o pedido', 'https://x.test/pedido/1')
+    assert.isAtMost((link as any).interactive.action.parameters.display_text.length, 20)
+  })
+
+  test('the summary names its version and numbers its lines', ({ assert }) => {
+    const reply = cartSummary(
+      {
+        lines: [
+          { quantity: 2, name: 'Pastel de Carne', details: ['Catupiry'], total: 36 },
+          { quantity: 1, name: 'Coca-Cola', details: [], total: 6 },
+        ],
+        subtotal: 42,
+        promotionSavings: 0,
+        total: 42,
+      },
+      5
+    ) as any
+    assert.include(reply.interactive.body.text, '1. 2x Pastel de Carne (Catupiry)')
+    assert.include(reply.interactive.body.text, '*Total: R$')
+    assert.deepEqual(
+      reply.interactive.action.buttons.map((button: any) => button.reply.id),
+      ['confirm:5', 'edit:5', 'cancel:5']
+    )
+    const pay = payChoice(['pix', 'counter'], 5) as any
+    assert.deepEqual(
+      pay.interactive.action.buttons.map((button: any) => button.reply.id),
+      ['pay:pix:5', 'pay:counter:5']
+    )
+  })
+
+  test('opening hours and the placed order, in the customer’s words', ({ assert }) => {
+    assert.equal(openLine(store), 'Estamos abertos agora, até hoje às 18:00.')
+    assert.equal(
+      openLine({ ...store, isOpen: false, opensAt: 'amanhã às 10:00' }),
+      'Estamos fechados agora. Abrimos amanhã às 10:00.'
+    )
+    const week = hoursLines([
+      { day: 1, opens: '10:00', closes: '18:00' },
+      { day: 6, opens: '18:00', closes: '02:00' },
+    ])
+    assert.equal(week[0], 'Domingo: fechado')
+    assert.equal(week[1], 'Segunda: 10:00–18:00')
+    assert.equal(week[6], 'Sábado: 18:00–02:00')
+
+    const order = {
+      number: 12,
+      status: 'pending_payment',
+      total: 42,
+      url: 'https://menu.test/pedido/abc',
+      waitPhrase: null,
+      awaitingPayment: true,
+    }
+    const pix = orderPlaced(order, 'pix') as any
+    assert.equal(pix.interactive.type, 'cta_url')
+    assert.equal(pix.interactive.action.parameters.url, 'https://menu.test/pedido/abc')
+    assert.include(pix.interactive.body.text, 'Pix')
+  })
+
+  test("the AI's history is cut at a customer's message, never at a tool result", ({ assert }) => {
+    const messages: any[] = [
+      { role: 'user', content: 'a' },
+      { role: 'assistant', content: 'b' },
+      { role: 'tool', content: [] },
+      { role: 'assistant', content: 'c' },
+      { role: 'user', content: 'd' },
+      { role: 'assistant', content: 'e' },
+    ]
+    assert.deepEqual(
+      trimHistory(messages, 3).map((message) => message.content),
+      ['d', 'e']
+    )
+    assert.lengthOf(trimHistory(messages, 10), 6)
+  })
+})

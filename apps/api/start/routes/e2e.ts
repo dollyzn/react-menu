@@ -51,12 +51,42 @@ export default function e2eRoutes() {
       const account = await WhatsAppAccount.findBy('storeId', store.id)
       if (!account) return response.notFound({ error: 'The store has no WhatsApp' })
       const login = await app.container.make(CustomerLoginService)
-      const matched = await login.receiveMessage(
+      const from = String(request.input('from', ''))
+      const text = String(request.input('text', ''))
+      const matched = await login.receiveMessage(account, from, text)
+      if (matched) return { matched }
+      // The attendant (ADR 0030): no worker in the e2e run, so the turn runs here.
+      const { default: WhatsAppAttendantService } =
+        await import('#services/whatsapp_attendant_service')
+      const attendant = await app.container.make(WhatsAppAttendantService)
+      const button = request.input('button') as { id: string; title: string } | undefined
+      const audio = request.input('audio') as string | undefined
+      const message = {
+        from,
+        id: `wamid.e2e-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        timestamp: String(Math.floor(Date.now() / 1000)),
+        ...(button
+          ? { type: 'interactive', interactive: { type: 'button_reply', button_reply: button } }
+          : audio
+            ? { type: 'audio', audio: { id: encodeURIComponent(audio), voice: true } }
+            : { type: 'text', text: { body: text } }),
+      }
+      const conversation = await attendant.receive(
         account,
-        String(request.input('from', '')),
-        String(request.input('text', ''))
+        message,
+        String(request.input('name', 'Cliente E2E'))
       )
-      return { matched }
+      if (conversation) await attendant.runTurn(conversation.id)
+      return { matched: false, conversationId: conversation?.id ?? null }
     })
     .as('e2e.whatsappInbound')
+
+  // The attendant's last messages to a phone (ADR 0030), oldest first.
+  router
+    .get('/__e2e/whatsapp/sent', async ({ request }) => {
+      const { default: FakeWhatsAppClient } = await import('#whatsapp/fake_client')
+      const phone = String(request.input('phone', '')).replace(/\D/g, '')
+      return { messages: FakeWhatsAppClient.sent.filter((message) => message.to === phone) }
+    })
+    .as('e2e.whatsappSent')
 }

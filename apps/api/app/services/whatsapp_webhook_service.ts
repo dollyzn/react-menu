@@ -3,6 +3,7 @@ import logger from '@adonisjs/core/services/logger'
 import WhatsAppAccount from '#models/whatsapp_account'
 import CustomerLoginService from '#services/customer_login_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
+import WhatsAppAttendantService from '#services/whatsapp_attendant_service'
 import type { InboundMessage, WebhookPayload } from '#whatsapp/webhook'
 
 /**
@@ -21,7 +22,8 @@ function textOf(message: InboundMessage) {
 /**
  * What reaches our override callback (ADR 0025): only the `messages` field
  * (template and account events go to the app's default callback). Statuses
- * update the messages we sent; inbound messages may carry a login code.
+ * update the messages we sent; inbound messages may carry a login code,
+ * else they go to the store's attendant when it has one (ADR 0030).
  * Every item is handled on its own (one failure never drops the rest); if
  * any failed, `handle` throws so the answer is a 500 and Meta delivers the
  * batch again, which is safe: statuses only move forward, a challenge is
@@ -31,7 +33,8 @@ function textOf(message: InboundMessage) {
 export default class WhatsAppWebhookService {
   constructor(
     private messages: WhatsAppMessageService,
-    private login: CustomerLoginService
+    private login: CustomerLoginService,
+    private attendant: WhatsAppAttendantService
   ) {}
 
   #failed = false
@@ -61,12 +64,15 @@ export default class WhatsAppWebhookService {
         for (const status of change.value.statuses ?? []) {
           await this.safely('status', account, () => this.messages.applyStatus(account, status))
         }
+        const contacts = change.value.contacts ?? []
         for (const message of change.value.messages ?? []) {
           const text = textOf(message)
-          if (!text) continue
-          await this.safely('inbound message', account, () =>
-            this.login.receiveMessage(account, message.from, text)
-          )
+          const name = contacts.find((contact) => contact.wa_id === message.from)?.profile?.name
+          await this.safely('inbound message', account, async () => {
+            // A history sign-in code is answered by the sign-in alone.
+            if (text && (await this.login.receiveMessage(account, message.from, text))) return
+            await this.attendant.receive(account, message, name ?? contacts[0]?.profile?.name)
+          })
         }
       }
     }

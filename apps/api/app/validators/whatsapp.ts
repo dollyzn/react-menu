@@ -27,6 +27,10 @@ export const whatsappSettingsValidator = vine.create(
   vine.object({
     notifyOrders: vine.boolean().optional(),
     customerLogin: vine.boolean().optional(),
+    /** The attendant (ADR 0030): on, with the AI, and which of the store's models (null: its default). */
+    attendantEnabled: vine.boolean().optional(),
+    attendantAi: vine.boolean().optional(),
+    attendantModel: vine.string().trim().maxLength(200).nullable().optional(),
     /** Per order notice: on or off (received, preparing, ready, completed, cancelled). */
     notices: vine
       .object({
@@ -38,4 +42,9 @@ export const whatsappSettingsValidator = vine.create(
       })
       .optional(),
   })
+)
+
+/** GET /stores/:id/conversations: `?human=1` lists only those a person has now. */
+export const conversationListValidator = vine.create(
+  vine.object({ human: vine.boolean().optional() })
 )

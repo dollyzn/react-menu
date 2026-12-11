@@ -1,0 +1,333 @@
+import { test } from '@japa/runner'
+import app from '@adonisjs/core/services/app'
+import type { ApiClient } from '@japa/api-client'
+import StoreRole from '#enums/store_role'
+import RunAttendantTurn from '#jobs/run_attendant_turn'
+import Notification from '#models/notification'
+import Order from '#models/order'
+import type Store from '#models/store'
+import type WhatsAppAccount from '#models/whatsapp_account'
+import WhatsAppBotUsage from '#models/whatsapp_bot_usage'
+import WhatsAppConversation from '#models/whatsapp_conversation'
+import WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
+import Transcriber from '#attendant/transcriber'
+import { say } from '#assistant/scripted_model'
+import { createMenuStore, createStaff, linkUser } from '#tests/helpers/fixtures'
+import { emptyDatabase } from '#tests/helpers/database'
+import { fakeQueue, runJob } from '#tests/helpers/queue'
+import { connectStore, useFakeGraph, webhookBody } from '#tests/helpers/fake_whatsapp'
+import { testModel } from '#tests/helpers/assistant'
+
+const FROM = '5511987654321'
+
+/** Rows a query finds. */
+async function count(query: PromiseLike<unknown[]>) {
+  const rows = await query
+  return rows.length
+}
+
+type Sent = { to: string; body: Record<string, any> }
+
+/** What a sent message shows: a text's body, or an interactive's body and button ids. */
+function shown(message: Sent) {
+  if (message.body.type === 'text') return { text: message.body.text.body as string, ids: [] }
+  const interactive = message.body.interactive
+  return {
+    text: interactive.body.text as string,
+    ids:
+      interactive.type === 'cta_url'
+        ? [interactive.action.parameters.url as string]
+        : (interactive.action.buttons ?? []).map((button: any) => button.reply.id as string),
+  }
+}
+
+/**
+ * The WhatsApp attendant (ADR 0030): rules, buttons, the AI with the
+ * customer's tools, orders placed only by the customer's buttons, the
+ * hand-over and the front of house's conversations.
+ */
+test.group('WhatsApp attendant', (group) => {
+  group.each.setup(() => emptyDatabase)
+  const meta = useFakeGraph(group)
+  group.each.setup(() => () => app.container.restore(Transcriber))
+
+  let counter = 0
+  /** A customer's message reaching the store's number, then its turn run. */
+  async function customerSays(
+    client: ApiClient,
+    account: WhatsAppAccount,
+    message: Record<string, unknown>,
+    options: { id?: string; run?: boolean } = {}
+  ) {
+    const before = meta.graph.sent.length
+    const { payload, signature } = webhookBody(account.phoneNumberId, {
+      contacts: [{ wa_id: FROM, profile: { name: 'Ana Souza' } }],
+      messages: [
+        {
+          from: FROM,
+          id: options.id ?? `wamid.IN${++counter}`,
+          timestamp: String(Math.floor(Date.now() / 1000)),
+          ...message,
+        },
+      ],
+    })
+    const response = await client
+      .post('/api/v1/webhooks/whatsapp')
+      .header('x-hub-signature-256', signature)
+      .json(payload)
+    response.assertStatus(200)
+    const conversation = await WhatsAppConversation.findBy('storeId', account.storeId)
+    if (conversation && options.run !== false) {
+      await runJob(RunAttendantTurn, { conversationId: conversation.id })
+    }
+    return meta.graph.sent.slice(before).map((sent) => shown(sent as Sent))
+  }
+  const says = (body: string) => ({ type: 'text', text: { body } })
+  const taps = (id: string, title = 'Botão') => ({
+    type: 'interactive',
+    interactive: { type: 'button_reply', button_reply: { id, title } },
+  })
+
+  async function setup(attendant: Partial<WhatsAppAccount> = {}) {
+    fakeQueue()
+    const { store, carne, coca, catupiry } = await createMenuStore()
+    const account = await connectStore(store, { attendantEnabled: true, ...attendant })
+    return { store, carne, coca, catupiry, account }
+  }
+
+  test('off by default: messages are left to the store', async ({ client, assert }) => {
+    const { account } = await setup({ attendantEnabled: false })
+    const sent = await customerSays(client, account, says('oi'))
+    assert.lengthOf(sent, 0)
+    assert.equal(await count(WhatsAppConversation.query()), 0)
+  })
+
+  test('without the AI: the welcome, the menu link, the hours; Meta delivering twice answers once', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const hello = await customerSays(client, account, says('Oi, boa tarde'), { id: 'wamid.HELLO' })
+    assert.lengthOf(hello, 1)
+    assert.include(hello[0].text, 'Olá, Ana!')
+    assert.include(hello[0].text, store.name)
+    assert.deepEqual(hello[0].ids, ['menu', 'orders', 'hours'])
+    // Read and "digitando…" first.
+    assert.isTrue(meta.graph.called('markRead').some((call) => call.args[2] === 'wamid.HELLO'))
+
+    const again = await customerSays(client, account, says('Oi, boa tarde'), { id: 'wamid.HELLO' })
+    assert.lengthOf(again, 0)
+
+    const menu = await customerSays(client, account, taps('menu', 'Ver cardápio'))
+    assert.lengthOf(menu, 1)
+    assert.include(menu[0].text, `/${store.slug}`)
+
+    const hours = await customerSays(client, account, says('vocês estão abertos?'))
+    assert.include(hours[0].text, 'Estamos abertos agora')
+
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    assert.equal(conversation.phone, FROM)
+    assert.equal(conversation.profileName, 'Ana Souza')
+    assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'handled')), 3)
+  })
+
+  test("with the AI: the cart through the tools, the API's summary and the order on the customer's tap, once", async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, coca, catupiry, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    const other = await createMenuStore()
+
+    turns.push(
+      [
+        ...say.tool('adicionar_ao_pedido', {
+          itemId: carne.id,
+          quantity: 2,
+          addonIds: [catupiry.id],
+        }),
+        ...say.tool('adicionar_ao_pedido', { itemId: coca.id, quantity: 1 }),
+        // Another store's item: refused, the cart doesn't take it.
+        ...say.tool('adicionar_ao_pedido', { itemId: other.carne.id, quantity: 1 }),
+      ],
+      say.tool('mostrar_resumo', {}),
+      say.text('Confere o resumo aqui embaixo 👇')
+    )
+    const summary = await customerSays(client, account, says('2 de carne com catupiry e uma coca'))
+    assert.lengthOf(summary, 2)
+    assert.equal(summary[0].text, 'Confere o resumo aqui embaixo 👇')
+    assert.include(summary[1].text, '2x Pastel de Carne (Catupiry)')
+    assert.include(summary[1].text, '1x Coca-Cola')
+    // (15 + 3) × 2 + 6, priced by the API.
+    assert.match(summary[1].text, /Total: R\$\s42,00/)
+    const confirm = summary[1].ids[0]
+    assert.match(confirm, /^confirm:\d+$/)
+
+    let conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    assert.lengthOf(conversation.cart, 2)
+    assert.isAbove(conversation.aiMessages.length, 2)
+    const usage = await WhatsAppBotUsage.findByOrFail('storeId', store.id)
+    assert.equal(usage.kind, 'chat')
+    assert.isAbove(usage.inputTokens, 0)
+
+    // Only the counter here: "Confirmar" places it at once.
+    const placed = await customerSays(client, account, taps(confirm, 'Confirmar'))
+    assert.lengthOf(placed, 1)
+    const order = await Order.query().where('storeId', store.id).preload('items').firstOrFail()
+    assert.include(placed[0].text, `#${order.number}`)
+    assert.match(placed[0].ids[0], new RegExp(`/pedido/${order.publicToken}$`))
+    assert.equal(order.channel, 'online')
+    assert.equal(order.customerName, 'Ana Souza')
+    assert.equal(order.customerPhone, FROM)
+    assert.equal(order.paymentMethod, 'counter')
+    assert.equal(order.total, 42)
+    assert.isTrue(order.whatsappOptIn)
+    assert.lengthOf(order.items, 2)
+
+    conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    assert.lengthOf(conversation.cart, 0)
+    // The same tap again: the version is gone, nothing new is ordered.
+    const stale = await customerSays(client, account, taps(confirm, 'Confirmar'))
+    assert.include(stale[0].text, 'versão anterior')
+    // The payment button of that version (a retry): the same order.
+    const version = Number(confirm.split(':')[1])
+    const repeat = await customerSays(
+      client,
+      account,
+      taps(`pay:counter:${version}`, 'Pagar na retirada')
+    )
+    assert.include(repeat[0].text, `#${order.number}`)
+    assert.equal(await count(Order.query().where('storeId', store.id)), 1)
+  })
+
+  test('asking for a person: the bot steps aside, tells the front of house and keeps quiet until resumed', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const manager = await createStaff()
+    await linkUser(store, manager, StoreRole.MANAGER)
+    const cashier = await createStaff()
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    const cook = await createStaff()
+    await linkUser(store, cook, StoreRole.KITCHEN)
+
+    const handed = await customerSays(client, account, says('quero falar com um atendente'))
+    assert.include(handed[0].text, 'Chamei alguém da equipe')
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    assert.equal(conversation.state, 'human')
+    const told = await Notification.query().where('type', 'whatsapp.handoff')
+    assert.sameMembers(
+      told.map((row) => row.userId),
+      [manager.id, cashier.id]
+    )
+
+    // A person has it: nothing is answered, but the message is kept for them.
+    const quiet = await customerSays(client, account, says('oi?'))
+    assert.lengthOf(quiet, 0)
+
+    const list = await client.get(`/api/v1/stores/${store.id}/conversations`).loginAs(cashier)
+    list.assertStatus(200)
+    assert.equal(list.body().data[0].state, 'human')
+    assert.equal(list.body().data[0].phone, '(11) •••••-4321')
+    const detail = await client
+      .get(`/api/v1/stores/${store.id}/conversations/${conversation.id}`)
+      .loginAs(cashier)
+    assert.deepEqual(
+      detail.body().data.messages.map((message: any) => message.from),
+      ['customer', 'bot', 'customer']
+    )
+
+    const resumed = await client
+      .post(`/api/v1/stores/${store.id}/conversations/${conversation.id}/resume`)
+      .loginAs(cashier)
+    resumed.assertStatus(200)
+    assert.equal(resumed.body().data.state, 'bot')
+    const back = await customerSays(client, account, says('cardápio'))
+    assert.lengthOf(back, 1)
+
+    const paused = await client
+      .post(`/api/v1/stores/${store.id}/conversations/${conversation.id}/pause`)
+      .loginAs(manager)
+    assert.equal(paused.body().data.state, 'human')
+
+    // The kitchen doesn't answer customers; another store's member can't see it.
+    const kitchen = await client.get(`/api/v1/stores/${store.id}/conversations`).loginAs(cook)
+    kitchen.assertStatus(403)
+    const outsider = await createStaff()
+    const elsewhere = await createMenuStore()
+    await linkUser(elsewhere.store, outsider, StoreRole.MANAGER)
+    const foreign = await client
+      .post(`/api/v1/stores/${elsewhere.store.id}/conversations/${conversation.id}/resume`)
+      .loginAs(outsider)
+    foreign.assertStatus(404)
+    const notMember = await client.get(`/api/v1/stores/${store.id}/conversations`).loginAs(outsider)
+    notMember.assertStatus(403)
+  })
+
+  test('audio: heard with the store’s key and answered like text; without a key, the customer is told', async ({
+    client,
+    assert,
+  }) => {
+    const { account } = await setup()
+    meta.graph.media.set('media-1', Buffer.from('fake-ogg'))
+    const voice = { type: 'audio', audio: { id: 'media-1', voice: true } }
+
+    const deaf = await customerSays(client, account, voice)
+    assert.include(deaf[0].text, 'não consigo ouvir áudios')
+
+    class HearingTranscriber extends Transcriber {
+      providerFor() {
+        return 'openai' as const
+      }
+      async transcribe(_store: Store, audio: Buffer, vocabulary: string[]) {
+        assert.equal(audio.toString(), 'fake-ogg')
+        assert.include(vocabulary, 'Pastel de Carne')
+        return { text: 'que horas vocês abrem?', model: 'openai:gpt-4o-mini-transcribe' }
+      }
+    }
+    app.container.swap(Transcriber, () => new HearingTranscriber())
+    const heard = await customerSays(client, account, voice)
+    assert.include(heard[0].text, 'Estamos abertos agora')
+    const row = await WhatsAppInboundMessage.query()
+      .where('type', 'audio')
+      .orderBy('id', 'desc')
+      .firstOrFail()
+    assert.equal(row.text, 'que horas vocês abrem?')
+    assert.equal(await count(WhatsAppBotUsage.query().where('kind', 'transcription')), 1)
+  })
+
+  test('settings: managers switch it on, choose a model of the store, and read its usage', async ({
+    client,
+    assert,
+  }) => {
+    const { store } = await setup({ attendantEnabled: false })
+    testModel()
+    const manager = await createStaff()
+    await linkUser(store, manager, StoreRole.MANAGER)
+    const cashier = await createStaff()
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    const url = `/api/v1/stores/${store.id}/whatsapp/settings`
+
+    const on = await client
+      .put(url)
+      .json({ attendantEnabled: true, attendantAi: true })
+      .loginAs(manager)
+    on.assertStatus(200)
+    assert.deepEqual(on.body().data.account.attendant, { enabled: true, ai: true, model: null })
+
+    const unknown = await client.put(url).json({ attendantModel: 'openai:nope' }).loginAs(manager)
+    unknown.assertStatus(422)
+    assert.equal(unknown.body().code, 'E_ASSISTANT_MODEL')
+
+    const byCashier = await client.put(url).json({ attendantEnabled: false }).loginAs(cashier)
+    byCashier.assertStatus(403)
+
+    const status = await client
+      .get(`/api/v1/stores/${store.id}/whatsapp/attendant`)
+      .loginAs(manager)
+    status.assertStatus(200)
+    assert.equal(status.body().data.today.turns, 0)
+    assert.isNumber(status.body().data.dailyLimit)
+  })
+})

@@ -279,7 +279,13 @@ export type AssistantTools = {
   whatsapp_status: { input: Record<string, never>; output: AssistantWhatsAppStatus };
   update_whatsapp_settings: {
     input: WhatsAppSettingsInput;
-    output: { notifyOrders: boolean; customerLogin: boolean; notices: Record<WhatsAppNoticeKind, boolean> };
+    output: {
+      notifyOrders: boolean;
+      customerLogin: boolean;
+      attendantEnabled: boolean;
+      attendantAi: boolean;
+      notices: Record<WhatsAppNoticeKind, boolean>;
+    };
   };
   /** Promotions and coupons (ADR 0029), managers only. */
   discounts: { input: Record<string, never>; output: AssistantDiscounts };
@@ -721,7 +727,7 @@ export type AssistantApprovalPreview =
       toolCallId: string;
       /** Only what changes; `note` says when a notice turned on still won't go out. */
       rows: {
-        key: 'notifyOrders' | 'customerLogin' | WhatsAppNoticeKind;
+        key: 'notifyOrders' | 'customerLogin' | 'attendantEnabled' | 'attendantAi' | WhatsAppNoticeKind;
         label: string;
         before: boolean;
         after: boolean;
@@ -742,6 +748,8 @@ export interface AssistantWhatsAppStatus {
   paymentIssue: boolean;
   notifyOrders: boolean;
   customerLogin: boolean;
+  /** The attendant that answers customers (ADR 0030): on, with the AI, and the conversations a person has now. */
+  attendant: { enabled: boolean; ai: boolean; waitingForPerson: number };
   notices: {
     kind: WhatsAppNoticeKind;
     label: string;

@@ -10,6 +10,7 @@ import type {
 import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
+import WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
 import { NOTICE_KINDS } from '#whatsapp/templates'
 import {
   type ToolDefinition,
@@ -44,12 +45,16 @@ async function connectionOf(storeId: string) {
 type Settings = {
   notifyOrders: boolean
   customerLogin: boolean
+  attendantEnabled: boolean
+  attendantAi: boolean
   notices: Record<WhatsAppNoticeKind, boolean>
 }
 
 const settingsOf = (shown: Awaited<ReturnType<typeof connectionOf>>['shown']): Settings => ({
   notifyOrders: shown.notifyOrders,
   customerLogin: shown.customerLogin,
+  attendantEnabled: shown.attendant.enabled,
+  attendantAi: shown.attendant.ai,
   notices: Object.fromEntries(
     shown.notices.map((notice) => [notice.kind, notice.enabled])
   ) as Record<WhatsAppNoticeKind, boolean>,
@@ -58,12 +63,14 @@ const settingsOf = (shown: Awaited<ReturnType<typeof connectionOf>>['shown']): S
 const sameSettings = (a: Settings, b: Settings) =>
   a.notifyOrders === b.notifyOrders &&
   a.customerLogin === b.customerLogin &&
+  a.attendantEnabled === b.attendantEnabled &&
+  a.attendantAi === b.attendantAi &&
   NOTICE_KINDS.every((kind) => a.notices[kind] === b.notices[kind])
 
 export const whatsappStatus: ToolDefinition = {
   name: 'whatsapp_status',
   description:
-    'O WhatsApp da loja: o número conectado, se há problema (token que parou de funcionar, pagamento recusado pela Meta), se os avisos de pedido e a entrada pelo WhatsApp ("Histórico pelo WhatsApp") estão ligados, cada aviso (recebido, em preparo, pronto, entregue, cancelado) com a análise do modelo pela Meta, quantas mensagens saíram hoje por situação e as últimas falhas.',
+    'O WhatsApp da loja: o número conectado, se há problema (token que parou de funcionar, pagamento recusado pela Meta), se os avisos de pedido, a entrada pelo WhatsApp ("Histórico pelo WhatsApp") e o atendimento automático (com ou sem IA, e quantas conversas esperam uma pessoa) estão ligados, cada aviso (recebido, em preparo, pronto, entregue, cancelado) com a análise do modelo pela Meta, quantas mensagens saíram hoje por situação e as últimas falhas.',
   inputSchema: object({}),
   validate: (input) => noInput.validate(input),
   roles: managers,
@@ -80,6 +87,13 @@ export const whatsappStatus: ToolDefinition = {
       paymentIssue: shown.paymentIssue,
       notifyOrders: shown.notifyOrders,
       customerLogin: shown.customerLogin,
+      attendant: {
+        enabled: shown.attendant.enabled,
+        ai: shown.attendant.ai,
+        waitingForPerson: await new WhatsAppConversationRepository().countHumanInStore(
+          ctx.store.id
+        ),
+      },
       notices: shown.notices.map((notice) => ({
         kind: notice.kind,
         label: notice.label,
@@ -112,6 +126,8 @@ const updateWhatsAppSettingsInput = vine.create(
   vine.object({
     notifyOrders: vine.boolean().optional(),
     customerLogin: vine.boolean().optional(),
+    attendantEnabled: vine.boolean().optional(),
+    attendantAi: vine.boolean().optional(),
     notices: vine
       .object(Object.fromEntries(NOTICE_KINDS.map((kind) => [kind, vine.boolean().optional()])))
       .optional(),
@@ -129,6 +145,8 @@ function changed(current: Settings, input: UpdateInput): Settings {
   return {
     notifyOrders: input.notifyOrders ?? current.notifyOrders,
     customerLogin: input.customerLogin ?? current.customerLogin,
+    attendantEnabled: input.attendantEnabled ?? current.attendantEnabled,
+    attendantAi: input.attendantAi ?? current.attendantAi,
     notices,
   }
 }
@@ -136,10 +154,12 @@ function changed(current: Settings, input: UpdateInput): Settings {
 export const updateWhatsAppSettings: ToolDefinition = {
   name: 'update_whatsapp_settings',
   description:
-    'Liga ou desliga, no WhatsApp da loja: notifyOrders (todos os avisos de pedido aos clientes que pediram), customerLogin (o cliente entrar no histórico pelo WhatsApp) e cada aviso em notices (received, preparing, ready, completed, cancelled: true liga, false desliga). Mande só o que muda. Um aviso cujo modelo a Meta ainda não aprovou só sai depois da aprovação. Pede aprovação.',
+    'Liga ou desliga, no WhatsApp da loja: notifyOrders (todos os avisos de pedido aos clientes que pediram), customerLogin (o cliente entrar no histórico pelo WhatsApp), attendantEnabled (o atendimento automático que responde os clientes), attendantAi (a IA nesse atendimento, com o modelo do assistente da loja) e cada aviso em notices (received, preparing, ready, completed, cancelled: true liga, false desliga). Mande só o que muda. Um aviso cujo modelo a Meta ainda não aprovou só sai depois da aprovação. Pede aprovação.',
   inputSchema: object({
     notifyOrders: { type: 'boolean' },
     customerLogin: { type: 'boolean' },
+    attendantEnabled: { type: 'boolean' },
+    attendantAi: { type: 'boolean' },
     notices: object(Object.fromEntries(NOTICE_KINDS.map((kind) => [kind, { type: 'boolean' }]))),
   }),
   validate: (input) => updateWhatsAppSettingsInput.validate(input),
@@ -150,7 +170,8 @@ export const updateWhatsAppSettings: ToolDefinition = {
       const before = settingsOf(shown)
       const after = changed(before, input)
       const rows: {
-        key: 'notifyOrders' | 'customerLogin' | WhatsAppNoticeKind
+        key:
+          'notifyOrders' | 'customerLogin' | 'attendantEnabled' | 'attendantAi' | WhatsAppNoticeKind
         label: string
         before: boolean
         after: boolean
@@ -172,6 +193,29 @@ export const updateWhatsAppSettings: ToolDefinition = {
           before: before.customerLogin,
           after: after.customerLogin,
           note: null,
+        })
+      }
+      if (before.attendantEnabled !== after.attendantEnabled) {
+        rows.push({
+          key: 'attendantEnabled',
+          label: 'Atendimento automático',
+          before: before.attendantEnabled,
+          after: after.attendantEnabled,
+          note: null,
+        })
+      }
+      if (before.attendantAi !== after.attendantAi) {
+        rows.push({
+          key: 'attendantAi',
+          label: 'IA no atendimento',
+          before: before.attendantAi,
+          after: after.attendantAi,
+          note:
+            after.attendantAi && !ctx.store.assistantEnabled
+              ? 'A loja ainda não tem um modelo do assistente: o atendimento segue só com respostas prontas.'
+              : after.attendantAi && !after.attendantEnabled
+                ? 'O atendimento automático está desligado: a IA só responde quando ele for ligado.'
+                : null,
         })
       }
       for (const notice of shown.notices) {
@@ -220,6 +264,12 @@ export const updateWhatsAppSettings: ToolDefinition = {
           }),
           ...(state.before.customerLogin !== state.after.customerLogin && {
             customerLogin: state.after.customerLogin,
+          }),
+          ...(state.before.attendantEnabled !== state.after.attendantEnabled && {
+            attendantEnabled: state.after.attendantEnabled,
+          }),
+          ...(state.before.attendantAi !== state.after.attendantAi && {
+            attendantAi: state.after.attendantAi,
           }),
           notices,
         })
