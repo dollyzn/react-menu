@@ -6,10 +6,14 @@ import {
   cartSummary,
   hoursLines,
   linkButton,
+  menuCard,
   openLine,
   orderPlaced,
   payChoice,
   type StoreFacts,
+  text,
+  welcome,
+  withQuickReplies,
 } from '#attendant/replies'
 import { trimHistory } from '#attendant/history'
 
@@ -121,7 +125,8 @@ test.group('WhatsApp attendant: replies', () => {
       },
       5
     ) as any
-    assert.include(reply.interactive.body.text, '1. 2x Pastel de Carne (Catupiry)')
+    assert.include(reply.interactive.body.text, '• 2x Pastel de Carne: R$')
+    assert.include(reply.interactive.body.text, '_Catupiry_')
     assert.include(reply.interactive.body.text, '*Total: R$')
     assert.deepEqual(
       reply.interactive.action.buttons.map((button: any) => button.reply.id),
@@ -135,10 +140,10 @@ test.group('WhatsApp attendant: replies', () => {
   })
 
   test('opening hours and the placed order, in the customer’s words', ({ assert }) => {
-    assert.equal(openLine(store), 'Estamos abertos agora, até hoje às 18:00.')
+    assert.equal(openLine(store), '🟢 Abertos agora, até hoje às 18:00.')
     assert.equal(
       openLine({ ...store, isOpen: false, opensAt: 'amanhã às 10:00' }),
-      'Estamos fechados agora. Abrimos amanhã às 10:00.'
+      '🔴 Fechados agora. Abrimos amanhã às 10:00.'
     )
     const week = hoursLines([
       { day: 1, opens: '10:00', closes: '18:00' },
@@ -160,6 +165,41 @@ test.group('WhatsApp attendant: replies', () => {
     assert.equal(pix.interactive.type, 'cta_url')
     assert.equal(pix.interactive.action.parameters.url, 'https://menu.test/pedido/abc')
     assert.include(pix.interactive.body.text, 'Pix')
+  })
+
+  test('the menu card and the welcome carry the picture; quick replies are capped and read as words', ({
+    assert,
+  }) => {
+    const card = menuCard(store, true, { imageId: 'media-9' }) as any
+    assert.equal(card.interactive.type, 'cta_url')
+    assert.deepEqual(card.interactive.header, { type: 'image', image: { id: 'media-9' } })
+    assert.equal(card.interactive.action.parameters.url, store.menuUrl)
+    assert.notProperty((menuCard(store, false) as any).interactive, 'header')
+
+    const hello = welcome(store, 'Ana', true, { imageId: 'media-9' }) as any
+    assert.equal(hello.interactive.header.image.id, 'media-9')
+    assert.deepEqual(
+      hello.interactive.action.buttons.map((button: any) => button.reply.id),
+      ['say:0', 'orders', 'human']
+    )
+    assert.isNull(parseButton('say:0'))
+
+    const [quick] = withQuickReplies('Quer uma bebida?', ['Sim', 'Sim', 'Não', 'Só isso', 'Mais'])
+    assert.deepEqual(
+      (quick as any).interactive.action.buttons.map((button: any) => button.reply),
+      [
+        { id: 'say:0', title: 'Sim' },
+        { id: 'say:1', title: 'Não' },
+        { id: 'say:2', title: 'Só isso' },
+      ]
+    )
+    assert.deepEqual(withQuickReplies('Oi', []), [text('Oi')])
+    const long = withQuickReplies('x'.repeat(1500), ['Sim'])
+    assert.lengthOf(long, 2)
+    assert.equal(long[0].type, 'text')
+
+    assert.isTrue(asksForPerson('quero falar com uma pessoa'))
+    assert.isFalse(asksForPerson('um pastel pra uma pessoa só'))
   })
 
   test("the AI's history is cut at a customer's message, never at a tool result", ({ assert }) => {

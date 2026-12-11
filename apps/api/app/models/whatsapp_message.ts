@@ -3,6 +3,7 @@ import { BaseModel, belongsTo, column } from '@adonisjs/lucid/orm'
 import type { BelongsTo } from '@adonisjs/lucid/types/relations'
 import Order from '#models/order'
 import Store from '#models/store'
+import User from '#models/user'
 
 /** Template with its parameters (named body ones, plus the URL button's suffix). */
 export type TemplateContent = {
@@ -35,8 +36,13 @@ export const MessageKind = {
   LOGIN_REPLY: 'login_reply',
   /** The attendant's answers in a conversation (ADR 0030). */
   CHAT_REPLY: 'chat_reply',
+  /** A person of the store answering from the panel's Conversas. */
+  STAFF_REPLY: 'staff_reply',
 } as const
 export type MessageKind = (typeof MessageKind)[keyof typeof MessageKind]
+
+/** Messages of a conversation (ADR 0030): Conversas shows them, the tab's log doesn't. */
+export const CONVERSATION_KINDS: MessageKind[] = [MessageKind.CHAT_REPLY, MessageKind.STAFF_REPLY]
 
 /**
  * queued → sent → delivered → read, or failed; skipped: never sent (the
@@ -75,6 +81,17 @@ export default class WhatsAppMessage extends BaseModel {
 
   @column()
   declare orderId: string | null
+
+  /** A reply in a conversation (ADR 0030). */
+  @column()
+  declare conversationId: string | null
+
+  /** A person of the store wrote it (not the bot). */
+  @column()
+  declare sentById: string | null
+
+  @belongsTo(() => User, { foreignKey: 'sentById' })
+  declare sentBy: BelongsTo<typeof User>
 
   @column()
   declare kind: MessageKind

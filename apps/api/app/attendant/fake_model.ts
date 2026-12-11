@@ -42,7 +42,7 @@ export function fakeAttendantModel() {
       const words = customerWords(prompt)
       const last = prompt.at(-1)
       if (last?.role !== 'tool') {
-        if (/\b(atendente|pessoa)\b/.test(words)) {
+        if (/\b(atendente|falar com (uma )?pessoa)\b/.test(words)) {
           return say.tool('chamar_atendente', { reason: 'O cliente pediu uma pessoa.' })
         }
         return say.tool('cardapio', {})
@@ -65,9 +65,12 @@ export function fakeAttendantModel() {
           })
           .filter((found) => found !== null)
         if (asked.length === 0) {
-          return say.text(
-            'Posso te ajudar com o cardápio! Me diga o nome do item que você quer. 🙂'
-          )
+          // Undecided: the menu's card and a couple of suggestions, like a real model.
+          const picks = items.slice(0, 2).map((item) => item.nome.slice(0, 20))
+          return [
+            ...say.tool('enviar_cardapio', {}),
+            ...(picks.length ? say.tool('sugerir_respostas', { opcoes: picks }) : []),
+          ]
         }
         return asked.flatMap((found) =>
           say.tool('adicionar_ao_pedido', { itemId: found.item.id, quantity: found.quantity })
@@ -79,6 +82,9 @@ export function fakeAttendantModel() {
         )
         if (refused) return say.text((refused.output.value as { erro: string }).erro)
         return say.tool('mostrar_resumo', {})
+      }
+      if (names.includes('enviar_cardapio')) {
+        return say.text('Esse é o nosso cardápio de agora ☝️ O que vai ser hoje?')
       }
       if (names.includes('mostrar_resumo')) return say.text('Confere o resumo aqui embaixo 👇')
       if (names.includes('chamar_atendente')) {

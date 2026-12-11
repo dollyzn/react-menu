@@ -1,3 +1,5 @@
+import type { OrderStatus } from './orders.ts';
+
 /** WhatsApp Cloud API per store (ADR 0025). */
 
 /**
@@ -135,7 +137,8 @@ export type WhatsAppMessageKind =
   | 'order_cancelled'
   | 'login_code'
   | 'login_reply'
-  | 'chat_reply';
+  | 'chat_reply'
+  | 'staff_reply';
 
 /** GET /stores/:storeId/whatsapp/messages: the last 30 sent through the number. */
 export type WhatsAppMessageLog = {
@@ -179,11 +182,16 @@ export type WhatsAppAttendantStatus = {
   transcription: 'openai' | 'google' | 'fake' | null;
   /** AI turns per store a day; past it, rules only. */
   dailyLimit: number;
+  /** The menu's picture the attendant sends (rendered from the menu of now). */
+  menuImageUrl: string;
   today: WhatsAppAttendantPeriod;
   month: WhatsAppAttendantPeriod;
 };
 
 export type WhatsAppConversationState = 'bot' | 'human';
+
+/** Who wrote a message of a conversation: the customer, the bot or a person of the store. */
+export type WhatsAppConversationAuthor = 'customer' | 'bot' | 'staff';
 
 /** GET /stores/:storeId/conversations (front of house): the store's WhatsApp conversations. */
 export type WhatsAppConversationSummary = {
@@ -197,28 +205,80 @@ export type WhatsAppConversationSummary = {
   humanUntil: string | null;
   /** Why the bot handed it over. */
   handoffReason: string | null;
+  /** The latest message (in or out) and who wrote it. */
   lastText: string | null;
+  lastFrom: WhatsAppConversationAuthor | null;
+  lastMessageAt: string;
   lastInboundAt: string;
   /** Replies are allowed until then (24 hours after the customer's last message). */
   windowEndsAt: string;
   /** Items in the cart being built. */
   cartUnits: number;
+  /** The customer wrote after the store last opened it. */
+  unread: boolean;
+};
+
+/** `meta` of GET /stores/:storeId/conversations. */
+export type WhatsAppConversationsMeta = {
+  /** Conversations a person has now (the bot keeps quiet). */
+  waiting: number;
+  unread: number;
 };
 
 export type WhatsAppConversationMessage = {
   id: string;
-  /** customer: what they sent (an audio's transcript); bot: the attendant's reply. */
-  from: 'customer' | 'bot';
+  from: WhatsAppConversationAuthor;
+  /** A person of the store: their name. */
+  author: string | null;
+  /** What it says (an audio: its transcript; a button: its title). */
   text: string;
   /** The customer sent an audio (its transcript is the text). */
   audio: boolean;
+  /** The customer tapped one of our buttons. */
+  tapped: boolean;
+  /** Reply buttons under it. */
+  buttons: string[];
+  /** A link button under it. */
+  link: { label: string; url: string } | null;
+  /** The menu's picture on top (`menuImageUrl`). */
+  menuImage: boolean;
+  /** Ours: WhatsApp's ticks; null for the customer's. */
+  status: 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'skipped' | null;
   at: string;
+};
+
+export type WhatsAppConversationCart = {
+  lines: { quantity: number; name: string; details: string[]; total: number }[];
+  total: number;
+  /** It can't be ordered as is (an item sold out since): why. */
+  problem: string | null;
+};
+
+export type WhatsAppConversationOrder = {
+  id: string;
+  number: number;
+  status: OrderStatus;
+  total: number;
+  createdAt: string;
 };
 
 /** GET /stores/:storeId/conversations/:id */
 export type WhatsAppConversationDetail = WhatsAppConversationSummary & {
-  /** Oldest first, the last 50. */
+  /** The whole phone ("(11) 91234-5678"): the staff calls or writes back. */
+  fullPhone: string;
+  /** Oldest first, the last 80. */
   messages: WhatsAppConversationMessage[];
   /** wa.me link to answer from the store's own WhatsApp. */
-  chatLink: string | null;
+  chatLink: string;
+  /** The bot is answering right now. */
+  typing: boolean;
+  /** The picture the bot sends as the menu. */
+  menuImageUrl: string;
+  /** The order being built here; null when empty. */
+  cart: WhatsAppConversationCart | null;
+  /** The phone's latest orders at the store. */
+  orders: WhatsAppConversationOrder[];
 };
+
+/** POST /stores/:storeId/conversations/:id/messages: a person answers (text, or the menu's card). */
+export type WhatsAppConversationReplyInput = { text: string } | { menu: true };

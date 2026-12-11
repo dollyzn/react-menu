@@ -46,5 +46,18 @@ export const whatsappSettingsValidator = vine.create(
 
 /** GET /stores/:id/conversations: `?human=1` lists only those a person has now. */
 export const conversationListValidator = vine.create(
-  vine.object({ human: vine.boolean().optional() })
+  vine.object({
+    /** Legacy `?human=1`: the same as `filter=human`. */
+    human: vine.boolean().optional(),
+    filter: vine.enum(['all', 'human', 'unread'] as const).optional(),
+    search: vine.string().trim().maxLength(80).optional(),
+  })
+)
+
+/** A person answers in a conversation: a text, or the menu's card. */
+export const conversationReplyValidator = vine.create(
+  vine.object({
+    text: vine.string().trim().minLength(1).maxLength(4000).optional().requiredIfMissing('menu'),
+    menu: vine.boolean().optional(),
+  })
 )

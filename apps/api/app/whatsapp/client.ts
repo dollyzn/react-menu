@@ -263,6 +263,51 @@ export default class WhatsAppClient {
   }
 
   /**
+   * Uploads a file to the number's media (kept by Meta for 30 days) and
+   * answers its id, so a picture Meta can't fetch by link (development,
+   * a private web) is still sent.
+   */
+  async uploadMedia(
+    token: string,
+    phoneNumberId: string,
+    file: { bytes: Buffer; mimeType: string; filename: string }
+  ): Promise<string> {
+    const { graphVersion } = whatsappConfig()
+    const form = new FormData()
+    form.append('messaging_product', 'whatsapp')
+    form.append('type', file.mimeType)
+    form.append(
+      'file',
+      new Blob([new Uint8Array(file.bytes)], { type: file.mimeType }),
+      file.filename
+    )
+    let response: Response
+    try {
+      response = await fetch(`${GRAPH}/${graphVersion}/${encode(phoneNumberId)}/media`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+        signal: AbortSignal.timeout(30_000),
+      })
+    } catch {
+      throw new WhatsAppApiError('Meta did not answer', 0, null)
+    }
+    const answer = (await response.json().catch(() => null)) as {
+      id?: string
+      error?: GraphError
+    } | null
+    if (response.ok && answer?.id) return answer.id
+    const error = answer?.error
+    throw new WhatsAppApiError(
+      error?.error_user_msg || error?.message || `HTTP ${response.status}`,
+      response.status,
+      error?.code ?? null,
+      error?.error_subcode ?? null,
+      error?.error_data?.details ?? null
+    )
+  }
+
+  /**
    * Marks the customer's message read (blue ticks) and, with `typing`, shows
    * "digitando…" until we answer (or 25 seconds pass).
    */

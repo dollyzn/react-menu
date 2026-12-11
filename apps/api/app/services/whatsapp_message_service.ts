@@ -8,9 +8,11 @@ import OrderStatus from '#enums/order_status'
 import type Order from '#models/order'
 import Store from '#models/store'
 import WhatsAppAccount from '#models/whatsapp_account'
+import { broadcastStoreEvent } from '#helpers/realtime'
 import WhatsAppMessage, {
   isAfter,
   type MessageContent,
+  CONVERSATION_KINDS,
   MessageKind,
   MessageStatus,
 } from '#models/whatsapp_message'
@@ -200,6 +202,8 @@ export default class WhatsAppMessageService {
   async sendNow(input: {
     storeId: string
     orderId?: string | null
+    conversationId?: string | null
+    sentById?: string | null
     kind: MessageKind
     dedupKey: string
     to: string
@@ -211,6 +215,8 @@ export default class WhatsAppMessageService {
       .insert({
         store_id: input.storeId,
         order_id: input.orderId ?? null,
+        conversation_id: input.conversationId ?? null,
+        sent_by_id: input.sentById ?? null,
         kind: input.kind,
         dedup_key: input.dedupKey,
         to: input.to,
@@ -249,7 +255,7 @@ export default class WhatsAppMessageService {
     // The attendant's replies are in the conversations, not in this log (ADR 0030).
     const rows = await WhatsAppMessage.query()
       .where('storeId', storeId)
-      .whereNot('kind', MessageKind.CHAT_REPLY)
+      .whereNotIn('kind', CONVERSATION_KINDS)
       .preload('order', (order) => order.select('id', 'number', 'customerName'))
       .orderBy('createdAt', 'desc')
       .limit(limit)
@@ -257,7 +263,7 @@ export default class WhatsAppMessageService {
     const counts = await db
       .from('whatsapp_messages')
       .where('store_id', storeId)
-      .whereNot('kind', MessageKind.CHAT_REPLY)
+      .whereNotIn('kind', CONVERSATION_KINDS)
       .where('created_at', '>=', startOfDay.toJSDate())
       .groupBy('status')
       .select('status')
@@ -437,6 +443,14 @@ export default class WhatsAppMessageService {
       }
     }
     await message.save()
+    // Conversas shows the ticks of the conversation's messages (ADR 0030).
+    if (message.conversationId) {
+      broadcastStoreEvent({
+        type: 'conversation.changed',
+        storeId: message.storeId,
+        conversationId: message.conversationId,
+      })
+    }
 
     // Something got through: the payment method is fine again.
     if (next === MessageStatus.DELIVERED && account.paymentIssueAt) {

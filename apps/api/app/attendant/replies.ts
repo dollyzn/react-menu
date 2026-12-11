@@ -19,12 +19,21 @@ const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0,
 
 export const text = (body: string): Reply => ({ type: 'text', body: cut(body, TEXT_MAX) })
 
-/** Up to three reply buttons under a text. */
-export function buttons(body: string, choices: { id: string; title: string }[]): Reply {
+/** The menu's picture on top of an interactive message (a media id uploaded to Meta). */
+const imageHeader = (mediaId: string | null | undefined) =>
+  mediaId ? { header: { type: 'image', image: { id: mediaId } } } : {}
+
+/** Up to three reply buttons under a text (and the menu's picture on top, when given). */
+export function buttons(
+  body: string,
+  choices: { id: string; title: string }[],
+  options: { imageId?: string | null } = {}
+): Reply {
   return {
     type: 'interactive',
     interactive: {
       type: 'button',
+      ...imageHeader(options.imageId),
       body: { text: cut(body, BODY_MAX) },
       action: {
         buttons: choices.slice(0, 3).map((choice) => ({
@@ -36,16 +45,35 @@ export function buttons(body: string, choices: { id: string; title: string }[]):
   }
 }
 
-/** A text with one link button. */
-export function linkButton(body: string, label: string, url: string): Reply {
+/** A text with one link button (and the menu's picture on top, when given). */
+export function linkButton(
+  body: string,
+  label: string,
+  url: string,
+  options: { imageId?: string | null } = {}
+): Reply {
   return {
     type: 'interactive',
     interactive: {
       type: 'cta_url',
+      ...imageHeader(options.imageId),
       body: { text: cut(body, BODY_MAX) },
       action: { name: 'cta_url', parameters: { display_text: cut(label, 20), url } },
     },
   }
+}
+
+/**
+ * The AI's answer with the quick replies it suggested (up to three); the
+ * customer's tap comes back as their words. A long answer goes as a text,
+ * and the replies under a short line.
+ */
+export function withQuickReplies(body: string, options: string[]): Reply[] {
+  const titles = [...new Set(options.map((option) => option.trim()).filter(Boolean))].slice(0, 3)
+  if (titles.length === 0) return [text(body)]
+  const choices = titles.map((title, index) => ({ id: buttonId.say(index), title }))
+  if (body.length <= BODY_MAX) return [buttons(body, choices)]
+  return [text(body), buttons('Como prefere seguir?', choices)]
 }
 
 export type StoreFacts = {
@@ -74,43 +102,80 @@ export function hoursLines(intervals: OpeningInterval[]) {
   })
 }
 
-/** "Aberta agora, até hoje às 18:00." / "Fechada agora. Abre sábado às 10:00." */
+/** "🟢 Abertos agora, até hoje às 18:00." / "🔴 Fechados agora. Abrimos sábado às 10:00." */
 export function openLine(store: StoreFacts) {
   if (store.isOpen) {
-    return store.closesAt
-      ? `Estamos abertos agora, até ${store.closesAt}.`
-      : 'Estamos abertos agora.'
+    return store.closesAt ? `🟢 Abertos agora, até ${store.closesAt}.` : '🟢 Abertos agora.'
   }
-  return store.opensAt
-    ? `Estamos fechados agora. Abrimos ${store.opensAt}.`
-    : 'Estamos fechados agora.'
+  return store.opensAt ? `🔴 Fechados agora. Abrimos ${store.opensAt}.` : '🔴 Fechados agora.'
 }
 
-export function welcome(store: StoreFacts, firstName: string | null, ai: boolean): Reply {
+/** "Pedidos ficam prontos em ~15 min." while open. */
+function waitLine(store: StoreFacts) {
+  if (!store.isOpen) return null
+  return store.waitMinutes > 0
+    ? `⏱️ Pedidos ficando prontos em ~${store.waitMinutes} min.`
+    : '⏱️ Pedidos saindo na hora.'
+}
+
+/**
+ * The first answer of a conversation (or to a greeting): who we are, open
+ * or not, and what to do next. With the menu's picture on top the first
+ * time, so the customer sees what there is without asking.
+ */
+export function welcome(
+  store: StoreFacts,
+  firstName: string | null,
+  ai: boolean,
+  options: { imageId?: string | null } = {}
+): Reply {
   const hello = firstName ? `Olá, ${firstName}! 👋` : 'Olá! 👋'
-  const how = ai
-    ? 'Pode me dizer o que vai querer (por texto ou áudio) que eu monto o pedido, ou tocar numa opção:'
-    : 'Toque numa opção, ou peça pelo cardápio:'
+  const status = [openLine(store), waitLine(store)].filter(Boolean).join('\n')
+  if (ai) {
+    return buttons(
+      `${hello} Que bom te ver na *${store.name}*.\n${status}\n\nPosso montar seu pedido por aqui: é só me dizer o que vai querer, por texto ou áudio 🎤. A retirada é no balcão.`,
+      [
+        { id: buttonId.say(0), title: 'Fazer um pedido' },
+        { id: buttonId.orders(), title: 'Meu pedido' },
+        { id: buttonId.human(), title: 'Falar com a equipe' },
+      ],
+      options
+    )
+  }
   return buttons(
-    `${hello} Aqui é o atendimento da *${store.name}*.\n${openLine(store)}\n\n${how}`,
+    `${hello} Que bom te ver na *${store.name}*.\n${status}\n\nComo posso ajudar?`,
     [
       { id: buttonId.menu(), title: 'Ver cardápio' },
       { id: buttonId.orders(), title: 'Meu pedido' },
-      { id: buttonId.hours(), title: 'Horário' },
-    ]
+      { id: buttonId.hours(), title: 'Horários' },
+    ],
+    options
   )
 }
 
-/** The menu's link alone in its message, so WhatsApp shows its preview (the store's image). */
-export function menuLink(store: StoreFacts): Reply {
-  return text(`Este é o nosso cardápio, sempre com os preços de agora 👇\n${store.menuUrl}`)
+/** The menu's card: its picture (when it could be had), the prices of now and the link. */
+export function menuCard(
+  store: StoreFacts,
+  ai: boolean,
+  options: { imageId?: string | null } = {}
+): Reply {
+  const lines = [`📋 *Cardápio da ${store.name}*`, 'Itens e preços de agora.']
+  const ready = waitLine(store)
+  if (ready) lines.push(ready)
+  lines.push(
+    '',
+    ai
+      ? 'Me diga o que vai querer que eu monto o pedido por aqui, ou, se preferir, escolha pelo site:'
+      : 'Toque no botão para escolher e fazer o pedido pelo site:'
+  )
+  return linkButton(lines.join('\n'), 'Abrir cardápio', store.menuUrl, options)
 }
 
 export function hours(store: StoreFacts): Reply {
-  const lines = [openLine(store)]
+  const lines = ['🕒 *Horários*', openLine(store)]
   if (store.openingHours?.length) lines.push('', ...hoursLines(store.openingHours))
   if (store.address) lines.push('', `📍 ${store.address}`)
-  lines.push('', 'A retirada é no balcão.')
+  lines.push('', 'Os pedidos são retirados no balcão.')
   return text(lines.join('\n'))
 }
 
@@ -118,8 +183,8 @@ export function wait(store: StoreFacts): Reply {
   if (!store.isOpen) return text(openLine(store))
   return text(
     store.waitMinutes > 0
-      ? `Agora um pedido fica pronto em cerca de ${store.waitMinutes} minutos. ⏱️`
-      : 'Agora o pedido sai na hora! ⏱️'
+      ? `⏱️ Agora um pedido fica pronto em cerca de *${store.waitMinutes} minutos*.`
+      : '⏱️ Agora os pedidos estão saindo na hora!'
   )
 }
 
@@ -144,19 +209,30 @@ const STATUS: Record<string, string> = {
 }
 
 /** The phone's latest order with its link, or none. */
-export function orderStatus(order: OrderFacts | null, store: StoreFacts): Reply {
+export function orderStatus(order: OrderFacts | null, store: StoreFacts, ai: boolean): Reply {
   if (!order) {
-    return text(
-      `Não achei pedidos deste número na ${store.name} nos últimos dias. Para pedir, é só me dizer o que vai querer ou usar o cardápio:\n${store.menuUrl}`
-    )
+    return ai
+      ? buttons(
+          `Não encontrei pedidos deste número na *${store.name}* nos últimos dias. Quer fazer um agora? É só me dizer o que vai querer.`,
+          [
+            { id: buttonId.say(0), title: 'Fazer um pedido' },
+            { id: buttonId.menu(), title: 'Ver cardápio' },
+          ]
+        )
+      : linkButton(
+          `Não encontrei pedidos deste número na *${store.name}* nos últimos dias. Para pedir, use o cardápio:`,
+          'Abrir cardápio',
+          store.menuUrl
+        )
   }
-  const parts = [`Pedido *#${order.number}*: ${STATUS[order.status] ?? order.status}.`]
+  const lines = [`🧾 *Pedido #${order.number}*`, `Status: ${STATUS[order.status] ?? order.status}`]
   if (order.waitPhrase && (order.status === 'received' || order.status === 'preparing')) {
-    parts.push(`Ele ${order.waitPhrase}.`)
+    lines.push(`Previsão: ${order.waitPhrase}.`)
   }
-  parts.push(`Total: ${brl(order.total)}.`)
+  lines.push(`Total: ${brl(order.total)}`)
+  if (order.awaitingPayment) lines.push('', 'Falta só o pagamento: toque no botão para pagar.')
   return linkButton(
-    parts.join(' '),
+    lines.join('\n'),
     order.awaitingPayment ? 'Pagar pedido' : 'Acompanhar pedido',
     order.url
   )
@@ -173,16 +249,16 @@ export type CartSummary = {
 
 /** The cart as the API priced it, with Confirmar / Alterar / Cancelar for this version. */
 export function cartSummary(summary: CartSummary, version: number): Reply {
-  const lines = summary.lines.map((line, index) => {
-    const details = line.details.length ? ` (${line.details.join(', ')})` : ''
-    return `${index + 1}. ${line.quantity}x ${line.name}${details}: ${brl(line.total)}`
+  const lines = summary.lines.map((line) => {
+    const details = line.details.length ? `\n   _${line.details.join(' · ')}_` : ''
+    return `• ${line.quantity}x ${line.name}: ${brl(line.total)}${details}`
   })
   const savings =
-    summary.promotionSavings > 0 ? `\nPromoção: −${brl(summary.promotionSavings)}` : ''
+    summary.promotionSavings > 0 ? `\n🏷️ Promoção: −${brl(summary.promotionSavings)}` : ''
   return buttons(
-    `🧾 *Seu pedido*\n${lines.join('\n')}${savings}\n*Total: ${brl(summary.total)}*\n\nEstá certo?`,
+    `🧾 *Resumo do pedido*\n\n${lines.join('\n')}\n${savings}\n💰 *Total: ${brl(summary.total)}*\n\nRetirada no balcão. Posso confirmar?`,
     [
-      { id: buttonId.confirm(version), title: 'Confirmar' },
+      { id: buttonId.confirm(version), title: 'Confirmar pedido' },
       { id: buttonId.edit(version), title: 'Alterar' },
       { id: buttonId.cancel(version), title: 'Cancelar' },
     ]
@@ -197,25 +273,26 @@ const PAY_LABEL: Record<PayChoice, string> = {
 
 /** How to pay: the store's online methods (and the counter, when it takes it). */
 export function payChoice(methods: PayChoice[], version: number): Reply {
+  const online = methods.some((method) => method !== 'counter')
   return buttons(
-    'Como você prefere pagar? Pix e cartão são pagos pelo link do pedido, com segurança.',
+    `💳 *Como prefere pagar?*${online ? '\nPix e cartão são pagos pelo link seguro do pedido.' : ''}`,
     methods.map((method) => ({ id: buttonId.pay(method, version), title: PAY_LABEL[method] }))
   )
 }
 
 export function orderPlaced(order: OrderFacts, method: PayChoice): Reply {
-  const head = `✅ Pedido *#${order.number}* feito! Total: ${brl(order.total)}.`
+  const head = `✅ *Pedido #${order.number} feito!*\nTotal: ${brl(order.total)}`
   if (order.awaitingPayment) {
     const how = method === 'pix' ? 'o Pix' : 'o cartão'
     return linkButton(
-      `${head}\nToque no botão para pagar com ${how}: o pedido vai para a cozinha assim que o pagamento cair.`,
+      `${head}\n\nToque no botão para pagar com ${how}. Assim que o pagamento for confirmado, o pedido vai para a cozinha. 👨‍🍳`,
       'Pagar pedido',
       order.url
     )
   }
-  const when = order.waitPhrase ? ` Ele ${order.waitPhrase}.` : ''
+  const when = order.waitPhrase ? `\nPrevisão: ${order.waitPhrase}.` : ''
   return linkButton(
-    `${head}${when}\nO pagamento é na retirada, no balcão. Te aviso por aqui quando ficar pronto.`,
+    `${head}${when}\n\nO pagamento é na retirada, no balcão. Te aviso por aqui quando estiver pronto. 🙌`,
     'Acompanhar pedido',
     order.url
   )
@@ -223,32 +300,44 @@ export function orderPlaced(order: OrderFacts, method: PayChoice): Reply {
 
 export const replies = {
   emptyCart: () =>
-    text('Seu pedido ainda está vazio. Me diga o que vai querer, ou peça pelo cardápio.'),
-  cartCleared: () => text('Tudo bem, cancelei o pedido. Se quiser começar de novo, é só falar. 😉'),
+    text('Seu pedido ainda está vazio. Me diga o que vai querer que eu monto para você. 😉'),
+  cartCleared: () =>
+    text('Pronto, cancelei esse pedido. Quando quiser começar de novo, é só me chamar. 😉'),
   editCart: (ai: boolean, menuUrl: string) =>
-    text(
-      ai
-        ? 'Claro! Me diga o que quer mudar (tirar, trocar ou acrescentar).'
-        : `Para mudar o pedido, use o cardápio:\n${menuUrl}`
-    ),
+    ai
+      ? text('Claro! O que você quer mudar? Pode tirar, trocar ou acrescentar itens.')
+      : linkButton('Para mudar o pedido, use o cardápio:', 'Abrir cardápio', menuUrl),
   staleButton: () =>
-    text('Esse botão é de uma versão anterior do pedido. Confira o resumo mais recente. 👆'),
+    text(
+      'Esse botão é de uma versão anterior do pedido. Confira o resumo mais recente, logo acima. 👆'
+    ),
   handoff: (storeName: string) =>
     text(
-      `Certo! Chamei alguém da equipe da ${storeName} para continuar com você por aqui. Pode deixar sua mensagem. 🙂`
+      `Certo! Já chamei alguém da equipe da *${storeName}* para continuar com você por aqui. Pode deixar sua mensagem que já te respondem. 🙂`
     ),
   audioUnavailable: () =>
-    text('Ainda não consigo ouvir áudios por aqui. 🙏 Pode escrever o que precisa?'),
-  audioTooLong: () => text('Esse áudio ficou longo para mim. 🙏 Pode resumir ou escrever?'),
+    text('Ainda não consigo ouvir áudios por aqui. 🙏 Pode me escrever o que precisa?'),
+  audioTooLong: () =>
+    text('Esse áudio ficou um pouco longo para mim. 🙏 Pode resumir ou escrever?'),
   audioNotUnderstood: () =>
-    text('Não consegui entender o áudio. 🙏 Pode escrever ou mandar de novo?'),
-  unsupported: () => text('Por aqui eu entendo textos e áudios. 🙂 Me diga o que precisa.'),
+    text('Não consegui entender o áudio. 🙏 Pode mandar de novo ou escrever?'),
+  unsupported: () => text('Por aqui eu entendo textos e áudios. 🙂 Me conta o que você precisa?'),
   busy: (menuUrl: string) =>
-    text(
-      `Estou com muitas conversas agora. 🙏 Você pode pedir direto pelo cardápio:\n${menuUrl}\nOu escreva "atendente" para falar com a equipe.`
+    linkButton(
+      'Estou com muitas conversas agora. 🙏 Você pode pedir direto pelo cardápio, ou escrever "atendente" para falar com a equipe.',
+      'Abrir cardápio',
+      menuUrl
     ),
   failed: (menuUrl: string) =>
-    text(
-      `Tive um problema aqui. 🙏 Você pode pedir pelo cardápio:\n${menuUrl}\nOu escreva "atendente" para falar com a equipe.`
+    linkButton(
+      'Tive um probleminha aqui. 🙏 Você pode pedir direto pelo cardápio, ou escrever "atendente" para falar com a equipe.',
+      'Abrir cardápio',
+      menuUrl
+    ),
+  closed: (store: StoreFacts) =>
+    linkButton(
+      `A *${store.name}* não está recebendo pedidos por aqui agora.${store.opensAt ? ` Abrimos ${store.opensAt}.` : ''}`,
+      'Abrir cardápio',
+      store.menuUrl
     ),
 }

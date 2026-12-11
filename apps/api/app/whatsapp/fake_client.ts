@@ -52,6 +52,10 @@ export default class FakeWhatsAppClient extends WhatsAppClient {
 
   async registerPhone() {}
 
+  async uploadMedia(_token: string, _phoneNumberId: string, file: { bytes: Buffer }) {
+    return `fake-media-${file.bytes.length}-${randomUUID().slice(0, 8)}`
+  }
+
   async subscribeApp() {}
 
   async unsubscribeApp() {}

@@ -26,6 +26,8 @@ export const buttonId = {
   edit: (version: number) => `edit:${version}`,
   cancel: (version: number) => `cancel:${version}`,
   pay: (method: PayChoice, version: number) => `pay:${method}:${version}`,
+  /** A quick reply the AI suggested: its title is read as the customer's words. */
+  say: (index: number) => `say:${index}`,
 }
 
 const VERSIONED = /^(confirm|edit|cancel):(\d{1,9})$/
@@ -55,7 +57,8 @@ const RULES: [RuleIntent, RegExp][] = [
   // A person first: "quero falar com um atendente sobre meu pedido" is for a person.
   [
     'human',
-    /\b(atendente|humano|pessoa|falar com (alguem|voce|voces|a loja|o dono|a dona)|gerente)\b/,
+    // Not a bare "pessoa": "pastel para 2 pessoas" is an order.
+    /\b(atendentes?|atendimento humano|ser humano|pessoa de verdade|falar com (um |uma |o |a )?(alguem|voce|voces|pessoa|humano|atendente|gerente|dono|dona|loja|responsavel)|chama(r)? (o |a )?(gerente|dono|dona|responsavel))\b/,
   ],
   [
     'orders',

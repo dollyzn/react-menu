@@ -69,6 +69,18 @@ export default class WhatsAppConversation extends BaseModel {
   @column.dateTime()
   declare busyUntil: DateTime | null
 
+  /** The latest message in or out: the inbox's order. */
+  @column.dateTime()
+  declare lastMessageAt: DateTime | null
+
+  /** Who wrote `lastText`. */
+  @column()
+  declare lastFrom: 'customer' | 'bot' | 'staff' | null
+
+  /** Someone of the store opened it after this. */
+  @column.dateTime()
+  declare seenAt: DateTime | null
+
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
 

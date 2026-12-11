@@ -19,6 +19,8 @@ export default await Env.create(new URL('../', import.meta.url), {
   LOG_LEVEL: Env.schema.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']),
   APP_URL: Env.schema.string({ format: 'url', tld: false }),
   FRONTEND_URL: Env.schema.string({ format: 'url', tld: false }),
+  /** The web as the API reaches it (Docker: http://web:3000), for the menu's picture; default FRONTEND_URL. */
+  WEB_INTERNAL_URL: Env.schema.string.optional({ format: 'url', tld: false }),
   /** More origins allowed to write with the session cookie (comma-separated); usually empty. */
   TRUSTED_ORIGINS: Env.schema.string.optional(),
 

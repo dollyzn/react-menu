@@ -129,6 +129,19 @@ export class FakeGraph extends WhatsAppClient {
   /** Media ids the tests "uploaded": their bytes. */
   media = new Map<string, Buffer>()
 
+  /** Files we uploaded to Meta (the menu's picture). */
+  uploads: { mimeType: string; filename: string; bytes: Buffer }[] = []
+
+  async uploadMedia(
+    token: string,
+    phoneNumberId: string,
+    file: { bytes: Buffer; mimeType: string; filename: string }
+  ) {
+    this.record('uploadMedia', token, phoneNumberId, file.filename)
+    this.uploads.push(file)
+    return `uploaded-${this.uploads.length}`
+  }
+
   async mediaInfo(token: string, mediaId: string) {
     this.record('mediaInfo', token, mediaId)
     if (!this.media.has(mediaId)) throw new WhatsAppApiError('Unknown media', 404, 100)

@@ -81,6 +81,19 @@ export default class WhatsAppAccount extends BaseModel {
   @column()
   declare attendantModel: string | null
 
+  /** The menu's picture on Meta (ADR 0030): reused while it is the same and under 30 days old. */
+  @column()
+  declare menuImageMediaId: string | null
+
+  @column()
+  declare menuImageHash: string | null
+
+  @column.dateTime()
+  declare menuImageUploadedAt: DateTime | null
+
+  @column.dateTime()
+  declare menuImageCheckedAt: DateTime | null
+
   @column({ prepare: (value: Record<string, TemplateState>) => JSON.stringify(value ?? {}) })
   declare templates: Record<string, TemplateState>
 

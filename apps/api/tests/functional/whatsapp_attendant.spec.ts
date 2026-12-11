@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { test } from '@japa/runner'
 import app from '@adonisjs/core/services/app'
 import type { ApiClient } from '@japa/api-client'
@@ -11,6 +12,8 @@ import WhatsAppBotUsage from '#models/whatsapp_bot_usage'
 import WhatsAppConversation from '#models/whatsapp_conversation'
 import WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
 import Transcriber from '#attendant/transcriber'
+import WhatsAppMessage from '#models/whatsapp_message'
+import { MenuImageSource } from '#services/whatsapp_menu_image_service'
 import { say } from '#assistant/scripted_model'
 import { createMenuStore, createStaff, linkUser } from '#tests/helpers/fixtures'
 import { emptyDatabase } from '#tests/helpers/database'
@@ -30,10 +33,14 @@ type Sent = { to: string; body: Record<string, any> }
 
 /** What a sent message shows: a text's body, or an interactive's body and button ids. */
 function shown(message: Sent) {
-  if (message.body.type === 'text') return { text: message.body.text.body as string, ids: [] }
+  if (message.body.type === 'text') {
+    return { text: message.body.text.body as string, ids: [], image: null }
+  }
   const interactive = message.body.interactive
   return {
     text: interactive.body.text as string,
+    /** The menu's picture on top (its media id). */
+    image: (interactive.header?.image?.id as string | undefined) ?? null,
     ids:
       interactive.type === 'cta_url'
         ? [interactive.action.parameters.url as string]
@@ -50,6 +57,18 @@ test.group('WhatsApp attendant', (group) => {
   group.each.setup(() => emptyDatabase)
   const meta = useFakeGraph(group)
   group.each.setup(() => () => app.container.restore(Transcriber))
+  /** The web's menu picture: a few bytes, the same until a test changes it. */
+  let picture = Buffer.from('png-menu-1')
+  group.each.setup(() => {
+    picture = Buffer.from('png-menu-1')
+    class FakeMenuPicture extends MenuImageSource {
+      async render() {
+        return picture
+      }
+    }
+    app.container.swap(MenuImageSource, () => new FakeMenuPicture())
+    return () => app.container.restore(MenuImageSource)
+  })
 
   let counter = 0
   /** A customer's message reaching the store's number, then its turn run. */
@@ -102,7 +121,7 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(await count(WhatsAppConversation.query()), 0)
   })
 
-  test('without the AI: the welcome, the menu link, the hours; Meta delivering twice answers once', async ({
+  test('without the AI: the welcome with the menu, the menu card, the hours; Meta delivering twice answers once', async ({
     client,
     assert,
   }) => {
@@ -112,6 +131,10 @@ test.group('WhatsApp attendant', (group) => {
     assert.include(hello[0].text, 'Olá, Ana!')
     assert.include(hello[0].text, store.name)
     assert.deepEqual(hello[0].ids, ['menu', 'orders', 'hours'])
+    // The first answer brings the menu's picture, uploaded once to the number.
+    assert.equal(hello[0].image, 'uploaded-1')
+    assert.lengthOf(meta.graph.uploads, 1)
+    assert.equal(meta.graph.uploads[0].mimeType, 'image/png')
     // Read and "digitando…" first.
     assert.isTrue(meta.graph.called('markRead').some((call) => call.args[2] === 'wamid.HELLO'))
 
@@ -120,15 +143,22 @@ test.group('WhatsApp attendant', (group) => {
 
     const menu = await customerSays(client, account, taps('menu', 'Ver cardápio'))
     assert.lengthOf(menu, 1)
-    assert.include(menu[0].text, `/${store.slug}`)
+    assert.include(menu[0].text, 'Cardápio da')
+    assert.match(menu[0].ids[0], new RegExp(`/${store.slug}$`))
+    // The same picture: Meta's copy is sent again, nothing uploaded.
+    assert.equal(menu[0].image, 'uploaded-1')
+    assert.lengthOf(meta.graph.uploads, 1)
 
     const hours = await customerSays(client, account, says('vocês estão abertos?'))
-    assert.include(hours[0].text, 'Estamos abertos agora')
+    assert.include(hours[0].text, 'Abertos agora')
+    // Not the first contact any more: a greeting gets the welcome without the picture.
+    const again2 = await customerSays(client, account, says('oi'))
+    assert.isNull(again2[0].image)
 
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     assert.equal(conversation.phone, FROM)
     assert.equal(conversation.profileName, 'Ana Souza')
-    assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'handled')), 3)
+    assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'handled')), 4)
   })
 
   test("with the AI: the cart through the tools, the API's summary and the order on the customer's tap, once", async ({
@@ -156,7 +186,8 @@ test.group('WhatsApp attendant', (group) => {
     const summary = await customerSays(client, account, says('2 de carne com catupiry e uma coca'))
     assert.lengthOf(summary, 2)
     assert.equal(summary[0].text, 'Confere o resumo aqui embaixo 👇')
-    assert.include(summary[1].text, '2x Pastel de Carne (Catupiry)')
+    assert.include(summary[1].text, '2x Pastel de Carne')
+    assert.include(summary[1].text, '_Catupiry_')
     assert.include(summary[1].text, '1x Coca-Cola')
     // (15 + 3) × 2 + 6, priced by the API.
     assert.match(summary[1].text, /Total: R\$\s42,00/)
@@ -213,7 +244,7 @@ test.group('WhatsApp attendant', (group) => {
     await linkUser(store, cook, StoreRole.KITCHEN)
 
     const handed = await customerSays(client, account, says('quero falar com um atendente'))
-    assert.include(handed[0].text, 'Chamei alguém da equipe')
+    assert.include(handed[0].text, 'chamei alguém da equipe')
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     assert.equal(conversation.state, 'human')
     const told = await Notification.query().where('type', 'whatsapp.handoff')
@@ -265,6 +296,122 @@ test.group('WhatsApp attendant', (group) => {
     notMember.assertStatus(403)
   })
 
+  test('with the AI: the menu card before the answer, and quick replies read back as words', async ({
+    client,
+    assert,
+  }) => {
+    const { account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    turns.push(
+      [
+        ...say.tool('enviar_cardapio', {}),
+        ...say.tool('sugerir_respostas', { opcoes: ['Pastel de carne', 'Ver bebidas'] }),
+      ],
+      say.text('Hoje o mais pedido é o *Pastel de Carne* (R$ 15,00). Quer um?')
+    )
+    const answer = await customerSays(client, account, says('o que vocês têm de bom?'))
+    assert.lengthOf(answer, 2)
+    assert.include(answer[0].text, 'Cardápio da')
+    assert.equal(answer[0].image, 'uploaded-1')
+    assert.include(answer[1].text, 'mais pedido')
+    assert.deepEqual(answer[1].ids, ['say:0', 'say:1'])
+
+    // The tap arrives as the customer's words for the model.
+    turns.push(say.text('Perfeito! Com qual queijo?'))
+    const next = await customerSays(client, account, taps('say:0', 'Pastel de carne'))
+    assert.equal(next[0].text, 'Perfeito! Com qual queijo?')
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', account.storeId)
+    const lastUser = conversation.aiMessages.filter((message) => message.role === 'user').at(-1)
+    assert.include(String(lastUser?.content), 'Pastel de carne')
+  })
+
+  test('a person answers from the panel: the bot steps aside, the reply is sent once, the window is kept', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const cashier = await createStaff({ name: 'Bia' })
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    const cook = await createStaff()
+    await linkUser(store, cook, StoreRole.KITCHEN)
+    await customerSays(client, account, says('oi'))
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    const url = `/api/v1/stores/${store.id}/conversations/${conversation.id}`
+
+    let list = await client.get(`/api/v1/stores/${store.id}/conversations`).loginAs(cashier)
+    assert.isTrue(list.body().data[0].unread)
+    assert.equal(list.body().meta.unread, 1)
+    const seen = await client.post(`${url}/seen`).loginAs(cashier)
+    seen.assertStatus(200)
+    list = await client
+      .get(`/api/v1/stores/${store.id}/conversations?filter=unread`)
+      .loginAs(cashier)
+    assert.lengthOf(list.body().data, 0)
+
+    const before = meta.graph.sent.length
+    const replyKey = randomUUID()
+    const sent = await client
+      .post(`${url}/messages`)
+      .header('Idempotency-Key', replyKey)
+      .json({ text: 'Oi! Aqui é a Bia, posso ajudar?' })
+      .loginAs(cashier)
+    sent.assertStatus(200)
+    assert.equal(sent.body().data.from, 'staff')
+    assert.equal(sent.body().data.author, 'Bia')
+    assert.equal(sent.body().data.status, 'sent')
+    // The same request again (a retry): the same message, sent once.
+    const repeated = await client
+      .post(`${url}/messages`)
+      .header('Idempotency-Key', replyKey)
+      .json({ text: 'Oi! Aqui é a Bia, posso ajudar?' })
+      .loginAs(cashier)
+    assert.equal(repeated.body().data.id, sent.body().data.id)
+    assert.equal(meta.graph.sent.length, before + 1)
+
+    // The bot steps aside while a person talks.
+    await conversation.refresh()
+    assert.equal(conversation.state, 'human')
+    const quiet = await customerSays(client, account, says('quero um pastel'))
+    assert.lengthOf(quiet, 0)
+
+    const menu = await client.post(`${url}/messages`).json({ menu: true }).loginAs(cashier)
+    menu.assertStatus(200)
+    assert.isTrue(menu.body().data.menuImage)
+    assert.equal(menu.body().data.link.label, 'Abrir cardápio')
+
+    const detail = await client.get(url).loginAs(cashier)
+    const data = detail.body().data
+    assert.deepEqual(
+      data.messages.map((message: any) => message.from),
+      ['customer', 'bot', 'staff', 'customer', 'staff']
+    )
+    assert.equal(data.fullPhone, '(11) 98765-4321')
+    assert.include(data.menuImageUrl, `/${store.slug}/cardapio.png`)
+    assert.equal(data.lastFrom, 'staff')
+    assert.lengthOf(data.orders, 0)
+
+    const empty = await client.post(`${url}/messages`).json({}).loginAs(cashier)
+    empty.assertStatus(422)
+    const kitchen = await client.post(`${url}/messages`).json({ text: 'oi' }).loginAs(cook)
+    kitchen.assertStatus(403)
+    const outsider = await createStaff()
+    const elsewhere = await createMenuStore()
+    await linkUser(elsewhere.store, outsider, StoreRole.MANAGER)
+    const foreign = await client
+      .post(`/api/v1/stores/${elsewhere.store.id}/conversations/${conversation.id}/messages`)
+      .json({ text: 'oi' })
+      .loginAs(outsider)
+    foreign.assertStatus(404)
+
+    // 24 hours after the customer's last message only they can reopen it.
+    conversation.lastInboundAt = conversation.lastInboundAt.minus({ hours: 25 })
+    await conversation.save()
+    const late = await client.post(`${url}/messages`).json({ text: 'Ainda aí?' }).loginAs(cashier)
+    late.assertStatus(409)
+    assert.equal(late.body().code, 'E_WINDOW_CLOSED')
+    assert.equal(await count(WhatsAppMessage.query().where('kind', 'staff_reply')), 2)
+  })
+
   test('audio: heard with the store’s key and answered like text; without a key, the customer is told', async ({
     client,
     assert,
@@ -288,7 +435,7 @@ test.group('WhatsApp attendant', (group) => {
     }
     app.container.swap(Transcriber, () => new HearingTranscriber())
     const heard = await customerSays(client, account, voice)
-    assert.include(heard[0].text, 'Estamos abertos agora')
+    assert.include(heard[0].text, 'Abertos agora')
     const row = await WhatsAppInboundMessage.query()
       .where('type', 'audio')
       .orderBy('id', 'desc')

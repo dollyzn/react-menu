@@ -19,6 +19,10 @@ export interface AttendantSession {
   showSummary(): Promise<unknown>
   myOrders(): Promise<unknown>
   callPerson(reason: string): Promise<unknown>
+  /** The menu's card (picture, prices of now, link) goes out with the answer. */
+  sendMenu(): Promise<unknown>
+  /** Up to three quick replies under the answer. */
+  suggestReplies(options: string[]): Promise<unknown>
 }
 
 /** Errors the model reads and explains; anything else is a crash. */
@@ -50,13 +54,13 @@ export function attendantTools(session: AttendantSession): ToolSet {
   return {
     cardapio: tool({
       description:
-        'O cardápio à venda agora: categorias, itens (id, nome, preço, descrição), grupos de escolha (id, mínimo, máximo, opções com id e preço) e adicionais. Itens esgotados ou pausados vêm em "indisponiveis".',
+        'O cardápio à venda agora, para você consultar: categorias, itens (id, nome, preço, descrição; maisPedidoHoje, novo e promoção quando houver), grupos de escolha (id, mínimo, máximo, opções com id e preço) e adicionais. Itens esgotados ou pausados vêm em "indisponiveis". Para MOSTRAR o cardápio ao cliente, use enviar_cardapio.',
       inputSchema: z.object({}),
       execute: run(() => session.menu()),
     }),
     info_loja: tool({
       description:
-        'A loja: se está aberta, até quando ou quando abre, horários da semana, endereço, tempo de espera de um pedido agora, formas de pagamento e o link do cardápio.',
+        'A loja: se está aberta, até quando ou quando abre, horários da semana, endereço, tempo de espera de um pedido agora e formas de pagamento.',
       inputSchema: z.object({}),
       execute: run(() => session.storeInfo()),
     }),
@@ -107,6 +111,20 @@ export function attendantTools(session: AttendantSession): ToolSet {
         'Os últimos pedidos deste número nesta loja: número, status, total, previsão e link.',
       inputSchema: z.object({}),
       execute: run(() => session.myOrders()),
+    }),
+    enviar_cardapio: tool({
+      description:
+        'Envia ao cliente, junto com a sua resposta, o cardápio da loja: uma imagem com os itens e os preços de agora e o botão para abrir o cardápio no site. Use quando o cliente quiser ver o cardápio, perguntar o que tem ou estiver indeciso. Uma vez por conversa costuma bastar.',
+      inputSchema: z.object({}),
+      execute: run(() => session.sendMenu()),
+    }),
+    sugerir_respostas: tool({
+      description:
+        'Mostra até três botões de resposta rápida embaixo da sua resposta (até 20 letras cada). O toque do cliente chega como se ele tivesse escrito o texto do botão. Use quando houver escolhas óbvias para o próximo passo.',
+      inputSchema: z.object({
+        opcoes: z.array(z.string().min(1).max(20)).min(1).max(3),
+      }),
+      execute: run((input: { opcoes: string[] }) => session.suggestReplies(input.opcoes)),
     }),
     chamar_atendente: tool({
       description:

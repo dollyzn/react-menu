@@ -17,7 +17,7 @@ import WhatsAppInboundMessage, {
   InboundStatus,
   type InboundType,
 } from '#models/whatsapp_inbound_message'
-import { MessageKind } from '#models/whatsapp_message'
+import WhatsAppMessage, { CONVERSATION_KINDS, MessageKind } from '#models/whatsapp_message'
 import CustomerRepository from '#repositories/customer_repository'
 import OrderRepository from '#repositories/order_repository'
 import NotificationService from '#services/notification_service'
@@ -26,13 +26,15 @@ import PaymentService from '#services/payment_service'
 import PublicMenuService from '#services/public_menu_service'
 import PublicOrderService from '#services/public_order_service'
 import WaitTimeService from '#services/wait_time_service'
+import WhatsAppMenuImageService from '#services/whatsapp_menu_image_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
+import { broadcastStoreEvent } from '#helpers/realtime'
 import env from '#start/env'
 import type { AssistantModelChoice } from '@react-menu/contracts'
 import { waitPhrase } from '#kitchen/wait_estimate'
 import AssistantModels, { FAKE_MODEL } from '#assistant/models'
 import { tokensOf } from '#assistant/messages'
-import { addLine, CartError, type CartLine, orderLines, removeLine } from '#attendant/cart'
+import { addLine, CartError, type CartLine, orderLines, removeLine, unitsIn } from '#attendant/cart'
 import { fakeAttendantModel } from '#attendant/fake_model'
 import { trimHistory } from '#attendant/history'
 import {
@@ -46,7 +48,7 @@ import { ATTENDANT_PROMPT, turnContext } from '#attendant/prompt'
 import {
   cartSummary,
   hours,
-  menuLink,
+  menuCard,
   type OrderFacts,
   orderPlaced,
   orderStatus,
@@ -57,6 +59,7 @@ import {
   text,
   wait,
   welcome,
+  withQuickReplies,
 } from '#attendant/replies'
 import { attendantTools, AttendantToolError, type AttendantSession } from '#attendant/tools'
 import Transcriber from '#attendant/transcriber'
@@ -120,6 +123,28 @@ function customerName(profile: string | null) {
   return name.length >= 2 ? name : 'Cliente WhatsApp'
 }
 
+/** "aberta até hoje às 22:00" / "fechada, abre sábado às 10:00", for the model's context. */
+function storeStatus(facts: StoreFacts) {
+  if (facts.isOpen) return facts.closesAt ? `aberta até ${facts.closesAt}` : 'aberta'
+  return facts.opensAt ? `fechada, abre ${facts.opensAt}` : 'fechada'
+}
+
+/** What a reply says, for the inbox's preview. */
+export function replyPreview(reply: { type: string; body?: string; interactive?: unknown }) {
+  if (reply.type === 'text') return reply.body ?? ''
+  const interactive = reply.interactive as { body?: { text?: string } } | undefined
+  return interactive?.body?.text ?? ''
+}
+
+/** After the commit: the conversation's screens read it again (a hint, ADR 0030). */
+function changedConversation(conversation: WhatsAppConversation) {
+  broadcastStoreEvent({
+    type: 'conversation.changed',
+    storeId: conversation.storeId,
+    conversationId: conversation.id,
+  })
+}
+
 /** A rows-changed count from pg (a number, or a list). */
 const changed = (result: unknown) =>
   Number(Array.isArray(result) ? result.length : (result ?? 0)) > 0
@@ -144,7 +169,8 @@ export default class WhatsAppAttendantService {
     private menus: PublicMenuService,
     private notifications: NotificationService,
     private customers: CustomerRepository,
-    private orderRepo: OrderRepository
+    private orderRepo: OrderRepository,
+    private menuImages: WhatsAppMenuImageService
   ) {}
 
   // ─── Inbound ────────────────────────────────────────────────────────────
@@ -184,6 +210,7 @@ export default class WhatsAppAttendantService {
       .onConflict('wamid')
       .ignore()
       .returning('id')
+    if (row) changedConversation(conversation)
     // Meta delivered it again, or a person has the conversation.
     if (!row || conversation.humanNow()) return null
 
@@ -238,7 +265,11 @@ export default class WhatsAppAttendantService {
       if (input.at > conversation.lastInboundAt) conversation.lastInboundAt = input.at
       conversation.waId = waId
       if (input.profileName) conversation.profileName = input.profileName
-      if (input.lastText) conversation.lastText = input.lastText
+      if (input.lastText) {
+        conversation.lastText = input.lastText
+        conversation.lastFrom = 'customer'
+      }
+      conversation.lastMessageAt = now
       await conversation.useTransaction(trx).save()
       return conversation
     })
@@ -298,7 +329,13 @@ export default class WhatsAppAttendantService {
       logger.warn({ err: error, storeId: store.id }, 'WhatsApp: could not mark a message read')
     }
 
-    const turn = new Turn(this, account, store, conversation)
+    const turn = new Turn(
+      this,
+      account,
+      store,
+      conversation,
+      await this.#firstContact(conversation)
+    )
     const out: Reply[] = []
     let words: string[] = []
     const flush = async () => {
@@ -335,17 +372,42 @@ export default class WhatsAppAttendantService {
     // Handled before sending: a turn run again never answers twice (the
     // replies' dedup keys also come from these messages).
     await markAll(InboundStatus.HANDLED)
+    if (out.length) this.noteReply(conversation, out.at(-1)!, 'bot')
     await conversation.save()
     const key = pending.at(-1)!.wamid
     for (const [index, reply] of out.entries()) {
       await this.messages.sendNow({
         storeId: store.id,
+        conversationId: conversation.id,
         kind: MessageKind.CHAT_REPLY,
         dedupKey: `chat:${key}:${index}`,
         to: conversation.waId,
         content: reply,
       })
     }
+    changedConversation(conversation)
+  }
+
+  /** The inbox's preview: the latest message out and who wrote it. */
+  noteReply(conversation: WhatsAppConversation, reply: Reply, from: 'bot' | 'staff') {
+    conversation.lastText = replyPreview(reply).slice(0, 300) || conversation.lastText
+    conversation.lastFrom = from
+    conversation.lastMessageAt = DateTime.now()
+  }
+
+  /** Nothing went to this customer in the last hours: the welcome brings the menu. */
+  async #firstContact(conversation: WhatsAppConversation) {
+    const recent = await WhatsAppMessage.query()
+      .where('conversationId', conversation.id)
+      .whereIn('kind', CONVERSATION_KINDS)
+      .where('createdAt', '>', DateTime.now().minus({ hours: FRESH_AFTER_HOURS }).toJSDate())
+      .first()
+    return !recent
+  }
+
+  /** The menu's picture on the store's number, or null (the card goes without it). */
+  async menuImageId(store: Store, account: WhatsAppAccount) {
+    return await this.menuImages.mediaId(store, account)
   }
 
   /** An audio's words, or the reply that says why it can't be heard. */
@@ -487,6 +549,8 @@ export default class WhatsAppAttendantService {
               id: item.id,
               nome: item.name,
               preco: item.price,
+              ...(item.popularToday && { maisPedidoHoje: true }),
+              ...(item.isNew && { novo: true }),
               ...(item.listPrice !== null && { precoAntes: item.listPrice }),
               ...(item.promotion && { promocao: item.promotion.label }),
               ...(item.description && { descricao: item.description.slice(0, 160) }),
@@ -565,6 +629,7 @@ export default class WhatsAppAttendantService {
     } catch (error) {
       logger.error({ err: error, storeId: conversation.storeId }, 'could not tell the hand-over')
     }
+    changedConversation(conversation)
   }
 
   // ─── AI ─────────────────────────────────────────────────────────────────
@@ -605,11 +670,17 @@ export default class WhatsAppAttendantService {
     conversation: WhatsAppConversation,
     choice: AttendantModel,
     words: string,
-    session: AttendantSession
+    session: AttendantSession,
+    facts: StoreFacts
   ) {
     const user: ModelMessage = {
       role: 'user',
-      content: `${turnContext({ storeName: store.name, customerName: conversation.profileName })}\n\n${words}`,
+      content: `${turnContext({
+        storeName: store.name,
+        customerName: conversation.profileName,
+        storeStatus: storeStatus(facts),
+        cartUnits: unitsIn(conversation.cart),
+      })}\n\n${words}`,
     }
     const usage = await WhatsAppBotUsage.create({
       storeId: store.id,
@@ -700,8 +771,28 @@ class Turn {
     private service: WhatsAppAttendantService,
     private account: WhatsAppAccount,
     private store: Store,
-    private conversation: WhatsAppConversation
+    private conversation: WhatsAppConversation,
+    /** Nothing went to this customer in the last hours. */
+    private firstContact: boolean
   ) {}
+
+  /** The menu's picture goes once per turn at most (and only when asked for). */
+  #imageId?: Promise<string | null>
+  private imageId() {
+    this.#imageId ??= this.service.menuImageId(this.store, this.account)
+    return this.#imageId
+  }
+
+  private async menu(): Promise<Reply> {
+    return menuCard(await this.facts(), Boolean(this.ai), { imageId: await this.imageId() })
+  }
+
+  /** The welcome; the first one of a conversation brings the menu's picture. */
+  private async welcome(ai: boolean): Promise<Reply> {
+    const imageId = this.firstContact ? await this.imageId() : null
+    this.firstContact = false
+    return welcome(await this.facts(), firstName(this.conversation.profileName), ai, { imageId })
+  }
 
   #facts?: StoreFacts
   private async facts() {
@@ -717,6 +808,12 @@ class Turn {
   async text(words: string): Promise<Reply[]> {
     if (asksForPerson(words)) return await this.handOver('O cliente pediu para falar com alguém.')
     const choice = this.ai
+    // A first "oi" gets the welcome with the menu, without spending a model turn.
+    if (this.firstContact && ruleIntent(words) === 'greeting' && words.length <= 40) {
+      const reply = await this.welcome(Boolean(choice))
+      this.service.remember(this.conversation, 'Enviamos as boas-vindas com o cardápio.')
+      return [reply]
+    }
     if (choice) {
       const used = await this.service.turnsToday(this.store.id, this.conversation.id)
       if (used.store < this.service.dailyLimit() && used.phone < PHONE_DAILY_LIMIT) {
@@ -732,7 +829,7 @@ class Turn {
     const facts = await this.facts()
     switch (ruleIntent(words)) {
       case 'menu':
-        return [menuLink(facts)]
+        return [await this.menu()]
       case 'hours':
         return [hours(facts)]
       case 'wait':
@@ -743,18 +840,20 @@ class Turn {
         return await this.handOver('O cliente pediu para falar com alguém.')
       default:
         if (overLimit) return [replies.busy(facts.menuUrl)]
-        return [welcome(facts, firstName(this.conversation.profileName), false)]
+        return [await this.welcome(false)]
     }
   }
 
   private async orderStatus() {
     const [latest] = await this.service.ordersOf(this.store, this.conversation.phone, 1)
-    return orderStatus(latest ?? null, await this.facts())
+    return orderStatus(latest ?? null, await this.facts(), Boolean(this.ai))
   }
 
   private async withAi(choice: AttendantModel, words: string): Promise<Reply[]> {
     const conversation = this.conversation
     let summary = false
+    let sendMenu = false
+    let quickReplies: string[] = []
     let handoff: string | null = null
     // Tools of one step run at the same time: the cart changes one after the other.
     let queue: Promise<unknown> = Promise.resolve()
@@ -837,11 +936,26 @@ class Turn {
         handoff = reason
         return { ok: true }
       },
+      sendMenu: async () => {
+        sendMenu = true
+        return { enviado: true, observacao: 'O cardápio chega logo antes da sua resposta.' }
+      },
+      suggestReplies: async (options) => {
+        quickReplies = options
+        return { ok: true }
+      },
     }
 
     let said: string
     try {
-      said = await this.service.aiTurn(this.store, conversation, choice, words, session)
+      said = await this.service.aiTurn(
+        this.store,
+        conversation,
+        choice,
+        words,
+        session,
+        await this.facts()
+      )
     } catch (error) {
       logger.error(
         {
@@ -860,9 +974,15 @@ class Turn {
       out.push(said ? text(said) : replies.handoff(this.store.name))
       return out
     }
-    if (said) out.push(text(said))
-    if (summary) out.push(await this.summary())
-    if (out.length === 0) out.push(welcome(await this.facts(), null, true))
+    // The menu's card first: the answer below it talks about it.
+    if (sendMenu) out.push(await this.menu())
+    if (summary) {
+      if (said) out.push(text(said))
+      out.push(await this.summary())
+    } else if (said) {
+      out.push(...withQuickReplies(said, quickReplies))
+    }
+    if (out.length === 0) out.push(await this.welcome(true))
     return out
   }
 
@@ -897,7 +1017,7 @@ class Turn {
     const facts = await this.facts()
     switch (button.kind) {
       case 'menu':
-        return [menuLink(facts)]
+        return [await this.menu()]
       case 'hours':
         return [hours(facts)]
       case 'orders':
@@ -917,13 +1037,7 @@ class Turn {
         if (button.version !== conversation.cartVersion) return [replies.staleButton()]
         if (conversation.cart.length === 0) return [replies.emptyCart()]
         const methods = this.service.payChoices(this.store)
-        if (methods.length === 0) {
-          return [
-            text(
-              `A loja não está recebendo pedidos por aqui agora. Use o cardápio:\n${facts.menuUrl}`
-            ),
-          ]
-        }
+        if (methods.length === 0) return [replies.closed(facts)]
         if (methods.length === 1) return await this.place(methods[0], button.version)
         return [payChoice(methods, button.version)]
       }
