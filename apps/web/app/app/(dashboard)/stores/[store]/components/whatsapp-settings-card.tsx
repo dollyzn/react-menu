@@ -33,6 +33,7 @@ import {
 } from "@/redux/features/whatsapp/whatsappApi";
 import { getErrorMessage } from "@/utils/get-error-message";
 import { LoginStepList, NoticeList } from "./whatsapp-notices";
+import { WhatsAppAttendantSection } from "./whatsapp-attendant";
 import { WhatsAppMessageLog } from "./whatsapp-message-log";
 
 /** WhatsApp Manager, where the store adds a payment method (Meta charges the store). */
@@ -414,6 +415,8 @@ function ConnectedPanel({
             </div>
             <LoginStepList steps={account.loginSteps} active={account.customerLogin} />
           </section>
+
+          <WhatsAppAttendantSection storeId={storeId} account={account} />
         </div>
 
         {/* Beside the lists on wide screens, following the page as it scrolls. */}

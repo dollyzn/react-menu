@@ -20,6 +20,7 @@ export const KIND: Record<WhatsAppMessageLog["kind"], string> = {
   order_cancelled: "Cancelado",
   login_code: "Código de acesso",
   login_reply: "Confirmação de acesso",
+  chat_reply: "Resposta do atendimento",
 };
 
 /** Each status the way WhatsApp shows it: a clock, one tick, two ticks, two colored ticks. */
