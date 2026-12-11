@@ -5,22 +5,31 @@ import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import StockMovementType from '#enums/stock_movement_type'
-import Addon from '#models/addon'
+import type Addon from '#models/addon'
 import Ingredient from '#models/ingredient'
-import { assertOneEntryPerIngredient, movementDelta, roundQuantity } from '#inventory/movements'
-import Item from '#models/item'
+import {
+  assertMovement,
+  assertOneEntryPerIngredient,
+  assertUnitChangeable,
+  movementDelta,
+  roundQuantity,
+  shortageMessage,
+} from '#inventory/movements'
+import type Item from '#models/item'
 import type Order from '#models/order'
-import StockMovement from '#models/stock_movement'
 import Store from '#models/store'
 import IngredientRepository, {
   type IngredientListOptions,
 } from '#repositories/ingredient_repository'
-import { sameText } from '#helpers/like'
+import RecipeRepository from '#repositories/recipe_repository'
+import StockMovementRepository from '#repositories/stock_movement_repository'
 
 type RecipeLine = { ingredientId: number; quantity: number }
 
 /** An order line as far as stock is concerned. */
 export type StockLine = { itemId: string | null; addonIds: string[]; quantity: number }
+
+type Needs = Map<number, { quantity: number; itemIds: Set<string> }>
 
 /** After the commit: menus open in the panel read availability again (realtime is a hint). */
 function stockChanged(storeId: string) {
@@ -29,16 +38,29 @@ function stockChanged(storeId: string) {
 
 /**
  * Stock writes touch ingredient rows in id order (`assertStock`,
- * `lockManyInStore`, consumption, reversal), so two transactions never wait
+ * `lockInStore`, consumption, reversal), so two transactions never wait
  * on each other's rows the other way round (a deadlock in Postgres).
  */
 function byIngredientId<T>(needs: Map<number, T>) {
   return [...needs].sort(([a], [b]) => a - b)
 }
 
+const nameTaken = () =>
+  new AppException('Já existe um ingrediente com esse nome', 422, 'E_INGREDIENT_NAME_TAKEN')
+
+/** Two saves of the same name at once: the unique index answers, as the check would have. */
+function sameNameRace(error: unknown): never {
+  if ((error as { code?: string }).code === '23505') throw nameTaken()
+  throw error
+}
+
 @inject()
 export default class InventoryService {
-  constructor(private repo: IngredientRepository) {}
+  constructor(
+    private repo: IngredientRepository,
+    private recipes: RecipeRepository,
+    private stockMovements: StockMovementRepository
+  ) {}
 
   async list(storeId: string, options: IngredientListOptions = {}) {
     return await this.repo.paginateInStore(storeId, options)
@@ -62,34 +84,33 @@ export default class InventoryService {
     },
     userId: string
   ) {
-    return await db.transaction(async (trx) => {
-      const exists = await this.repo
-        .query({ client: trx })
-        .where({ storeId })
-        .whereRaw(...sameText('name', data.name))
-        .first()
-      if (exists) throw new AppException('Já existe um ingrediente com esse nome', 422)
+    return await db
+      .transaction(async (trx) => {
+        await this.repo.lockNamesInStore(storeId, trx)
+        if (await this.repo.nameTakenInStore(storeId, data.name, undefined, trx)) throw nameTaken()
 
-      const ingredient = await Ingredient.create(
-        {
-          storeId,
-          name: data.name,
-          unit: data.unit,
-          icon: data.icon ?? null,
-          iconColor: data.iconColor ?? null,
-          iconLabel: data.iconLabel ?? null,
-          minStock: data.minStock ?? 0,
-        },
-        { client: trx }
-      )
-      if (data.stockQuantity) {
-        await this.move(ingredient, StockMovementType.ADJUSTMENT, data.stockQuantity, trx, {
-          userId,
-          note: 'Estoque inicial',
-        })
-      }
-      return ingredient
-    })
+        const ingredient = await Ingredient.create(
+          {
+            storeId,
+            name: data.name,
+            unit: data.unit,
+            icon: data.icon ?? null,
+            iconColor: data.iconColor ?? null,
+            iconLabel: data.iconLabel ?? null,
+            minStock: data.minStock ?? 0,
+          },
+          { client: trx }
+        )
+        if (data.stockQuantity) {
+          await this.move(ingredient, StockMovementType.ADJUSTMENT, data.stockQuantity, trx, {
+            userId,
+            note: 'Estoque inicial',
+          })
+          await ingredient.useTransaction(trx).refresh()
+        }
+        return ingredient
+      })
+      .catch(sameNameRace)
   }
 
   async update(
@@ -99,21 +120,28 @@ export default class InventoryService {
       Pick<Ingredient, 'name' | 'unit' | 'minStock' | 'icon' | 'iconColor' | 'iconLabel'>
     >
   ) {
-    const ingredient = await this.repo.findInStore(storeId, id)
-    // Renamed to another ingredient's name (any case): refused like a new one.
-    if (data.name !== undefined) {
-      const taken = await this.repo
-        .query()
-        .where({ storeId })
-        .whereNot('id', id)
-        .whereRaw(...sameText('name', data.name))
-        .first()
-      if (taken) throw new AppException('Já existe um ingrediente com esse nome', 422)
-    }
-    // Badge parts left null stay automatic: they follow a rename.
-    ingredient.merge(data)
-    await ingredient.save()
-    return ingredient
+    return await db
+      .transaction(async (trx) => {
+        // Locked: an order can't take stock between the unit check and the save.
+        const locked = await this.repo.lockManyInStore(storeId, [id], trx)
+        const ingredient = locked.get(id)!
+        // Renamed to another ingredient's name (any case): refused like a new one.
+        if (data.name !== undefined) {
+          await this.repo.lockNamesInStore(storeId, trx)
+          if (await this.repo.nameTakenInStore(storeId, data.name, id, trx)) throw nameTaken()
+        }
+        if (data.unit !== undefined && data.unit !== ingredient.unit) {
+          assertUnitChangeable(ingredient, {
+            recipes: await this.repo.recipeCount(id, trx),
+            hasHistory: await this.stockMovements.anyInStore(storeId, id, trx),
+          })
+        }
+        // Badge parts left null stay automatic: they follow a rename.
+        ingredient.merge(data)
+        await ingredient.useTransaction(trx).save()
+        return ingredient
+      })
+      .catch(sameNameRace)
   }
 
   async remove(storeId: string, id: number) {
@@ -123,12 +151,23 @@ export default class InventoryService {
     stockChanged(storeId)
   }
 
+  /** The ingredient's last 50 movements, with the order's number and who recorded it. */
   async movements(storeId: string, id: number) {
     await this.repo.findInStore(storeId, id)
-    return await StockMovement.query()
-      .where('ingredientId', id)
-      .orderBy('createdAt', 'desc')
-      .limit(50)
+    const movements = await this.stockMovements.recentInStore(storeId, id)
+    return movements.map((movement) => ({
+      id: movement.id,
+      storeId: movement.storeId,
+      ingredientId: movement.ingredientId,
+      type: movement.type,
+      quantity: movement.quantity,
+      orderId: movement.orderId,
+      orderNumber: movement.order?.number ?? null,
+      userId: movement.userId,
+      userName: movement.user?.name ?? null,
+      note: movement.note,
+      createdAt: movement.createdAt.toISO()!,
+    }))
   }
 
   /** Manual stock entry: purchase, waste or a physical count (adjustment). */
@@ -153,9 +192,8 @@ export default class InventoryService {
   ) {
     assertOneEntryPerIngredient(entries)
     const changed = await db.transaction(async (trx) => {
-      // Locked first, in id order: a count reads the stock no order can move
-      // before it is written. Orders take these rows in id order too
-      // (byIngredientId), so neither waits on the other the other way round.
+      // Locked first, in id order: a count or a waste reads the stock no
+      // order can move before it is written.
       const locked = await this.repo.lockManyInStore(
         storeId,
         entries.map((entry) => entry.ingredientId),
@@ -164,6 +202,7 @@ export default class InventoryService {
       const ingredients: Ingredient[] = []
       for (const entry of entries) {
         const ingredient = locked.get(entry.ingredientId)!
+        assertMovement(entry, ingredient)
         const delta = movementDelta(entry.type, entry.quantity, ingredient.stockQuantity)
         await this.move(ingredient, entry.type, delta, trx, { userId, note: entry.note })
         await ingredient.useTransaction(trx).refresh()
@@ -175,22 +214,25 @@ export default class InventoryService {
     return changed
   }
 
-  async setItemRecipe(storeId: string, item: Item, lines: RecipeLine[]) {
+  /**
+   * Replaces what one unit of an item or add-on takes: each ingredient once,
+   * all of them the store's (422 `E_INVALID_INGREDIENT`).
+   */
+  async setRecipe(storeId: string, owner: Item | Addon, lines: RecipeLine[]) {
+    assertOneEntryPerIngredient(lines)
     await db.transaction(async (trx) => {
-      await item
-        .useTransaction(trx)
-        .related('ingredients')
-        .sync(await this.pivot(storeId, lines, trx))
-    })
-    stockChanged(storeId)
-  }
-
-  async setAddonRecipe(storeId: string, addon: Addon, lines: RecipeLine[]) {
-    await db.transaction(async (trx) => {
-      await addon
-        .useTransaction(trx)
-        .related('ingredients')
-        .sync(await this.pivot(storeId, lines, trx))
+      const ids = lines.map((line) => line.ingredientId)
+      // Locked like an update's: a unit change can't pass its recipe check
+      // while this recipe is being written.
+      const valid = await this.repo.lockInStore(storeId, ids, trx)
+      if (valid.length !== ids.length) {
+        throw new AppException('Ingrediente não encontrado nesta loja', 422, 'E_INVALID_INGREDIENT')
+      }
+      await this.recipes.replace(
+        owner,
+        lines.map((line) => ({ ...line, quantity: roundQuantity(line.quantity) })),
+        trx
+      )
     })
     stockChanged(storeId)
   }
@@ -201,25 +243,10 @@ export default class InventoryService {
    * stock, and only for things with a recipe; the rest are unlimited.
    */
   async capacities(store: Store, trx?: TransactionClientContract) {
-    const client = trx ?? db
-    const items = new Map<string, number>()
-    const addons = new Map<string, number>()
-    if (!store.inventoryEnabled) return { items, addons }
-
-    const capacity = (
-      table: 'item_ingredients' | 'addon_ingredients',
-      key: 'item_id' | 'addon_id'
-    ) =>
-      client
-        .from(`${table} as r`)
-        .join('ingredients as i', 'i.id', 'r.ingredient_id')
-        .where('i.store_id', store.id)
-        .where('r.quantity', '>', 0)
-        .groupBy(`r.${key}`)
-        .select(`r.${key} as id`)
-        .select(db.raw('greatest(min(floor(i.stock_quantity / r.quantity)), 0)::int as units'))
-    for (const row of await capacity('item_ingredients', 'item_id')) items.set(row.id, row.units)
-    for (const row of await capacity('addon_ingredients', 'addon_id')) addons.set(row.id, row.units)
+    if (!store.inventoryEnabled) return { items: new Map<string, number>(), addons: new Map() }
+    // One after the other: inside a transaction they share one connection.
+    const items = await this.recipes.capacitiesInStore(store.id, 'item', trx)
+    const addons = await this.recipes.capacitiesInStore(store.id, 'addon', trx)
     return { items, addons }
   }
 
@@ -238,18 +265,16 @@ export default class InventoryService {
    * Ingredient needs of order lines: item recipes × quantity plus add-on
    * recipes × the quantity of the line they belong to.
    */
-  async needsOf(lines: StockLine[], trx?: TransactionClientContract) {
-    const client = trx ?? db
-    const needs = new Map<number, { quantity: number; itemIds: Set<string> }>()
-    const itemIds = [...new Set(lines.map((line) => line.itemId).filter(Boolean))] as string[]
+  async needsOf(
+    storeId: string,
+    lines: StockLine[],
+    trx?: TransactionClientContract
+  ): Promise<Needs> {
+    const needs: Needs = new Map()
+    const itemIds = [...new Set(lines.flatMap((line) => (line.itemId ? [line.itemId] : [])))]
     const addonIds = [...new Set(lines.flatMap((line) => line.addonIds))]
-
-    const itemRecipes = itemIds.length
-      ? await client.from('item_ingredients').whereIn('item_id', itemIds)
-      : []
-    const addonRecipes = addonIds.length
-      ? await client.from('addon_ingredients').whereIn('addon_id', addonIds)
-      : []
+    const itemRecipes = await this.recipes.rowsInStore(storeId, 'item', itemIds, trx)
+    const addonRecipes = await this.recipes.rowsInStore(storeId, 'addon', addonIds, trx)
 
     const add = (ingredientId: number, quantity: number, itemId: string | null) => {
       const need = needs.get(ingredientId) ?? { quantity: 0, itemIds: new Set<string>() }
@@ -258,12 +283,12 @@ export default class InventoryService {
       needs.set(ingredientId, need)
     }
     for (const line of lines) {
-      for (const row of itemRecipes.filter((r) => r.item_id === line.itemId)) {
-        add(row.ingredient_id, Number(row.quantity) * line.quantity, line.itemId)
+      for (const row of itemRecipes.filter((recipe) => recipe.ownerId === line.itemId)) {
+        add(row.ingredientId, row.quantity * line.quantity, line.itemId)
       }
       for (const addonId of line.addonIds) {
-        for (const row of addonRecipes.filter((r) => r.addon_id === addonId)) {
-          add(row.ingredient_id, Number(row.quantity) * line.quantity, line.itemId)
+        for (const row of addonRecipes.filter((recipe) => recipe.ownerId === addonId)) {
+          add(row.ingredientId, row.quantity * line.quantity, line.itemId)
         }
       }
     }
@@ -274,6 +299,7 @@ export default class InventoryService {
   async requirementsFor(order: Order, trx: TransactionClientContract) {
     const lines = await order.related('items').query().useTransaction(trx).preload('addons')
     return await this.needsOf(
+      order.storeId,
       lines.map((line) => ({
         itemId: line.itemId,
         addonIds: line.addons.flatMap((addon) => (addon.addonId ? [addon.addonId] : [])),
@@ -294,33 +320,19 @@ export default class InventoryService {
     trx: TransactionClientContract
   ) {
     if (!store.inventoryEnabled) return
-    const needs = await this.needsOf(lines, trx)
+    const needs = await this.needsOf(store.id, lines, trx)
     if (needs.size === 0) return
 
-    const ingredients = await Ingredient.query({ client: trx })
-      .whereIn('id', [...needs.keys()])
-      .where('storeId', store.id)
-      .orderBy('id')
-      .forUpdate()
-    for (const ingredient of ingredients) {
+    for (const ingredient of await this.repo.lockInStore(store.id, [...needs.keys()], trx)) {
       const need = needs.get(ingredient.id)!
       if (ingredient.stockQuantity + 1e-9 >= need.quantity) continue
-
       const involved = lines.filter((line) => line.itemId && need.itemIds.has(line.itemId))
-      const names = [...new Set(involved.map((line) => line.name))]
-      let message = `Não temos ${ingredient.name.toLowerCase()} suficiente para este pedido. Diminua a quantidade de ${names.join(', ')}.`
-      if (involved.length === 1) {
-        const perUnit = need.quantity / involved[0].quantity
-        const max = Math.max(0, Math.floor((ingredient.stockQuantity + 1e-9) / perUnit))
-        message =
-          max === 0
-            ? `${names[0]} acabou agora.`
-            : `Só dá para fazer ${max} ${names[0]} agora (acabando ${ingredient.name.toLowerCase()}).`
-      }
-      throw new AppException(message, 422, 'E_OUT_OF_STOCK', {
-        ingredient: ingredient.name,
-        itemIds: [...need.itemIds],
-      })
+      throw new AppException(
+        shortageMessage(ingredient, need.quantity, involved),
+        422,
+        'E_OUT_OF_STOCK',
+        { ingredient: ingredient.name, itemIds: [...need.itemIds] }
+      )
     }
   }
 
@@ -329,16 +341,7 @@ export default class InventoryService {
     if (order.stockConsumedAt) return
     const store = await Store.findOrFail(order.storeId, { client: trx })
     if (!store.inventoryEnabled) return
-
-    for (const [ingredientId, { quantity }] of byIngredientId(
-      await this.requirementsFor(order, trx)
-    )) {
-      const ingredient = await Ingredient.findOrFail(ingredientId, { client: trx })
-      await this.move(ingredient, StockMovementType.CONSUMPTION, -quantity, trx, {
-        orderId: order.id,
-      })
-    }
-    order.stockConsumedAt = DateTime.now()
+    await this.consume(order, await this.requirementsFor(order, trx), trx)
   }
 
   /**
@@ -354,35 +357,44 @@ export default class InventoryService {
     trx: TransactionClientContract
   ) {
     if (!store.inventoryEnabled) return
-    for (const [ingredientId, { quantity }] of byIngredientId(await this.needsOf(lines, trx))) {
-      const ingredient = await Ingredient.findOrFail(ingredientId, { client: trx })
-      await this.move(ingredient, StockMovementType.CONSUMPTION, -quantity, trx, {
-        orderId: order.id,
-      })
-    }
-    order.stockConsumedAt ??= DateTime.now()
+    await this.consume(order, await this.needsOf(store.id, lines, trx), trx)
   }
 
   /** Puts back what an order consumed (used when it is cancelled). */
   async reverseForOrder(order: Order, trx: TransactionClientContract) {
     if (!order.stockConsumedAt) return
-
-    // In ingredient id order, like every other stock write (see byIngredientId).
-    const consumed = await StockMovement.query({ client: trx })
-      .where({ orderId: order.id, type: StockMovementType.CONSUMPTION })
-      .orderBy('ingredient_id')
-      .orderBy('id')
-    for (const movement of consumed) {
-      const ingredient = await Ingredient.findOrFail(movement.ingredientId, { client: trx })
-      await this.move(ingredient, StockMovementType.REVERSAL, -movement.quantity, trx, {
-        orderId: order.id,
-      })
+    for (const movement of await this.stockMovements.consumedByOrderInStore(
+      order.storeId,
+      order.id,
+      trx
+    )) {
+      await this.move(
+        { id: movement.ingredientId, storeId: movement.storeId },
+        StockMovementType.REVERSAL,
+        -movement.quantity,
+        trx,
+        { orderId: order.id }
+      )
     }
     order.stockConsumedAt = null
   }
 
+  /** Takes the needs from the stock under the order, in ingredient id order. */
+  private async consume(order: Order, needs: Needs, trx: TransactionClientContract) {
+    for (const [ingredientId, { quantity }] of byIngredientId(needs)) {
+      await this.move(
+        { id: ingredientId, storeId: order.storeId },
+        StockMovementType.CONSUMPTION,
+        -quantity,
+        trx,
+        { orderId: order.id }
+      )
+    }
+    order.stockConsumedAt ??= DateTime.now()
+  }
+
   private async move(
-    ingredient: Ingredient,
+    ingredient: { id: number; storeId: string },
     type: StockMovementType,
     delta: number,
     trx: TransactionClientContract,
@@ -390,12 +402,9 @@ export default class InventoryService {
   ) {
     const quantity = roundQuantity(delta)
     if (quantity === 0) return
-
-    // Atomic in SQL so concurrent orders never overwrite each other.
-    await Ingredient.query({ client: trx })
-      .where('id', ingredient.id)
-      .increment('stock_quantity', quantity)
-    await StockMovement.create(
+    // An ingredient gone meanwhile (deleted with its recipes): nothing to record.
+    if (!(await this.repo.addStockInStore(ingredient.storeId, ingredient.id, quantity, trx))) return
+    await this.stockMovements.record(
       {
         storeId: ingredient.storeId,
         ingredientId: ingredient.id,
@@ -405,18 +414,7 @@ export default class InventoryService {
         userId: meta.userId ?? null,
         note: meta.note ?? null,
       },
-      { client: trx }
-    )
-  }
-
-  private async pivot(storeId: string, lines: RecipeLine[], trx: TransactionClientContract) {
-    const ids = [...new Set(lines.map((line) => line.ingredientId))]
-    const valid = new Set(await this.repo.idsInStore(storeId, ids, trx))
-    if (valid.size !== ids.length) {
-      throw new AppException('Ingrediente não encontrado nesta loja', 422)
-    }
-    return Object.fromEntries(
-      lines.map((line) => [line.ingredientId, { quantity: roundQuantity(line.quantity) }])
+      trx
     )
   }
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { toast } from "sonner";
 import { AlertTriangle, PlusCircle } from "lucide-react";
@@ -25,6 +26,16 @@ import { IngredientDialog } from "./ingredient-dialog";
 import { HistorySheet } from "./history-sheet";
 import { MovementDialog, type MovementKind } from "./movement-dialog";
 import { useLastValue } from "@/hooks/use-last-value";
+
+/** What deleting takes with it: the recipes that use it (counted by the list) and its history. */
+function deleteDescription(ingredient: Ingredient | null) {
+  const recipes = ingredient?.recipeCount ?? 0;
+  const from =
+    recipes === 0
+      ? "Não está em nenhuma receita."
+      : `Sai de ${recipes === 1 ? "1 receita" : `${recipes} receitas`}, que deixam de descontar este ingrediente.`;
+  return `${from} O histórico dele é apagado.`;
+}
 
 export default function InventoryPage() {
   const { store: storeId } = useParams<{ store: string }>();
@@ -98,8 +109,14 @@ export default function InventoryPage() {
       {store && !store.inventoryEnabled && (
         <p className="flex items-start gap-2 rounded-xl border border-dashed p-3 text-sm text-muted-foreground">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-          O controle de estoque está desligado: o estoque é registrado, mas não deixa itens indisponíveis no cardápio. Ligue
-          em “Editar informações” na página da loja.
+          <span>
+            O controle de estoque está desligado: o estoque é registrado, mas não deixa itens indisponíveis no cardápio.
+            Ligue em{" "}
+            <Link href={`/app/stores/${storeId}?aba=funcionamento`} className="font-medium text-foreground underline underline-offset-4">
+              Loja › Funcionamento
+            </Link>
+            .
+          </span>
         </p>
       )}
 
@@ -146,7 +163,7 @@ export default function InventoryPage() {
         onOpenChange={(open) => !open && setDeleting(null)}
         loading={removing}
         title={`Excluir ${deletingShown?.name}?`}
-        description="O ingrediente sai de todas as receitas e o histórico dele é apagado."
+        description={deleteDescription(deletingShown)}
         onConfirm={async () => {
           if (!deleting) return;
           await remove({ storeId, id: deleting.id }).unwrap();

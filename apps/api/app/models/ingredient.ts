@@ -61,9 +61,20 @@ export default class Ingredient extends BaseModel {
     return this.stockQuantity <= this.minStock
   }
 
-  /** Recipe quantity when loaded through items/addons (pivot `quantity`). */
+  /**
+   * Recipe quantity when loaded through items/addons (pivot `quantity`), and
+   * how many recipes use it when the list counted them.
+   */
   serializeExtras() {
-    const quantity = this.$extras.pivot_quantity
-    return quantity === undefined ? {} : { quantity: Number(quantity) }
+    const {
+      pivot_quantity: quantity,
+      recipe_count: recipeCount,
+      has_history: hasHistory,
+    } = this.$extras
+    return {
+      ...(quantity === undefined ? {} : { quantity: Number(quantity) }),
+      ...(recipeCount === undefined ? {} : { recipeCount: Number(recipeCount) }),
+      ...(hasHistory === undefined ? {} : { hasHistory: Boolean(hasHistory) }),
+    }
   }
 }

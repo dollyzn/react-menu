@@ -16,13 +16,7 @@ import { IngredientCard, LowStockBadge } from "./ingredient-card";
 const header =
   (title: string) =>
   // eslint-disable-next-line react/display-name
-  ({ column }: HeaderContext<Ingredient, unknown>) => (
-    <DataTableColumnHeader
-
-      column={column}
-      title={title}
-    />
-  );
+  ({ column }: HeaderContext<Ingredient, unknown>) => <DataTableColumnHeader column={column} title={title} />;
 
 export const columns: ColumnDef<Ingredient>[] = [
   {

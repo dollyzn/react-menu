@@ -19,7 +19,7 @@ import {
 import { AskPipoSubmenu } from "@/components/app/assistant/ask-pipo";
 import { UpdateItemDialog } from "./update-item-dialog";
 import { DeleteItemDialog } from "./delete-item-dialog";
-import { RecipeDialog } from "./recipe-dialog";
+import { RecipeDialog } from "@/components/app/inventory/recipe-dialog";
 import { VariantProps } from "class-variance-authority";
 
 interface RowActionsProps {
@@ -95,7 +95,7 @@ export function RowActions({ row, size = "icon" }: RowActionsProps) {
       />
 
       <RecipeDialog
-        item={row.original}
+        owner={{ kind: "item", id: item.id, name: item.name }}
         open={isRecipeOpen}
         onOpenChange={setIsRecipeOpen}
       />

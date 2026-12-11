@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Controller, useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { toast } from "sonner";
 import { Minus, Plus } from "lucide-react";
 import type { Ingredient } from "@react-menu/contracts";
@@ -14,7 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useRecordStockMovementMutation } from "@/redux/features/inventory/inventoryApi";
@@ -52,6 +54,28 @@ const QUICK: Record<MovementKind, number[]> = {
   waste: [1, 2, 3],
 };
 
+/** A quantity typed with a comma ("2,5"); NaN while it isn't one. */
+const toQuantity = (text: string) => (text.trim() === "" ? Number.NaN : Number(text.replace(",", ".")));
+
+/** What the entry may be: a count of zero counts, a purchase or a waste is of something, a waste up to the stock. */
+function movementSchema(kind: MovementKind, ingredient: Ingredient | null) {
+  return z.object({
+    quantity: z.string().superRefine((text, ctx) => {
+      const value = toQuantity(text);
+      if (!Number.isFinite(value) || value < 0 || (kind !== "adjustment" && value === 0)) {
+        ctx.addIssue({ code: "custom", message: "Informe a quantidade." });
+      } else if (kind === "waste" && ingredient && value > ingredient.stockQuantity + 1e-9) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Só há ${formatQuantity(Math.max(0, ingredient.stockQuantity), ingredient.unit)} em estoque. Se o estoque está errado, faça uma contagem.`,
+        });
+      }
+    }),
+    note: z.string().max(500, "No máximo 500 caracteres."),
+  });
+}
+type MovementValues = z.infer<ReturnType<typeof movementSchema>>;
+
 interface MovementDialogProps {
   storeId: string;
   ingredient: Ingredient | null;
@@ -63,45 +87,46 @@ export function MovementDialog({ storeId, ingredient: current, kind, onOpenChang
   // Keeps the ingredient on screen while the dialog animates closed.
   const ingredient = useLastValue(current);
   const [record, { isLoading }] = useRecordStockMovementMutation();
-  const [quantity, setQuantity] = useState("");
-  const [note, setNote] = useState("");
+  const form = useForm<MovementValues>({
+    resolver: zodResolver(movementSchema(kind, ingredient)),
+    defaultValues: { quantity: "", note: "" },
+    mode: "onChange",
+  });
+  const quantity = useWatch({ control: form.control, name: "quantity" });
   const copy = COPY[kind];
-  const value = Number(quantity.replace(",", "."));
-  const valid = quantity !== "" && Number.isFinite(value) && value >= 0 && (kind === "adjustment" || value > 0);
+  const value = toQuantity(quantity);
+  const typed = Number.isFinite(value) && value >= 0;
   const units = ingredient?.unit === "un";
   const after =
-    ingredient && valid
+    ingredient && typed
       ? kind === "adjustment"
         ? value
         : ingredient.stockQuantity + (kind === "purchase" ? value : -value)
       : null;
-  const step = (delta: number) =>
-    setQuantity((current) => String(Math.max(0, (Number(current.replace(",", ".")) || 0) + delta)));
+  const setQuantity = (next: number) =>
+    form.setValue("quantity", String(next).replace(".", ","), { shouldValidate: true, shouldDirty: true });
+  const step = (delta: number) => setQuantity(Math.max(0, (typed ? value : 0) + delta));
 
-  const close = (open: boolean) => onOpenChange(open);
   // Cleared once it's gone, not while it fades out.
   const clear = (open: boolean) => {
-    if (open) return;
-    setQuantity("");
-    setNote("");
+    if (!open) form.reset({ quantity: "", note: "" });
   };
 
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!ingredient || !valid) return;
+  const submit = async (values: MovementValues) => {
+    if (!ingredient) return;
     const updated = await record({
       storeId,
       id: ingredient.id,
-      data: { type: kind, quantity: value, note: note.trim() || undefined },
+      data: { type: kind, quantity: toQuantity(values.quantity), note: values.note.trim() || undefined },
     }).unwrap();
     toast.success(`${ingredient.name}: ${formatQuantity(updated.stockQuantity, updated.unit)} em estoque`);
-    close(false);
+    onOpenChange(false);
   };
 
   return (
-    <Dialog open={Boolean(current)} onOpenChange={close} onOpenChangeComplete={clear}>
+    <Dialog open={Boolean(current)} onOpenChange={onOpenChange} onOpenChangeComplete={clear}>
       <DialogContent>
-        <form onSubmit={submit}>
+        <form onSubmit={form.handleSubmit(submit)}>
           <DialogHeader>
             <DialogTitle>{copy.title}</DialogTitle>
             <DialogDescription>
@@ -109,69 +134,82 @@ export function MovementDialog({ storeId, ingredient: current, kind, onOpenChang
             </DialogDescription>
           </DialogHeader>
           <DialogBody>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="movement-quantity">
-                {copy.label} ({ingredient?.unit})
-              </FieldLabel>
-              <div className="flex gap-2">
-                {units && (
-                  <Button type="button" variant="outline" size="icon" aria-label="Menos 1" onClick={() => step(-1)}>
-                    <Minus />
-                  </Button>
+            <FieldGroup>
+              <Controller
+                name="quantity"
+                control={form.control}
+                render={({ field, fieldState }) => (
+                  <Field data-invalid={fieldState.invalid && fieldState.isDirty}>
+                    <FieldLabel htmlFor="movement-quantity">
+                      {copy.label} ({ingredient?.unit})
+                    </FieldLabel>
+                    <div className="flex gap-2">
+                      {units && (
+                        <Button type="button" variant="outline" size="icon" aria-label="Menos 1" onClick={() => step(-1)}>
+                          <Minus />
+                        </Button>
+                      )}
+                      <Input
+                        {...field}
+                        id="movement-quantity"
+                        inputMode="decimal"
+                        autoFocus
+                        placeholder="0"
+                        aria-invalid={fieldState.invalid && fieldState.isDirty}
+                        className={cn(units && "text-center text-lg font-semibold tabular-nums")}
+                      />
+                      {units && (
+                        <Button type="button" variant="outline" size="icon" aria-label="Mais 1" onClick={() => step(1)}>
+                          <Plus />
+                        </Button>
+                      )}
+                    </div>
+                    {units && (
+                      <div role="group" aria-label="Valores rápidos" className="flex flex-wrap gap-1.5">
+                        {QUICK[kind].map((amount) => (
+                          <Button
+                            key={amount}
+                            type="button"
+                            size="sm"
+                            variant={quantity === String(amount) ? "default" : "secondary"}
+                            className="min-w-10 tabular-nums"
+                            onClick={() => setQuantity(amount)}
+                          >
+                            {amount}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+                    <FieldDescription>
+                      {copy.hint}
+                      {after !== null && ingredient && after >= 0 && (
+                        <>
+                          {" "}
+                          Fica: <strong>{formatQuantity(after, ingredient.unit)}</strong>.
+                        </>
+                      )}
+                    </FieldDescription>
+                    {fieldState.invalid && fieldState.isDirty && <FieldError errors={[fieldState.error]} />}
+                  </Field>
                 )}
-                <Input
-                  id="movement-quantity"
-                  inputMode="decimal"
-                  autoFocus
-                  value={quantity}
-                  onChange={(event) => setQuantity(event.target.value)}
-                  placeholder="0"
-                  className={cn(units && "text-center text-lg font-semibold tabular-nums")}
-                />
-                {units && (
-                  <Button type="button" variant="outline" size="icon" aria-label="Mais 1" onClick={() => step(1)}>
-                    <Plus />
-                  </Button>
+              />
+              <Controller
+                name="note"
+                control={form.control}
+                render={({ field }) => (
+                  <Field>
+                    <FieldLabel htmlFor="movement-note">Observação (opcional)</FieldLabel>
+                    <Textarea {...field} id="movement-note" rows={2} maxLength={500} />
+                  </Field>
                 )}
-              </div>
-              {units && (
-                <div role="group" aria-label="Valores rápidos" className="flex flex-wrap gap-1.5">
-                  {QUICK[kind].map((amount) => (
-                    <Button
-                      key={amount}
-                      type="button"
-                      size="sm"
-                      variant={quantity === String(amount) ? "default" : "secondary"}
-                      className="min-w-10 tabular-nums"
-                      onClick={() => setQuantity(String(amount))}
-                    >
-                      {amount}
-                    </Button>
-                  ))}
-                </div>
-              )}
-              <FieldDescription>
-                {copy.hint}
-                {after !== null && ingredient && (
-                  <>
-                    {" "}
-                    Fica: <strong className={cn(after < 0 && "text-destructive")}>{formatQuantity(after, ingredient.unit)}</strong>.
-                  </>
-                )}
-              </FieldDescription>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="movement-note">Observação (opcional)</FieldLabel>
-              <Textarea id="movement-note" rows={2} maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
-            </Field>
-          </FieldGroup>
+              />
+            </FieldGroup>
           </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => close(false)}>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
-            <Button type="submit" disabled={!valid} loading={isLoading}>
+            <Button type="submit" disabled={!form.formState.isValid} loading={isLoading}>
               {copy.cta}
             </Button>
           </DialogFooter>

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Row } from "@/components/app/data-table/features";
-import { MoreHorizontal, Edit, Trash2 } from "lucide-react";
+import { MoreHorizontal, Edit, Trash2, CookingPot } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -11,6 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { RecipeDialog } from "@/components/app/inventory/recipe-dialog";
 import { UpdateAddonDialog } from "./update-addon-dialog";
 import { DeleteAddonDialog } from "./delete-addon-dialog";
 import { VariantProps } from "class-variance-authority";
@@ -23,6 +24,8 @@ interface RowActionsProps {
 export function RowActions({ row, size = "icon" }: RowActionsProps) {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [isRecipeOpen, setIsRecipeOpen] = useState(false);
+  const addon = row.original;
 
   return (
     <>
@@ -44,6 +47,10 @@ export function RowActions({ row, size = "icon" }: RowActionsProps) {
             <Edit />
             Editar
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setIsRecipeOpen(true)}>
+            <CookingPot />
+            Receita
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onClick={() => setIsDeleteModalOpen(true)}>
             <Trash2 />
@@ -56,6 +63,12 @@ export function RowActions({ row, size = "icon" }: RowActionsProps) {
         open={isEditModalOpen}
         onOpenChange={setIsEditModalOpen}
         row={row}
+      />
+
+      <RecipeDialog
+        owner={{ kind: "addon", id: addon.id, name: addon.name }}
+        open={isRecipeOpen}
+        onOpenChange={setIsRecipeOpen}
       />
 
       <DeleteAddonDialog

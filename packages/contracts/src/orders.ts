@@ -491,6 +491,10 @@ export type Ingredient = {
   isLowStock: boolean;
   /** Recipe quantity, when listed as part of a recipe. */
   quantity?: number;
+  /** How many recipes (items and add-ons) use it; in the panel's list. */
+  recipeCount?: number;
+  /** Whether it has any stock movement (its unit is then fixed); in the panel's list. */
+  hasHistory?: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -503,7 +507,11 @@ export type StockMovement = {
   /** Signed: positive adds stock. */
   quantity: number;
   orderId: string | null;
+  /** The order's number, for consumptions and reversals. */
+  orderNumber: number | null;
   userId: string | null;
+  /** Who recorded a manual entry. */
+  userName: string | null;
   note: string | null;
   createdAt: string;
 };
