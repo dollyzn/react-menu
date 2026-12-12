@@ -113,6 +113,13 @@ export function AssistantPanel() {
   // conversation, and an answer still arriving goes on arriving).
   const [opened, setOpened] = useState(false);
   if (open && !opened) setOpened(true);
+  // Closed but still sliding out (until the sheet's animation ends).
+  const [closing, setClosing] = useState(false);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    setClosing(!open);
+  }
   // Pipo's face, for the button too: busy while an answer comes in, and an
   // answer that arrived with the sheet closed waits to be seen.
   const [pipo, setPipo] = useState<{ mood: PipoMood; busy: boolean }>({ mood: "idle", busy: false });
@@ -299,7 +306,11 @@ export function AssistantPanel() {
 
   const label = unseen?.outcome === "failed" ? "Não deu certo" : unseen ? "Respondeu!" : busy && !open ? (BUSY_LABELS[pipo.mood] ?? "Pensando…") : ASSISTANT_NAME;
 
-  if (!allowed) return null;
+  if (!allowed) {
+    // The sheet goes with the panel: a close still sliding out never ends.
+    if (closing) setClosing(false);
+    return null;
+  }
   return (
     <>
       <div className="relative">
@@ -351,7 +362,14 @@ export function AssistantPanel() {
       <span role="status" className="sr-only">
         {bubble ? `${ASSISTANT_NAME}: ${bubble.title}` : ""}
       </span>
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet
+        open={open}
+        onOpenChange={setOpen}
+        // Pipo keeps his pose until the sheet is gone (see `shown`).
+        onOpenChangeComplete={(isOpen) => {
+          if (!isOpen) setClosing(false);
+        }}
+      >
         <SheetContent
           keepMounted
           side="right"
@@ -372,7 +390,7 @@ export function AssistantPanel() {
                 key={`${userId}:${storeId}`}
                 storeId={storeId}
                 role={role}
-                open={open}
+                shown={open || closing}
                 ask={ask}
                 mood={pipo.mood}
                 onMoodChange={reportPipo}
@@ -397,7 +415,7 @@ export function AssistantPanel() {
 function AssistantSheet({
   storeId,
   role,
-  open,
+  shown,
   ask,
   mood: chatMood,
   onMoodChange,
@@ -406,8 +424,12 @@ function AssistantSheet({
 }: {
   storeId: string;
   role: "manager" | "attendant" | "kitchen" | null;
-  /** The sheet is on screen (closed, it stays mounted: Pipo stops moving). */
-  open: boolean;
+  /**
+   * The sheet is on screen: open, or still sliding closed. Closed, it stays
+   * mounted and Pipo stops moving: only once it is gone, so he never snaps to
+   * the still pose (looking straight) while it leaves.
+   */
+  shown: boolean;
   /** The newest "Perguntar ao Pipo": asked in a new conversation once the chat is up. */
   ask: Ask | null;
   /** Pipo's face in the chat (kept by the panel: the header's button shows it too). */
@@ -521,7 +543,7 @@ function AssistantSheet({
           ref={setCorner}
           className="-mr-2 flex h-10 w-0 shrink-0 transition-[width,margin] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] has-[*]:mr-0 has-[*]:w-10 motion-reduce:transition-none"
         >
-          {loadingChat && <PipoFigure size={PIPO_CORNER} mood={mood} paused={!open} />}
+          {loadingChat && <PipoFigure size={PIPO_CORNER} mood={mood} paused={!shown} />}
         </span>
         <div className="flex min-w-0 flex-1 flex-col">
           <SheetTitle className="flex items-center gap-2 text-base">
@@ -614,7 +636,7 @@ function AssistantSheet({
         <Empty className="flex-1 border-0">
           <EmptyHeader>
             <EmptyMedia className="mb-4">
-              <PipoFigure size={PIPO_STAGE} mood="error" paused={!open} interactive />
+              <PipoFigure size={PIPO_STAGE} mood="error" paused={!shown} interactive />
             </EmptyMedia>
             <EmptyTitle>Não consegui falar com o {ASSISTANT_NAME}</EmptyTitle>
             <EmptyDescription>Verifique a internet e tente de novo.</EmptyDescription>
@@ -630,7 +652,7 @@ function AssistantSheet({
         <Empty className="flex-1 border-0">
           <EmptyHeader>
             <EmptyMedia className="mb-4">
-              <PipoFigure size={PIPO_STAGE} mood="sleeping" paused={!open} interactive />
+              <PipoFigure size={PIPO_STAGE} mood="sleeping" paused={!shown} interactive />
             </EmptyMedia>
             <EmptyTitle>O {ASSISTANT_NAME} ainda está dormindo</EmptyTitle>
             <EmptyDescription>
@@ -669,7 +691,7 @@ function AssistantSheet({
           }}
           onMoodChange={onMoodChange}
           corner={corner}
-          open={open}
+          shown={shown}
           question={conversation.question}
           onQuestionDone={forgetQuestion}
         />

@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, type ComponentType, type PointerEvent } from "react";
+import { useEffect, useState, type ComponentType, type PointerEvent } from "react";
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useHorizontalScroll } from "@/hooks/use-horizontal-scroll";
 
 /** A page's tab, its value in the URL (`?aba=`). */
 export type PageTab = { value: string; label: string; icon: ComponentType<{ className?: string }> };
@@ -18,17 +19,58 @@ export const PAGE_TAB_PANEL =
 
 const HOVER_SPRING = { type: "spring", stiffness: 500, damping: 40 } as const;
 
+/** The edges fade over this much while there are tabs out of view on that side. */
+const FADE = 24;
+
+/**
+ * Scrolls the strip so `tab` sits in its middle (the tabs on both sides in
+ * view); near either end the strip stops where it ends.
+ */
+function reveal(strip: HTMLElement, tab: HTMLElement, smooth: boolean) {
+  if (strip.scrollWidth <= strip.clientWidth) return;
+  const bounds = strip.getBoundingClientRect();
+  const place = tab.getBoundingClientRect();
+  const delta = place.left + place.width / 2 - (bounds.left + bounds.width / 2);
+  if (Math.abs(delta) > 1) strip.scrollBy({ left: delta, behavior: smooth ? "smooth" : "auto" });
+}
+
 /**
  * The tab strip of a page with tabs (the store, a partner, promotions, Pipo's
  * admin), inside a `Tabs`: underlined labels with their icon (hidden on
  * phones) and one bar that slides to the active tab. With a mouse, a pill
  * follows the pointer from tab to tab (fades in under the first, slides to
- * the next, fades out when the pointer leaves the strip).
+ * the next, fades out when the pointer leaves the strip). When the tabs don't
+ * fit (phones, narrow windows), the strip centers the tab picked (from
+ * the URL too), so the tabs on both sides show, takes a drag (the
+ * wheel stays the page's), and fades at the edges that have more.
  */
 export function PageTabsList({ tabs }: { tabs: readonly PageTab[] }) {
   const reduceMotion = useReducedMotion();
   // The hovered tab's place in the strip; null when the pointer is outside.
   const [hovered, setHovered] = useState<{ left: number; width: number } | null>(null);
+  const { ref: stripRef, start, end } = useHorizontalScroll<HTMLDivElement>({ verticalWheel: false });
+
+  // The active tab in view: at once when the page opens, gliding when picked.
+  useEffect(() => {
+    const element = stripRef.current;
+    if (!element) return;
+    const active = () => element.querySelector<HTMLElement>('[role="tab"][data-active]');
+    const first = active();
+    if (first) reveal(element, first, false);
+    const observer = new MutationObserver(() => {
+      const tab = active();
+      if (tab) reveal(element, tab, !reduceMotion);
+    });
+    observer.observe(element, { subtree: true, attributes: true, attributeFilter: ["data-active"] });
+    return () => observer.disconnect();
+  }, [stripRef, reduceMotion]);
+
+  const fade =
+    start || end
+      ? `linear-gradient(to right, ${start ? `transparent, #000 ${FADE}px` : "#000"}, ${
+          end ? `#000 calc(100% - ${FADE}px), transparent` : "#000"
+        })`
+      : undefined;
 
   const follow = (event: PointerEvent<HTMLElement>) => {
     // Touch has no hover: a tap would leave the pill behind.
@@ -39,7 +81,11 @@ export function PageTabsList({ tabs }: { tabs: readonly PageTab[] }) {
 
   return (
     // Scrolls sideways on narrow phones instead of squeezing the labels.
-    <div className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0">
+    <div
+      ref={stripRef}
+      className="-mx-4 overflow-x-auto overscroll-x-contain px-4 select-none [scrollbar-width:none] data-dragging:cursor-grabbing data-dragging:*:pointer-events-none md:mx-0 md:px-0"
+      style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
+    >
       <TabsList
         variant="line"
         className="relative w-max min-w-full justify-start border-b"

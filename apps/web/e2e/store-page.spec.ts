@@ -68,7 +68,7 @@ test("the store page: profile and operation saved from their tabs, menu order si
   await expect(page.getByRole("tab", { name: "Cardápio" })).toHaveAttribute("aria-selected", "true");
 });
 
-test("the store page fits a phone: tabs scroll sideways, a category opens in place", async ({ page }) => {
+test("the store page fits a phone: tabs scroll sideways to the one picked, a category opens in place", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 760 });
   const store = await createStoreViaApi(page, "Celular");
   const api = storeApi(page, store.id);
@@ -79,6 +79,26 @@ test("the store page fits a phone: tabs scroll sideways, a category opens in pla
   await expect(page.getByRole("tab", { name: "Pagamentos" })).toBeAttached();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
+
+  // The strip centers the tab picked: whole in view, the tabs on both sides showing.
+  const inView = (name: string) =>
+    page.getByRole("tab", { name }).evaluate((tab) => {
+      const strip = tab.closest("[data-slot=tabs-list]")!.parentElement!.getBoundingClientRect();
+      const place = tab.getBoundingClientRect();
+      return {
+        whole: place.left >= strip.left - 1 && place.right <= strip.right + 1,
+        shows: place.left < strip.right - 8,
+        visible: place.right > strip.left + 8,
+      };
+    });
+  await page.getByRole("tab", { name: "Pagamentos" }).click();
+  await expect.poll(async () => (await inView("Pagamentos")).whole).toBe(true);
+  await expect.poll(async () => (await inView("WhatsApp")).shows).toBe(true);
+  await expect.poll(async () => (await inView("Funcionamento")).visible).toBe(true);
+  // Opened on the last tab: it is in view from the start.
+  await page.goto(`/app/stores/${store.id}?aba=assistente`);
+  await expect.poll(async () => (await inView("Assistente")).whole).toBe(true);
+  await page.goto(`/app/stores/${store.id}?aba=cardapio`);
 
   await page.getByRole("button", { name: /^Bebidas/ }).click();
   await expect(page.getByText("Caldo de cana")).toBeVisible();

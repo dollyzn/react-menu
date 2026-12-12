@@ -10,9 +10,11 @@ const DRAG_THRESHOLD = 5;
  * (vertical wheels included), a press-and-drag moves it (the click after a
  * drag is swallowed, so a pill isn't picked by accident), and `start` /
  * `end` say whether there is more on each side (edge fades, arrows). Touch
- * and trackpads keep their own scrolling.
+ * and trackpads keep their own scrolling. `verticalWheel: false` leaves a
+ * vertical wheel to the page (a strip the page scrolls past, like a page's
+ * tabs: taking it would stop the page under the pointer).
  */
-export function useHorizontalScroll<T extends HTMLElement>() {
+export function useHorizontalScroll<T extends HTMLElement>({ verticalWheel = true }: { verticalWheel?: boolean } = {}) {
   const ref = useRef<T>(null);
   const [edges, setEdges] = useState({ start: false, end: false });
 
@@ -34,7 +36,7 @@ export function useHorizontalScroll<T extends HTMLElement>() {
 
     // A vertical wheel scrolls the strip (not passive: it replaces the page's scroll).
     const onWheel = (event: WheelEvent) => {
-      if (element.scrollWidth <= element.clientWidth) return;
+      if (!verticalWheel || element.scrollWidth <= element.clientWidth) return;
       if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
       const atStart = element.scrollLeft <= 0 && event.deltaY < 0;
       const atEnd = element.scrollLeft + element.clientWidth >= element.scrollWidth - 1 && event.deltaY > 0;
@@ -91,7 +93,7 @@ export function useHorizontalScroll<T extends HTMLElement>() {
       element.removeEventListener("pointerup", onPointerUp);
       element.removeEventListener("pointercancel", onPointerUp);
     };
-  }, [measure]);
+  }, [measure, verticalWheel]);
 
   /** Moves by most of the visible width (the arrows). */
   const scrollBy = useCallback((direction: 1 | -1) => {
