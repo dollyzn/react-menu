@@ -183,7 +183,8 @@ export default function ConversationsPage() {
             failed={detail.isError}
             onRetry={() => void detail.refetch()}
             onBack={() => setSelected(null)}
-            rail={<ConversationRail panel={panel} onPanel={setChosen} />}
+            // What is shown, not only chosen: nothing open while the conversation loads or failed.
+            rail={<ConversationRail panel={open} onPanel={setChosen} />}
             draft={drafts[selected] ?? ""}
             onDraft={(text) => setDrafts((current) => ({ ...current, [selected]: text }))}
             focusSignal={focusSignal}

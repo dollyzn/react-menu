@@ -95,7 +95,9 @@ export function ConversationDetails({ storeId, conversation }: { storeId: string
   const left = Math.max(0, Math.min(100, ((ends - now) / WINDOW_MS) * 100));
   const digits = phoneDigits(conversation.fullPhone);
   const { customer } = conversation;
-  const manager = useStoreRole(storeId) === "manager";
+  const role = useStoreRole(storeId);
+  // Unknown while the session loads: as the orders page, a manager's view (no rows turning into links).
+  const manager = role === "manager" || role === null;
 
   return (
     <div className="flex flex-col">
@@ -262,14 +264,21 @@ export function ConversationDetails({ storeId, conversation }: { storeId: string
                   <Badge className={STATUS[order.status].tone}>{STATUS[order.status].label}</Badge>
                 </>
               );
+              // Managers: the history with the order's detail open (the API keeps both to them).
+              // Attendants: today's board, where today's orders are (no detail, no other days).
+              const today = hydrated && new Date(order.createdAt).toDateString() === new Date(now).toDateString();
+              const href = manager
+                ? `/app/stores/${storeId}/orders?view=historico&pedido=${order.id}`
+                : today
+                  ? `/app/stores/${storeId}/orders`
+                  : null;
               return (
                 <li key={order.id}>
-                  {manager ? (
-                    // The history with the order's detail open (managers: the API keeps both to them).
+                  {href ? (
+                    // The row's text (number, time, total, status) is the link's name.
                     <Link
-                      href={`/app/stores/${storeId}/orders?view=historico&pedido=${order.id}`}
+                      href={href}
                       className="group/order flex items-center gap-2 rounded-lg border p-2 text-sm transition-colors hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-                      aria-label={`Abrir o pedido #${order.number}`}
                     >
                       {row}
                       <ChevronRight

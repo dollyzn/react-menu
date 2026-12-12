@@ -43,8 +43,13 @@ export function ConversationRail({
   const reduceMotion = useReducedMotion();
   const index = panel ? RAIL.findIndex((item) => item.value === panel) : null;
   // Where the drop is and which way it last went (closed: it stays, faded, where it was).
-  const [drop, setDrop] = useState({ at: index ?? 0, down: true });
-  if (index !== null && index !== drop.at) setDrop({ at: index, down: index > drop.at });
+  // From closed it appears on the button pressed (`jump`): it only flows from one open panel to another.
+  const [drop, setDrop] = useState({ at: index ?? 0, down: true, jump: false, open: index !== null });
+  if (index !== null && (index !== drop.at || !drop.open)) {
+    setDrop({ at: index, down: index > drop.at, jump: !drop.open, open: true });
+  } else if (index === null && drop.open) {
+    setDrop({ ...drop, open: false });
+  }
 
   const top = PAD + drop.at * (BUTTON + GAP);
   const bottom = HEIGHT - top - BUTTON;
@@ -70,8 +75,8 @@ export function ConversationRail({
             reduceMotion
               ? still
               : {
-                  top: drop.down ? TRAIL : LEAD,
-                  bottom: drop.down ? LEAD : TRAIL,
+                  top: drop.jump ? still : drop.down ? TRAIL : LEAD,
+                  bottom: drop.jump ? still : drop.down ? LEAD : TRAIL,
                   opacity: { duration: 0.15 },
                   scale: { type: "spring", stiffness: 500, damping: 28 },
                 }
