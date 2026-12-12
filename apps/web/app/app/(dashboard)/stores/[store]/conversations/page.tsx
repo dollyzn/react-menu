@@ -151,7 +151,7 @@ export default function ConversationsPage() {
               aria-label={PANEL_TITLE[open]}
               className="flex min-h-0 w-[21rem] shrink-0 flex-col border-l bg-background 2xl:w-[24rem]"
             >
-              <div className="flex items-center gap-2 border-b px-4 py-2.5">
+              <div className="flex h-16 shrink-0 items-center gap-2 border-b px-4">
                 <h2 className="flex-1 font-semibold">{PANEL_TITLE[open]}</h2>
                 <Button variant="ghost" size="icon-sm" onClick={() => setChosen(null)} aria-label="Fechar painel">
                   <X />

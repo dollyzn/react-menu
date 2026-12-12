@@ -86,9 +86,7 @@ export function CopilotPanel({
   return (
     <div className="flex flex-col gap-4 p-4">
       <div className="flex items-center gap-3">
-        <div className="grid size-14 shrink-0 place-items-center rounded-2xl bg-primary/10">
-          <PipoAvatar mood={mood} size={48} floorShadow={false} />
-        </div>
+        <PipoAvatar mood={mood} size={48} floorShadow={false} className="shrink-0" />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="font-semibold">{ASSISTANT_NAME}</span>
           <span aria-live="polite" className="text-xs text-muted-foreground">

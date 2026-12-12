@@ -6,6 +6,7 @@ import {
   Bot,
   Check,
   ChevronDown,
+  ChevronRight,
   Clock3,
   Copy,
   Heart,
@@ -23,6 +24,7 @@ import { Progress } from "@/components/ui/progress";
 import { useCopied } from "@/hooks/use-copied";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { useNow } from "@/hooks/use-now";
+import { useStoreRole } from "@/hooks/use-store-role";
 import { callHref, phoneDigits } from "@/lib/phone-links";
 import { cn } from "@/lib/utils";
 import { useSetConversationBotMutation } from "@/redux/features/conversations/conversationsApi";
@@ -93,6 +95,7 @@ export function ConversationDetails({ storeId, conversation }: { storeId: string
   const left = Math.max(0, Math.min(100, ((ends - now) / WINDOW_MS) * 100));
   const digits = phoneDigits(conversation.fullPhone);
   const { customer } = conversation;
+  const manager = useStoreRole(storeId) === "manager";
 
   return (
     <div className="flex flex-col">
@@ -247,25 +250,41 @@ export function ConversationDetails({ storeId, conversation }: { storeId: string
           <p className="text-sm text-muted-foreground">Nenhum pedido deste número ainda.</p>
         ) : (
           <ul className="flex flex-col gap-1.5">
-            {conversation.orders.map((order) => (
-              <li key={order.id} className="flex items-center justify-between gap-2 rounded-lg border p-2 text-sm">
-                <span className="flex flex-col">
-                  <span className="font-medium">Pedido #{order.number}</span>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {hydrated ? listTime(order.createdAt, now) : null} · {formatCurrencyBRL(order.total)}
+            {conversation.orders.map((order) => {
+              const row = (
+                <>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="font-medium">Pedido #{order.number}</span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {hydrated ? listTime(order.createdAt, now) : null} · {formatCurrencyBRL(order.total)}
+                    </span>
                   </span>
-                </span>
-                <Badge className={STATUS[order.status].tone}>{STATUS[order.status].label}</Badge>
-              </li>
-            ))}
+                  <Badge className={STATUS[order.status].tone}>{STATUS[order.status].label}</Badge>
+                </>
+              );
+              return (
+                <li key={order.id}>
+                  {manager ? (
+                    // The history with the order's detail open (managers: the API keeps both to them).
+                    <Link
+                      href={`/app/stores/${storeId}/orders?view=historico&pedido=${order.id}`}
+                      className="group/order flex items-center gap-2 rounded-lg border p-2 text-sm transition-colors hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                      aria-label={`Abrir o pedido #${order.number}`}
+                    >
+                      {row}
+                      <ChevronRight
+                        className="size-4 shrink-0 text-muted-foreground transition-transform group-hover/order:translate-x-0.5"
+                        aria-hidden
+                      />
+                    </Link>
+                  ) : (
+                    <div className="flex items-center gap-2 rounded-lg border p-2 text-sm">{row}</div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
-        <Link
-          href={`/app/stores/${storeId}/orders`}
-          className={buttonVariants({ variant: "ghost", size: "sm", className: "self-start" })}
-        >
-          Ver quadro de pedidos
-        </Link>
       </Section>
     </div>
   );

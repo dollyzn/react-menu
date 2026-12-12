@@ -35,7 +35,7 @@ export function ChatWallpaper({ className }: { className?: string }) {
   return (
     <div aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-hidden bg-[#efeae2] dark:bg-[#0b141a]", className)}>
       <div className="absolute inset-0 bg-[radial-gradient(120%_60%_at_15%_0%,rgba(0,168,132,0.10),transparent_60%),radial-gradient(90%_55%_at_100%_100%,rgba(245,158,11,0.08),transparent_65%)] dark:bg-[radial-gradient(120%_60%_at_15%_0%,rgba(0,168,132,0.12),transparent_60%),radial-gradient(90%_55%_at_100%_100%,rgba(0,92,75,0.18),transparent_65%)]" />
-      <div className="absolute inset-0 bg-[#7c6a4f]/[0.13] mask-[url(/conversas/doodles.svg)] mask-size-[360px] mask-repeat dark:bg-white/[0.05]" />
+      <div className="absolute inset-0 bg-[#7c6a4f]/[0.12] mask-[url(/conversas/doodles.svg)] mask-size-[300px] mask-repeat dark:bg-white/[0.045]" />
     </div>
   );
 }
@@ -76,7 +76,7 @@ export function ConversationThread({
   if (!conversation) {
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-3 border-b px-3 py-2.5">
+        <div className="flex h-16 shrink-0 items-center gap-3 border-b px-3">
           <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={onBack} aria-label="Voltar para as conversas">
             <ArrowLeft />
           </Button>
@@ -107,7 +107,7 @@ export function ConversationThread({
 
   return (
     <section aria-label="Conversa" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex items-center gap-3 border-b bg-background px-3 py-2.5">
+      <header className="flex h-16 shrink-0 items-center gap-3 border-b bg-background px-3">
         <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={onBack} aria-label="Voltar para as conversas">
           <ArrowLeft />
         </Button>
