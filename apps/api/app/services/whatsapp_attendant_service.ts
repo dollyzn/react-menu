@@ -510,6 +510,27 @@ export default class WhatsAppAttendantService {
   }
 
   /**
+   * The pages for this conversation's next menu: all of them (a carousel),
+   * or only the cover when its last carousel, within a day, didn't go (Meta
+   * refused it): the card with the link then still reaches the customer.
+   */
+  async menuPagesFor(store: Store, account: WhatsAppAccount, conversation: WhatsAppConversation) {
+    const pages = await this.menuPages(store, account)
+    if (!pages || pages.length < 2) return pages
+    const last = await WhatsAppMessage.query()
+      .where({ storeId: conversation.storeId, conversationId: conversation.id })
+      .where('createdAt', '>=', DateTime.now().minus({ hours: 24 }).toJSDate())
+      .whereRaw("content->>'menu' = 'true'")
+      .orderBy('createdAt', 'desc')
+      .first()
+    const refused =
+      last?.content.type === 'interactive' &&
+      (last.content.interactive as { type?: string }).type === 'carousel' &&
+      (last.status === MessageStatus.FAILED || last.status === MessageStatus.SKIPPED)
+    return refused ? pages.slice(0, 1) : pages
+  }
+
+  /**
    * Whether the menu with its pages went to this conversation since then
    * (by us or the team; not failed ones): the message marked `menu`, or
    * the pages sent as photos before the carousel.
@@ -1005,7 +1026,7 @@ class Turn {
   /** The menu's pages are looked up once per turn at most (and only when asked for). */
   #pages?: Promise<string[] | null>
   private pages() {
-    this.#pages ??= this.service.menuPages(this.store, this.account)
+    this.#pages ??= this.service.menuPagesFor(this.store, this.account, this.conversation)
     return this.#pages
   }
 

@@ -253,6 +253,14 @@ test.group('WhatsApp attendant', (group) => {
     assert.lengthOf(meta.graph.uploads, 10)
     assert.isTrue(menu[0].ids.every((url) => url.endsWith(`/${store.slug}`)))
 
+    // Meta refused the carousel: the next ask sends the cover on the card, the link reaching them.
+    await WhatsAppMessage.query().whereRaw("content->>'menu' = 'true'").update({ status: 'failed' })
+    const fallback = await customerSays(client, account, taps('menu', 'Ver cardápio'))
+    assert.lengthOf(fallback, 1)
+    assert.isUndefined(fallback[0].cards)
+    assert.equal(fallback[0].image, 'uploaded-1')
+    assert.match(fallback[0].ids[0], new RegExp(`/${store.slug}$`))
+
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     const cashier = await createStaff({ name: 'Bia' })
     await linkUser(store, cashier, StoreRole.ATTENDANT)

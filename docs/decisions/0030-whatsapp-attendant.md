@@ -257,7 +257,10 @@ review, for little more than a link to the menu gives.
   limits). Meta requires a button on every card, the same on all, so each
   has "Ver cardápio" to the menu online; tapping a card opens the page
   whole, so the pages keep the phone's shape (the card shows their top).
-  A menu of one page goes on top of the card, as before.
+  A menu of one page goes on top of the card, as before. The link now
+  travels inside the carousel, so when Meta refuses one the next menu to
+  that conversation (within a day) goes as the cover on the card, which
+  doesn't depend on it.
 - **Ten pages at most.** The web pours the items into the roomiest rows
   that fit in 10 pages (large type and descriptions, then smaller rows,
   then smaller still) and cuts at the 10th page only past the tightest;

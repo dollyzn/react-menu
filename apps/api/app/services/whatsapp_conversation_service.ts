@@ -524,7 +524,7 @@ export default class WhatsAppConversationService {
       ? menuMessage(
           await this.attendant.storeFacts(store),
           false,
-          await this.attendant.menuPages(store, account)
+          await this.attendant.menuPagesFor(store, account, conversation)
         )
       : { type: 'text', body: input.text!.trim() }
 
