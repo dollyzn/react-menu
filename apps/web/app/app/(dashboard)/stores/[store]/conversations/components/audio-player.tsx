@@ -23,7 +23,8 @@ let playingNow: HTMLAudioElement | null = null;
  * ("0:04 / 0:12"), the speed (1×, 1,5×, 2×) and the file. The audio is
  * never in the page (`new Audio()`): extensions that put their own speed
  * controls on every <audio> don't cover ours. The transcript goes under
- * it: it isn't always right, so the team can listen.
+ * it: it isn't always right, so the team can listen. Keyed by its path
+ * where it is used: another file starts a new player.
  */
 export function AudioPlayer({ src }: { src: string }) {
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -38,9 +39,23 @@ export function AudioPlayer({ src }: { src: string }) {
     element.preload = "metadata";
     element.src = src;
     audio.current = element;
-    // Recorded voice notes may report no length until they are read: Infinity then.
-    const length = () => setDuration(Number.isFinite(element.duration) ? element.duration : 0);
-    const time = () => setCurrent(element.currentTime);
+    // A recording may say Infinity until it is read to the end: jump there once to learn it.
+    let probing = false;
+    const length = () => {
+      if (Number.isFinite(element.duration)) {
+        setDuration(element.duration);
+        if (probing) {
+          probing = false;
+          element.currentTime = 0;
+        }
+      } else if (!probing && element.readyState >= HTMLMediaElement.HAVE_METADATA) {
+        probing = true;
+        element.currentTime = Number.MAX_SAFE_INTEGER;
+      }
+    };
+    const time = () => {
+      if (!probing) setCurrent(element.currentTime);
+    };
     const play = () => {
       if (playingNow && playingNow !== element) playingNow.pause();
       playingNow = element;
@@ -81,7 +96,10 @@ export function AudioPlayer({ src }: { src: string }) {
     if (!element) return;
     if (element.paused) {
       element.playbackRate = speed;
-      void element.play().catch(() => setFailed(true));
+      // Paused before it started (another note began): not a broken file.
+      void element.play().catch((error: unknown) => {
+        if (!(error instanceof DOMException && error.name === "AbortError")) setFailed(true);
+      });
     } else element.pause();
   };
 
@@ -131,7 +149,11 @@ export function AudioPlayer({ src }: { src: string }) {
       </div>
       <div className="flex items-center gap-1 pl-[2.875rem] text-[0.7rem] text-black/55 tabular-nums dark:text-white/65">
         <span className="mr-auto">
-          {failed ? "Não deu para tocar este áudio" : `${clock(current)} / ${clock(duration)}`}
+          {failed
+            ? "Não deu para tocar este áudio"
+            : duration
+              ? `${clock(current)} / ${clock(duration)}`
+              : clock(current)}
         </span>
         <button
           type="button"
@@ -148,15 +170,20 @@ export function AudioPlayer({ src }: { src: string }) {
         >
           {speedLabel(speed)}
         </button>
-        <a
-          href={src.startsWith("blob:") ? src : `${src}?download=1`}
-          download
-          aria-label="Baixar áudio"
-          title="Baixar áudio"
-          className={cn(control, "size-6 hover:bg-black/10 dark:hover:bg-white/10")}
-        >
-          <Download className="size-3.5" aria-hidden />
-        </a>
+        {!failed && (
+          <a
+            href={src.startsWith("blob:") ? src : `${src}?download=1`}
+            download
+            // In another tab: an error (an expired session) never replaces the inbox.
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Baixar áudio"
+            title="Baixar áudio"
+            className={cn(control, "size-6 hover:bg-black/10 dark:hover:bg-white/10")}
+          >
+            <Download className="size-3.5" aria-hidden />
+          </a>
+        )}
       </div>
     </div>
   );

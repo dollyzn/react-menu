@@ -392,7 +392,7 @@ export function MessageBubble({
               {message.from === "staff" ? (message.author ?? "Equipe") : "Atendimento automático"}
             </span>
           )}
-          {media?.kind === "audio" && media.path && <AudioPlayer src={mediaUrl(media.path)} />}
+          {media?.kind === "audio" && media.path && <AudioPlayer key={media.path} src={mediaUrl(media.path)} />}
           {missing && (
             <span className="flex items-center gap-1.5 py-1 text-xs text-black/55 dark:text-white/60">
               {media?.problem ? (

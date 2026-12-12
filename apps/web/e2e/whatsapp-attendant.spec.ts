@@ -147,12 +147,13 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   await page.keyboard.press("Escape");
 
   // A voice note plays in our own controls: no <audio> in the page (speed extensions add
-  // theirs to every one), and "Baixar áudio" asks the API for the file to save.
+  // theirs to every one). The fake file can't be played: it says so, with nothing to download.
   const voice = await page.request.post(`${API_URL}/api/v1/__e2e/whatsapp/inbound`, {
     data: { slug: store.slug, from: waId, audio: "tem pastel de queijo?", name: "Cliente Zap" },
   });
   expect(voice.ok()).toBe(true);
   await expect(messages.getByRole("slider", { name: "Posição do áudio" })).toBeVisible();
-  await expect(messages.getByRole("link", { name: "Baixar áudio" })).toHaveAttribute("href", /\?download=1$/);
+  await expect(messages.getByText("Não deu para tocar este áudio")).toBeVisible();
+  await expect(messages.getByRole("link", { name: "Baixar áudio" })).toHaveCount(0);
   await expect(page.locator("audio")).toHaveCount(0);
 });
