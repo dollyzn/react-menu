@@ -22,7 +22,14 @@ export type TemplateContent = {
 export type ReplyTo = { wamid: string; id: string }
 
 /** Free text: only inside the customer service window (the customer wrote to us). */
-export type TextContent = { type: 'text'; body: string; replyTo?: ReplyTo }
+export type TextContent = { type: 'text'; body: string; replyTo?: ReplyTo } & PhoneChange
+
+/**
+ * Changed on the store's phone (coexistence's echoes): when, in Meta's
+ * Unix seconds (an older change arriving late is left out), and whether it
+ * was deleted (nothing changes it after that).
+ */
+export type PhoneChange = { changedAt?: number; deleted?: boolean }
 
 /** A login code (authentication template), sent in the request; the code itself is never kept. */
 export type CodeContent = { type: 'code'; name: string }
@@ -53,7 +60,7 @@ export type MediaContent = {
   /** A page of the menu (1-based) the attendant sent, not a file of the store's. */
   menuPage?: number
   replyTo?: ReplyTo
-}
+} & PhoneChange
 
 export type MessageContent =
   TemplateContent | TextContent | CodeContent | InteractiveContent | MediaContent

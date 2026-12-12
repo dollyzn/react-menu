@@ -481,16 +481,21 @@ export default class WhatsAppMessageService {
     }
   }
 
-  /** A status webhook: moves the row forward (never back) and notes payment problems. */
   /**
    * A message the store sent from its phone that Conversas doesn't keep
-   * (to someone who never wrote): its statuses aren't ours waiting to be
-   * saved. Kept 10 minutes, past the 2 in which those are delivered again.
+   * (to someone who never wrote, a reaction, the attendant off): its
+   * statuses, edits and deletion aren't ours waiting to be saved. Kept 10
+   * minutes, past the 2 in which those are delivered again.
    */
   async rememberPhoneMessage(storeId: string, wamid: string) {
     await redis.set(phoneMessageKey(storeId, wamid), '1', 'EX', 600)
   }
 
+  async isPhoneMessage(storeId: string, wamid: string) {
+    return (await redis.exists(phoneMessageKey(storeId, wamid))) > 0
+  }
+
+  /** A status webhook: moves the row forward (never back) and notes payment problems. */
   async applyStatus(account: WhatsAppAccount, update: StatusUpdate) {
     const message = await WhatsAppMessage.query()
       .where({ wamid: update.id, storeId: account.storeId })
@@ -504,7 +509,7 @@ export default class WhatsAppMessageService {
       if (
         Number.isFinite(age) &&
         age < 120 &&
-        !(await redis.exists(phoneMessageKey(account.storeId, update.id)))
+        !(await this.isPhoneMessage(account.storeId, update.id))
       ) {
         throw new Error(`Status for a message not saved yet (${update.status})`)
       }

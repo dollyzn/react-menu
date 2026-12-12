@@ -169,6 +169,26 @@ export default class WhatsAppConversationRepository {
       .first()
   }
 
+  /** Whether a message of ours (any kind: an order notice, the login) has this wamid. */
+  async hasWamidInStore(storeId: string, wamid: string) {
+    const row = await WhatsAppMessage.query().where({ storeId, wamid }).select('id').first()
+    return row !== null
+  }
+
+  /** When the store wrote on its phone in this conversation after `since` (Meta's time). */
+  async phoneRepliesSinceInStore(
+    trx: TransactionClientContract,
+    storeId: string,
+    conversationId: string,
+    since: DateTime
+  ) {
+    const rows = await WhatsAppMessage.query({ client: trx })
+      .where({ storeId, conversationId, kind: MessageKind.PHONE_REPLY })
+      .where('sentAt', '>', since.toJSDate())
+      .select('sentAt')
+    return rows.map((row) => row.sentAt!)
+  }
+
   /** The store's conversation, locked for the transaction. */
   async lockInStore(trx: TransactionClientContract, storeId: string, id: string) {
     return await WhatsAppConversation.query({ client: trx })
@@ -306,7 +326,8 @@ export default class WhatsAppConversationRepository {
   async repliedSinceInStore(storeId: string, conversationId: string, since: DateTime) {
     const row = await WhatsAppMessage.query()
       .where({ storeId, conversationId })
-      .whereIn('kind', CONVERSATION_KINDS)
+      // The bot's and the panel's: the phone's may be the app's own greeting.
+      .whereIn('kind', [MessageKind.CHAT_REPLY, MessageKind.STAFF_REPLY])
       .where('createdAt', '>', since.toJSDate())
       .select('id')
       .first()

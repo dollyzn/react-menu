@@ -319,9 +319,19 @@ review, for little more than a link to the menu gives.
   - an echo older than the customer's last message (a late delivery),
     which keeps the customer's message as the inbox's news and unread.
 
+  When the greeting's echo beats the customer's message (Meta retrying
+  that delivery), it first reads as a person; the message, when it
+  arrives, gives the pause back if only such echoes made it. An echo for
+  a phone without a conversation waits 10 minutes in Redis for the
+  customer's message and joins it then (`replayParked`). The phone's
+  messages don't count as the bot's first contact (the welcome still
+  goes), and with the attendant off they aren't kept, like the customer's.
+
   An `edit` changes the words (or a file's caption) of the message it names,
   ours too (the app shows them); a `revoke` turns it into "Mensagem
-  apagada". The inbox's preview follows when it showed that message. A change
+  apagada" for good. Each change keeps Meta's time (`changedAt`), so an
+  older one delivered late is left out. The inbox's preview follows when it
+  showed that message. A change
   that arrives before its message answers 500 while recent, so Meta
   delivers it again. Reactions are left out. Files go as their kind and caption ("📷 Olha o pastel"):
   the bytes aren't downloaded (a later step, if the team asks). Only

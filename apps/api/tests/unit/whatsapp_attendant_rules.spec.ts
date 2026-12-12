@@ -32,7 +32,14 @@ import {
   replyPreview,
   storeStatus,
 } from '#attendant/inbound'
-import { changedContent, DELETED_TEXT, echoAction, echoText, looksAutomatic } from '#attendant/echo'
+import {
+  changedContent,
+  contentPreview,
+  DELETED_TEXT,
+  echoAction,
+  echoText,
+  looksAutomatic,
+} from '#attendant/echo'
 import {
   inboundMessage,
   noticeQuote,
@@ -801,11 +808,13 @@ test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
       message: { type: 'text', text: { body } },
     })
     const quoted = { wamid: 'w0', id: 'in-1' }
-    assert.deepEqual(changedContent({ type: 'text', body: 'a', replyTo: quoted }, edit('b')), {
-      type: 'text',
-      body: 'b',
-      replyTo: quoted,
-    })
+    const edited = changedContent({ type: 'text', body: 'a', replyTo: quoted }, edit('b'), 100)
+    assert.deepEqual(edited, { type: 'text', body: 'b', replyTo: quoted, changedAt: 100 })
+    // An older change delivered late is left out; a deleted one stays deleted.
+    assert.isNull(changedContent(edited!, edit('velho'), 90))
+    const deleted = changedContent(edited!, { action: 'revoke' }, 110)
+    assert.deepEqual(deleted, { type: 'text', body: DELETED_TEXT, deleted: true, changedAt: 110 })
+    assert.isNull(changedContent(deleted!, edit('de volta'), 120))
     const photo = {
       type: 'media' as const,
       kind: 'image' as const,
@@ -814,20 +823,25 @@ test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
       filename: 'f.jpg',
       caption: 'antes',
     }
-    assert.equal(
-      (
-        changedContent(photo, {
-          action: 'edit',
-          message: { type: 'image', image: { caption: ' depois ' } },
-        }) as any
-      ).caption,
-      'depois'
+    const recaptioned = changedContent(
+      photo,
+      { action: 'edit', message: { type: 'image', image: { caption: ' depois ' } } },
+      100
     )
-    assert.deepEqual(changedContent(photo, { action: 'revoke' }), {
-      type: 'text',
-      body: DELETED_TEXT,
-    })
-    assert.isNull(changedContent({ type: 'interactive', interactive: {} }, edit('b')))
+    assert.equal(recaptioned?.type === 'media' && recaptioned.caption, 'depois')
+    assert.isNull(changedContent({ type: 'interactive', interactive: {} }, edit('b'), 100))
+
+    // The inbox's preview of each, as the panel sets it.
+    assert.equal(contentPreview(photo), 'antes')
+    assert.equal(contentPreview({ ...photo, caption: null }), '📷 Foto')
+    assert.equal(
+      contentPreview({ ...photo, kind: 'document', caption: null, filename: 'menu.pdf' }),
+      '📄 menu.pdf'
+    )
+    assert.equal(
+      contentPreview({ type: 'interactive', interactive: { body: { text: 'Oi' } } }),
+      'Oi'
+    )
 
     const customer = DateTime.fromISO('2026-12-12T12:00:00Z')
     assert.isTrue(looksAutomatic(customer, customer))

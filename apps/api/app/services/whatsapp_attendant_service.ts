@@ -9,6 +9,7 @@ import PaymentStatus from '#enums/payment_status'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { phoneFromWaId } from '#helpers/phone'
+import { looksAutomatic, PHONE_HANDOFF } from '#attendant/echo'
 import Store from '#models/store'
 import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conversation'
@@ -220,6 +221,33 @@ export default class WhatsAppAttendantService {
         conversation.state = ConversationState.BOT
         conversation.humanUntil = null
         conversation.handoffReason = null
+      }
+      // The phone's echo got here before this message (a delivery Meta
+      // retried), so the app's greeting to it read as a person taking over.
+      if (
+        conversation.humanNow(now) &&
+        conversation.handoffReason === PHONE_HANDOFF &&
+        input.at > conversation.lastInboundAt
+      ) {
+        const since = await this.conversations.phoneRepliesSinceInStore(
+          trx,
+          storeId,
+          conversation.id,
+          conversation.lastInboundAt
+        )
+        const latest = since.reduce<DateTime | null>(
+          (last, at) => (!last || at > last ? at : last),
+          null
+        )
+        if (
+          latest &&
+          since.every((at) => looksAutomatic(at, input.at)) &&
+          conversation.humanUntil?.toMillis() === latest.plus({ hours: HUMAN_HOURS }).toMillis()
+        ) {
+          conversation.state = ConversationState.BOT
+          conversation.humanUntil = null
+          conversation.handoffReason = null
+        }
       }
       if (input.at > conversation.lastInboundAt) conversation.lastInboundAt = input.at
       conversation.waId = waId
