@@ -306,7 +306,11 @@ export function AssistantPanel() {
 
   const label = unseen?.outcome === "failed" ? "Não deu certo" : unseen ? "Respondeu!" : busy && !open ? (BUSY_LABELS[pipo.mood] ?? "Pensando…") : ASSISTANT_NAME;
 
-  if (!allowed) return null;
+  if (!allowed) {
+    // The sheet goes with the panel: a close still sliding out never ends.
+    if (closing) setClosing(false);
+    return null;
+  }
   return (
     <>
       <div className="relative">
@@ -362,8 +366,8 @@ export function AssistantPanel() {
         open={open}
         onOpenChange={setOpen}
         // Pipo keeps his pose until the sheet is gone (see `shown`).
-        onOpenChangeComplete={(opened) => {
-          if (!opened) setClosing(false);
+        onOpenChangeComplete={(isOpen) => {
+          if (!isOpen) setClosing(false);
         }}
       >
         <SheetContent
