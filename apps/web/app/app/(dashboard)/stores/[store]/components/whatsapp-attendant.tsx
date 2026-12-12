@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { Bot, ImageIcon, Mic, MessagesSquare } from "lucide-react";
+import { Bot, ImageIcon, Mic, MessagesSquare, ShieldCheck } from "lucide-react";
 import type { WhatsAppConnection } from "@react-menu/contracts";
 import { buttonVariants } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { formatUsd } from "@/lib/assistant-feedback";
+import { WhatsAppFeatureCard } from "./whatsapp-feature-card";
 import { useGetWhatsAppAttendantQuery, useUpdateWhatsAppSettingsMutation } from "@/redux/features/whatsapp/whatsappApi";
 
 /** The Select's value for "the store's default model" (the API takes null). */
@@ -39,127 +40,138 @@ export function WhatsAppAttendantSection({
   ];
 
   return (
-    <section aria-labelledby="whatsapp-attendant" className="flex min-w-0 flex-col gap-3">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h3 id="whatsapp-attendant" className="font-semibold">
-            Atendimento automático
-          </h3>
-          <p className="text-sm text-muted-foreground">
-            Responde quem escreve para o número: se a loja está aberta, horários, o link do cardápio e o status do
-            pedido. Quando o cliente pede uma pessoa, avisa a equipe e para naquela conversa. As respostas são
-            gratuitas (o cliente escreveu primeiro).
-          </p>
-        </div>
+    <WhatsAppFeatureCard
+      id="whatsapp-attendant"
+      icon={Bot}
+      title="Atendimento automático"
+      active={enabled}
+      description="Responde quem escreve para o número: se a loja está aberta, horários, o cardápio e o status do pedido. Se o cliente pede uma pessoa, avisa a equipe e para naquela conversa. Sem custo: o cliente escreveu primeiro."
+      control={
         <Switch
           checked={enabled}
           aria-label="Ligar o atendimento automático"
           onCheckedChange={(checked) => void save({ storeId, input: { attendantEnabled: checked } })}
         />
-      </div>
-
+      }
+      footer={
+        <>
+          <Link
+            href={`/app/stores/${storeId}/conversations`}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            <MessagesSquare /> Ver conversas
+          </Link>
+          {status && (
+            <p className="text-xs text-muted-foreground">
+              Até {status.dailyLimit} respostas da IA por dia; depois, respostas prontas até o dia seguinte.
+            </p>
+          )}
+        </>
+      }
+    >
       {isLoading || !status ? (
-        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-40 w-full" />
       ) : (
-        <div className="flex flex-col divide-y rounded-2xl border text-sm">
-          <div className="flex items-start justify-between gap-3 p-3">
-            <span className="flex gap-2">
-              <Bot className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <>
+          <div className="flex flex-col divide-y rounded-xl border">
+            <div className="flex items-start justify-between gap-3 p-3">
               <span className="flex flex-col gap-0.5">
                 <span className="font-medium">Montar pedidos com IA</span>
                 <span className="text-muted-foreground">
                   {status.aiAvailable
-                    ? "O cliente pede do jeito dele (texto ou áudio), a IA monta o pedido e ele confirma no botão. O pagamento é pelo link do pedido. Usa o modelo e a chave do assistente da loja."
+                    ? "O cliente pede do jeito dele, em texto ou áudio; a IA monta o pedido e ele confirma no botão. Paga pelo link do pedido."
                     : "Conecte um modelo na aba Assistente para a IA montar os pedidos. Sem ela, o atendimento usa respostas prontas."}
                 </span>
               </span>
-            </span>
-            <Switch
-              checked={ai && status.aiAvailable}
-              disabled={!enabled || !status.aiAvailable}
-              aria-label="Montar pedidos com IA"
-              onCheckedChange={(checked) => void save({ storeId, input: { attendantAi: checked } })}
-            />
+              <Switch
+                checked={ai && status.aiAvailable}
+                disabled={!enabled || !status.aiAvailable}
+                aria-label="Montar pedidos com IA"
+                onCheckedChange={(checked) => void save({ storeId, input: { attendantAi: checked } })}
+              />
+            </div>
+
+            {ai && status.aiAvailable && status.models.length > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3">
+                <label htmlFor="attendant-model" className="font-medium">
+                  Modelo do atendimento
+                </label>
+                <Select
+                  items={modelItems}
+                  value={model ?? DEFAULT}
+                  onValueChange={(value) =>
+                    void save({ storeId, input: { attendantModel: value === DEFAULT ? null : String(value) } })
+                  }
+                  disabled={!enabled}
+                >
+                  <SelectTrigger id="attendant-model" className="w-64 max-w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {modelItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
 
-          {ai && status.aiAvailable && status.models.length > 1 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 p-3">
-              <label htmlFor="attendant-model" className="font-medium">
-                Modelo do atendimento
-              </label>
-              <Select
-                items={modelItems}
-                value={model ?? DEFAULT}
-                onValueChange={(value) =>
-                  void save({ storeId, input: { attendantModel: value === DEFAULT ? null : String(value) } })
-                }
-                disabled={!enabled}
-              >
-                <SelectTrigger id="attendant-model" className="w-64 max-w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {modelItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
-          <p className="flex gap-2 p-3 text-muted-foreground">
-            <Mic className="mt-0.5 size-4 shrink-0" />
-            {status.transcription
-              ? `Áudios: ouvidos com a chave ${PROVIDER[status.transcription]} do assistente e respondidos como texto. Áudios e fotos dos clientes ficam guardados por 30 dias para a equipe ouvir e ver; depois são apagados.`
-              : "Áudios: precisam de uma chave OpenAI ou Google na aba Assistente. Sem ela, o cliente recebe um pedido para escrever."}
-          </p>
-
-          <p className="flex gap-2 p-3 text-muted-foreground">
-            <ImageIcon className="mt-0.5 size-4 shrink-0" />
-            <span>
-              Cardápio: vai como uma imagem com os itens e preços de agora, feita a partir do cardápio da loja.{" "}
-              <a
-                href={status.menuImageUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="font-medium text-foreground underline-offset-4 hover:underline"
-              >
-                Ver a imagem
-              </a>
-            </span>
-          </p>
-
-          <dl className="grid grid-cols-2 gap-3 p-3">
+          <dl className="grid grid-cols-2 gap-3">
             {(
               [
                 ["Hoje", status.today],
                 ["Este mês", status.month],
               ] as const
             ).map(([label, period]) => (
-              <div key={label} className="flex flex-col gap-0.5">
+              <div key={label} className="flex flex-col gap-0.5 rounded-xl bg-muted/50 p-3">
                 <dt className="text-xs text-muted-foreground">{label}</dt>
-                <dd className="tabular-nums">
-                  {period.turns} {period.turns === 1 ? "resposta" : "respostas"} da IA · {period.audios}{" "}
-                  {period.audios === 1 ? "áudio" : "áudios"}
-                  {period.cost !== null && ` · ${formatUsd(period.cost)}${period.partial ? "+" : ""}`}
+                <dd className="flex flex-col gap-0.5">
+                  <span className="flex flex-wrap items-baseline gap-x-1.5">
+                    <span className="text-2xl font-semibold tabular-nums">{period.turns}</span>
+                    <span className="text-sm text-muted-foreground">
+                      {period.turns === 1 ? "resposta" : "respostas"} da IA
+                    </span>
+                  </span>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {period.audios} {period.audios === 1 ? "áudio ouvido" : "áudios ouvidos"}
+                    {period.cost !== null && ` · ${formatUsd(period.cost)}${period.partial ? "+" : ""}`}
+                  </span>
                 </dd>
               </div>
             ))}
-            <p className="col-span-2 text-xs text-muted-foreground">
-              Até {status.dailyLimit} respostas da IA por dia; depois disso, respostas prontas até o dia seguinte.
-            </p>
           </dl>
-        </div>
-      )}
 
-      <Link
-        href={`/app/stores/${storeId}/conversations`}
-        className={buttonVariants({ variant: "outline", size: "sm", className: "self-start" })}
-      >
-        <MessagesSquare /> Ver conversas
-      </Link>
-    </section>
+          <ul className="flex flex-col gap-2 text-muted-foreground">
+            <li className="flex gap-2">
+              <Mic className="mt-0.5 size-4 shrink-0" />
+              {status.transcription
+                ? `Áudios ouvidos com a chave ${PROVIDER[status.transcription]} do assistente e respondidos como texto.`
+                : "Áudios precisam de uma chave OpenAI ou Google na aba Assistente. Sem ela, o cliente recebe um pedido para escrever."}
+            </li>
+            <li className="flex gap-2">
+              <ImageIcon className="mt-0.5 size-4 shrink-0" />
+              <span>
+                O cardápio vai em imagens com os itens e preços de agora.{" "}
+                <a
+                  href={status.menuImageUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                >
+                  Ver a imagem
+                </a>
+              </span>
+            </li>
+            <li className="flex gap-2">
+              <ShieldCheck className="mt-0.5 size-4 shrink-0" />
+              Áudios e fotos dos clientes ficam guardados por 30 dias para a equipe ouvir e ver; depois são apagados.
+            </li>
+          </ul>
+        </>
+      )}
+    </WhatsAppFeatureCard>
   );
 }

@@ -78,7 +78,7 @@ function MessageRow({
   return (
     // The first and last rows follow the list's rounded corners, so a dimmed
     // row's background stays inside its border.
-    <li className={cn("p-3 transition-colors first:rounded-t-2xl last:rounded-b-2xl", !active && "bg-muted/30")}>
+    <li className={cn("p-3 transition-colors first:rounded-t-xl last:rounded-b-xl", !active && "bg-muted/30")}>
       <Collapsible>
         <div className="flex items-start gap-3">
           <span
@@ -131,7 +131,7 @@ export function NoticeList({
   onToggle: (notice: WhatsAppNotice, on: boolean) => void;
 }) {
   return (
-    <ol className="divide-y rounded-2xl border">
+    <ol className="divide-y rounded-xl border">
       {notices.map((notice, index) => (
         <MessageRow
           key={notice.kind}
@@ -158,7 +158,7 @@ export function NoticeList({
 /** The two ways of the history sign-in, with what the customer receives. */
 export function LoginStepList({ steps, active }: { steps: WhatsAppLoginStep[]; active: boolean }) {
   return (
-    <ul className="divide-y rounded-2xl border">
+    <ul className="divide-y rounded-xl border">
       {steps.map((step) => (
         <MessageRow
           key={step.kind}

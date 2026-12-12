@@ -34,13 +34,11 @@ import {
 import { getErrorMessage } from "@/utils/get-error-message";
 import { LoginStepList, NoticeList } from "./whatsapp-notices";
 import { WhatsAppAttendantSection } from "./whatsapp-attendant";
+import { WhatsAppFeatureCard } from "./whatsapp-feature-card";
 import { WhatsAppMessageLog } from "./whatsapp-message-log";
 
 /** WhatsApp Manager, where the store adds a payment method (Meta charges the store). */
 const WHATSAPP_MANAGER = "https://business.facebook.com/wa/manage/home/";
-
-
-
 
 /**
  * The store's own WhatsApp number (ADR 0025), connected through Meta's
@@ -62,16 +60,19 @@ export function WhatsAppSettingsCard({ store }: { store: Store }) {
   );
   if (nowSubmitting !== submitting) setSubmitting(nowSubmitting);
 
+  // Connected: the number on top, then a card for each thing it does.
+  if (data?.available && data.account) return <ConnectedPanel storeId={store.id} account={data.account} />;
+
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           <Icons.whatsapp className="size-5 text-whatsapp" /> WhatsApp da loja
-          {data?.account && !data.account.broken && <Badge>Conectado</Badge>}
         </CardTitle>
         <CardDescription>
-          Avise os clientes do pedido online pelo WhatsApp da loja e deixe que eles vejam todos os seus pedidos
-          entrando pelo WhatsApp. As mensagens são cobradas pela Meta, na forma de pagamento da conta da loja.
+          Avise os clientes do pedido online pelo WhatsApp da loja, deixe que eles vejam todos os seus pedidos
+          entrando pelo WhatsApp e responda quem escreve para o número. As mensagens são cobradas pela Meta, na forma
+          de pagamento da conta da loja.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -81,10 +82,8 @@ export function WhatsAppSettingsCard({ store }: { store: Store }) {
           <p className="rounded-xl bg-muted/60 p-4 text-sm text-muted-foreground">
             O WhatsApp ainda não está configurado neste servidor. Fale com o suporte do React Menu.
           </p>
-        ) : !data.account ? (
-          <ConnectPanel storeId={store.id} signup={data.signup!} />
         ) : (
-          <ConnectedPanel storeId={store.id} account={data.account} />
+          <ConnectPanel storeId={store.id} signup={data.signup!} />
         )}
       </CardContent>
     </Card>
@@ -321,24 +320,53 @@ function ConnectedPanel({
   const pending = [...account.notices.map((notice) => notice.template), account.loginTemplate].some(
     (template) => template.status === "PENDING"
   );
+  const noticesOn = account.notices.filter((notice) => notice.enabled).length;
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl border p-3">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-whatsapp/15 text-whatsapp">
-          <Icons.whatsapp className="size-5" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="font-semibold tabular-nums">{account.displayPhoneNumber}</p>
-          <p className="truncate text-sm text-muted-foreground">
-            {account.verifiedName ?? "Nome em análise"}
-            {account.coexistence && " · também no app WhatsApp Business"}
-          </p>
-        </div>
-        <Button variant="ghost" size="sm" onClick={() => void refresh(storeId)} loading={refreshing}>
-          <RefreshCw /> Atualizar
-        </Button>
-      </div>
+    <div className="flex flex-col gap-4">
+      <Card size="sm">
+        <CardContent className="flex flex-wrap items-center gap-3">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-whatsapp/15 text-whatsapp">
+            <Icons.whatsapp className="size-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="flex flex-wrap items-center gap-2">
+              <span className="text-base font-semibold whitespace-nowrap tabular-nums">{account.displayPhoneNumber}</span>
+              {account.broken ? (
+                <Badge variant="destructive">Sem conexão</Badge>
+              ) : (
+                <Badge className="bg-success/15 text-success">Conectado</Badge>
+              )}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {account.verifiedName ?? "Nome em análise"}
+              {account.coexistence && " · também no app WhatsApp Business"}
+              {" · mensagens cobradas pela Meta"}
+            </p>
+          </div>
+          {/* Under the number on phones, beside it from sm. */}
+          <div className="flex w-full items-center justify-end gap-1 border-t pt-2 sm:w-auto sm:border-0 sm:pt-0">
+            <Button variant="ghost" size="sm" onClick={() => void refresh(storeId)} loading={refreshing}>
+              <RefreshCw /> Atualizar
+            </Button>
+            <AlertDialogDestructive
+              title="Desconectar o WhatsApp?"
+              description="Os clientes deixam de receber avisos, de entrar pelo WhatsApp e de ser atendidos pelo número. O número continua seu na Meta e pode ser conectado de novo."
+              confirmLabel="Desconectar"
+              icon={<Unplug />}
+              loading={disconnecting}
+              onConfirm={async () => {
+                await disconnect(storeId).unwrap();
+                toast.success("WhatsApp desconectado.");
+              }}
+            >
+              <Button variant="ghost" size="sm" className="text-destructive">
+                <Unplug /> Desconectar
+              </Button>
+            </AlertDialogDestructive>
+          </div>
+        </CardContent>
+      </Card>
 
       {account.appSync && <AppSyncStatus sync={account.appSync} />}
 
@@ -366,80 +394,69 @@ function ConnectedPanel({
         </Alert>
       )}
 
-      <div className="grid items-start gap-6 lg:grid-cols-[1.2fr_1fr]">
-        <div className="flex min-w-0 flex-col gap-8">
-          <section aria-labelledby="whatsapp-notices" className="flex min-w-0 flex-col gap-3">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 id="whatsapp-notices" className="font-semibold">
-                  Avisos do pedido
-                </h3>
-                <p className="text-sm text-muted-foreground">
-                  Para quem marcar “Receber avisos pelo WhatsApp” no checkout. Cada mensagem é cobrada pela Meta.
-                </p>
-              </div>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <WhatsAppAttendantSection storeId={storeId} account={account} />
+
+          <WhatsAppFeatureCard
+            id="whatsapp-notices"
+            icon={BellRing}
+            title="Avisos do pedido"
+            active={account.notifyOrders}
+            description={
+              <>
+                Para quem marcar “Receber avisos pelo WhatsApp” no checkout.{" "}
+                {account.notifyOrders
+                  ? `${noticesOn} de ${account.notices.length} ligados; cada mensagem é cobrada pela Meta.`
+                  : "Desligados: ninguém recebe avisos."}
+              </>
+            }
+            control={
               <Switch
                 checked={account.notifyOrders}
                 aria-label="Enviar avisos do pedido"
                 onCheckedChange={(checked) => void save({ storeId, input: { notifyOrders: checked } })}
               />
-            </div>
+            }
+            footer={
+              <p className="text-xs text-muted-foreground">
+                A Meta analisa cada mensagem antes do primeiro envio (de minutos a um dia).{" "}
+                {pending && "Conferimos de tempos em tempos; “Atualizar” confere agora."}
+                {account.templatesCheckedAt &&
+                  ` Última conferência ${formatDistanceToNow(parseISO(account.templatesCheckedAt), { addSuffix: true, locale: ptBR })}.`}
+              </p>
+            }
+          >
             <NoticeList
               notices={account.notices}
               disabled={!account.notifyOrders}
               onToggle={(notice, on) => void save({ storeId, input: { notices: { [notice.kind]: on } } })}
             />
-            <p className="text-xs text-muted-foreground">
-              A Meta analisa cada mensagem antes do primeiro envio (de minutos a um dia).{" "}
-              {pending && "Conferimos de tempos em tempos; “Atualizar” confere agora."}
-              {account.templatesCheckedAt &&
-                ` Última conferência ${formatDistanceToNow(parseISO(account.templatesCheckedAt), { addSuffix: true, locale: ptBR })}.`}
-            </p>
-          </section>
+          </WhatsAppFeatureCard>
 
-          <section aria-labelledby="whatsapp-login" className="flex min-w-0 flex-col gap-3">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 id="whatsapp-login" className="font-semibold">
-                  Histórico pelo WhatsApp
-                </h3>
-                <p className="text-sm text-muted-foreground">
-                  Em “Meus pedidos”, o cliente prova que o número é dele e vê todos os pedidos, de qualquer celular.
-                </p>
-              </div>
+          <WhatsAppFeatureCard
+            id="whatsapp-login"
+            icon={History}
+            title="Histórico pelo WhatsApp"
+            active={account.customerLogin}
+            description="Em “Meus pedidos”, o cliente prova que o número é dele e vê todos os pedidos, de qualquer celular."
+            control={
               <Switch
                 checked={account.customerLogin}
                 aria-label="Oferecer o histórico pelo WhatsApp"
                 onCheckedChange={(checked) => void save({ storeId, input: { customerLogin: checked } })}
               />
-            </div>
+            }
+          >
             <LoginStepList steps={account.loginSteps} active={account.customerLogin} />
-          </section>
-
-          <WhatsAppAttendantSection storeId={storeId} account={account} />
+          </WhatsAppFeatureCard>
         </div>
 
-        {/* Beside the lists on wide screens, following the page as it scrolls. */}
-        <div className="min-w-0 lg:sticky lg:top-4">
+        {/* Beside the cards on wide screens, following the page as it scrolls (under the 48px header). */}
+        <div className="min-w-0 lg:sticky lg:top-16">
           <WhatsAppMessageLog storeId={storeId} />
         </div>
       </div>
-
-      <AlertDialogDestructive
-        title="Desconectar o WhatsApp?"
-        description="Os clientes deixam de receber avisos e de entrar pelo WhatsApp. O número continua seu na Meta e pode ser conectado de novo."
-        confirmLabel="Desconectar"
-        icon={<Unplug />}
-        loading={disconnecting}
-        onConfirm={async () => {
-          await disconnect(storeId).unwrap();
-          toast.success("WhatsApp desconectado.");
-        }}
-      >
-        <Button variant="ghost" size="sm" className="self-start text-destructive">
-          <Unplug /> Desconectar
-        </Button>
-      </AlertDialogDestructive>
     </div>
   );
 }
