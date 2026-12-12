@@ -1,3 +1,6 @@
+/** The title of a reply whose job gave up because Meta kept not answering. */
+export const NO_ANSWER = 'A Meta não respondeu'
+
 /**
  * Why a message didn't reach the customer, in the team's words (ADR 0030):
  * Meta's error codes (Cloud API) turned into what to do about them. Pure.
@@ -29,14 +32,17 @@ export function sendFailure(code: number | null, title: string | null): string {
     case 131053:
       return 'O WhatsApp não aceitou o conteúdo desta mensagem.'
     case null:
-      // Ours, in the team's words; anything else (a job that gave up on Meta) is said plainly.
+      // Ours, in the team's words.
+      if (title === NO_ANSWER)
+        return 'O WhatsApp não respondeu a tempo. Tente de novo em instantes.'
       if (title === 'WhatsApp desconectado')
         return 'O WhatsApp da loja está desconectado. Um gerente pode reconectar em Loja › WhatsApp.'
       if (title === 'Modelo de mensagem não aprovado')
         return 'Não foi enviada: o modelo dessa mensagem ainda não foi aprovado pela Meta.'
       if (title === 'Erro interno' || !title)
         return 'Não foi enviada por um erro do sistema. Tente de novo.'
-      return 'O WhatsApp não respondeu a tempo. Tente de novo em instantes.'
+      // Refused without a code (an HTTP error without Meta's body): trying again rarely helps.
+      return 'O WhatsApp não aceitou esta mensagem. Se tentar de novo não resolver, fale com o suporte.'
     default:
       // Meta's own title is English and technical: the code is enough for support.
       return `O WhatsApp recusou a mensagem (código ${code}).`

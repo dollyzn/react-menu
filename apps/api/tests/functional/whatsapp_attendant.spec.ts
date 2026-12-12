@@ -20,7 +20,7 @@ import WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
 import Transcriber from '#attendant/transcriber'
 import { TURN_TIMING } from '#attendant/turn_timing'
 import WhatsAppMessage from '#models/whatsapp_message'
-import { MenuImageSource } from '#services/whatsapp_menu_image_service'
+import WhatsAppMenuImageService, { MenuImageSource } from '#services/whatsapp_menu_image_service'
 import { say } from '#assistant/scripted_model'
 import { createMenuStore, createStaff, linkUser } from '#tests/helpers/fixtures'
 import { emptyDatabase } from '#tests/helpers/database'
@@ -82,11 +82,14 @@ test.group('WhatsApp attendant', (group) => {
   })
   /** The web's menu picture: a few bytes, the same until a test changes it. */
   let picture = Buffer.from('png-menu-1')
+  /** Pages that rendered when one didn't (null: the whole menu came). */
+  let partial: Buffer[] | null = null
   group.each.setup(() => {
     picture = Buffer.from('png-menu-1')
+    partial = null
     class FakeMenuPicture extends MenuImageSource {
       async pages() {
-        return [picture]
+        return partial ? { pages: partial, complete: false } : { pages: [picture], complete: true }
       }
     }
     app.container.swap(MenuImageSource, () => new FakeMenuPicture())
@@ -188,6 +191,51 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(conversation.phone, FROM)
     assert.equal(conversation.profileName, 'Ana Souza')
     assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'handled')), 5)
+  })
+
+  test('the menu asked twice in one burst goes once; pages that failed are sent again', async ({
+    client,
+    assert,
+  }) => {
+    const { account } = await setup()
+    await customerSays(client, account, taps('menu', 'Ver cardápio'), { run: false })
+    const burst = await customerSays(client, account, says('manda o cardápio'))
+    assert.lengthOf(
+      burst.filter((sent) => sent.image),
+      1
+    )
+    assert.lengthOf(
+      burst.filter((sent) => sent.text?.includes('Cardápio da')),
+      2
+    )
+
+    // The page never reached the customer: asked again, it goes again.
+    await WhatsAppMessage.query()
+      .whereRaw("content->>'menuPage' is not null")
+      .update({ status: 'failed' })
+    const again = await customerSays(client, account, taps('menu', 'Ver cardápio'))
+    assert.equal(again[0].image, 'uploaded-1')
+  })
+
+  test('menu pages: a page missing for a moment never replaces the whole menu', async ({
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const images = await app.container.make(WhatsAppMenuImageService)
+    assert.deepEqual(await images.pages(store, account), ['uploaded-1'])
+
+    // Half an hour later the menu changed, but its second page didn't render: the kept one stays.
+    account.menuImageCheckedAt = DateTime.now().minus({ hours: 1 })
+    await account.save()
+    partial = [Buffer.from('png-menu-new')]
+    assert.deepEqual(await images.pages(store, account), ['uploaded-1'])
+    assert.lengthOf(meta.graph.uploads, 1)
+
+    // Nothing kept (Meta's copies expired): the pages that rendered beat none, read again next time.
+    account.menuImageUploadedAt = DateTime.now().minus({ days: 30 })
+    await account.save()
+    assert.deepEqual(await images.pages(store, account), ['uploaded-2'])
+    assert.isTrue(account.menuImageCheckedAt! < DateTime.now().minus({ minutes: 30 }))
   })
 
   test('a burst is one turn: the turn waits for the customer to pause, a tap less', async ({

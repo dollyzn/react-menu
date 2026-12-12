@@ -31,9 +31,10 @@ export class MenuImageSource {
   /**
    * The cover, then the pages that rendered, in order up to the first that
    * didn't (a slow or oversized page never costs the cover; the card's link
-   * has the whole menu). Throws only when the cover can't be had.
+   * has the whole menu); `complete` says whether every page came. Throws
+   * only when the cover can't be had.
    */
-  async pages(store: Store): Promise<Buffer[]> {
+  async pages(store: Store): Promise<{ pages: Buffer[]; complete: boolean }> {
     const first = await this.#page(store, 1)
     const total = Math.min(Math.max(Number(first.total) || 1, 1), MAX_PAGES)
     const rest = await Promise.allSettled(
@@ -43,11 +44,11 @@ export class MenuImageSource {
     for (const page of rest) {
       if (page.status === 'rejected') {
         logger.warn({ err: page.reason, storeId: store.id }, 'WhatsApp: a menu page is missing')
-        break
+        return { pages, complete: false }
       }
       pages.push(page.value.bytes)
     }
-    return pages
+    return { pages, complete: true }
   }
 
   async #page(store: Store, page: number) {
@@ -98,7 +99,10 @@ export default class WhatsAppMenuImageService {
       return kept
     }
     try {
-      const pages = await this.source.pages(store)
+      const { pages, complete } = await this.source.pages(store)
+      // A page missing for a moment: the whole menu Meta keeps beats a shorter one
+      // (checked again next time, as nothing is saved).
+      if (!complete && alive) return kept
       const hash = createHash('sha256')
       for (const page of pages) hash.update(page)
       const digest = hash.digest('hex')
@@ -118,7 +122,8 @@ export default class WhatsAppMenuImageService {
         account.menuImageHash = digest
         account.menuImageUploadedAt = now
       }
-      account.menuImageCheckedAt = now
+      // A shorter menu (nothing else to send) is read again at the next ask.
+      if (complete) account.menuImageCheckedAt = now
       await account.save()
       return account.menuImagePages
     } catch (error) {

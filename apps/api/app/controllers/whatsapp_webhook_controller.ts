@@ -57,32 +57,34 @@ function refusedWebhook(
   signature: string | undefined,
   request: HttpContext['request']
 ) {
-  let about: { object?: unknown; entries?: unknown } = {}
-  try {
-    const body = JSON.parse(raw) as WebhookPayload
-    about = {
-      object: body.object,
-      entries: (body.entry ?? []).slice(0, 5).map((entry) => ({
-        id: entry.id,
-        fields: (entry.changes ?? []).map((change) => change.field),
-        statuses: (entry.changes ?? []).flatMap((change) =>
-          (change.value?.statuses ?? []).map((status) => status.status)
-        ),
-        messages: (entry.changes ?? []).reduce(
-          (sum, change) => sum + (change.value?.messages?.length ?? 0),
-          0
-        ),
-      })),
-    }
-  } catch {
-    // Not JSON: the sizes below say enough.
-  }
+  // Anyone can send this: every value is cut short and every list capped.
+  const short = (value: unknown) => (typeof value === 'string' ? value.slice(0, 40) : undefined)
+  const body = request.body() as WebhookPayload
+  const entries = Array.isArray(body.entry) ? body.entry.slice(0, 3) : []
   return {
     signed: Boolean(signature),
     bytes: Buffer.byteLength(raw),
-    contentLength: request.header('content-length'),
-    contentType: request.header('content-type'),
-    userAgent: request.header('user-agent'),
-    ...about,
+    contentLength: short(request.header('content-length')),
+    contentType: short(request.header('content-type')),
+    userAgent: short(request.header('user-agent')),
+    object: short(body.object),
+    entries: entries.map((entry) => {
+      const changes = Array.isArray(entry?.changes) ? entry.changes.slice(0, 5) : []
+      return {
+        id: short(entry?.id),
+        fields: changes.map((change) => short(change?.field)),
+        statuses: changes
+          .flatMap((change) =>
+            Array.isArray(change?.value?.statuses) ? change.value.statuses.slice(0, 5) : []
+          )
+          .slice(0, 10)
+          .map((status) => short(status?.status)),
+        messages: changes.reduce(
+          (sum, change) =>
+            sum + (Array.isArray(change?.value?.messages) ? change.value.messages.length : 0),
+          0
+        ),
+      }
+    }),
   }
 }

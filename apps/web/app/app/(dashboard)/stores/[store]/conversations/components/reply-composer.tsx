@@ -106,17 +106,19 @@ export function ReplyComposer({
   // The draft goes to the page when the box goes away (another conversation), with a photo's
   // preview that wasn't sent (the browser's copy, freed).
   const latest = useRef({ text, attachment, keepDraft });
+  const mounted = useRef(true);
   useEffect(() => {
     latest.current = { text, attachment, keepDraft };
   });
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       const { text: left, attachment: unsent, keepDraft: keep } = latest.current;
       keep(left);
       if (unsent?.preview) URL.revokeObjectURL(unsent.preview);
-    },
-    []
-  );
+    };
+  }, []);
 
   /** A photo dropped from the box (removed, replaced): its preview is freed. */
   const drop = (current: Attachment | null) => {
@@ -169,13 +171,17 @@ export function ReplyComposer({
           author,
           preview: sending.preview,
         }).unwrap();
-        // The sent bubble shows the preview until the API's copy is read: freed after that.
-        const preview = sending.preview;
-        if (preview) setTimeout(() => URL.revokeObjectURL(preview), 15_000);
+        // Its preview is now the mutation's: freed once the API's copy replaced the bubble.
       } catch (error) {
+        toast.error(getErrorMessage(error, "Não consegui enviar o arquivo."));
+        if (!mounted.current) {
+          // Gone to another conversation meanwhile: the words stay as its draft, the photo is freed.
+          keepDraft(input.text);
+          if (sending.preview) URL.revokeObjectURL(sending.preview);
+          return;
+        }
         setAttachment(sending);
         setText(input.text);
-        toast.error(getErrorMessage(error, "Não consegui enviar o arquivo."));
       }
       field.current?.focus();
       return;

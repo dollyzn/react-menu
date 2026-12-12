@@ -17,7 +17,11 @@ import WhatsAppInboundMessage, {
   InboundStatus,
   type InboundType,
 } from '#models/whatsapp_inbound_message'
-import WhatsAppMessage, { CONVERSATION_KINDS, MessageKind } from '#models/whatsapp_message'
+import WhatsAppMessage, {
+  CONVERSATION_KINDS,
+  MessageKind,
+  MessageStatus,
+} from '#models/whatsapp_message'
 import CustomerRepository from '#repositories/customer_repository'
 import OrderRepository from '#repositories/order_repository'
 import NotificationService from '#services/notification_service'
@@ -505,11 +509,12 @@ export default class WhatsAppAttendantService {
     return await this.menuImages.pages(store, account)
   }
 
-  /** Whether the menu's pages went to this conversation since then (by us or the team). */
+  /** Whether the menu's pages went to this conversation since then (by us or the team; not failed ones). */
   async menuSentSince(conversation: WhatsAppConversation, since: DateTime) {
     const sent = await WhatsAppMessage.query()
       .where({ storeId: conversation.storeId, conversationId: conversation.id })
       .where('createdAt', '>=', since.toJSDate())
+      .whereNotIn('status', [MessageStatus.FAILED, MessageStatus.SKIPPED])
       .whereRaw("content->>'menuPage' is not null")
       .first()
     return sent !== null
@@ -1010,9 +1015,12 @@ class Turn {
   private async menu(): Promise<Reply[]> {
     const facts = await this.facts()
     if (await this.menuJustSent()) return [menuCard(facts, Boolean(this.ai))]
+    // Asked twice in one burst (a tap and "manda o cardápio"): the pages go once.
+    this.#menuJustSent = Promise.resolve(true)
     return menuPages(facts, Boolean(this.ai), await this.pages())
   }
 
+  /** The pages went a moment ago, or already in this turn's replies. */
   #menuJustSent?: Promise<boolean>
   private menuJustSent() {
     this.#menuJustSent ??= this.service.menuSentSince(

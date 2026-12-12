@@ -216,7 +216,9 @@ review, for little more than a link to the menu gives.
   the card with the link (`menuPages` in `#attendant/replies`); the hash
   covers all pages, so they are uploaded again only when one changed. A
   page the web fails to draw ends the menu there (the cover and the pages
-  before it go); without the cover nothing is sent. The panel joins
+  before it go), but never replaces a complete set Meta still keeps; without
+  the cover nothing is sent. Pages that went to the conversation in the last
+  10 minutes (or earlier in the same turn) aren't sent again: only the card. The panel joins
   consecutive pages into one album bubble (`menuPage`) and draws the card
   apart, as WhatsApp does; the detail's `menuPageCount` lets its optimistic
   copy show as many pages. Pipo's transcript folds the pages into one line.

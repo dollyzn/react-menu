@@ -291,6 +291,15 @@ test.group('WhatsApp copilot (pure)', () => {
       copilotTranscript([...pages, { ...base, id: 'out-9', from: 'bot', text: 'Cardápio da JJ' }]),
       'Atendimento automático: [enviou o cardápio em 3 páginas]\nAtendimento automático: Cardápio da JJ'
     )
+    // Counted as they went: one page, and the ones that didn't go said so.
+    assert.equal(
+      copilotTranscript([
+        pages[0],
+        { ...pages[1], error: 'O WhatsApp recusou a mensagem (código 131053).' },
+        { ...pages[2], error: 'O WhatsApp recusou a mensagem (código 131053).' },
+      ]),
+      'Atendimento automático: [enviou o cardápio em 1 página] [2 páginas do cardápio não chegaram]'
+    )
     assert.include(
       copilotPrompt({
         storeName: 'JJ',

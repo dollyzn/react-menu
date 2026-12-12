@@ -13,6 +13,9 @@ import { conversationTag, conversationsTag } from "./conversationTags";
 export type ConversationFilter = "all" | "human" | "unread";
 
 /** The store's WhatsApp conversations with the attendant (ADR 0030): front of house. */
+/** A sent photo's preview is freed at the latest this long after sending (the poll reads it in 60 s). */
+const RELEASE_GIVE_UP_MS = 5 * 60 * 1000;
+
 export const conversationsApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
     /** The inbox (latest message first) and, in `meta`, how many wait for a person / are unread. */
@@ -105,7 +108,10 @@ export const conversationsApi = baseApi.injectEndpoints({
         caption: string;
         key: string;
         author: string;
-        /** A `blob:` URL of the photo while it goes; the page frees it after. */
+        /**
+         * A `blob:` URL of the photo while it goes. Once sent, this endpoint frees it when
+         * the API's copy has replaced the bubble; a send that failed gives it back to the box.
+         */
         preview: string | null;
       }
     >({
@@ -121,7 +127,7 @@ export const conversationsApi = baseApi.injectEndpoints({
         };
       },
       extraOptions: { quiet: true },
-      async onQueryStarted({ storeId, id, file, caption, key, author, preview }, { dispatch, queryFulfilled }) {
+      async onQueryStarted({ storeId, id, file, caption, key, author, preview }, { dispatch, getState, queryFulfilled }) {
         const image = preview !== null;
         const patch = dispatch(
           conversationsApi.util.updateQueryData("getConversation", { storeId, id }, (draft) => {
@@ -154,7 +160,19 @@ export const conversationsApi = baseApi.injectEndpoints({
           await queryFulfilled;
         } catch {
           patch.undo();
+          return;
         }
+        if (!preview) return;
+        // The bubble shows the photo from the browser until the conversation is read again
+        // (realtime, the invalidation, or the poll): freed once its local copy is gone.
+        const select = conversationsApi.endpoints.getConversation.select({ storeId, id });
+        const started = Date.now();
+        const release = () => {
+          const shown = select(getState() as never).data?.messages.some((message) => message.id === `local-${key}`);
+          if (!shown || Date.now() - started > RELEASE_GIVE_UP_MS) URL.revokeObjectURL(preview);
+          else setTimeout(release, 2_000);
+        };
+        setTimeout(release, 2_000);
       },
       invalidatesTags: (_res, _err, { storeId, id }) => [conversationsTag(storeId), conversationTag(id)],
     }),

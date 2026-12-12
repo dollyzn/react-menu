@@ -1,5 +1,6 @@
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
+import { NO_ANSWER } from '#whatsapp/errors'
 import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
@@ -283,9 +284,10 @@ export default class WhatsAppMessageService {
 
   /** The job gave up (Meta kept not answering): the row says so instead of staying queued. */
   async giveUp(messageId: string, error: Error) {
+    logger.warn({ err: error, messageId }, 'WhatsApp: gave up sending a message')
     await WhatsAppMessage.query()
       .where({ id: messageId, status: MessageStatus.QUEUED })
-      .update({ status: MessageStatus.FAILED, errorTitle: error.message.slice(0, 300) })
+      .update({ status: MessageStatus.FAILED, errorTitle: NO_ANSWER })
   }
 
   /**

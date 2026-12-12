@@ -187,6 +187,9 @@ function outboundMessage(
   }
 }
 
+/** A reply that didn't go is sent again only this long after it was written. */
+export const RETRY_HOURS = 24
+
 /**
  * The store's WhatsApp conversations for the front of house (ADR 0030):
  * the inbox, one with its messages, cart and orders, a person answering,
@@ -785,10 +788,6 @@ export default class WhatsAppConversationService {
   }
 }
 
-/** After the commit: the conversation's screens read it again (a hint). */
-/** A reply that didn't go is sent again only this long after it was written. */
-export const RETRY_HOURS = 24
-
 /** A person's reply, once per Idempotency-Key (within the column's 120 characters). */
 function staffKey(conversationId: string, key: string | null) {
   const tag = createHash('sha256')
@@ -798,6 +797,7 @@ function staffKey(conversationId: string, key: string | null) {
   return `staff:${conversationId}:${tag}`
 }
 
+/** After the commit: the conversation's screens read it again (a hint). */
 function changed(conversation: WhatsAppConversation) {
   broadcastStoreEvent({
     type: 'conversation.changed',

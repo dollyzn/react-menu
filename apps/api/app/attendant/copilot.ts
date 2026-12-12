@@ -63,17 +63,36 @@ function audioNote(message: WhatsAppConversationMessage) {
     : '[enviou um áudio sem transcrição]'
 }
 
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
+
+function menuPagesNote(pages?: { sent: number; failed: number }) {
+  if (!pages) return ''
+  return [
+    pages.sent ? `[enviou o cardápio em ${plural(pages.sent, 'página', 'páginas')}]` : '',
+    pages.failed
+      ? `[${plural(pages.failed, 'página do cardápio não chegou', 'páginas do cardápio não chegaram')}]`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
 /** The last messages as the model reads them, oldest first. */
 export function copilotTranscript(messages: WhatsAppConversationMessage[], limit = 30) {
-  // The menu's pages (an album, one message each) read as one line: they'd fill the transcript.
-  const folded: WhatsAppConversationMessage[] = []
+  // The menu's pages (an album, one message each) read as one line: they'd fill the
+  // transcript. Counted as they went: a page that didn't go isn't on the customer's phone.
+  type Line = WhatsAppConversationMessage & { pages?: { sent: number; failed: number } }
+  const folded: Line[] = []
   for (const message of messages) {
-    const last = folded.at(-1)
-    if (message.menuPage !== null && last?.menuPage !== null && last?.from === message.from) {
-      folded[folded.length - 1] = { ...last, menuPage: message.menuPage }
-    } else {
+    if (message.menuPage === null) {
       folded.push(message)
+      continue
     }
+    const last = folded.at(-1)
+    const pages = last?.pages && last.from === message.from ? last.pages : { sent: 0, failed: 0 }
+    if (message.error) pages.failed++
+    else pages.sent++
+    if (pages !== last?.pages) folded.push({ ...message, pages })
   }
   return folded
     .slice(-limit)
@@ -89,7 +108,7 @@ export function copilotTranscript(messages: WhatsAppConversationMessage[], limit
         message.media?.kind === 'document' ? `[enviou o arquivo ${message.media.name ?? ''}]` : '',
         message.text ?? '',
         message.menuImage ? '[enviou a imagem do cardápio]' : '',
-        message.menuPage !== null ? `[enviou o cardápio em ${message.menuPage} páginas]` : '',
+        menuPagesNote(message.pages),
         message.buttons.length ? `[botões: ${message.buttons.join(' | ')}]` : '',
       ]
         .filter(Boolean)
