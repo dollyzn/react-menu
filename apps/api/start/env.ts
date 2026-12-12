@@ -19,6 +19,8 @@ export default await Env.create(new URL('../', import.meta.url), {
   LOG_LEVEL: Env.schema.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']),
   APP_URL: Env.schema.string({ format: 'url', tld: false }),
   FRONTEND_URL: Env.schema.string({ format: 'url', tld: false }),
+  /** The web as the API reaches it (Docker: http://web:3000), for the menu's picture; default FRONTEND_URL. */
+  WEB_INTERNAL_URL: Env.schema.string.optional({ format: 'url', tld: false }),
   /** More origins allowed to write with the session cookie (comma-separated); usually empty. */
   TRUSTED_ORIGINS: Env.schema.string.optional(),
 
@@ -79,6 +81,8 @@ export default await Env.create(new URL('../', import.meta.url), {
   */
   /** Messages a store may send the assistant per business day (default 200). */
   ASSISTANT_DAILY_LIMIT: Env.schema.number.optional(),
+  /** AI turns the WhatsApp attendant may take per store and business day (default 300; ADR 0030). */
+  WHATSAPP_ATTENDANT_DAILY_LIMIT: Env.schema.number.optional(),
   /**
    * Development and e2e only (ignored in production): a scripted model that
    * calls the tools by keyword, to try the assistant without a key.

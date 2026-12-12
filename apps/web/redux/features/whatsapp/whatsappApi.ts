@@ -1,5 +1,7 @@
 import { baseApi } from "@/redux/api/baseApi";
+import { attendantTag, whatsappMessagesTag, whatsappTag } from "./whatsappTags";
 import type {
+  WhatsAppAttendantStatus,
   WhatsAppConnectInput,
   WhatsAppConnection,
   WhatsAppMessageLog,
@@ -7,15 +9,13 @@ import type {
   WhatsAppSettingsInput,
 } from "@react-menu/contracts";
 
-const tag = (storeId: string) => ({ type: "WhatsApp" as const, id: storeId });
-const messagesTag = (storeId: string) => ({ type: "WhatsApp" as const, id: `messages-${storeId}` });
 
 /** The store's WhatsApp number (ADR 0025): managers only. */
 export const whatsappApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
     getWhatsApp: build.query<WhatsAppConnection, string>({
       query: (storeId) => `stores/${storeId}/whatsapp`,
-      providesTags: (_res, _err, storeId) => [tag(storeId)],
+      providesTags: (_res, _err, storeId) => [whatsappTag(storeId)],
     }),
     /** Embedded Signup finished (or the development fake): the answer is the new state. */
     connectWhatsApp: build.mutation<WhatsAppConnection, { storeId: string; input: WhatsAppConnectInput }>({
@@ -40,8 +40,11 @@ export const whatsappApi = baseApi.injectEndpoints({
         const patch = dispatch(
           whatsappApi.util.updateQueryData("getWhatsApp", storeId, (draft) => {
             if (!draft.account) return;
-            const { notices, ...switches } = input;
+            const { notices, attendantEnabled, attendantAi, attendantModel, ...switches } = input;
             Object.assign(draft.account, switches);
+            if (attendantEnabled !== undefined) draft.account.attendant.enabled = attendantEnabled;
+            if (attendantAi !== undefined) draft.account.attendant.ai = attendantAi;
+            if (attendantModel !== undefined) draft.account.attendant.model = attendantModel;
             for (const notice of draft.account.notices) {
               const on = notices?.[notice.kind];
               if (on !== undefined) notice.enabled = on;
@@ -58,12 +61,18 @@ export const whatsappApi = baseApi.injectEndpoints({
     }),
     disconnectWhatsApp: build.mutation<void, string>({
       query: (storeId) => ({ url: `stores/${storeId}/whatsapp`, method: "DELETE" }),
-      invalidatesTags: (_res, _err, storeId) => [tag(storeId), messagesTag(storeId)],
+      invalidatesTags: (_res, _err, storeId) => [whatsappTag(storeId), whatsappMessagesTag(storeId), attendantTag(storeId)],
     }),
     /** The last messages and, in `meta.today`, today's count per status. */
     getWhatsAppMessages: build.query<{ data: WhatsAppMessageLog[]; meta: WhatsAppMessagesMeta }, string>({
       query: (storeId) => `stores/${storeId}/whatsapp/messages`,
-      providesTags: (_res, _err, storeId) => [messagesTag(storeId)],
+      providesTags: (_res, _err, storeId) => [whatsappMessagesTag(storeId)],
+      extraOptions: { quiet: true },
+    }),
+    /** The attendant's models, audios and usage today and this month (ADR 0030). */
+    getWhatsAppAttendant: build.query<WhatsAppAttendantStatus, string>({
+      query: (storeId) => `stores/${storeId}/whatsapp/attendant`,
+      providesTags: (_res, _err, storeId) => [attendantTag(storeId)],
       extraOptions: { quiet: true },
     }),
   }),
@@ -76,4 +85,5 @@ export const {
   useUpdateWhatsAppSettingsMutation,
   useDisconnectWhatsAppMutation,
   useGetWhatsAppMessagesQuery,
+  useGetWhatsAppAttendantQuery,
 } = whatsappApi;

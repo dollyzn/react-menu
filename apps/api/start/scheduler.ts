@@ -19,6 +19,7 @@
 import logger from '@adonisjs/core/services/logger'
 import SendDailySummaries from '#jobs/send_daily_summaries'
 import PruneAssistantFeedback from '#jobs/prune_assistant_feedback'
+import PruneWhatsAppMedia from '#jobs/prune_whatsapp_media'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import UpdateGeoIpDatabase from '#jobs/update_geoip_database'
 import { geoIpInstalled } from '#security/geoip'
@@ -39,6 +40,14 @@ await PruneAssistantFeedback.schedule({})
   .timezone(BUSINESS_TIMEZONE)
   .run()
   .catch((error) => logger.error({ err: error }, 'could not schedule the feedback pruning'))
+
+// Customers' WhatsApp audios and photos (ADR 0030) are kept 30 days.
+await PruneWhatsAppMedia.schedule({})
+  .id('prune-whatsapp-media')
+  .cron('30 3 * * *')
+  .timezone(BUSINESS_TIMEZONE)
+  .run()
+  .catch((error) => logger.error({ err: error }, 'could not schedule the WhatsApp media pruning'))
 
 // The GeoIP country database (security e-mails, ADR 0028): DB-IP publishes a
 // new one at the start of each month. Also fetched once now while there is none.

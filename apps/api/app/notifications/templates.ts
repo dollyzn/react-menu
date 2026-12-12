@@ -182,6 +182,25 @@ export const notificationTemplates = {
     }),
   }),
 
+  'whatsapp.handoff': defineTemplate<{
+    storeId: string
+    conversationId: string
+    customerName: string
+    reason: string
+  }>({
+    category: 'order',
+    label: 'Cliente quer falar com a equipe',
+    description:
+      'Quando o atendimento do WhatsApp passa uma conversa para uma pessoa (o cliente pediu, ou o assunto pede alguém).',
+    defaults: { push: true, email: false },
+    audience: 'staff',
+    render: ({ storeId, conversationId, customerName, reason }) => ({
+      title: `${customerName} quer falar com a equipe`,
+      body: `No WhatsApp: ${reason}`,
+      url: `/app/stores/${storeId}/conversations?conversa=${conversationId}`,
+    }),
+  }),
+
   'order.cancel_requested': defineTemplate<{
     storeId: string
     orderId: string

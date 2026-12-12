@@ -1,0 +1,349 @@
+import db from '@adonisjs/lucid/services/db'
+import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
+import type { DateTime } from 'luxon'
+import { containing } from '#helpers/like'
+import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conversation'
+import WhatsAppInboundMessage, {
+  InboundStatus,
+  type InboundType,
+} from '#models/whatsapp_inbound_message'
+import WhatsAppMessage, {
+  CONVERSATION_KINDS,
+  MessageStatus,
+  type MessageKind,
+} from '#models/whatsapp_message'
+
+/** Whether an update or delete touched a row (pg answers a count, or the rows). */
+const touched = (result: unknown) =>
+  Number(Array.isArray(result) ? result.length : (result ?? 0)) > 0
+
+export type ConversationFilter = 'all' | 'human' | 'unread'
+
+/** The inbox's first page; the panel asks for more as the list grows ("Carregar mais"). */
+export const CONVERSATIONS_PER_PAGE = 30
+/** The most one page holds (the panel grows its page instead of paging). */
+export const CONVERSATIONS_MAX_PER_PAGE = 300
+
+/** The store's WhatsApp conversations (ADR 0030), always through the store. */
+export default class WhatsAppConversationRepository {
+  /** The latest message first, paginated; `human`: those a person has now; `unread`: new since opened. */
+  async listInStore(
+    storeId: string,
+    options: { filter?: ConversationFilter; search?: string; page?: number; perPage?: number } = {}
+  ) {
+    const search = options.search?.trim()
+    const digits = search?.replace(/\D/g, '') ?? ''
+    return await WhatsAppConversation.query()
+      .where('storeId', storeId)
+      .if(options.filter === 'human', (query) =>
+        query.where('state', 'human').where('humanUntil', '>', new Date())
+      )
+      .if(options.filter === 'unread', (query) =>
+        query.where((inner) =>
+          inner
+            .whereNull('seen_at')
+            .orWhereRaw('coalesce(last_received_at, last_inbound_at) > seen_at')
+        )
+      )
+      .if(search, (query) =>
+        query.where((inner) => {
+          inner.whereILike('profileName', containing(search!))
+          if (digits.length >= 3) inner.orWhereILike('phone', containing(digits))
+        })
+      )
+      // The id breaks ties, so a page never repeats or skips one.
+      .orderByRaw('coalesce(last_message_at, last_inbound_at) desc, id')
+      .paginate(options.page ?? 1, options.perPage ?? CONVERSATIONS_PER_PAGE)
+  }
+
+  /** The inbox's counters: a person has it now; the customer wrote since opened. */
+  async countsInStore(storeId: string) {
+    const [row] = await db
+      .from('whatsapp_conversations')
+      .where('store_id', storeId)
+      .select(
+        db.raw("count(*) filter (where state = 'human' and human_until > now())::int as waiting"),
+        db.raw(
+          'count(*) filter (where seen_at is null or coalesce(last_received_at, last_inbound_at) > seen_at)::int as unread'
+        )
+      )
+    return { waiting: Number(row?.waiting ?? 0), unread: Number(row?.unread ?? 0) }
+  }
+
+  /**
+   * The store of a conversation or received message, for jobs queued before
+   * their payload carried it (they had the id alone): the one lookup by id
+   * alone, to find the store every later query is scoped by. Temporary:
+   * remove with the jobs' fallback once the queue drained after the deploy.
+   */
+  async storeOfConversation(id: string) {
+    const row = await WhatsAppConversation.query().where({ id }).select('storeId').first()
+    return row?.storeId ?? null
+  }
+
+  async storeOfInbound(id: number) {
+    const row = await WhatsAppInboundMessage.query().where({ id }).select('storeId').first()
+    return row?.storeId ?? null
+  }
+
+  /** Another store's conversation is a 404. */
+  async findInStore(storeId: string, id: string) {
+    return await WhatsAppConversation.query().where({ id, storeId }).firstOrFail()
+  }
+
+  /** The store and phone's conversation, created on its first message (a repeat changes nothing). */
+  async ensureInStore(
+    storeId: string,
+    input: { phone: string; waId: string; profileName: string | null; at: DateTime }
+  ) {
+    await db
+      .knexQuery()
+      .table('whatsapp_conversations')
+      .insert({
+        store_id: storeId,
+        phone: input.phone,
+        wa_id: input.waId,
+        profile_name: input.profileName,
+        state: ConversationState.BOT,
+        last_inbound_at: input.at.toJSDate(),
+        created_at: new Date(),
+        updated_at: new Date(),
+      })
+      .onConflict(['store_id', 'phone'])
+      .ignore()
+  }
+
+  /** A new message of the customer arrived now (unread from here on). */
+  async receivedInStore(storeId: string, id: string) {
+    await WhatsAppConversation.query().where({ id, storeId }).update({ lastReceivedAt: new Date() })
+  }
+
+  /** The store and phone's conversation, locked for the transaction. */
+  async lockByPhoneInStore(trx: TransactionClientContract, storeId: string, phone: string) {
+    return await WhatsAppConversation.query({ client: trx })
+      .where({ storeId, phone })
+      .forUpdate()
+      .firstOrFail()
+  }
+
+  /** Only the inbox's preview of a heard audio, unless something newer came since. */
+  async previewHeardInStore(storeId: string, id: string, text: string) {
+    await WhatsAppConversation.query()
+      .where({ id, storeId })
+      .where('lastFrom', 'customer')
+      .where('lastText', '🎤 Áudio')
+      .update({ lastText: text })
+  }
+
+  /** Only Pipo's last reading (the turn may be saving the conversation meanwhile). */
+  async saveCopilotInStore(storeId: string, id: string, copilot: unknown) {
+    await WhatsAppConversation.query()
+      .where({ id, storeId })
+      .update({ copilot: JSON.stringify(copilot) })
+  }
+
+  // ─── The turn's lease (`busy_until`): one turn per conversation ────────
+
+  /** Takes it when free (or left by a turn that died); false when a turn has it. */
+  async claimInStore(storeId: string, id: string, until: Date) {
+    const updated = await db
+      .from('whatsapp_conversations')
+      .where({ id, store_id: storeId })
+      .where((query) => query.whereNull('busy_until').orWhere('busy_until', '<', new Date()))
+      .update({ busy_until: until })
+    return touched(updated)
+  }
+
+  /** Holds it longer; false when another turn took it meanwhile. */
+  async extendInStore(storeId: string, id: string, held: Date, until: Date) {
+    const updated = await db
+      .from('whatsapp_conversations')
+      .where({ id, store_id: storeId, busy_until: held })
+      .update({ busy_until: until })
+    return touched(updated)
+  }
+
+  async releaseInStore(storeId: string, id: string, held: Date) {
+    await db
+      .from('whatsapp_conversations')
+      .where({ id, store_id: storeId, busy_until: held })
+      .update({ busy_until: null })
+  }
+
+  // ─── The customer's messages ────────────────────────────────────────────
+
+  /** Saved once per wamid: its id, or null when Meta delivered it before. */
+  async insertInboundInStore(
+    storeId: string,
+    input: {
+      conversationId: string
+      wamid: string
+      type: InboundType
+      text: string | null
+      buttonId: string | null
+      mediaId: string | null
+      replyToWamid: string | null
+      status: InboundStatus
+    }
+  ): Promise<number | null> {
+    const [row] = await db
+      .knexQuery()
+      .table('whatsapp_inbound_messages')
+      .insert({
+        store_id: storeId,
+        conversation_id: input.conversationId,
+        wamid: input.wamid,
+        type: input.type,
+        text: input.text,
+        button_id: input.buttonId,
+        media_id: input.mediaId,
+        reply_to_wamid: input.replyToWamid,
+        status: input.status,
+        created_at: new Date(),
+      })
+      .onConflict('wamid')
+      .ignore()
+      .returning('id')
+    return row ? Number(row.id ?? row) : null
+  }
+
+  /** One of the store's received messages by its wamid (`pending`: only one still waiting). */
+  async inboundByWamidInStore(storeId: string, wamid: string, options: { pending?: boolean } = {}) {
+    return await WhatsAppInboundMessage.query()
+      .where({ storeId, wamid })
+      .if(options.pending, (query) => query.where('status', InboundStatus.PENDING))
+      .first()
+  }
+
+  async inboundInStore(storeId: string, id: number) {
+    return await WhatsAppInboundMessage.query().where({ storeId, id }).first()
+  }
+
+  /** What the conversation has waiting for the bot, oldest first. */
+  async pendingInStore(storeId: string, conversationId: string) {
+    return await WhatsAppInboundMessage.query()
+      .where({ storeId, conversationId, status: InboundStatus.PENDING })
+      .orderBy('id')
+  }
+
+  async markInboundInStore(storeId: string, ids: number[], status: InboundStatus) {
+    await WhatsAppInboundMessage.query()
+      .where('storeId', storeId)
+      .whereIn('id', ids)
+      .update({ status })
+  }
+
+  /** A media that couldn't be kept, unless it already says why. */
+  async mediaFailedInStore(storeId: string, id: number) {
+    await WhatsAppInboundMessage.query()
+      .where({ storeId, id })
+      .whereNull('mediaProblem')
+      .update({ mediaProblem: 'failed' })
+  }
+
+  // ─── Ours, in the conversation ──────────────────────────────────────────
+
+  /** Whether anything of ours went to the conversation since then. */
+  async repliedSinceInStore(storeId: string, conversationId: string, since: DateTime) {
+    const row = await WhatsAppMessage.query()
+      .where({ storeId, conversationId })
+      .whereIn('kind', CONVERSATION_KINDS)
+      .where('createdAt', '>', since.toJSDate())
+      .select('id')
+      .first()
+    return row !== null
+  }
+
+  /** The latest menu (the message marked `menu`) sent since then, or null. */
+  async lastMenuSinceInStore(storeId: string, conversationId: string, since: DateTime) {
+    return await WhatsAppMessage.query()
+      .where({ storeId, conversationId })
+      .where('createdAt', '>=', since.toJSDate())
+      .whereRaw("content->>'menu' = 'true'")
+      .orderBy('createdAt', 'desc')
+      .first()
+  }
+
+  /**
+   * Whether the menu with its pages went since then (not failed ones): the
+   * message marked `menu`, or the pages sent as photos before the carousel.
+   */
+  async menuSentSinceInStore(storeId: string, conversationId: string, since: DateTime) {
+    const row = await WhatsAppMessage.query()
+      .where({ storeId, conversationId })
+      .where('createdAt', '>=', since.toJSDate())
+      .whereNotIn('status', [MessageStatus.FAILED, MessageStatus.SKIPPED])
+      .where((query) =>
+        query.whereRaw("content->>'menu' = 'true'").orWhereRaw("content->>'menuPage' is not null")
+      )
+      .select('id')
+      .first()
+    return row !== null
+  }
+
+  /** The customer's messages (those the bot ignored too: a person reads them all) and the replies. */
+  async messagesInStore(storeId: string, conversation: WhatsAppConversation, limit = 80) {
+    const inbound = await WhatsAppInboundMessage.query()
+      .where({ storeId, conversationId: conversation.id })
+      .orderBy('id', 'desc')
+      .limit(limit)
+    const outbound = await WhatsAppMessage.query()
+      .where({ storeId, conversationId: conversation.id })
+      .whereIn('kind', CONVERSATION_KINDS)
+      .preload('sentBy', (user) => user.select('id', 'name'))
+      .orderBy('createdAt', 'desc')
+      .limit(limit)
+    return { inbound, outbound }
+  }
+
+  /** One of the conversation's replies (the bot's or a person's), by the store. */
+  async replyInConversationInStore(storeId: string, conversationId: string, messageId: string) {
+    return await WhatsAppMessage.query()
+      .where({ storeId, conversationId, id: messageId })
+      .whereIn('kind', CONVERSATION_KINDS)
+      .preload('sentBy', (user) => user.select('id', 'name'))
+      .first()
+  }
+
+  /**
+   * The wamid of a message of this conversation the team may quote, by its
+   * panel id (`in-<n>` the customer's, `out-<id>` ours, once Meta took it);
+   * null when it isn't one.
+   */
+  async quotableInStore(storeId: string, conversationId: string, ref: string) {
+    const inbound = /^in-(\d{1,18})$/.exec(ref)
+    if (inbound) {
+      const row = await WhatsAppInboundMessage.query()
+        .where({ storeId, conversationId, id: Number(inbound[1]) })
+        .first()
+      return row?.wamid ?? null
+    }
+    const outbound = /^out-([0-9a-f-]{36})$/.exec(ref)
+    if (!outbound) return null
+    const row = await WhatsAppMessage.query()
+      .where({ storeId, conversationId, id: outbound[1] })
+      .whereIn('kind', CONVERSATION_KINDS)
+      .whereNotNull('wamid')
+      .first()
+    return row?.wamid ?? null
+  }
+
+  /** The kinds of the store's other messages (order notices, the login) among these wamids. */
+  async noticeKindsInStore(storeId: string, wamids: string[]) {
+    if (wamids.length === 0) return new Map<string, MessageKind>()
+    const rows = await WhatsAppMessage.query()
+      .where({ storeId })
+      .whereIn('wamid', wamids)
+      .whereNotIn('kind', CONVERSATION_KINDS)
+      .select('wamid', 'kind')
+    return new Map(rows.map((row) => [row.wamid!, row.kind]))
+  }
+
+  /** A reply already sent with this key (the same request again). */
+  async replyByKey(storeId: string, dedupKey: string) {
+    return await WhatsAppMessage.query()
+      .where({ storeId, dedupKey })
+      .preload('sentBy', (user) => user.select('id', 'name'))
+      .first()
+  }
+}

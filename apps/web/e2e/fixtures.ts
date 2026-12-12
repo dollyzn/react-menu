@@ -152,7 +152,7 @@ export async function createStoreViaApi(page: Page, name: string) {
     data: { name, slug },
   });
   expect(response.ok()).toBeTruthy();
-  return (await response.json()).data as { id: string; name: string };
+  return (await response.json()).data as { id: string; name: string; slug: string };
 }
 
 /** Authenticated API helper bound to the page's cookie jar. */

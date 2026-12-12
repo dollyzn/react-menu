@@ -3,6 +3,7 @@ import type { Group } from '@japa/runner/core'
 import type Store from '#models/store'
 import WhatsAppAccount, { type TemplateState } from '#models/whatsapp_account'
 import WhatsAppClient, {
+  MediaTooLargeError,
   type PhoneNumberInfo,
   type SendResult,
   type TemplateInfo,
@@ -119,6 +120,46 @@ export class FakeGraph extends WhatsAppClient {
   /** Meta approves every template we created. */
   approveAll() {
     for (const template of this.templates) template.status = 'APPROVED'
+  }
+
+  async markRead(token: string, phoneNumberId: string, wamid: string, typing = false) {
+    this.record('markRead', token, phoneNumberId, wamid, typing)
+  }
+
+  /** Media ids the tests "uploaded": their bytes. */
+  media = new Map<string, Buffer>()
+  /** A media's type (default audio/ogg). */
+  mediaTypes = new Map<string, string>()
+
+  /** Files we uploaded to Meta (the menu's picture). */
+  uploads: { mimeType: string; filename: string; bytes: Buffer }[] = []
+
+  async uploadMedia(
+    token: string,
+    phoneNumberId: string,
+    file: { bytes: Buffer; mimeType: string; filename: string }
+  ) {
+    this.record('uploadMedia', token, phoneNumberId, file.filename)
+    this.uploads.push(file)
+    return `uploaded-${this.uploads.length}`
+  }
+
+  async mediaInfo(token: string, mediaId: string) {
+    this.record('mediaInfo', token, mediaId)
+    if (!this.media.has(mediaId)) throw new WhatsAppApiError('Unknown media', 404, 100)
+    return {
+      id: mediaId,
+      url: `https://lookaside.fbsbx.com/test/${mediaId}`,
+      mime_type: this.mediaTypes.get(mediaId) ?? 'audio/ogg',
+    }
+  }
+
+  async downloadMedia(token: string, url: string, maxBytes: number) {
+    this.record('downloadMedia', token, url)
+    const bytes = this.media.get(url.split('/').pop() ?? '')
+    if (!bytes) throw new WhatsAppApiError('Unknown media', 404, null)
+    if (bytes.length > maxBytes) throw new MediaTooLargeError()
+    return bytes
   }
 
   protected async send(

@@ -81,7 +81,7 @@ function PartnerOrders({ storeId }: { storeId: string }) {
   const finished = orders.filter((order) => order.stage === "delivered" || order.stage === "cancelled");
 
   return (
-    <div className="flex flex-col gap-4 p-4 md:p-6">
+    <div data-workspace className="flex flex-col gap-4 p-4 md:p-6">
       <PageHeader title="Meus pedidos" description="Da maquininha à cozinha da loja, até você entregar ao cliente." />
       <PendingChargesBar
         storeId={storeId}

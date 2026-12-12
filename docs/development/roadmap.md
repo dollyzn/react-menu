@@ -25,38 +25,13 @@ picked from Product below, one PR at a time.
   screens see it on their next menu read).
 - **Reviews**: the 5-star rating on the menu and store page is an
   intentional placeholder for a future review system (not backed by data).
-- **Customers on the store's WhatsApp (ADR 0025 follow-up)**: today the
-  webhook only reads a customer's message for the history sign-in
-  (`CustomerLoginService.receiveMessage`); every other message is ignored
-  and the store answers on its phone (coexistence) or not at all. Three
-  steps, one PR (and an ADR) each:
-  1. **Questions**: answer what the store already knows, with no AI.
-     That covers whether it is open, its hours, the pickup time, the menu
-     link and "where is my order" for the phone's own orders. It needs
-     an inbound conversation model (`whatsapp_conversations`, the 24-hour
-     customer service window: free-form replies only inside it, templates
-     outside), a switch per store, and a quiet hand-over. When a person
-     answers from the WhatsApp Business app (`smb_message_echoes`), the
-     bot stops for that conversation.
-  2. **Orders**: build the order in the chat from the public menu and send
-     it through `OrderService` (rule 6: priced by the API, choices as
-     `choices`). Payment happens on the tracking page link (Pix or card,
-     ADR 0015), never in the chat. The phone is proven by the message
-     itself, and an Idempotency-Key per conversation step prevents double
-     orders.
-  3. **AI chatbot**: the store's own model and keys (ADR 0023,
-     `AssistantModels`) for free-form questions and ordering in plain
-     words. It gets a customer tool set, separate from the staff
-     assistant's: the public menu, the phone's own orders, and placing an
-     order. It has no staff data, and its answers show no other customer.
-     Customers are untrusted input, so the tools enforce every rule and
-     the prompt enforces none. It has its own daily limit and cost line,
-     answers only inside the service window, and a person can take over
-     at any time.
-
-  The staff assistant already reads and changes the WhatsApp settings
-  (`whatsapp_status`, `update_whatsapp_settings`). It can't talk to
-  customers, and it says so.
+- **WhatsApp attendant, next steps (ADR 0030)**: stop the bot when a
+  person answers from the WhatsApp Business app (`smb_message_echoes`
+  reach only the app's default callback today, not our override); answer
+  from the panel's Conversas instead of the store's phone; realtime on
+  Conversas (it polls every 15 s); and, if stores ask, a Meta catalog or
+  Flows for picking items (declined for v1: the menu link with its
+  preview does the job without keeping a second catalog in sync).
 
 ## Technical
 

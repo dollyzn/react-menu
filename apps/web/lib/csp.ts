@@ -15,6 +15,8 @@ export function contentSecurityPolicy(nonce: string, options: { dev: boolean; ap
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:" + (options.dev ? " http:" : ""),
     "font-src 'self' data: https:",
+    // Customers' WhatsApp audios (Conversas) come from the API.
+    `media-src 'self' blob:${api}`,
     // The API (SSE included), Mercado Pago, Firebase push, Facebook's SDK
     // (WhatsApp Embedded Signup, store page), dev hot reload.
     `connect-src 'self'${api} https://*.mercadopago.com https://*.mercadolibre.com https://*.mlstatic.com https://*.googleapis.com https://*.facebook.com https://*.facebook.net${options.dev ? " ws: http:" : ""}`,

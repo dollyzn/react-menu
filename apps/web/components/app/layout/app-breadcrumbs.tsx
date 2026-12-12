@@ -22,6 +22,7 @@ const SECTIONS: Record<string, string> = {
   orders: "Pedidos",
   pos: "Novo pedido",
   kitchen: "Cozinha",
+  conversations: "Conversas",
   categories: "Categorias",
   items: "Itens",
   addons: "Adicionais",

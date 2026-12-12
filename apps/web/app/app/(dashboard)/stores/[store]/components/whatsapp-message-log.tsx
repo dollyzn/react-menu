@@ -6,6 +6,8 @@ import { ptBR } from "date-fns/locale";
 import { Check, CheckCheck, ChevronDown, CircleAlert, Clock, MinusCircle } from "lucide-react";
 import type { WhatsAppMessageLog } from "@react-menu/contracts";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useGetWhatsAppMessagesQuery } from "@/redux/features/whatsapp/whatsappApi";
 import { cn } from "@/lib/utils";
@@ -20,6 +22,8 @@ export const KIND: Record<WhatsAppMessageLog["kind"], string> = {
   order_cancelled: "Cancelado",
   login_code: "Código de acesso",
   login_reply: "Confirmação de acesso",
+  chat_reply: "Resposta do atendimento",
+  staff_reply: "Resposta da equipe",
 };
 
 /** Each status the way WhatsApp shows it: a clock, one tick, two ticks, two colored ticks. */
@@ -34,64 +38,68 @@ const STATUS: Record<WhatsAppMessageLog["status"], { label: string; icon: typeof
 
 const SHORT = 8;
 
-
 /** What went out through the store's number: today's count and the last messages. */
 export function WhatsAppMessageLog({ storeId }: { storeId: string }) {
   const { data, isLoading } = useGetWhatsAppMessagesQuery(storeId, { pollingInterval: 30_000 });
   const [all, setAll] = useState(false);
-  if (isLoading) return null;
+  if (isLoading) return <Skeleton className="h-64 w-full rounded-xl" />;
   const messages = data?.data ?? [];
   const today = data?.meta.today;
   const sentToday = today ? today.sent + today.delivered + today.read : 0;
 
   return (
-    <section aria-labelledby="whatsapp-messages" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 id="whatsapp-messages" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          Últimas mensagens
-        </h3>
-        {today && (
-          <p className="text-xs text-muted-foreground tabular-nums">
-            Hoje: {sentToday} {sentToday === 1 ? "enviada" : "enviadas"} · {today.read}{" "}
-            {today.read === 1 ? "lida" : "lidas"}
-            {today.failed > 0 && <span className="text-destructive"> · {today.failed} com falha</span>}
-          </p>
-        )}
-      </div>
-
-      {messages.length === 0 ? (
-        <p className="rounded-2xl border border-dashed p-4 text-center text-sm text-muted-foreground">
-          Nenhuma mensagem ainda. Os avisos aparecem aqui quando um cliente pedir para recebê-los no checkout.
-        </p>
-      ) : (
-        <Collapsible open={all} onOpenChange={setAll} className="flex flex-col gap-2">
-          <div className="overflow-hidden rounded-2xl border text-sm">
-            <ul className="divide-y">
-              {messages.slice(0, SHORT).map((message) => (
-                <MessageItem key={message.id} message={message} />
-              ))}
-            </ul>
-            {messages.length > SHORT && (
-              <CollapsibleContent className={GROW}>
-                <ul className="divide-y border-t">
-                  {messages.slice(SHORT).map((message) => (
-                    <MessageItem key={message.id} message={message} />
-                  ))}
-                </ul>
-              </CollapsibleContent>
-            )}
-          </div>
-          {messages.length > SHORT && (
-            <CollapsibleTrigger
-              render={<Button variant="ghost" size="sm" className="group self-center" />}
-            >
-              {all ? "Mostrar menos" : `Ver as ${messages.length} últimas`}
-              <ChevronDown className="transition-transform duration-200 group-data-[panel-open]:rotate-180 motion-reduce:transition-none" />
-            </CollapsibleTrigger>
+    <Card role="region" aria-labelledby="whatsapp-messages">
+      <CardHeader>
+        <CardTitle>
+          <h3 id="whatsapp-messages" className="font-semibold">
+            Últimas mensagens
+          </h3>
+        </CardTitle>
+        <CardDescription className="tabular-nums">
+          {today ? (
+            <>
+              Hoje: {sentToday} {sentToday === 1 ? "enviada" : "enviadas"} · {today.read}{" "}
+              {today.read === 1 ? "lida" : "lidas"}
+              {today.failed > 0 && <span className="text-destructive"> · {today.failed} com falha</span>}
+            </>
+          ) : (
+            "O que saiu pelo número da loja."
           )}
-        </Collapsible>
-      )}
-    </section>
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {messages.length === 0 ? (
+          <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
+            Nenhuma mensagem ainda. Os avisos aparecem aqui quando um cliente pedir para recebê-los no checkout.
+          </p>
+        ) : (
+          <Collapsible open={all} onOpenChange={setAll} className="flex flex-col gap-2">
+            <div className="overflow-hidden rounded-xl border text-sm">
+              <ul className="divide-y">
+                {messages.slice(0, SHORT).map((message) => (
+                  <MessageItem key={message.id} message={message} />
+                ))}
+              </ul>
+              {messages.length > SHORT && (
+                <CollapsibleContent className={GROW}>
+                  <ul className="divide-y border-t">
+                    {messages.slice(SHORT).map((message) => (
+                      <MessageItem key={message.id} message={message} />
+                    ))}
+                  </ul>
+                </CollapsibleContent>
+              )}
+            </div>
+            {messages.length > SHORT && (
+              <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="group self-center" />}>
+                {all ? "Mostrar menos" : `Ver as ${messages.length} últimas`}
+                <ChevronDown className="transition-transform duration-200 group-data-[panel-open]:rotate-180 motion-reduce:transition-none" />
+              </CollapsibleTrigger>
+            )}
+          </Collapsible>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

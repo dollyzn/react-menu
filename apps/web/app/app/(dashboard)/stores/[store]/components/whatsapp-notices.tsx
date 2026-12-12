@@ -5,6 +5,7 @@ import type { WhatsAppLoginStep, WhatsAppNotice, WhatsAppTemplate } from "@react
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { WhatsAppText } from "@/components/app/whatsapp/whatsapp-text";
 
 const TEMPLATE_STATUS: Record<string, { label: string; tone: string }> = {
   APPROVED: { label: "Aprovado", tone: "bg-success/15 text-success" },
@@ -24,21 +25,6 @@ export function TemplateStatus({ template }: { template: Pick<WhatsAppTemplate, 
     <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap", status.tone)}>
       {status.label}
     </span>
-  );
-}
-
-/** WhatsApp's *bold* as <strong>; everything else as plain text (never HTML). */
-function WhatsAppText({ text }: { text: string }) {
-  return (
-    <>
-      {text.split(/(\*[^*\n]+\*)/g).map((part, index) =>
-        part.startsWith("*") && part.endsWith("*") && part.length > 2 ? (
-          <strong key={index}>{part.slice(1, -1)}</strong>
-        ) : (
-          <span key={index}>{part}</span>
-        )
-      )}
-    </>
   );
 }
 
@@ -92,7 +78,7 @@ function MessageRow({
   return (
     // The first and last rows follow the list's rounded corners, so a dimmed
     // row's background stays inside its border.
-    <li className={cn("p-3 transition-colors first:rounded-t-2xl last:rounded-b-2xl", !active && "bg-muted/30")}>
+    <li className={cn("p-3 transition-colors first:rounded-t-xl last:rounded-b-xl", !active && "bg-muted/30")}>
       <Collapsible>
         <div className="flex items-start gap-3">
           <span
@@ -145,7 +131,7 @@ export function NoticeList({
   onToggle: (notice: WhatsAppNotice, on: boolean) => void;
 }) {
   return (
-    <ol className="divide-y rounded-2xl border">
+    <ol className="divide-y rounded-xl border">
       {notices.map((notice, index) => (
         <MessageRow
           key={notice.kind}
@@ -172,7 +158,7 @@ export function NoticeList({
 /** The two ways of the history sign-in, with what the customer receives. */
 export function LoginStepList({ steps, active }: { steps: WhatsAppLoginStep[]; active: boolean }) {
   return (
-    <ul className="divide-y rounded-2xl border">
+    <ul className="divide-y rounded-xl border">
       {steps.map((step) => (
         <MessageRow
           key={step.kind}

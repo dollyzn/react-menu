@@ -81,6 +81,7 @@ export default function KitchenPage() {
         AnimatePresence's popLayout positions absolutely (else the clip
         wouldn't reach it). */}
       <div
+        data-workspace
         className={cn(
           "relative flex min-h-[calc(100svh-3rem)] flex-col gap-4 overflow-x-clip p-4 lg:h-[calc(100svh-3rem)] lg:min-h-0 lg:p-6",
           growing && "overflow-hidden"

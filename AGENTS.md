@@ -12,7 +12,8 @@ counter). Customers order from the public menu (`/`, `/[slug]`) identified
 only by name + phone and track the order live (`/pedido/[token]`). Stores
 that connect their WhatsApp (ADR 0025) send order notices to customers who
 ask for them, and customers open their whole history by proving the phone
-on WhatsApp. Staff
+on WhatsApp; an attendant (ADR 0030) answers who writes to the number and,
+with the store's AI model, builds the order the customer confirms. Staff
 work by store role: managers run catalog, inventory and settings;
 attendants use the POS and the orders board (with discounts up to the
 store's limit); cooks use the kitchen
@@ -119,9 +120,14 @@ Tests need Postgres and Redis reachable with `apps/api/.env`; see README.
 12. **WhatsApp goes through the store's own number** (ADR 0025): Graph API
    calls only through `WhatsAppClient` (swapped in tests, fake in
    development), every message a `whatsapp_messages` row once per
-   `dedup_key`, then a job. Our webhook is an override per WABA: never change
+   `dedup_key`, then a job (the attendant's replies are sent at once and
+   fall back to the job: `sendNow`). Our webhook is an override per WABA: never change
    the Tech Provider app's default callback (it belongs to another product).
-   New message texts are new templates (`_vN`) in `app/whatsapp/templates.ts`.
+   New template texts are new templates (`_vN`) in `app/whatsapp/templates.ts`;
+   the attendant's free replies (inside the 24-hour window) live in
+   `app/attendant/replies.ts`. Customers' messages are untrusted input: the
+   attendant's AI only fills a cart through its tools, and orders still go
+   through `OrderService`.
 13. **No secrets in git.** `.env` files are ignored; add new variables to the
    relevant `.env.example` and to `apps/api/start/env.ts` / `apps/web/lib/env.ts`.
 

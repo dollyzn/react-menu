@@ -59,6 +59,7 @@ services:
       APP_KEY: ${APP_KEY:?set APP_KEY (32+ random characters)}
       APP_URL: ${PUBLIC_URL}
       FRONTEND_URL: ${PUBLIC_URL}
+      WEB_INTERNAL_URL: http://web:3000
       AUTH_COOKIE_NAME: session-token
       AUTH_COOKIE_ENABLED: "true"
       ADMIN_USER: ${ADMIN_USER:?set ADMIN_USER}
@@ -97,6 +98,7 @@ services:
       WHATSAPP_WEBHOOK_VERIFY_TOKEN: ${WHATSAPP_WEBHOOK_VERIFY_TOKEN:-}
       # Store assistant: messages per store a day (model and key are set per store).
       ASSISTANT_DAILY_LIMIT: ${ASSISTANT_DAILY_LIMIT:-200}
+      WHATSAPP_ATTENDANT_DAILY_LIMIT: ${WHATSAPP_ATTENDANT_DAILY_LIMIT:-300}
       FIREBASE_CLIENT_EMAIL: ${FIREBASE_CLIENT_EMAIL:-}
       FIREBASE_PRIVATE_KEY: ${FIREBASE_PRIVATE_KEY:-}
       # OpenTelemetry to Grafana Cloud (off when the endpoint is empty), loaded

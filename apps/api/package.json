@@ -52,7 +52,8 @@
     "#menu/*": "./app/menu/*.js",
     "#security/*": "./app/security/*.js",
     "#customers/*": "./app/customers/*.js",
-    "#discounts/*": "./app/discounts/*.js"
+    "#discounts/*": "./app/discounts/*.js",
+    "#attendant/*": "./app/attendant/*.js"
   },
   "devDependencies": {
     "@adonisjs/assembler": "^8.6.2",

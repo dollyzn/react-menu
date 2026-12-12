@@ -52,6 +52,10 @@ export default class FakeWhatsAppClient extends WhatsAppClient {
 
   async registerPhone() {}
 
+  async uploadMedia(_token: string, _phoneNumberId: string, file: { bytes: Buffer }) {
+    return `fake-media-${file.bytes.length}-${randomUUID().slice(0, 8)}`
+  }
+
   async subscribeApp() {}
 
   async unsubscribeApp() {}
@@ -68,6 +72,21 @@ export default class FakeWhatsAppClient extends WhatsAppClient {
 
   async createTemplate(_token: string, _wabaId: string, body: Record<string, unknown>) {
     return { id: `fake-${String(body.name)}`, status: 'APPROVED', category: String(body.category) }
+  }
+
+  async markRead() {}
+
+  /** An audio sent through the e2e hook: its "media" is the text it says. */
+  async mediaInfo(_token: string, mediaId: string) {
+    return {
+      id: mediaId,
+      url: `https://lookaside.fbsbx.com/fake/${mediaId}`,
+      mime_type: 'audio/ogg',
+    }
+  }
+
+  async downloadMedia(_token: string, url: string) {
+    return Buffer.from(decodeURIComponent(url.split('/').pop() ?? ''), 'utf8')
   }
 
   protected async send(

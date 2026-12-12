@@ -10,7 +10,7 @@ import {
   Puzzle,
   ShoppingCart,
   Store,
-  Users, ListChecks, ChartNoAxesColumn, Handshake, Wallet, BadgePercent } from "lucide-react";
+  Users, ListChecks, ChartNoAxesColumn, Handshake, Wallet, BadgePercent, MessagesSquare } from "lucide-react";
 
 const FRONT: StoreRole[] = ["manager", "attendant"];
 const KITCHEN: StoreRole[] = ["manager", "kitchen"];
@@ -55,6 +55,7 @@ export function getManageMenuGroups(
         { label: "Pedidos", url: `${base}/orders`, icon: ClipboardList, order: 0, roles: FRONT },
         { label: "Novo pedido (PDV)", url: `${base}/pos`, icon: ShoppingCart, order: 1, roles: FRONT },
         { label: "Cozinha", url: `${base}/kitchen`, icon: ChefHat, order: 2, roles: KITCHEN },
+        { label: "Conversas", url: `${base}/conversations`, icon: MessagesSquare, order: 3, roles: FRONT },
       ],
     },
     {
