@@ -19,19 +19,19 @@ export const PAGE_TAB_PANEL =
 
 const HOVER_SPRING = { type: "spring", stiffness: 500, damping: 40 } as const;
 
-/** How much of the next tab stays in view past the one picked: there is more that way. */
-const PEEK = 48;
 /** The edges fade over this much while there are tabs out of view on that side. */
 const FADE = 24;
 
-/** Scrolls the strip just enough for `tab` to show whole, with a piece of its neighbor. */
+/**
+ * Scrolls the strip so `tab` sits in its middle (the tabs on both sides in
+ * view); near either end the strip stops where it ends.
+ */
 function reveal(strip: HTMLElement, tab: HTMLElement, smooth: boolean) {
+  if (strip.scrollWidth <= strip.clientWidth) return;
   const bounds = strip.getBoundingClientRect();
   const place = tab.getBoundingClientRect();
-  const left = place.left - bounds.left;
-  const right = place.right - bounds.right;
-  const delta = left < PEEK ? left - PEEK : right > -PEEK ? right + PEEK : 0;
-  if (delta !== 0) strip.scrollBy({ left: delta, behavior: smooth ? "smooth" : "auto" });
+  const delta = place.left + place.width / 2 - (bounds.left + bounds.width / 2);
+  if (Math.abs(delta) > 1) strip.scrollBy({ left: delta, behavior: smooth ? "smooth" : "auto" });
 }
 
 /**
@@ -40,15 +40,15 @@ function reveal(strip: HTMLElement, tab: HTMLElement, smooth: boolean) {
  * phones) and one bar that slides to the active tab. With a mouse, a pill
  * follows the pointer from tab to tab (fades in under the first, slides to
  * the next, fades out when the pointer leaves the strip). When the tabs don't
- * fit (phones, narrow windows), the strip scrolls to the tab picked (from
- * the URL too) leaving a piece of the next in view, takes the mouse wheel
- * and a drag, and fades at the edges that have more.
+ * fit (phones, narrow windows), the strip centers the tab picked (from
+ * the URL too), so the tabs on both sides show, takes a drag (the
+ * wheel stays the page's), and fades at the edges that have more.
  */
 export function PageTabsList({ tabs }: { tabs: readonly PageTab[] }) {
   const reduceMotion = useReducedMotion();
   // The hovered tab's place in the strip; null when the pointer is outside.
   const [hovered, setHovered] = useState<{ left: number; width: number } | null>(null);
-  const { ref: stripRef, start, end } = useHorizontalScroll<HTMLDivElement>();
+  const { ref: stripRef, start, end } = useHorizontalScroll<HTMLDivElement>({ verticalWheel: false });
 
   // The active tab in view: at once when the page opens, gliding when picked.
   useEffect(() => {
