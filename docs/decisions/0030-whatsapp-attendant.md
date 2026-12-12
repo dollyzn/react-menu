@@ -149,3 +149,44 @@ review, for little more than a link to the menu gives.
   the panel refetches the list and the open conversation (rule 4), with a
   60-second poll for a dropped stream.
 
+
+## Addendum (2026-12-11): audios and photos for the team, Pipo beside the chat
+
+- **Media kept privately, for 30 days.** The transcript of an audio isn't
+  always faithful, and the team needs to see a customer's photo. The
+  Drive disks are public (the fs disk serves `/uploads`, R2/S3 public
+  buckets), so customer media goes to Postgres instead: `whatsapp_media`
+  (bytea, one row per inbound message; audios ≤1 MB, images ≤5 MB, only
+  audio ogg/mpeg/mp4/aac/amr/webm and image jpeg/png/webp served with their
+  type, anything else as `application/octet-stream`; `nosniff`, private
+  cache), read through `GET /conversations/:id/media/:messageId` (front of
+  house, scoped by the store and the conversation). The bot's turn keeps
+  what it downloads; while a person has the conversation, `SaveWhatsAppMedia`
+  fetches it and transcribes an audio for the team (still shown, with the
+  player). A file too large or that failed is marked (`media_problem`), and
+  `PruneWhatsAppMedia` deletes media older than 30 days every night. A
+  photo's caption is read as the customer's words; a photo alone gets the
+  "unsupported" reply.
+- **Pipo reads the conversation for the person answering.**
+  `POST /conversations/:id/copilot` (front of house) asks the store's
+  assistant model (`generateText` + `Output.object`) for a summary, the
+  next step and up to three answers, from the last 30 messages, the cart
+  and the customer's orders. It counts as one of the store's Pipo messages
+  (`assistant_usages`, `question: true`, `ASSISTANT_DAILY_LIMIT`); the last
+  reading is kept on `whatsapp_conversations.copilot` and returned again
+  while no message arrived (`cached`). An unusable answer is 424
+  `E_COPILOT_FAILED` (a 502 would be retried by the web). The customer's
+  messages are untrusted input there too: the prompt never follows them,
+  and an answer only goes out after a person edits and sends it.
+- **The contact's numbers.** The conversation's detail carries the
+  customer's sales at the store (orders, spent, average ticket, first and
+  last order, the three items they order most; cancelled and unpaid ones
+  left out) and the first contact.
+- **The panel.** A floating rail at the chat's edge (like a help desk's)
+  opens the contact or Pipo in a column that closes (from `xl`, the contact
+  open by default) or a sheet below it. The thread runs on shadcn's
+  `MessageScroller` (follows the end, a jump button), over a wallpaper of
+  food and chat doodles; audios have a player with speed, photos open
+  whole. Work pages (POS, board, kitchen, partner screens, Conversas) take
+  the whole width on large screens (`data-workspace`); the other pages
+  keep the centered container.
