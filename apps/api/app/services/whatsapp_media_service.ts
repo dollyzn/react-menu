@@ -14,8 +14,8 @@ export const MEDIA_RETENTION_DAYS = 30
 /**
  * What a person of the store may send from Conversas, by extension: photos
  * WhatsApp shows as photos (JPEG, PNG: 5 MB at Meta) and common documents
- * (our 10 MB, well under Meta's 100). The type comes from here, never from
- * the browser.
+ * (our 10 MB, well under Meta's 100), only the types Meta's Cloud API takes
+ * (no CSV). The type comes from here, never from the browser.
  */
 export const ATTACHMENT_TYPES: Record<string, { mimeType: string; kind: 'image' | 'document' }> = {
   jpg: { mimeType: 'image/jpeg', kind: 'image' },
@@ -23,7 +23,6 @@ export const ATTACHMENT_TYPES: Record<string, { mimeType: string; kind: 'image' 
   png: { mimeType: 'image/png', kind: 'image' },
   pdf: { mimeType: 'application/pdf', kind: 'document' },
   txt: { mimeType: 'text/plain', kind: 'document' },
-  csv: { mimeType: 'text/csv', kind: 'document' },
   doc: { mimeType: 'application/msword', kind: 'document' },
   docx: {
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

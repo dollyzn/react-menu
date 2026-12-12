@@ -65,7 +65,17 @@ function audioNote(message: WhatsAppConversationMessage) {
 
 /** The last messages as the model reads them, oldest first. */
 export function copilotTranscript(messages: WhatsAppConversationMessage[], limit = 30) {
-  return messages
+  // The menu's pages (an album, one message each) read as one line: they'd fill the transcript.
+  const folded: WhatsAppConversationMessage[] = []
+  for (const message of messages) {
+    const last = folded.at(-1)
+    if (message.menuPage !== null && last?.menuPage !== null && last?.from === message.from) {
+      folded[folded.length - 1] = { ...last, menuPage: message.menuPage }
+    } else {
+      folded.push(message)
+    }
+  }
+  return folded
     .slice(-limit)
     .map((message) => {
       const who =
@@ -79,6 +89,7 @@ export function copilotTranscript(messages: WhatsAppConversationMessage[], limit
         message.media?.kind === 'document' ? `[enviou o arquivo ${message.media.name ?? ''}]` : '',
         message.text ?? '',
         message.menuImage ? '[enviou a imagem do cardápio]' : '',
+        message.menuPage !== null ? `[enviou o cardápio em ${message.menuPage} páginas]` : '',
         message.buttons.length ? `[botões: ${message.buttons.join(' | ')}]` : '',
       ]
         .filter(Boolean)

@@ -52,25 +52,29 @@ async function prepare(file: File): Promise<Attachment> {
  * sends (a new line with Shift+Enter; on touch screens Enter is a new line).
  * The bot steps aside while a person talks; the composer says so. Closed
  * when the 24-hour window is over: only the customer can reopen it. The
- * text is the page's (a draft per conversation, and Pipo's suggestions land
- * in it).
+ * text is the box's own while typing (a letter re-renders only the box, not
+ * the thread); the page keeps it as the conversation's draft when the box
+ * loses focus or goes away, and puts Pipo's suggestions in it
+ * (`focusSignal`).
  */
 export function ReplyComposer({
   storeId,
   conversationId,
   windowOpen,
   botActive,
-  text,
-  onTextChange: setText,
+  text: draft,
+  onTextChange: keepDraft,
   focusSignal,
 }: {
   storeId: string;
   conversationId: string;
   windowOpen: boolean;
   botActive: boolean;
+  /** The conversation's draft: where the box starts, and what Pipo put in. */
   text: string;
+  /** Keeps the draft on the page (on blur, when the box goes away, after sending). */
   onTextChange: (text: string) => void;
-  /** Changes when text was put in from outside: focus the field, the cursor at the end. */
+  /** Changes when text was put in from outside: take it, focus the field, the cursor at the end. */
   focusSignal: number;
 }) {
   const [reply, { isLoading }] = useReplyToConversationMutation();
@@ -82,7 +86,14 @@ export function ReplyComposer({
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [preparing, setPreparing] = useState(false);
 
-  // Only a change while it is on screen: a signal from another conversation doesn't grab the focus.
+  const [text, setText] = useState(draft);
+  // Text put in from outside (Pipo's suggestion): taken while it is on screen.
+  const [takenSignal, setTakenSignal] = useState(focusSignal);
+  if (focusSignal !== takenSignal) {
+    setTakenSignal(focusSignal);
+    setText(draft);
+  }
+  // A signal from another conversation doesn't grab the focus: only a change while on screen.
   const seenSignal = useRef(focusSignal);
   useEffect(() => {
     const element = field.current;
@@ -92,25 +103,35 @@ export function ReplyComposer({
     element.setSelectionRange(element.value.length, element.value.length);
   }, [focusSignal]);
 
-  // A photo's preview is the browser's: freed a while after it leaves the box (the sent
-  // bubble shows it until the API's copy arrives), unless it came back (a failed send).
-  const current = useRef<string | null>(null);
+  // The draft goes to the page when the box goes away (another conversation), with a photo's
+  // preview that wasn't sent (the browser's copy, freed).
+  const latest = useRef({ text, attachment, keepDraft });
   useEffect(() => {
-    const preview = attachment?.preview ?? null;
-    current.current = preview;
-    return () => {
-      if (!preview) return;
-      setTimeout(() => {
-        if (current.current !== preview) URL.revokeObjectURL(preview);
-      }, 60_000);
-    };
-  }, [attachment?.preview]);
+    latest.current = { text, attachment, keepDraft };
+  });
+  useEffect(
+    () => () => {
+      const { text: left, attachment: unsent, keepDraft: keep } = latest.current;
+      keep(left);
+      if (unsent?.preview) URL.revokeObjectURL(unsent.preview);
+    },
+    []
+  );
+
+  /** A photo dropped from the box (removed, replaced): its preview is freed. */
+  const drop = (current: Attachment | null) => {
+    if (current?.preview) URL.revokeObjectURL(current.preview);
+  };
 
   const attach = async (file: File | undefined) => {
     if (!file) return;
     setPreparing(true);
     try {
-      setAttachment(await prepare(file));
+      const next = await prepare(file);
+      setAttachment((current) => {
+        drop(current);
+        return next;
+      });
       field.current?.focus();
     } catch (error) {
       toast.error(error instanceof ImageCompressError ? error.message : "Não consegui preparar o arquivo.");
@@ -130,9 +151,14 @@ export function ReplyComposer({
       return;
     }
     if (attachment) {
+      if (input.text.trim().length > 1024) {
+        toast.error("A legenda de um anexo vai até 1.024 caracteres: encurte o texto ou envie-o à parte.");
+        return;
+      }
       const sending = attachment;
       setAttachment(null);
       setText("");
+      keepDraft("");
       try {
         await sendAttachment({
           storeId,
@@ -143,6 +169,9 @@ export function ReplyComposer({
           author,
           preview: sending.preview,
         }).unwrap();
+        // The sent bubble shows the preview until the API's copy is read: freed after that.
+        const preview = sending.preview;
+        if (preview) setTimeout(() => URL.revokeObjectURL(preview), 15_000);
       } catch (error) {
         setAttachment(sending);
         setText(input.text);
@@ -153,6 +182,7 @@ export function ReplyComposer({
     }
     if (!input.text.trim()) return;
     setText("");
+    keepDraft("");
     try {
       await reply({ storeId, id: conversationId, input, key, author }).unwrap();
     } catch (error) {
@@ -214,7 +244,10 @@ export function ReplyComposer({
             variant="ghost"
             size="icon-sm"
             className="rounded-full"
-            onClick={() => setAttachment(null)}
+            onClick={() => {
+              drop(attachment);
+              setAttachment(null);
+            }}
             aria-label="Remover anexo"
           >
             <X />
@@ -279,6 +312,7 @@ export function ReplyComposer({
             ref={field}
             value={text}
             onChange={(event) => setText(event.target.value)}
+            onBlur={() => keepDraft(text)}
             onPaste={(event) => {
               const file = Array.from(event.clipboardData.files)[0];
               if (!file) return;

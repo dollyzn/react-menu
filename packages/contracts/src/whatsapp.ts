@@ -329,6 +329,8 @@ export type WhatsAppConversationDetail = WhatsAppConversationSummary & {
   typing: boolean;
   /** The picture the bot sends as the menu. */
   menuImageUrl: string;
+  /** How many pages the menu goes in now (null: not uploaded yet): the optimistic album's size. */
+  menuPageCount: number | null;
   /** The order being built here; null when empty. */
   cart: WhatsAppConversationCart | null;
   /** The phone's latest orders at the store. */

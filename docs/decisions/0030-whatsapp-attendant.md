@@ -210,11 +210,15 @@ review, for little more than a link to the menu gives.
   stays the cover's, the welcome's header) and sends the menu as those
   photos one after the other (WhatsApp shows them as an album) followed by
   the card with the link (`menuPages` in `#attendant/replies`); the hash
-  covers all pages, so they are uploaded again only when one changed. The
-  panel joins consecutive pages into one album bubble (`menuPage`).
+  covers all pages, so they are uploaded again only when one changed. A
+  page the web fails to draw ends the menu there (the cover and the pages
+  before it go); without the cover nothing is sent. The panel joins
+  consecutive pages into one album bubble (`menuPage`) and draws the card
+  apart, as WhatsApp does; the detail's `menuPageCount` lets its optimistic
+  copy show as many pages. Pipo's transcript folds the pages into one line.
 - **Files from the panel.** A person may send a photo (JPEG/PNG, 5 MB:
   the panel turns any picture into a JPEG, since WhatsApp sends WebP as a
-  sticker) or a document (PDF, Word, Excel, PowerPoint, text, CSV; 10 MB,
+  sticker) or a document (PDF, Word, Excel, PowerPoint, text; 10 MB,
   ours, under Meta's 100) with a caption: `POST
   /conversations/:id/attachments` (multipart, front of house, the type
   taken from the extension, the same Idempotency-Key answers the message
@@ -231,4 +235,6 @@ review, for little more than a link to the menu gives.
   payment, rate limits), and `POST
   /conversations/:id/messages/:messageId/retry` sends the same content
   again once (a conditional update from failed/skipped to queued), after
-  checking the connection and the window like a new reply.
+  checking the connection and the window like a new reply; one older than
+  24 hours is refused (409 `E_RETRY_TOO_OLD`): what it said may no longer
+  hold, so the team writes a new one.

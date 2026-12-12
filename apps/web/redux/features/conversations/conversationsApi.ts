@@ -54,22 +54,31 @@ export const conversationsApi = baseApi.injectEndpoints({
       async onQueryStarted({ storeId, id, input, key, author }, { dispatch, queryFulfilled }) {
         const patch = dispatch(
           conversationsApi.util.updateQueryData("getConversation", { storeId, id }, (draft) => {
-            draft.messages.push({
-              id: `local-${key}`,
-              from: "staff",
+            const at = new Date().toISOString();
+            const base = {
+              from: "staff" as const,
               author,
-              text: "text" in input ? input.text : "Cardápio",
               audio: false,
               tapped: false,
               buttons: [],
-              link: "menu" in input ? { label: "Abrir cardápio", url: "#" } : null,
-              // The menu goes as its pages (an album) and the card: the cover stands for them meanwhile.
               menuImage: false,
-              menuPage: "menu" in input ? 1 : null,
               media: null,
               error: null,
-              status: "queued",
-              at: new Date().toISOString(),
+              status: "queued" as const,
+              at,
+            };
+            // The menu goes as its pages (as many as now) and its card: drawn as the album it becomes.
+            if ("menu" in input) {
+              for (let page = 1; page <= (draft.menuPageCount ?? 1); page++) {
+                draft.messages.push({ ...base, id: `local-${key}-p${page}`, text: "", link: null, menuPage: page });
+              }
+            }
+            draft.messages.push({
+              ...base,
+              id: `local-${key}`,
+              text: "text" in input ? input.text : "📋 *Cardápio*\nItens e preços de agora.",
+              link: "menu" in input ? { label: "Abrir cardápio", url: "#" } : null,
+              menuPage: null,
             });
             draft.state = "human";
           })

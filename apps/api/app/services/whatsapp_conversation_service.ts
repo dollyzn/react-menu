@@ -250,6 +250,7 @@ export default class WhatsAppConversationService {
     ]
       .sort((a, b) => a.at.localeCompare(b.at))
       .slice(-80)
+    const account = await WhatsAppAccount.findBy('storeId', store.id)
     const orders = await this.orders.findByCustomersInStore(
       store.id,
       this.customers.idsByPhoneInStore(store.id, conversation.phone),
@@ -262,6 +263,7 @@ export default class WhatsAppConversationService {
       chatLink: `https://wa.me/${conversation.waId}`,
       typing: Boolean(conversation.busyUntil && conversation.busyUntil > DateTime.now()),
       menuImageUrl: this.menuImageUrl(store),
+      menuPageCount: account?.menuImagePages?.length ?? null,
       cart: await this.#cart(store, conversation),
       orders: orders.map((order) => ({
         id: order.id,
@@ -668,6 +670,14 @@ export default class WhatsAppConversationService {
     const row = await this.conversations.replyInConversationInStore(store.id, id, messageId)
     if (!row) throw new AppException('Mensagem não encontrada.', 404, 'E_NOT_FOUND')
     if (row.status === MessageStatus.FAILED || row.status === MessageStatus.SKIPPED) {
+      // An old one would arrive out of context (a cart's buttons, a menu Meta no longer keeps).
+      if (row.createdAt < DateTime.now().minus({ hours: RETRY_HOURS })) {
+        throw new AppException(
+          'Essa mensagem é de mais de 24 horas: escreva uma nova em vez de reenviar.',
+          409,
+          'E_RETRY_TOO_OLD'
+        )
+      }
       const account = await WhatsAppAccount.findBy('storeId', store.id)
       if (!account?.isUsable) {
         throw new AppException(
@@ -776,6 +786,9 @@ export default class WhatsAppConversationService {
 }
 
 /** After the commit: the conversation's screens read it again (a hint). */
+/** A reply that didn't go is sent again only this long after it was written. */
+export const RETRY_HOURS = 24
+
 /** A person's reply, once per Idempotency-Key (within the column's 120 characters). */
 function staffKey(conversationId: string, key: string | null) {
   const tag = createHash('sha256')

@@ -48,7 +48,9 @@ export function ChatWallpaper({ className }: { className?: string }) {
 /**
  * The messages as the thread draws them: the menu's pages sent one after
  * the other (by the same author) join into one album, like WhatsApp's; the
- * album stands for its last page (status, time).
+ * menu's card after them is its own bubble, as on the customer's phone. The
+ * album stands for its last page (status, time). A page that didn't go stays
+ * out, on its own, with its retry.
  */
 function albums(messages: WhatsAppConversationMessage[]) {
   const out: {
@@ -58,19 +60,23 @@ function albums(messages: WhatsAppConversationMessage[]) {
   }[] = [];
   for (const message of messages) {
     const last = out.at(-1);
-    if (message.menuPage !== null && last?.pages && last.message.from === message.from) {
-      last.pages.push(message.menuPage);
+    const open = last?.pages && last.message.menuPage !== null && last.message.from === message.from;
+    if (open && message.menuPage !== null && !message.error) {
+      last.pages!.push(message.menuPage);
       last.message = message;
       continue;
     }
     out.push({
       message,
-      pages: message.menuPage !== null ? [message.menuPage] : undefined,
+      pages: message.menuPage !== null && !message.error ? [message.menuPage] : undefined,
       previous: last?.message,
     });
   }
   return out;
 }
+
+/** A reply that didn't go is sent again only within this (the API refuses older ones). */
+const RETRY_MS = 24 * 60 * 60 * 1000;
 
 export function ConversationThread({
   storeId,
@@ -206,7 +212,8 @@ export function ConversationThread({
                             first={first}
                             onOpenImage={setImage}
                             onRetry={
-                              message.error && (!hydrated || windowOpen)
+                              message.error &&
+                              (!hydrated || (windowOpen && now - new Date(message.at).getTime() < RETRY_MS))
                                 ? () =>
                                     void retry({ storeId, id: conversation.id, messageId: message.id })
                                         .unwrap()

@@ -279,6 +279,17 @@ test.group('WhatsApp copilot (pure)', () => {
       transcript,
       'Cliente: (áudio transcrito) tem pastel de carne?\nAtendimento automático: Temos! [botões: Fazer um pedido]\nEquipe (Joana): Oi, aqui é a Joana'
     )
+    // The menu's pages (an album) read as one line, not one empty line each.
+    const pages = [1, 2, 3].map((page) => ({
+      ...base,
+      id: `out-p${page}`,
+      from: 'bot' as const,
+      menuPage: page,
+    }))
+    assert.equal(
+      copilotTranscript([...pages, { ...base, id: 'out-9', from: 'bot', text: 'Cardápio da JJ' }]),
+      'Atendimento automático: [enviou o cardápio em 3 páginas]\nAtendimento automático: Cardápio da JJ'
+    )
     assert.include(
       copilotPrompt({
         storeName: 'JJ',

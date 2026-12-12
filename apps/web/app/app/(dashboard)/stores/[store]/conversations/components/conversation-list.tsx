@@ -9,6 +9,7 @@ import { plainWhatsApp } from "@/components/app/whatsapp/whatsapp-text";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
@@ -70,19 +71,24 @@ export function ConversationList({
           wrapperClassName="w-full"
           className="h-10 rounded-full border-transparent bg-muted/70 shadow-none transition-colors focus-visible:border-ring focus-visible:bg-background dark:bg-muted/50"
         />
-        <div role="group" aria-label="Mostrar" className="flex rounded-full bg-muted/70 p-1 dark:bg-muted/50">
+        <ToggleGroup
+          aria-label="Mostrar"
+          spacing={0}
+          value={[filter]}
+          // One filter is always on: pressing the open one again keeps it.
+          onValueChange={(value) => value[0] && onFilter(value[0] as ConversationFilter)}
+          className="w-full rounded-full bg-muted/70 p-1 dark:bg-muted/50"
+        >
           {FILTERS.map((option) => {
             const on = filter === option.value;
             const count = option.count ? meta?.[option.count] : undefined;
             return (
-              <button
+              <ToggleGroupItem
                 key={option.value}
-                type="button"
-                aria-pressed={on}
-                onClick={() => onFilter(option.value)}
+                value={option.value}
                 className={cn(
-                  "relative flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full text-sm font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                  on ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+                  "relative h-8 flex-1 gap-1.5 rounded-full! bg-transparent! px-2 hover:bg-transparent",
+                  on ? "text-foreground" : "text-muted-foreground"
                 )}
               >
                 {on && (
@@ -103,10 +109,10 @@ export function ConversationList({
                     {count}
                   </span>
                 ) : null}
-              </button>
+              </ToggleGroupItem>
             );
           })}
-        </div>
+        </ToggleGroup>
         {/* Read again for what is now asked: the rows on screen stay meanwhile. */}
         <div
           aria-hidden
@@ -256,7 +262,12 @@ function ConversationRow({
               unread ? "text-foreground" : "text-muted-foreground"
             )}
           >
-            {conversation.lastFrom === "bot" && <Bot className="size-3.5 shrink-0 opacity-70" aria-hidden />}
+            {conversation.lastFrom === "bot" && (
+              <>
+                <Bot className="size-3.5 shrink-0 opacity-70" aria-hidden />
+                <span className="sr-only">Bot: </span>
+              </>
+            )}
             {audio && <Mic className="size-3.5 shrink-0" aria-hidden />}
             <span className="truncate">
               {conversation.lastText

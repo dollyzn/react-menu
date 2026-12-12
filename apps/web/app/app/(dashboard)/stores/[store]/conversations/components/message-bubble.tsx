@@ -218,7 +218,13 @@ export function MessageBubble({
             }
           />
         )}
-        {pages && <MenuAlbum pages={pages} menuImageUrl={menuImageUrl} onOpenImage={onOpenImage} />}
+        {(pages ?? (message.menuPage !== null ? [message.menuPage] : null)) && (
+          <MenuAlbum
+            pages={pages ?? [message.menuPage!]}
+            menuImageUrl={menuImageUrl}
+            onOpenImage={onOpenImage}
+          />
+        )}
         {media?.kind === "image" && media.path && (
           <PhotoButton
             src={mediaUrl(media.path)}

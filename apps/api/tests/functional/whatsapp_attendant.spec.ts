@@ -628,6 +628,21 @@ test.group('WhatsApp attendant', (group) => {
     const twice = await client.post(`${url}/messages/${messageId}/retry`).loginAs(cashier)
     twice.assertStatus(200)
     assert.equal(meta.graph.sent.length, before + 1)
+
+    // One that failed over 24 hours ago would arrive out of context: not sent again.
+    meta.graph.failNextSend = new WhatsAppApiError('Message undeliverable', 400, 131026)
+    const late = await client
+      .post(`${url}/messages`)
+      .header('Idempotency-Key', randomUUID())
+      .json({ text: 'Ainda quer?' })
+      .loginAs(cashier)
+    const lateId = (late.body().data.id as string).replace(/^out-/, '')
+    await WhatsAppMessage.query()
+      .where('id', lateId)
+      .update({ createdAt: DateTime.now().minus({ hours: 25 }).toJSDate() })
+    const old = await client.post(`${url}/messages/${lateId}/retry`).loginAs(cashier)
+    old.assertStatus(409)
+    assert.equal(old.body().code, 'E_RETRY_TOO_OLD')
   })
 
   test('a person sends a photo or a document: uploaded, sent once, kept for the panel, only by the store', async ({

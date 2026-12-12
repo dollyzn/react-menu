@@ -81,20 +81,7 @@ export const conversationAttachmentValidator = vine.create(
   vine.object({
     file: vine.file({
       size: '10mb',
-      extnames: [
-        'jpg',
-        'jpeg',
-        'png',
-        'pdf',
-        'txt',
-        'csv',
-        'doc',
-        'docx',
-        'xls',
-        'xlsx',
-        'ppt',
-        'pptx',
-      ],
+      extnames: ['jpg', 'jpeg', 'png', 'pdf', 'txt', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'],
     }),
     caption: vine.string().trim().maxLength(1024).optional(),
   })

@@ -28,13 +28,26 @@ export class MenuImageSource {
     return `${base}/${encodeURIComponent(store.slug)}/cardapio.png${page > 1 ? `?pagina=${page}` : ''}`
   }
 
+  /**
+   * The cover, then the pages that rendered, in order up to the first that
+   * didn't (a slow or oversized page never costs the cover; the card's link
+   * has the whole menu). Throws only when the cover can't be had.
+   */
   async pages(store: Store): Promise<Buffer[]> {
     const first = await this.#page(store, 1)
     const total = Math.min(Math.max(Number(first.total) || 1, 1), MAX_PAGES)
-    const rest = await Promise.all(
+    const rest = await Promise.allSettled(
       Array.from({ length: total - 1 }, (_, index) => this.#page(store, index + 2))
     )
-    return [first.bytes, ...rest.map((page) => page.bytes)]
+    const pages = [first.bytes]
+    for (const page of rest) {
+      if (page.status === 'rejected') {
+        logger.warn({ err: page.reason, storeId: store.id }, 'WhatsApp: a menu page is missing')
+        break
+      }
+      pages.push(page.value.bytes)
+    }
+    return pages
   }
 
   async #page(store: Store, page: number) {

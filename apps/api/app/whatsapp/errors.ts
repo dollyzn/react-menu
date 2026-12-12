@@ -29,12 +29,16 @@ export function sendFailure(code: number | null, title: string | null): string {
     case 131053:
       return 'O WhatsApp não aceitou o conteúdo desta mensagem.'
     case null:
+      // Ours, in the team's words; anything else (a job that gave up on Meta) is said plainly.
       if (title === 'WhatsApp desconectado')
         return 'O WhatsApp da loja está desconectado. Um gerente pode reconectar em Loja › WhatsApp.'
-      return title && !/^erro interno$/i.test(title)
-        ? `Não foi enviada: ${title}`
-        : 'Não foi enviada por um erro do sistema. Tente de novo.'
+      if (title === 'Modelo de mensagem não aprovado')
+        return 'Não foi enviada: o modelo dessa mensagem ainda não foi aprovado pela Meta.'
+      if (title === 'Erro interno' || !title)
+        return 'Não foi enviada por um erro do sistema. Tente de novo.'
+      return 'O WhatsApp não respondeu a tempo. Tente de novo em instantes.'
     default:
-      return `O WhatsApp recusou a mensagem${title ? `: ${title}` : '.'} (código ${code})`
+      // Meta's own title is English and technical: the code is enough for support.
+      return `O WhatsApp recusou a mensagem (código ${code}).`
   }
 }
