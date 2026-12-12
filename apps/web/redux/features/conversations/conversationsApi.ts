@@ -49,6 +49,8 @@ export const conversationsApi = baseApi.injectEndpoints({
         body: input,
         headers: { [IDEMPOTENCY_HEADER]: key },
       }),
+      // The composer says why it didn't go (and gives the text back): no second, global toast.
+      extraOptions: { quiet: true },
       async onQueryStarted({ storeId, id, input, key, author }, { dispatch, queryFulfilled }) {
         const patch = dispatch(
           conversationsApi.util.updateQueryData("getConversation", { storeId, id }, (draft) => {
@@ -61,8 +63,78 @@ export const conversationsApi = baseApi.injectEndpoints({
               tapped: false,
               buttons: [],
               link: "menu" in input ? { label: "Abrir cardápio", url: "#" } : null,
-              menuImage: "menu" in input,
+              // The menu goes as its pages (an album) and the card: the cover stands for them meanwhile.
+              menuImage: false,
+              menuPage: "menu" in input ? 1 : null,
               media: null,
+              error: null,
+              status: "queued",
+              at: new Date().toISOString(),
+            });
+            draft.state = "human";
+          })
+        );
+        try {
+          await queryFulfilled;
+        } catch {
+          patch.undo();
+        }
+      },
+      invalidatesTags: (_res, _err, { storeId, id }) => [conversationsTag(storeId), conversationTag(id)],
+    }),
+    /**
+     * A person sends a photo or a document with a caption. The bubble shows
+     * at once ("enviando", a photo from `preview`, the browser's copy);
+     * `key` keeps a retry from sending it twice.
+     */
+    sendConversationAttachment: build.mutation<
+      WhatsAppConversationMessage,
+      {
+        storeId: string;
+        id: string;
+        file: File;
+        caption: string;
+        key: string;
+        author: string;
+        /** A `blob:` URL of the photo while it goes; the page frees it after. */
+        preview: string | null;
+      }
+    >({
+      query: ({ storeId, id, file, caption, key }) => {
+        const body = new FormData();
+        body.append("file", file);
+        if (caption.trim()) body.append("caption", caption.trim());
+        return {
+          url: `stores/${storeId}/conversations/${id}/attachments`,
+          method: "POST",
+          body,
+          headers: { [IDEMPOTENCY_HEADER]: key },
+        };
+      },
+      extraOptions: { quiet: true },
+      async onQueryStarted({ storeId, id, file, caption, key, author, preview }, { dispatch, queryFulfilled }) {
+        const image = preview !== null;
+        const patch = dispatch(
+          conversationsApi.util.updateQueryData("getConversation", { storeId, id }, (draft) => {
+            draft.messages.push({
+              id: `local-${key}`,
+              from: "staff",
+              author,
+              text: caption.trim(),
+              audio: false,
+              tapped: false,
+              buttons: [],
+              link: null,
+              menuImage: false,
+              menuPage: null,
+              media: {
+                kind: image ? "image" : "document",
+                name: image ? null : file.name,
+                path: preview,
+                problem: null,
+                transcript: null,
+              },
+              error: null,
               status: "queued",
               at: new Date().toISOString(),
             });
@@ -92,6 +164,39 @@ export const conversationsApi = baseApi.injectEndpoints({
       invalidatesTags: (_res, _err, { storeId, id }) => [conversationsTag(storeId), conversationTag(id)],
     }),
     /**
+     * A reply that didn't go, sent again (the same content): queued on screen
+     * at once, the API's answer in its place; undone when it refuses.
+     */
+    retryConversationMessage: build.mutation<
+      WhatsAppConversationMessage,
+      { storeId: string; id: string; messageId: string }
+    >({
+      query: ({ storeId, id, messageId }) => ({
+        url: `stores/${storeId}/conversations/${id}/messages/${messageId.replace(/^out-/, "")}/retry`,
+        method: "POST",
+      }),
+      extraOptions: { quiet: true },
+      async onQueryStarted({ storeId, id, messageId }, { dispatch, queryFulfilled }) {
+        const update = (change: (message: WhatsAppConversationMessage) => void) =>
+          dispatch(
+            conversationsApi.util.updateQueryData("getConversation", { storeId, id }, (draft) => {
+              const message = draft.messages.find((row) => row.id === messageId);
+              if (message) change(message);
+            })
+          );
+        const patch = update((message) => {
+          message.status = "queued";
+          message.error = null;
+        });
+        try {
+          const { data } = await queryFulfilled;
+          update((message) => Object.assign(message, data));
+        } catch {
+          patch.undo();
+        }
+      },
+    }),
+    /**
      * Pipo reads the conversation (summary, next step, replies). Free while
      * nothing new was written (the API keeps the last reading); `refresh`
      * asks anew. A POST that changes nothing: it never holds navigation.
@@ -112,9 +217,11 @@ export const conversationsApi = baseApi.injectEndpoints({
 
 export const {
   useAskConversationCopilotMutation,
+  useRetryConversationMessageMutation,
   useGetConversationsQuery,
   useGetConversationQuery,
   useReplyToConversationMutation,
+  useSendConversationAttachmentMutation,
   useMarkConversationSeenMutation,
   useSetConversationBotMutation,
 } = conversationsApi;

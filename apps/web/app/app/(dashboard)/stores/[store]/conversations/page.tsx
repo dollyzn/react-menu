@@ -1,15 +1,16 @@
 "use client";
 
-import { useDeferredValue, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { MessagesSquare, X } from "lucide-react";
-import type { WhatsAppConversationDetail } from "@react-menu/contracts";
+import type { WhatsAppConversationDetail, WhatsAppConversationSummary } from "@react-menu/contracts";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useLastValue } from "@/hooks/use-last-value";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useQueryParam } from "@/hooks/use-query-param";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { ASSISTANT_NAME } from "@/lib/pipo";
 import { cn } from "@/lib/utils";
 import {
@@ -26,10 +27,35 @@ import { CopilotPanel } from "./components/copilot-panel";
 
 /** Realtime (`conversation.changed`) refreshes both; the poll only covers a dropped stream. */
 const POLL_MS = 60_000;
+const SEARCH_DEBOUNCE_MS = 350;
 
 const FILTERS: Record<string, ConversationFilter> = { esperando: "human", "nao-lidas": "unread" };
 const filterParam = (filter: ConversationFilter) =>
   Object.entries(FILTERS).find(([, value]) => value === filter)?.[0] ?? null;
+
+const plain = (text: string) =>
+  text
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase();
+
+/**
+ * What the list shows while the API answers a new filter or search: the
+ * rows on screen narrowed the same way (no blank list, no flash of "Tudo
+ * lido"). The API's answer replaces it a moment later.
+ */
+function narrowed(rows: WhatsAppConversationSummary[], filter: ConversationFilter, search: string) {
+  const words = plain(search);
+  const digits = search.replace(/\D/g, "");
+  return rows.filter(
+    (row) =>
+      (filter !== "unread" || row.unread) &&
+      (filter !== "human" || row.state === "human") &&
+      (!search ||
+        plain(row.name ?? "").includes(words) ||
+        (digits.length > 0 && row.phone.replace(/\D/g, "").includes(digits)))
+  );
+}
 
 /** From here the side panel sits beside the chat; below, it slides over it. */
 const WIDE = "(min-width: 1280px)";
@@ -71,12 +97,21 @@ export default function ConversationsPage() {
   const [filterValue, setFilterValue] = useQueryParam("filtro");
   const filter = FILTERS[filterValue ?? ""] ?? "all";
   const [search, setSearch] = useState("");
-  const query = useDeferredValue(search.trim());
+  // Asked once the typing pauses, not per letter.
+  const query = useDebouncedValue(search.trim(), SEARCH_DEBOUNCE_MS);
 
   const list = useGetConversationsQuery(
     { storeId, filter, search: query || undefined },
     { pollingInterval: POLL_MS, skipPollingIfUnfocused: true }
   );
+  // The search the list on screen answers: from the first letter until the
+  // API answers the new one, one steady skeleton (no flash per letter).
+  const [answered, setAnswered] = useState(query);
+  if (list.currentData && answered !== query) setAnswered(query);
+  const searching = search.trim() !== query || (!list.currentData && query !== answered);
+  // A new filter: the rows on screen narrowed to it until the API answers.
+  const rows = list.currentData?.data ?? (list.data ? narrowed(list.data.data, filter, query) : undefined);
+  const waiting = !list.currentData && list.isFetching;
   const detail = useGetConversationQuery(
     { storeId, id: selected ?? "" },
     { skip: !selected, pollingInterval: POLL_MS, skipPollingIfUnfocused: true }
@@ -109,7 +144,12 @@ export default function ConversationsPage() {
   };
 
   return (
-    <div data-workspace className="flex h-[calc(100svh-3rem)] min-h-0 overflow-hidden border-t bg-background font-chat">
+    // `isolate`: the page's layers (the rail, sticky day labels) stay in its own stacking
+    // context, under the header and what it opens (Pipo's notice, the bell).
+    <div
+      data-workspace
+      className="isolate flex h-[calc(100svh-3rem)] min-h-0 overflow-hidden border-t bg-background font-chat"
+    >
       <aside
         aria-label="Lista de conversas"
         className={cn(
@@ -118,9 +158,11 @@ export default function ConversationsPage() {
         )}
       >
         <ConversationList
-          conversations={list.currentData?.data}
+          conversations={rows}
           meta={list.currentData?.meta ?? list.data?.meta}
-          loading={list.isLoading}
+          // Nothing narrowed to show yet: the skeleton, never a passing "Tudo lido".
+          loading={list.isLoading || searching || (waiting && !rows?.length)}
+          refreshing={waiting && !searching}
           failed={list.isError}
           onRetry={() => void list.refetch()}
           filter={filter}

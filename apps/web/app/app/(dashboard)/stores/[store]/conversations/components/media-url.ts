@@ -1,4 +1,7 @@
 import { getApiBaseUrl } from "@/lib/api-base-url";
 
-/** A customer's kept audio or photo (API path from the message): the session's cookie reads it. */
-export const mediaUrl = (path: string) => `${getApiBaseUrl()}${path}`;
+/**
+ * A kept audio, photo or document (API path from the message): the session's
+ * cookie reads it. A file still on its way shows from the browser (`blob:`).
+ */
+export const mediaUrl = (path: string) => (path.startsWith("blob:") ? path : `${getApiBaseUrl()}${path}`);

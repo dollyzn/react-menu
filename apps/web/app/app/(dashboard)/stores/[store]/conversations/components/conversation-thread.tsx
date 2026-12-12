@@ -2,8 +2,9 @@
 
 import { Fragment, type ReactNode, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { toast } from "sonner";
 import { ArrowDown, ArrowLeft, Bot, UserRound } from "lucide-react";
-import type { WhatsAppConversationDetail } from "@react-menu/contracts";
+import type { WhatsAppConversationDetail, WhatsAppConversationMessage } from "@react-menu/contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -19,10 +20,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
+import { useRetryConversationMessageMutation } from "@/redux/features/conversations/conversationsApi";
+import { getErrorMessage } from "@/utils/get-error-message";
 import { ConversationAvatar } from "./conversation-avatar";
 import { dayLabel, dayOf } from "./chat-time";
 import { ImageViewer, type ViewedImage } from "./image-viewer";
 import { MessageBubble, TypingBubble } from "./message-bubble";
+import { useAppSelector } from "@/redux/hooks";
 import { ReplyComposer } from "./reply-composer";
 
 /**
@@ -35,12 +39,39 @@ export function ChatWallpaper({ className }: { className?: string }) {
   return (
     <div aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-hidden bg-[#efeae2] dark:bg-[#0b141a]", className)}>
       <div className="absolute inset-0 bg-[radial-gradient(120%_60%_at_15%_0%,rgba(0,168,132,0.10),transparent_60%),radial-gradient(90%_55%_at_100%_100%,rgba(245,158,11,0.08),transparent_65%)] dark:bg-[radial-gradient(120%_60%_at_15%_0%,rgba(0,168,132,0.12),transparent_60%),radial-gradient(90%_55%_at_100%_100%,rgba(0,92,75,0.18),transparent_65%)]" />
-      <div className="absolute inset-0 bg-[#7c6a4f]/[0.12] mask-[url(/conversas/doodles.svg)] mask-size-[300px] mask-repeat dark:bg-white/[0.045]" />
+      <div className="absolute inset-0 bg-[#7c6a4f]/[0.12] mask-[url(/conversas/doodles.svg)] mask-size-[308px] mask-repeat dark:bg-white/[0.045]" />
     </div>
   );
 }
 
 /** The open conversation: who it is, the timeline (newest at the bottom) and the reply box. */
+/**
+ * The messages as the thread draws them: the menu's pages sent one after
+ * the other (by the same author) join into one album, like WhatsApp's; the
+ * album stands for its last page (status, time).
+ */
+function albums(messages: WhatsAppConversationMessage[]) {
+  const out: {
+    message: WhatsAppConversationMessage;
+    pages: number[] | undefined;
+    previous: WhatsAppConversationMessage | undefined;
+  }[] = [];
+  for (const message of messages) {
+    const last = out.at(-1);
+    if (message.menuPage !== null && last?.pages && last.message.from === message.from) {
+      last.pages.push(message.menuPage);
+      last.message = message;
+      continue;
+    }
+    out.push({
+      message,
+      pages: message.menuPage !== null ? [message.menuPage] : undefined,
+      previous: last?.message,
+    });
+  }
+  return out;
+}
+
 export function ConversationThread({
   storeId,
   conversation,
@@ -69,6 +100,9 @@ export function ConversationThread({
   const now = useNow(60_000);
   const reduceMotion = useReducedMotion();
   const [image, setImage] = useState<ViewedImage | null>(null);
+  const [retry] = useRetryConversationMessageMutation();
+  // Replies written here showed at once (optimistic): the author's own aren't new when the API's copy comes.
+  const me = useAppSelector((state) => state.auth.user?.name ?? "Você");
   // Messages already there when the conversation opened don't animate in (one thread per conversation: keyed by id).
   const [known, setKnown] = useState<ReadonlySet<string> | null>(null);
   if (conversation && !known) setKnown(new Set(conversation.messages.map((message) => message.id)));
@@ -139,11 +173,15 @@ export function ConversationThread({
                 aria-label="Mensagens"
                 className="mx-auto w-full max-w-3xl gap-0 px-3 pt-2 pb-4 sm:px-6 sm:pr-16 xl:pr-6"
               >
-                {conversation.messages.map((message, index) => {
-                  const previous = conversation.messages[index - 1];
+                {albums(conversation.messages).map(({ message, pages, previous }) => {
                   const newDay = hydrated && (!previous || dayOf(previous.at) !== dayOf(message.at));
                   const first = !previous || newDay || previous.from !== message.from;
-                  const fresh = Boolean(known) && !known?.has(message.id);
+                  // New ones spring in, once: a reply from this panel did as its optimistic
+                  // bubble, so the API's copy (another id, with the ticks) takes its place quietly.
+                  const fresh =
+                    Boolean(known) &&
+                    !known?.has(message.id) &&
+                    (message.from !== "staff" || message.id.startsWith("local-") || message.author !== me);
                   return (
                     <Fragment key={message.id}>
                       {newDay && (
@@ -162,10 +200,21 @@ export function ConversationThread({
                         >
                           <MessageBubble
                             message={message}
+                            pages={pages}
                             menuImageUrl={conversation.menuImageUrl}
                             hydrated={hydrated}
                             first={first}
                             onOpenImage={setImage}
+                            onRetry={
+                              message.error && (!hydrated || windowOpen)
+                                ? () =>
+                                    void retry({ storeId, id: conversation.id, messageId: message.id })
+                                        .unwrap()
+                                        .catch((error: unknown) =>
+                                          toast.error(getErrorMessage(error, "Não consegui enviar de novo."))
+                                        )
+                                : undefined
+                            }
                           />
                         </motion.div>
                       </MessageScrollerItem>
