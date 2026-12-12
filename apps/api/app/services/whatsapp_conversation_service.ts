@@ -16,7 +16,8 @@ import type {
 } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
-import { formatPhone, maskPhone } from '#helpers/phone'
+import db from '@adonisjs/lucid/services/db'
+import { formatPhone, maskPhone, phoneFromWaId } from '#helpers/phone'
 import { broadcastStoreEvent } from '#helpers/realtime'
 import type Store from '#models/store'
 import type User from '#models/user'
@@ -24,6 +25,7 @@ import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conversation'
 import WhatsAppMessage, { MessageKind, MessageStatus } from '#models/whatsapp_message'
 import { sendFailure } from '#whatsapp/errors'
+import type { EchoMessage } from '#whatsapp/webhook'
 import CustomerRepository from '#repositories/customer_repository'
 import OrderRepository from '#repositories/order_repository'
 import WhatsAppBotUsageRepository from '#repositories/whatsapp_bot_usage_repository'
@@ -36,6 +38,7 @@ import env from '#start/env'
 import AssistantModels from '#assistant/models'
 import { usageCost } from '#assistant/pricing'
 import { CartError, unitsIn } from '#attendant/cart'
+import { DELETED_TEXT, echoAction } from '#attendant/echo'
 import { menuMessage, type Reply, type StoreFacts } from '#attendant/replies'
 import Transcriber from '#attendant/transcriber'
 import {
@@ -593,6 +596,13 @@ export default class WhatsAppConversationService {
     const conversation = await this.conversations.findInStore(store.id, id)
     const row = await this.conversations.replyInConversationInStore(store.id, id, messageId)
     if (!row) throw new AppException('Mensagem não encontrada.', 404, 'E_NOT_FOUND')
+    if (row.kind === MessageKind.PHONE_REPLY) {
+      throw new AppException(
+        'Essa mensagem foi enviada pelo celular da loja: reenvie por lá.',
+        409,
+        'E_SENT_FROM_PHONE'
+      )
+    }
     if (row.status === MessageStatus.FAILED || row.status === MessageStatus.SKIPPED) {
       // An old one would arrive out of context (a cart's buttons, a menu Meta no longer keeps).
       if (row.createdAt < DateTime.now().minus({ hours: RETRY_HOURS })) {
@@ -621,6 +631,66 @@ export default class WhatsAppConversationService {
     }
     const now = await this.conversations.replyInConversationInStore(store.id, id, messageId)
     return await this.#present(now!)
+  }
+
+  /**
+   * A message the store sent from the WhatsApp Business app on its phone
+   * (coexistence's `smb_message_echoes`): kept in the customer's
+   * conversation as the team's, once per wamid, and the bot steps aside as
+   * for a reply from the panel. Only where the customer wrote before (a
+   * conversation exists): the inbox lists who talks to the store. An edit
+   * or a deletion changes the message it names.
+   */
+  async echo(account: WhatsAppAccount, echo: EchoMessage) {
+    const storeId = account.storeId
+    const what = echoAction(echo)
+    if (what.action === 'ignore') return
+    if (what.action !== 'new') {
+      const row = await this.conversations.echoByWamidInStore(storeId, what.original)
+      if (!row) return
+      const body = what.action === 'edit' ? what.text : DELETED_TEXT
+      row.content = { type: 'text', body }
+      await row.save()
+      if (row.conversationId) {
+        changed({ storeId, id: row.conversationId })
+      }
+      return
+    }
+
+    const phone = echo.to ? phoneFromWaId(echo.to) : null
+    if (!phone) return
+    const found = await this.conversations.findByPhoneInStore(storeId, phone)
+    if (!found) return
+    const seconds = Number(echo.timestamp)
+    const at =
+      Number.isFinite(seconds) && seconds > 0 ? DateTime.fromSeconds(seconds) : DateTime.now()
+    const created = await this.conversations.insertEchoInStore(storeId, {
+      conversationId: found.id,
+      wamid: echo.id,
+      to: echo.to!,
+      text: what.text,
+      at,
+    })
+    if (!created) return
+
+    const conversation = await db.transaction(async (trx) => {
+      const locked = await this.conversations.lockByPhoneInStore(trx, storeId, phone)
+      const now = DateTime.now()
+      if (!locked.humanNow(now)) {
+        locked.state = ConversationState.HUMAN
+        locked.handoffReason = 'A loja respondeu pelo celular.'
+      }
+      locked.humanUntil = now.plus({ hours: HUMAN_HOURS })
+      // Whoever answered on the phone read the conversation.
+      locked.seenAt = now
+      locked.lastText = what.text.slice(0, 300) || locked.lastText
+      locked.lastFrom = 'staff'
+      locked.lastAuthorId = null
+      locked.lastMessageAt = now
+      await locked.useTransaction(trx).save()
+      return locked
+    })
+    changed(conversation)
   }
 
   /** A person takes it: the bot keeps quiet for a while. Repeating it is harmless. */
@@ -696,7 +766,7 @@ function staffKey(conversationId: string, key: string | null) {
 }
 
 /** After the commit: the conversation's screens read it again (a hint). */
-function changed(conversation: WhatsAppConversation) {
+function changed(conversation: Pick<WhatsAppConversation, 'storeId' | 'id'>) {
   broadcastStoreEvent({
     type: 'conversation.changed',
     storeId: conversation.storeId,

@@ -9,8 +9,8 @@ import WhatsAppInboundMessage, {
 } from '#models/whatsapp_inbound_message'
 import WhatsAppMessage, {
   CONVERSATION_KINDS,
+  MessageKind,
   MessageStatus,
-  type MessageKind,
 } from '#models/whatsapp_message'
 
 /** Whether an update or delete touched a row (pg answers a count, or the rows). */
@@ -116,6 +116,52 @@ export default class WhatsAppConversationRepository {
   /** A new message of the customer arrived now (unread from here on). */
   async receivedInStore(storeId: string, id: string) {
     await WhatsAppConversation.query().where({ id, storeId }).update({ lastReceivedAt: new Date() })
+  }
+
+  /** The store and phone's conversation, if the customer ever wrote. */
+  async findByPhoneInStore(storeId: string, phone: string) {
+    return await WhatsAppConversation.query().where({ storeId, phone }).first()
+  }
+
+  /**
+   * A message the store sent from its phone (coexistence's echo), once per
+   * wamid: false when it was there already (Meta delivering it again) or
+   * the wamid is one of ours.
+   */
+  async insertEchoInStore(
+    storeId: string,
+    input: { conversationId: string; wamid: string; to: string; text: string; at: DateTime }
+  ) {
+    const ours = await WhatsAppMessage.query().where({ storeId, wamid: input.wamid }).first()
+    if (ours) return false
+    const [row] = await db
+      .knexQuery()
+      .table('whatsapp_messages')
+      .insert({
+        store_id: storeId,
+        conversation_id: input.conversationId,
+        kind: MessageKind.PHONE_REPLY,
+        dedup_key: `echo:${input.wamid}`,
+        to: input.to,
+        content: JSON.stringify({ type: 'text', body: input.text }),
+        wamid: input.wamid,
+        status: MessageStatus.SENT,
+        sent_at: input.at.toJSDate(),
+        // In the thread by arrival, like the customer's (Meta's time is in whole seconds).
+        created_at: new Date(),
+        updated_at: new Date(),
+      })
+      .onConflict('dedup_key')
+      .ignore()
+      .returning('id')
+    return Boolean(row)
+  }
+
+  /** A message sent from the store's phone, by its wamid (an edit or deletion names it). */
+  async echoByWamidInStore(storeId: string, wamid: string) {
+    return await WhatsAppMessage.query()
+      .where({ storeId, wamid, kind: MessageKind.PHONE_REPLY })
+      .first()
   }
 
   /** The store and phone's conversation, locked for the transaction. */

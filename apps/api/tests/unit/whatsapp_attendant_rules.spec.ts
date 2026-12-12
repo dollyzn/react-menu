@@ -32,6 +32,7 @@ import {
   replyPreview,
   storeStatus,
 } from '#attendant/inbound'
+import { DELETED_TEXT, echoAction, echoText } from '#attendant/echo'
 import {
   inboundMessage,
   noticeQuote,
@@ -344,6 +345,7 @@ test.group('WhatsApp copilot (pure)', () => {
   }) => {
     const base = {
       author: null,
+      fromPhone: false,
       text: '',
       audio: false,
       tapped: false,
@@ -446,6 +448,7 @@ test.group('WhatsApp copilot (pure)', () => {
   }) => {
     const base = {
       author: null,
+      fromPhone: false,
       text: '',
       audio: false,
       tapped: false,
@@ -738,5 +741,55 @@ test.group('WhatsApp Conversas: the messages as the panel shows them (pure)', ()
     assert.isNull(byId.get('in-1'))
     assert.deepEqual(quotePreview(shown[0], null).text, 'tem queijo?')
     assert.equal(noticeQuote('login_reply').text, '🔑 Acesso pelo WhatsApp')
+  })
+})
+
+test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
+  test('an echo reads as text, a file by its caption or kind', ({ assert }) => {
+    assert.equal(echoText({ type: 'text', text: { body: 'Oi!' } }), 'Oi!')
+    assert.equal(echoText({ type: 'image', image: { caption: ' Olha ' } }), '📷 Olha')
+    assert.equal(echoText({ type: 'image', image: {} }), '📷 Foto')
+    assert.equal(echoText({ type: 'video' }), '🎥 Vídeo')
+    assert.equal(echoText({ type: 'audio', audio: { voice: true } }), '🎤 Áudio')
+    assert.equal(
+      echoText({ type: 'document', document: { filename: 'cardapio.pdf', caption: 'Segue' } }),
+      '📄 cardapio.pdf\nSegue'
+    )
+    assert.equal(echoText({ type: 'document' }), '📄 Documento')
+    assert.equal(echoText({ type: 'location', location: { name: 'Loja' } }), '📍 Loja')
+    assert.equal(
+      echoText({ type: 'contacts', contacts: [{ name: { formatted_name: 'Ana' } }] }),
+      '👤 Ana'
+    )
+    assert.equal(echoText({ type: 'novidade' }), 'Mensagem enviada pelo celular')
+    assert.lengthOf(echoText({ type: 'text', text: { body: 'a'.repeat(5000) } }), 4096)
+  })
+
+  test('new messages, edits and deletions; reactions and incomplete ones are left out', ({
+    assert,
+  }) => {
+    const base = { id: 'w1', timestamp: '1', to: '5511987654321' }
+    assert.deepEqual(echoAction({ ...base, type: 'text', text: { body: 'Oi' } }), {
+      action: 'new',
+      text: 'Oi',
+    })
+    assert.deepEqual(
+      echoAction({
+        ...base,
+        type: 'edit',
+        edit: { original_message_id: 'w0', message: { type: 'text', text: { body: 'Olá' } } },
+      }),
+      { action: 'edit', original: 'w0', text: 'Olá' }
+    )
+    assert.deepEqual(
+      echoAction({ ...base, type: 'revoke', revoke: { original_message_id: 'w0' } }),
+      { action: 'revoke', original: 'w0' }
+    )
+    assert.equal(DELETED_TEXT, '🚫 Mensagem apagada')
+    assert.deepEqual(echoAction({ ...base, type: 'reaction' }), { action: 'ignore' })
+    assert.deepEqual(echoAction({ ...base, type: 'revoke' }), { action: 'ignore' })
+    assert.deepEqual(echoAction({ ...base, type: 'edit', edit: { original_message_id: 'w0' } }), {
+      action: 'ignore',
+    })
   })
 })

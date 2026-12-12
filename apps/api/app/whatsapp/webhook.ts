@@ -49,16 +49,48 @@ export type StatusUpdate = {
   errors?: { code: number; title?: string; message?: string; error_data?: { details?: string } }[]
 }
 
+/** What an echo carries, by `type` (the key named after it). */
+export type EchoContent = {
+  type: string
+  text?: { body?: string }
+  image?: { id?: string; caption?: string }
+  video?: { id?: string; caption?: string }
+  audio?: { id?: string; voice?: boolean }
+  document?: { id?: string; caption?: string; filename?: string }
+  sticker?: { id?: string }
+  location?: { name?: string; address?: string }
+  contacts?: { name?: { formatted_name?: string } }[]
+}
+
+/**
+ * A message the store sent from the WhatsApp Business app on its phone
+ * (coexistence's `smb_message_echoes`): `to` the customer, `revoke` and
+ * `edit` name the message they change.
+ */
+export type EchoMessage = EchoContent & {
+  /** The store's number. */
+  from?: string
+  /** The customer's WhatsApp id; missing for username-only users. */
+  to?: string
+  to_user_id?: string
+  id: string
+  timestamp: string
+  revoke?: { original_message_id?: string }
+  edit?: { original_message_id?: string; message?: EchoContent }
+}
+
 export type MessagesValue = {
   messaging_product?: 'whatsapp'
   metadata?: { display_phone_number?: string; phone_number_id?: string }
   contacts?: { wa_id?: string; user_id?: string; profile?: { name?: string } }[]
   messages?: InboundMessage[]
   statuses?: StatusUpdate[]
+  /** `smb_message_echoes` (coexistence). */
+  message_echoes?: EchoMessage[]
   errors?: { code: number; title?: string; message?: string }[]
 }
 
-/** POST body of a WhatsApp Business Account webhook (only `messages` reaches the override). */
+/** POST body of a WhatsApp Business Account webhook (`messages` and the coexistence fields reach the override). */
 export type WebhookPayload = {
   object?: string
   entry?: {

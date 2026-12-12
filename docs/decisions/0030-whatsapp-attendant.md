@@ -298,3 +298,25 @@ review, for little more than a link to the menu gives.
   message on top of the reply ("Mensagem anterior" when it is older than
   the 80 listed) and goes to it on a click; Pipo reads `(respondendo a
   "…")`. The bot itself never quotes.
+
+
+## Addendum (2026-12-12): messages from the store's phone
+
+- **Echoes reach us after all.** With the app subscribed to
+  `smb_message_echoes` (App Dashboard > WhatsApp > Configuration), Meta
+  sends a coexistence number's echoes to the WABA's override too. What the
+  store writes in the WhatsApp Business app on its phone now joins the
+  customer's conversation in Conversas: a `whatsapp_messages` row of kind
+  `phone_reply` (never sent by us, status `sent` and then Meta's ticks),
+  once per wamid (`echo:<wamid>`), shown as the team's ("Celular da loja",
+  `fromPhone`). It pauses the bot for 12 hours like a reply from the panel
+  and marks the conversation seen. An `edit` changes the text of the
+  message it names, a `revoke` turns it into "Mensagem apagada"; reactions
+  are left out. Files go as their kind and caption ("📷 Olha o pastel"):
+  the bytes aren't downloaded (a later step, if the team asks). Only
+  conversations that exist get them (the customer wrote first): the inbox
+  lists who talks to the store, not every contact of the phone. The panel
+  never sends such a message again (409 `E_SENT_FROM_PHONE`).
+- The "Hand-over without echoes" point above still holds for numbers
+  whose app isn't subscribed: the bot then can't see the phone's answers.
+

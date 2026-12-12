@@ -4,13 +4,15 @@ import WhatsAppAccount from '#models/whatsapp_account'
 import CustomerLoginService from '#services/customer_login_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
 import WhatsAppAttendantService from '#services/whatsapp_attendant_service'
+import WhatsAppConversationService from '#services/whatsapp_conversation_service'
 import type { InboundMessage, WebhookPayload } from '#whatsapp/webhook'
 
 /**
- * Coexistence topics: `history` and `smb_app_state_sync` report the sync,
- * `smb_message_echoes` are messages the store sent from the app.
+ * Coexistence topics that report the app's sync (logged only);
+ * `smb_message_echoes`, the messages the store sent from the app, go to
+ * Conversas.
  */
-const COEXISTENCE_FIELDS = new Set(['history', 'smb_app_state_sync', 'smb_message_echoes'])
+const SYNC_FIELDS = new Set(['history', 'smb_app_state_sync'])
 
 /** The text a customer sent (a typed message, or a button's label). */
 function textOf(message: InboundMessage) {
@@ -20,8 +22,10 @@ function textOf(message: InboundMessage) {
 }
 
 /**
- * What reaches our override callback (ADR 0025): only the `messages` field
- * (template and account events go to the app's default callback). Statuses
+ * What reaches our override callback (ADR 0025): the `messages` field and
+ * the coexistence ones (template and account events go to the app's
+ * default callback). Messages the store sent from the WhatsApp Business
+ * app (`smb_message_echoes`) join the customer's conversation. Statuses
  * update the messages we sent; inbound messages may carry a login code,
  * else they go to the store's attendant when it has one (ADR 0030).
  * Every item is handled on its own (one failure never drops the rest); if
@@ -34,7 +38,8 @@ export default class WhatsAppWebhookService {
   constructor(
     private messages: WhatsAppMessageService,
     private login: CustomerLoginService,
-    private attendant: WhatsAppAttendantService
+    private attendant: WhatsAppAttendantService,
+    private conversations: WhatsAppConversationService
   ) {}
 
   #failed = false
@@ -45,21 +50,26 @@ export default class WhatsAppWebhookService {
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
         if (!change.value) continue
-        // Coexistence fields (Messaging account topics, when they reach us):
-        // nothing to act on yet, logged so a sync can be followed in Grafana.
-        if (COEXISTENCE_FIELDS.has(change.field ?? '')) {
+        // The app's sync: nothing to act on, logged so it can be followed in Grafana.
+        if (SYNC_FIELDS.has(change.field ?? '')) {
           logger.info(
             { field: change.field, wabaId: entry.id, errors: change.value.errors },
             'WhatsApp coexistence webhook'
           )
           continue
         }
-        if (change.field !== 'messages') continue
+        if (change.field !== 'messages' && change.field !== 'smb_message_echoes') continue
         const phoneNumberId = change.value.metadata?.phone_number_id
         if (!phoneNumberId) continue
         // Another product's number on the same app: not ours.
         const account = await WhatsAppAccount.findBy('phoneNumberId', phoneNumberId)
         if (!account) continue
+
+        for (const echo of change.value.message_echoes ?? []) {
+          await this.safely('message sent from the phone', account, () =>
+            this.conversations.echo(account, echo)
+          )
+        }
 
         for (const status of change.value.statuses ?? []) {
           await this.safely('status', account, () => this.messages.applyStatus(account, status))

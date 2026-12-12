@@ -896,6 +896,136 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(await count(WhatsAppMessage.query().where('kind', 'staff_reply')), 2)
   })
 
+  test('messages the store sends from its phone (coexistence) join the conversation and pause the bot', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const cashier = await createStaff({ name: 'Bia' })
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    await customerSays(client, account, says('oi'))
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    const url = `/api/v1/stores/${store.id}/conversations/${conversation.id}`
+
+    /** Echoes of the WhatsApp Business app reaching the webhook. */
+    async function phoneSends(...echoes: Record<string, unknown>[]) {
+      const { payload, signature } = webhookBody(
+        account.phoneNumberId,
+        {
+          contacts: [{ wa_id: FROM }],
+          message_echoes: echoes.map((echo) => ({
+            from: '551133334444',
+            to: FROM,
+            timestamp: String(Math.floor(Date.now() / 1000)),
+            ...echo,
+          })),
+        },
+        'smb_message_echoes'
+      )
+      const response = await client
+        .post('/api/v1/webhooks/whatsapp')
+        .header('x-hub-signature-256', signature)
+        .json(payload)
+      response.assertStatus(200)
+    }
+
+    const before = meta.graph.sent.length
+    await phoneSends({ id: 'wamid.PHONE1', type: 'text', text: { body: 'Oi Ana, já te atendo!' } })
+    // Delivered again by Meta: kept once.
+    await phoneSends({ id: 'wamid.PHONE1', type: 'text', text: { body: 'Oi Ana, já te atendo!' } })
+    // Nothing goes out from us.
+    assert.equal(meta.graph.sent.length, before)
+    assert.equal(await count(WhatsAppMessage.query().where('kind', 'phone_reply')), 1)
+
+    let detail = await client.get(url).loginAs(cashier)
+    let last = detail.body().data.messages.at(-1)
+    assert.deepInclude(last, {
+      from: 'staff',
+      author: 'Celular da loja',
+      fromPhone: true,
+      text: 'Oi Ana, já te atendo!',
+      status: 'sent',
+    })
+    // The inbox shows it as the team's, and the store read the conversation.
+    const list = await client.get(`/api/v1/stores/${store.id}/conversations`).loginAs(cashier)
+    assert.deepInclude(list.body().data[0], {
+      lastFrom: 'staff',
+      lastAuthorId: null,
+      lastText: 'Oi Ana, já te atendo!',
+      unread: false,
+      state: 'human',
+    })
+
+    // Meta's ticks reach it like ours.
+    const status = webhookBody(account.phoneNumberId, {
+      statuses: [
+        {
+          id: 'wamid.PHONE1',
+          status: 'read',
+          timestamp: String(Math.floor(Date.now() / 1000)),
+          recipient_id: FROM,
+        },
+      ],
+    })
+    await client
+      .post('/api/v1/webhooks/whatsapp')
+      .header('x-hub-signature-256', status.signature)
+      .json(status.payload)
+
+    // The bot keeps quiet while the store talks from the phone.
+    const quiet = await customerSays(client, account, says('quero um pastel'))
+    assert.lengthOf(quiet, 0)
+
+    // A photo by its caption; an edit and a deletion change the message they name.
+    await phoneSends(
+      { id: 'wamid.PHONE2', type: 'image', image: { id: 'media-1', caption: 'Olha o pastel' } },
+      {
+        id: 'wamid.PHONE3',
+        type: 'edit',
+        edit: {
+          original_message_id: 'wamid.PHONE1',
+          message: { type: 'text', text: { body: 'Oi Ana! Já te atendo.' } },
+        },
+      },
+      { id: 'wamid.PHONE4', type: 'reaction', reaction: { emoji: '👍' } }
+    )
+    detail = await client.get(url).loginAs(cashier)
+    const phone = detail.body().data.messages.filter((message: any) => message.fromPhone)
+    assert.deepEqual(
+      phone.map((message: any) => [message.text, message.status]),
+      [
+        ['Oi Ana! Já te atendo.', 'read'],
+        ['📷 Olha o pastel', 'sent'],
+      ]
+    )
+    await phoneSends({
+      id: 'wamid.PHONE5',
+      type: 'revoke',
+      revoke: { original_message_id: 'wamid.PHONE2' },
+    })
+    detail = await client.get(url).loginAs(cashier)
+    last = detail.body().data.messages.at(-1)
+    assert.equal(last.text, '🚫 Mensagem apagada')
+
+    // It isn't sent again from the panel.
+    const row = await WhatsAppMessage.findByOrFail('wamid', 'wamid.PHONE2')
+    row.status = 'failed'
+    await row.save()
+    const retry = await client.post(`${url}/messages/${row.id}/retry`).loginAs(cashier)
+    retry.assertStatus(409)
+    assert.equal(retry.body().code, 'E_SENT_FROM_PHONE')
+
+    // Someone who never wrote to the store: no conversation is started.
+    await phoneSends({
+      id: 'wamid.PHONE6',
+      to: '5511912345678',
+      type: 'text',
+      text: { body: 'Promoção hoje!' },
+    })
+    assert.equal(await count(WhatsAppConversation.query().where('storeId', store.id)), 1)
+    assert.isNull(await WhatsAppMessage.findBy('wamid', 'wamid.PHONE6'))
+  })
+
   test('audio: heard with the store’s key and answered like text; without a key, the customer is told', async ({
     client,
     assert,

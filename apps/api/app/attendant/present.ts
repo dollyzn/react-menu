@@ -115,6 +115,7 @@ export function inboundMessage(
     id: `in-${row.id}`,
     from: 'customer',
     author: null,
+    fromPhone: false,
     // An audio: its transcript (empty while it is heard); a photo: its caption.
     text: row.text ?? (media ? '' : 'Mensagem que o atendimento não lê'),
     audio: row.type === 'audio',
@@ -153,19 +154,24 @@ function sentFile(row: WhatsAppMessage, files: Set<string>, now: DateTime) {
   }
 }
 
+/** Who wrote a message sent from the WhatsApp Business app (coexistence). */
+export const PHONE_AUTHOR = 'Celular da loja'
+
 export function outboundMessage(
   row: WhatsAppMessage,
   files = new Set<string>(),
   now = DateTime.now()
 ): WhatsAppConversationMessage {
-  const staff = row.kind === MessageKind.STAFF_REPLY
+  const phone = row.kind === MessageKind.PHONE_REPLY
+  const staff = phone || row.kind === MessageKind.STAFF_REPLY
   const lost = row.status === MessageStatus.FAILED || row.status === MessageStatus.SKIPPED
   return {
     media: sentFile(row, files, now),
     error: lost ? sendFailure(row.errorCode, row.errorTitle) : null,
     id: `out-${row.id}`,
     from: staff ? 'staff' : 'bot',
-    author: staff ? (row.sentBy?.name ?? 'Equipe') : null,
+    author: phone ? PHONE_AUTHOR : staff ? (row.sentBy?.name ?? 'Equipe') : null,
+    fromPhone: phone,
     ...replyParts(row.content),
     audio: false,
     tapped: false,

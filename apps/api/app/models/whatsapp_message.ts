@@ -70,11 +70,20 @@ export const MessageKind = {
   CHAT_REPLY: 'chat_reply',
   /** A person of the store answering from the panel's Conversas. */
   STAFF_REPLY: 'staff_reply',
+  /**
+   * The store wrote from the WhatsApp Business app on its phone
+   * (coexistence's echoes): recorded, never sent by us.
+   */
+  PHONE_REPLY: 'phone_reply',
 } as const
 export type MessageKind = (typeof MessageKind)[keyof typeof MessageKind]
 
 /** Messages of a conversation (ADR 0030): Conversas shows them, the tab's log doesn't. */
-export const CONVERSATION_KINDS: MessageKind[] = [MessageKind.CHAT_REPLY, MessageKind.STAFF_REPLY]
+export const CONVERSATION_KINDS: MessageKind[] = [
+  MessageKind.CHAT_REPLY,
+  MessageKind.STAFF_REPLY,
+  MessageKind.PHONE_REPLY,
+]
 
 /**
  * queued → sent → delivered → read, or failed; skipped: never sent (the
