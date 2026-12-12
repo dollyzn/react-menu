@@ -70,18 +70,14 @@ export const conversationsApi = baseApi.injectEndpoints({
               status: "queued" as const,
               at,
             };
-            // The menu goes as one message: a carousel of its pages (as many as now), or
-            // its one page on top of the card.
-            const pages = Math.min(draft.menuPageCount ?? 0, 10);
-            const menu = "menu" in input;
+            // The menu: drawn as it goes (the detail's `menuPreview`: its text, the carousel or the card).
             draft.messages.push({
               ...base,
               id: `local-${key}`,
-              text: "text" in input ? input.text : "📋 *Cardápio*\nItens e preços de agora.",
-              link: menu && pages < 2 ? { label: "Abrir cardápio", url: "#" } : null,
-              menuImage: menu && pages === 1,
+              ...("menu" in input
+                ? draft.menuPreview
+                : { text: input.text, link: null, menuImage: false, menuCards: null }),
               menuPage: null,
-              menuCards: menu && pages >= 2 ? { pages, label: "Ver cardápio", url: "#" } : null,
             });
             draft.state = "human";
           })

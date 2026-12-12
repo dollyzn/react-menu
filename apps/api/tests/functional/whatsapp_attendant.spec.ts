@@ -282,7 +282,13 @@ test.group('WhatsApp attendant', (group) => {
 
     const detail = await client.get(url).loginAs(cashier)
     const data = detail.body().data
-    assert.equal(data.menuPageCount, 10)
+    // The panel's optimistic bubble is what goes.
+    assert.deepEqual(data.menuPreview, {
+      text: sent.body().data.text,
+      link: null,
+      menuImage: false,
+      menuCards: sent.body().data.menuCards,
+    })
     assert.lengthOf(
       data.messages.filter((message: any) => message.menuCards?.pages === 10),
       2

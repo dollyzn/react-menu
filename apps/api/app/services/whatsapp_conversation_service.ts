@@ -41,7 +41,7 @@ import env from '#start/env'
 import AssistantModels from '#assistant/models'
 import { usageCost } from '#assistant/pricing'
 import { CartError, unitsIn } from '#attendant/cart'
-import { menuMessage, type Reply } from '#attendant/replies'
+import { menuMessage, type Reply, type StoreFacts } from '#attendant/replies'
 import Transcriber from '#attendant/transcriber'
 import {
   cleanCopilot,
@@ -252,6 +252,14 @@ export default class WhatsAppConversationService {
     return { data: rows.map((row) => this.summary(row)), meta: counts }
   }
 
+  /** What "Enviar cardápio" sends now, as the thread draws it: the optimistic bubble. */
+  #menuPreview(facts: StoreFacts, account: WhatsAppAccount | null) {
+    const { text, link, menuImage, menuCards } = replyParts(
+      menuMessage(facts, false, account?.menuImagePages ?? null)
+    )
+    return { text, link, menuImage, menuCards }
+  }
+
   async detail(store: Store, id: string): Promise<WhatsAppConversationDetail> {
     const conversation = await this.conversations.findInStore(store.id, id)
     const { inbound, outbound } = await this.conversations.messagesInStore(store.id, conversation)
@@ -284,7 +292,7 @@ export default class WhatsAppConversationService {
       chatLink: `https://wa.me/${conversation.waId}`,
       typing: Boolean(conversation.busyUntil && conversation.busyUntil > DateTime.now()),
       menuImageUrl: this.menuImageUrl(store),
-      menuPageCount: account?.menuImagePages?.length ?? null,
+      menuPreview: this.#menuPreview(await this.attendant.storeFacts(store), account),
       cart: await this.#cart(store, conversation),
       orders: orders.map((order) => ({
         id: order.id,

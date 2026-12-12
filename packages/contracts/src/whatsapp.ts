@@ -337,8 +337,8 @@ export type WhatsAppConversationDetail = WhatsAppConversationSummary & {
   typing: boolean;
   /** The picture the bot sends as the menu. */
   menuImageUrl: string;
-  /** How many pages the menu goes in now, up to 10 (null: not uploaded yet): the optimistic carousel's size. */
-  menuPageCount: number | null;
+  /** What "Enviar cardápio" sends now (its text, the carousel or the card): the optimistic bubble. */
+  menuPreview: Pick<WhatsAppConversationMessage, 'text' | 'link' | 'menuImage' | 'menuCards'>;
   /** The order being built here; null when empty. */
   cart: WhatsAppConversationCart | null;
   /** The phone's latest orders at the store. */
