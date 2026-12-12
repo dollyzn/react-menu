@@ -166,6 +166,8 @@ export function ReplyComposer({
   const send = async (input: { text: string } | { menu: true }) => {
     const key = randomId();
     if ("menu" in input) {
+      // The menu goes as it is, answering nothing: an open quote would wait for the next text.
+      onQuoting(null);
       try {
         await reply({ storeId, id: conversationId, input, key, author }).unwrap();
       } catch (error) {

@@ -224,25 +224,35 @@ function outboundMessage(
 }
 
 /** Who quotes which message (panel ids): the team's from the content, the customer's by wamid. */
+type Quoted = { id: string } | { wamid: string }
+
 function quotesOf(inbound: WhatsAppInboundMessage[], outbound: WhatsAppMessage[]) {
   const byWamid = new Map<string, string>()
   for (const row of inbound) byWamid.set(row.wamid, `in-${row.id}`)
   for (const row of outbound) if (row.wamid) byWamid.set(row.wamid, `out-${row.id}`)
-  const quotes = new Map<string, string | null>()
+  const quotes = new Map<string, Quoted>()
   for (const row of inbound) {
-    if (row.replyToWamid) quotes.set(`in-${row.id}`, byWamid.get(row.replyToWamid) ?? null)
+    if (!row.replyToWamid) continue
+    const id = byWamid.get(row.replyToWamid)
+    quotes.set(`in-${row.id}`, id ? { id } : { wamid: row.replyToWamid })
   }
   for (const row of outbound) {
     const content = row.content
     if ((content.type === 'text' || content.type === 'media') && content.replyTo) {
-      quotes.set(`out-${row.id}`, content.replyTo.id)
+      quotes.set(`out-${row.id}`, { id: content.replyTo.id })
     }
   }
   return quotes
 }
 
+/** A quoted message of ours that isn't a conversation's (an order notice, the login), by kind. */
+function noticeQuote(kind: MessageKind) {
+  const text = kind.startsWith('login_') ? '🔑 Acesso pelo WhatsApp' : '🔔 Aviso do pedido'
+  return { id: null, from: 'bot' as const, author: null, text }
+}
+
 /** What a quoted message shows on top of its reply: who and a piece of it. */
-function quotePreview(message: WhatsAppConversationMessage) {
+function quotePreview(message: WhatsAppConversationMessage, customer: string | null) {
   const text =
     message.text ||
     (message.media?.kind === 'audio'
@@ -254,20 +264,37 @@ function quotePreview(message: WhatsAppConversationMessage) {
           : message.menuCards || message.menuPage
             ? '📋 Cardápio'
             : 'Mensagem')
-  return { id: message.id, from: message.from, author: message.author, text: text.slice(0, 160) }
+  return {
+    id: message.id,
+    from: message.from,
+    author: message.from === 'customer' ? customer : message.author,
+    text: text.slice(0, 160),
+  }
 }
 
-/** Each reply with the message it quotes (one not listed any more: "Mensagem anterior"). */
-function withQuotes(messages: WhatsAppConversationMessage[], quotes: Map<string, string | null>) {
+/**
+ * Each reply with the message it quotes: an order notice or the login by
+ * kind, one not listed any more "Mensagem anterior".
+ */
+function withQuotes(
+  messages: WhatsAppConversationMessage[],
+  quotes: Map<string, Quoted>,
+  notices: Map<string, MessageKind>,
+  customer: string | null
+) {
   const byId = new Map(messages.map((message) => [message.id, message]))
   return messages.map((message) => {
-    if (!quotes.has(message.id)) return message
-    const quoted = byId.get(quotes.get(message.id) ?? '')
+    const ref = quotes.get(message.id)
+    if (!ref) return message
+    const quoted = 'id' in ref ? byId.get(ref.id) : undefined
+    const notice = 'wamid' in ref ? notices.get(ref.wamid) : undefined
     return {
       ...message,
       replyTo: quoted
-        ? quotePreview(quoted)
-        : { id: null, from: null, author: null, text: 'Mensagem anterior' },
+        ? quotePreview(quoted, customer)
+        : notice
+          ? noticeQuote(notice)
+          : { id: null, from: null, author: null, text: 'Mensagem anterior' },
     }
   })
 }
@@ -340,6 +367,11 @@ export default class WhatsAppConversationService {
     )
     const canHear = Boolean(this.transcriber.providerFor(store))
     const now = DateTime.now()
+    const quotes = quotesOf(inbound, outbound)
+    const notices = await this.conversations.noticeKindsInStore(
+      store.id,
+      [...quotes.values()].flatMap((ref) => ('wamid' in ref ? [ref.wamid] : []))
+    )
     const messages = withQuotes(
       [
         ...inbound.map((row) => inboundMessage(row, kept, canHear, now)),
@@ -347,7 +379,9 @@ export default class WhatsAppConversationService {
       ]
         .sort((a, b) => a.at.localeCompare(b.at))
         .slice(-80),
-      quotesOf(inbound, outbound)
+      quotes,
+      notices,
+      conversation.profileName
     )
     const account = await WhatsAppAccount.findBy('storeId', store.id)
     const orders = await this.orders.findByCustomersInStore(
@@ -405,7 +439,6 @@ export default class WhatsAppConversationService {
     return file
   }
 
-  /** One of ours as the panel shows it, its file looked up. */
   /** The message a reply quotes, in this conversation; 422 when it isn't one Meta knows. */
   async #quote(store: Store, conversation: WhatsAppConversation, ref: string | null) {
     if (!ref) return {}
@@ -420,6 +453,7 @@ export default class WhatsAppConversationService {
     return { replyTo: { wamid, id: ref } }
   }
 
+  /** One of ours as the panel shows it, its file looked up. */
   async #present(row: WhatsAppMessage) {
     const files =
       row.content.type === 'media'
@@ -603,6 +637,13 @@ export default class WhatsAppConversationService {
     input: { text?: string; menu?: boolean; replyTo?: string },
     key: string | null
   ): Promise<WhatsAppConversationMessage> {
+    if (input.menu && input.replyTo) {
+      throw new AppException(
+        'O cardápio vai sem responder a uma mensagem.',
+        422,
+        'E_REPLY_NOT_FOUND'
+      )
+    }
     const dedupKey = staffKey(id, key)
     const repeated = await this.conversations.replyByKey(store.id, dedupKey)
     if (repeated) {

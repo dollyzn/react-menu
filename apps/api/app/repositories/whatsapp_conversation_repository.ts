@@ -2,7 +2,7 @@ import db from '@adonisjs/lucid/services/db'
 import { containing } from '#helpers/like'
 import WhatsAppConversation from '#models/whatsapp_conversation'
 import WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
-import WhatsAppMessage, { CONVERSATION_KINDS } from '#models/whatsapp_message'
+import WhatsAppMessage, { CONVERSATION_KINDS, type MessageKind } from '#models/whatsapp_message'
 
 export type ConversationFilter = 'all' | 'human' | 'unread'
 
@@ -99,6 +99,17 @@ export default class WhatsAppConversationRepository {
       .whereNotNull('wamid')
       .first()
     return row?.wamid ?? null
+  }
+
+  /** The kinds of the store's other messages (order notices, the login) among these wamids. */
+  async noticeKindsInStore(storeId: string, wamids: string[]) {
+    if (wamids.length === 0) return new Map<string, MessageKind>()
+    const rows = await WhatsAppMessage.query()
+      .where({ storeId })
+      .whereIn('wamid', wamids)
+      .whereNotIn('kind', CONVERSATION_KINDS)
+      .select('wamid', 'kind')
+    return new Map(rows.map((row) => [row.wamid!, row.kind]))
   }
 
   /** A reply already sent with this key (the same request again). */

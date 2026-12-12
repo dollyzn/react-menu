@@ -91,7 +91,8 @@ export const messageAnchor = (id: string) => `mensagem-${id}`;
 
 /** Brings a quoted message into view and flashes it, like WhatsApp. */
 function goTo(id: string) {
-  const element = document.getElementById(messageAnchor(id));
+  // An album's other pages are marks inside its row.
+  const element = document.getElementById(messageAnchor(id))?.closest("[data-message]");
   if (!element) return;
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   element.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });

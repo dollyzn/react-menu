@@ -56,6 +56,8 @@ function albums(messages: WhatsAppConversationMessage[]) {
   const out: {
     message: WhatsAppConversationMessage;
     pages: number[] | undefined;
+    /** The album's other pages (a quote may name any of them). */
+    joined: string[];
     previous: WhatsAppConversationMessage | undefined;
   }[] = [];
   for (const message of messages) {
@@ -63,12 +65,14 @@ function albums(messages: WhatsAppConversationMessage[]) {
     const open = last?.pages && last.message.menuPage !== null && last.message.from === message.from;
     if (open && message.menuPage !== null && !message.error) {
       last.pages!.push(message.menuPage);
+      last.joined.push(last.message.id);
       last.message = message;
       continue;
     }
     out.push({
       message,
       pages: message.menuPage !== null && !message.error ? [message.menuPage] : undefined,
+      joined: [],
       previous: last?.message,
     });
   }
@@ -207,7 +211,7 @@ export function ConversationThread({
                 aria-label="Mensagens"
                 className="mx-auto w-full max-w-3xl gap-0 px-3 pt-2 pb-4 sm:px-6 sm:pr-16 xl:pr-6"
               >
-                {albums(conversation.messages).map(({ message, pages, previous }) => {
+                {albums(conversation.messages).map(({ message, pages, joined, previous }) => {
                   const newDay = hydrated && (!previous || dayOf(previous.at) !== dayOf(message.at));
                   const first = !previous || newDay || previous.from !== message.from;
                   // New ones spring in, once: a reply from this panel did as its optimistic
@@ -232,7 +236,11 @@ export function ConversationThread({
                           transition={{ type: "spring", stiffness: 420, damping: 32 }}
                           className="flex rounded-lg"
                           id={messageAnchor(message.id)}
+                          data-message
                         >
+                          {joined.map((id) => (
+                            <span key={id} id={messageAnchor(id)} hidden />
+                          ))}
                           <MessageBubble
                             message={message}
                             pages={pages}

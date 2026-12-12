@@ -645,7 +645,7 @@ test.group('WhatsApp attendant', (group) => {
     assert.deepEqual(ours.replyTo, {
       id: asked.id,
       from: 'customer',
-      author: null,
+      author: conversation.profileName,
       text: 'tem pastel de queijo?',
     })
 
@@ -672,6 +672,25 @@ test.group('WhatsApp attendant', (group) => {
       author: null,
       text: 'Mensagem anterior',
     })
+    // One quoting an order notice: named by its kind.
+    await WhatsAppMessage.create({
+      storeId: store.id,
+      kind: 'order_ready',
+      dedupKey: 'order:x:ready',
+      to: FROM,
+      wamid: 'wamid.READY',
+      content: { type: 'template', name: 'rm_pedido_pronto_v1', params: {} },
+      status: 'delivered',
+    })
+    await customerSays(client, account, {
+      ...says('já vou buscar'),
+      context: { from: FROM, id: 'wamid.READY' },
+    })
+    data = await detail()
+    assert.deepEqual(
+      data.messages.find((message: any) => message.text === 'já vou buscar').replyTo,
+      { id: null, from: 'bot', author: null, text: '🔔 Aviso do pedido' }
+    )
 
     // A photo answers a message too.
     const photo = await client
@@ -696,6 +715,12 @@ test.group('WhatsApp attendant', (group) => {
       refused.assertStatus(422)
       assert.equal(refused.body().code, 'E_REPLY_NOT_FOUND')
     }
+    const withMenu = await client
+      .post(`${url}/messages`)
+      .header('Idempotency-Key', randomUUID())
+      .json({ menu: true, replyTo: asked.id })
+      .loginAs(cashier)
+    withMenu.assertStatus(422)
     const malformed = await client
       .post(`${url}/messages`)
       .json({ text: 'Oi', replyTo: 'drop table' })
