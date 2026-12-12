@@ -10,6 +10,7 @@ import { plainWhatsApp } from "@/components/app/whatsapp/whatsapp-text";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Kbd } from "@/components/ui/kbd";
+import { useMessageScroller } from "@/components/ui/message-scroller";
 import { randomId } from "@/lib/idempotency";
 import { compressImage, ImageCompressError } from "@/lib/image-compress";
 import { cn } from "@/lib/utils";
@@ -163,11 +164,16 @@ export function ReplyComposer({
     }
   };
 
+  // Sending goes to the end and holds it, like WhatsApp: the bubble and the answers follow.
+  const { scrollToEnd } = useMessageScroller();
+  const follow = () => scrollToEnd({ behavior: "smooth" });
+
   const send = async (input: { text: string } | { menu: true }) => {
     const key = randomId();
     if ("menu" in input) {
       // The menu goes as it is, answering nothing: an open quote would wait for the next text.
       onQuoting(null);
+      follow();
       try {
         await reply({ storeId, id: conversationId, input, key, author }).unwrap();
       } catch (error) {
@@ -186,6 +192,7 @@ export function ReplyComposer({
       setText("");
       keepDraft("");
       onQuoting(null);
+      follow();
       try {
         await sendAttachment({
           storeId,
@@ -218,6 +225,7 @@ export function ReplyComposer({
     setText("");
     keepDraft("");
     onQuoting(null);
+    follow();
     try {
       await reply({
         storeId,

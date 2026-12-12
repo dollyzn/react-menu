@@ -156,4 +156,22 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   await expect(messages.getByText("Não deu para tocar este áudio")).toBeVisible();
   await expect(messages.getByRole("link", { name: "Baixar áudio" })).toHaveCount(0);
   await expect(page.locator("audio")).toHaveCount(0);
+
+  // Sending goes to the end and holds it, like WhatsApp, even read from the top.
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const thread = conversation.getByRole("region", { name: "Mensagens da conversa" });
+  const fromEnd = () => thread.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect.poll(() => thread.evaluate((el) => el.scrollHeight > el.clientHeight + 200)).toBe(true);
+  await thread.evaluate((el) => el.scrollTo({ top: 0 }));
+  await thread.hover();
+  await page.mouse.wheel(0, -200);
+  await expect.poll(fromEnd).toBeGreaterThan(200);
+  const field = conversation.getByRole("textbox", { name: "Resposta ao cliente" });
+  await field.fill("Até já!");
+  await field.press("Enter");
+  await expect(messages.getByText("Até já!")).toBeVisible();
+  await expect.poll(fromEnd).toBeLessThanOrEqual(24);
+  // A customer's message then comes in view on its own.
+  await inbound(page.request, store.slug, "obrigado");
+  await expect(messages.getByText("obrigado", { exact: true })).toBeInViewport();
 });

@@ -15,6 +15,7 @@ import {
   MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
+  useMessageScroller,
 } from "@/components/ui/message-scroller";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHydrated } from "@/hooks/use-hydrated";
@@ -77,6 +78,43 @@ function albums(messages: WhatsAppConversationMessage[]) {
     });
   }
   return out;
+}
+
+/** This close to the end (px) counts as at the end: new messages are followed. */
+const FOLLOW_EDGE = 24;
+
+const DOWN_KEYS = new Set(["ArrowDown", "PageDown", "End", " "]);
+
+/**
+ * The thread's viewport. The scroller lets go of the end on any wheel, touch
+ * or key, and holds it again only on a scroll that ends there: a wheel down
+ * already at the end scrolls nothing, so new messages weren't followed until
+ * the next scroll. Going down at the end holds it again at once.
+ */
+function FollowingViewport({ children }: { children: ReactNode }) {
+  const { scrollToEnd } = useMessageScroller();
+  const holdIfAtEnd = (viewport: HTMLElement) => {
+    // After the scroller's own handler (which let go) and the scroll itself.
+    requestAnimationFrame(() => {
+      if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= FOLLOW_EDGE) {
+        scrollToEnd({ behavior: "auto" });
+      }
+    });
+  };
+  return (
+    <MessageScrollerViewport
+      aria-label="Mensagens da conversa"
+      onWheel={(event) => {
+        if (event.deltaY > 0) holdIfAtEnd(event.currentTarget);
+      }}
+      onTouchEnd={(event) => holdIfAtEnd(event.currentTarget)}
+      onKeyDown={(event) => {
+        if (DOWN_KEYS.has(event.key)) holdIfAtEnd(event.currentTarget);
+      }}
+    >
+      {children}
+    </MessageScrollerViewport>
+  );
 }
 
 /** A message Meta knows (the customer's, or ours once sent) can be answered. */
@@ -201,11 +239,12 @@ export function ConversationThread({
         )}
       </header>
 
-      <div className="relative min-h-0 flex-1">
-        <ChatWallpaper />
-        <MessageScrollerProvider autoScroll>
+      {/* The field is inside too: sending goes to the end, like WhatsApp. */}
+      <MessageScrollerProvider autoScroll scrollEdgeThreshold={FOLLOW_EDGE}>
+        <div className="relative min-h-0 flex-1">
+          <ChatWallpaper />
           <MessageScroller>
-            <MessageScrollerViewport>
+            <FollowingViewport>
               <MessageScrollerContent
                 role="log"
                 aria-label="Mensagens"
@@ -284,7 +323,7 @@ export function ConversationThread({
                   )}
                 </AnimatePresence>
               </MessageScrollerContent>
-            </MessageScrollerViewport>
+            </FollowingViewport>
             <MessageScrollerButton
               size="icon"
               className="rounded-full shadow-md"
@@ -293,21 +332,21 @@ export function ConversationThread({
               <ArrowDown />
             </MessageScrollerButton>
           </MessageScroller>
-        </MessageScrollerProvider>
-        {rail && <div className="absolute top-3 right-3 z-20">{rail}</div>}
-      </div>
+          {rail && <div className="absolute top-3 right-3 z-20">{rail}</div>}
+        </div>
 
-      <ReplyComposer
-        storeId={storeId}
-        conversationId={conversation.id}
-        windowOpen={!hydrated || windowOpen}
-        botActive={!human}
-        text={draft}
-        onTextChange={onDraft}
-        focusSignal={focusSignal}
-        quoting={quoting}
-        onQuoting={setQuoting}
-      />
+        <ReplyComposer
+          storeId={storeId}
+          conversationId={conversation.id}
+          windowOpen={!hydrated || windowOpen}
+          botActive={!human}
+          text={draft}
+          onTextChange={onDraft}
+          focusSignal={focusSignal}
+          quoting={quoting}
+          onQuoting={setQuoting}
+        />
+      </MessageScrollerProvider>
 
       <ImageViewer image={image} onClose={() => setImage(null)} />
     </section>
