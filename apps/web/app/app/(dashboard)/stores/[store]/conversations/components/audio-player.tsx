@@ -1,70 +1,121 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { Pause, Play } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Download, Pause, Play } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const SPEEDS = [1, 1.5, 2] as const;
+type Speed = (typeof SPEEDS)[number];
 
 const clock = (seconds: number) => {
   if (!Number.isFinite(seconds)) return "0:00";
-  const whole = Math.max(0, Math.round(seconds));
+  const whole = Math.max(0, Math.floor(seconds));
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 };
 
+const speedLabel = (speed: Speed) => `${String(speed).replace(".", ",")}×`;
+
+/** One voice note at a time, as on the phone: starting one pauses the other. */
+let playingNow: HTMLAudioElement | null = null;
+
 /**
- * A customer's voice note, like WhatsApp plays it: play/pause, a bar to
- * jump around, the time and the speed (1×, 1,5×, 2×). The transcript goes
- * under it: it isn't always right, so the team can listen.
+ * A customer's voice note: play/pause, a bar to jump around, the time
+ * ("0:04 / 0:12"), the speed (1×, 1,5×, 2×) and the file. The audio is
+ * never in the page (`new Audio()`): extensions that put their own speed
+ * controls on every <audio> don't cover ours. The transcript goes under
+ * it: it isn't always right, so the team can listen.
  */
 export function AudioPlayer({ src }: { src: string }) {
-  const audio = useRef<HTMLAudioElement>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);
+  const [speed, setSpeed] = useState<Speed>(1);
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const element = new Audio();
+    element.preload = "metadata";
+    element.src = src;
+    audio.current = element;
+    // Recorded voice notes may report no length until they are read: Infinity then.
+    const length = () => setDuration(Number.isFinite(element.duration) ? element.duration : 0);
+    const time = () => setCurrent(element.currentTime);
+    const play = () => {
+      if (playingNow && playingNow !== element) playingNow.pause();
+      playingNow = element;
+      setPlaying(true);
+    };
+    const pause = () => setPlaying(false);
+    const ended = () => {
+      setPlaying(false);
+      element.currentTime = 0;
+      setCurrent(0);
+    };
+    const error = () => setFailed(true);
+    element.addEventListener("loadedmetadata", length);
+    element.addEventListener("durationchange", length);
+    element.addEventListener("timeupdate", time);
+    element.addEventListener("play", play);
+    element.addEventListener("pause", pause);
+    element.addEventListener("ended", ended);
+    element.addEventListener("error", error);
+    return () => {
+      element.pause();
+      if (playingNow === element) playingNow = null;
+      element.removeEventListener("loadedmetadata", length);
+      element.removeEventListener("durationchange", length);
+      element.removeEventListener("timeupdate", time);
+      element.removeEventListener("play", play);
+      element.removeEventListener("pause", pause);
+      element.removeEventListener("ended", ended);
+      element.removeEventListener("error", error);
+      element.removeAttribute("src");
+      element.load();
+      audio.current = null;
+    };
+  }, [src]);
 
   const toggle = () => {
     const element = audio.current;
     if (!element) return;
-    if (element.paused) void element.play().catch(() => setFailed(true));
-    else element.pause();
+    if (element.paused) {
+      element.playbackRate = speed;
+      void element.play().catch(() => setFailed(true));
+    } else element.pause();
   };
 
+  const changeSpeed = () => {
+    const next = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
+    setSpeed(next);
+    if (audio.current) audio.current.playbackRate = next;
+  };
+
+  const progress = duration ? Math.min(100, (current / duration) * 100) : 0;
+  const control =
+    "flex shrink-0 items-center justify-center rounded-full outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50";
+
   return (
-    <div className="flex w-64 max-w-full items-center gap-2.5 py-1">
-      <audio
-        ref={audio}
-        src={src}
-        preload="metadata"
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => {
-          setPlaying(false);
-          setCurrent(0);
-        }}
-        onTimeUpdate={(event) => setCurrent(event.currentTarget.currentTime)}
-        onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
-        onDurationChange={(event) => setDuration(event.currentTarget.duration)}
-        onError={() => setFailed(true)}
-      />
-      <button
-        type="button"
-        onClick={toggle}
-        disabled={failed}
-        aria-label={playing ? "Pausar áudio" : "Ouvir áudio"}
-        className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#008069] text-white transition-transform hover:scale-105 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none active:scale-95 disabled:opacity-50 dark:bg-[#00a884]"
-      >
-        {playing ? <Pause className="size-4 fill-current" /> : <Play className="ml-0.5 size-4 fill-current" />}
-      </button>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+    <div className="flex w-72 max-w-full flex-col gap-0.5 py-1">
+      <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={toggle}
+          disabled={failed}
+          aria-label={playing ? "Pausar áudio" : "Ouvir áudio"}
+          className={cn(
+            control,
+            "size-9 bg-[#008069] text-white hover:bg-[#006e5a] active:scale-95 dark:bg-[#00a884] dark:hover:bg-[#06cf9c]"
+          )}
+        >
+          {playing ? <Pause className="size-4 fill-current" /> : <Play className="ml-0.5 size-4 fill-current" />}
+        </button>
         <input
           type="range"
           min={0}
-          max={duration || 0}
+          max={duration || 1}
           step={0.1}
-          value={current}
+          value={Math.min(current, duration || 1)}
           disabled={failed || !duration}
           aria-label="Posição do áudio"
           aria-valuetext={`${clock(current)} de ${clock(duration)}`}
@@ -74,26 +125,38 @@ export function AudioPlayer({ src }: { src: string }) {
             element.currentTime = Number(event.target.value);
             setCurrent(element.currentTime);
           }}
-          className="h-1 w-full cursor-pointer accent-[#008069] dark:accent-[#00a884]"
+          style={{ "--seek": `${progress}%` } as CSSProperties}
+          className="audio-seek min-w-0 flex-1"
         />
-        <span className="flex items-center justify-between text-[0.68rem] text-black/50 tabular-nums dark:text-white/60">
-          <span>{failed ? "Não deu para tocar" : clock(playing || current ? current : duration)}</span>
-          <button
-            type="button"
-            onClick={() => {
-              const next = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
-              setSpeed(next);
-              if (audio.current) audio.current.playbackRate = next;
-            }}
-            aria-label={`Velocidade ${String(speed).replace(".", ",")}×; trocar`}
-            className={cn(
-              "rounded-full px-1.5 py-px font-semibold transition-colors hover:bg-black/10 dark:hover:bg-white/10",
-              speed !== 1 && "bg-[#008069] text-white dark:bg-[#00a884]"
-            )}
-          >
-            {String(speed).replace(".", ",")}×
-          </button>
+      </div>
+      <div className="flex items-center gap-1 pl-[2.875rem] text-[0.7rem] text-black/55 tabular-nums dark:text-white/65">
+        <span className="mr-auto">
+          {failed ? "Não deu para tocar este áudio" : `${clock(current)} / ${clock(duration)}`}
         </span>
+        <button
+          type="button"
+          onClick={changeSpeed}
+          disabled={failed}
+          aria-label={`Velocidade ${speedLabel(speed)}; trocar`}
+          className={cn(
+            control,
+            "h-5 min-w-9 px-1.5 font-semibold",
+            speed === 1
+              ? "bg-black/10 hover:bg-black/15 dark:bg-white/15 dark:hover:bg-white/20"
+              : "bg-[#008069] text-white dark:bg-[#00a884]"
+          )}
+        >
+          {speedLabel(speed)}
+        </button>
+        <a
+          href={src.startsWith("blob:") ? src : `${src}?download=1`}
+          download
+          aria-label="Baixar áudio"
+          title="Baixar áudio"
+          className={cn(control, "size-6 hover:bg-black/10 dark:hover:bg-white/10")}
+        >
+          <Download className="size-3.5" aria-hidden />
+        </a>
       </div>
     </div>
   );

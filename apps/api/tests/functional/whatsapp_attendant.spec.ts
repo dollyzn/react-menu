@@ -912,6 +912,13 @@ test.group('WhatsApp attendant', (group) => {
     heard.assertStatus(200)
     assert.include(heard.header('content-type'), 'audio/ogg')
     assert.equal(heard.header('x-content-type-options'), 'nosniff')
+    assert.equal(heard.header('content-disposition'), 'inline')
+    // "Baixar áudio" saves it under a name.
+    const saved = await client.get(`/api/v1/${voice.media.path}?download=1`).loginAs(attendant)
+    assert.match(
+      saved.header('content-disposition') ?? '',
+      /^attachment; filename="whatsapp-\d+\.ogg"$/
+    )
     const seen = await client.get(`/api/v1/${image.media.path}`).loginAs(attendant)
     seen.assertStatus(200)
     assert.include(seen.header('content-type'), 'image/jpeg')

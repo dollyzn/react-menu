@@ -335,6 +335,73 @@
  * Still with reduced motion.
  */
 @layer components {
+  /*
+   * The voice notes' seek bar (Conversas): the native range, its track
+   * filled up to --seek (set from the player), WhatsApp's green.
+   */
+  .audio-seek {
+    --seek: 0%;
+    --seek-fill: #008069;
+    --seek-track: rgb(0 0 0 / 0.18);
+    appearance: none;
+    inline-size: 100%;
+    block-size: 1.25rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+  .dark .audio-seek {
+    --seek-fill: #00a884;
+    --seek-track: rgb(255 255 255 / 0.25);
+  }
+  .audio-seek:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+  .audio-seek::-webkit-slider-runnable-track {
+    block-size: 0.25rem;
+    border-radius: 999px;
+    background: linear-gradient(to right, var(--seek-fill) var(--seek), var(--seek-track) var(--seek));
+  }
+  .audio-seek::-webkit-slider-thumb {
+    appearance: none;
+    inline-size: 0.8rem;
+    block-size: 0.8rem;
+    margin-block-start: -0.275rem;
+    border: 0;
+    border-radius: 50%;
+    background: var(--seek-fill);
+    transition: transform 0.15s;
+  }
+  .audio-seek:hover::-webkit-slider-thumb,
+  .audio-seek:focus-visible::-webkit-slider-thumb {
+    transform: scale(1.25);
+  }
+  .audio-seek::-moz-range-track {
+    block-size: 0.25rem;
+    border-radius: 999px;
+    background: var(--seek-track);
+  }
+  .audio-seek::-moz-range-progress {
+    block-size: 0.25rem;
+    border-radius: 999px;
+    background: var(--seek-fill);
+  }
+  .audio-seek::-moz-range-thumb {
+    inline-size: 0.8rem;
+    block-size: 0.8rem;
+    border: 0;
+    border-radius: 50%;
+    background: var(--seek-fill);
+  }
+  .audio-seek:focus-visible {
+    outline: 2px solid var(--seek-fill);
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+
   /* "Pensando": the sparkles twinkle one after the other. */
   .step-twinkle svg > * {
     transform-box: fill-box;

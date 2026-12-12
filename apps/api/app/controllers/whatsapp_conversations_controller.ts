@@ -13,6 +13,22 @@ import {
   conversationReplyValidator,
 } from '#validators/whatsapp'
 
+/** A kept file's extension by its type, for its download name. */
+function extensionOf(mimeType: string) {
+  const type = mimeType.split(';')[0].trim()
+  const known: Record<string, string> = {
+    'audio/ogg': 'ogg',
+    'audio/mpeg': 'mp3',
+    'audio/mp4': 'm4a',
+    'audio/aac': 'aac',
+    'audio/amr': 'amr',
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+  }
+  return known[type] ?? 'bin'
+}
+
 /** The store's WhatsApp conversations with the attendant (ADR 0030): front of house. */
 @inject()
 export default class WhatsAppConversationsController {
@@ -109,13 +125,19 @@ export default class WhatsAppConversationsController {
    * A customer's audio or photo (kept 30 days). Private: the store's
    * session only; served as itself only when it's an audio or a photo.
    */
-  async media({ params, response }: HttpContext) {
+  async media({ params, request, response }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
     const id = await uuidValidator.validate(params.conversationId)
     const { messageId } = await conversationMediaValidator.validate(params)
     const media = await this.conversations.mediaOf(storeId, id, messageId)
+    // `?download=1` saves it (the panel's "Baixar áudio": `download` doesn't work across origins).
+    const download = request.input('download') === '1'
+    const filename = `whatsapp-${messageId}.${extensionOf(media.mimeType)}`
     response.header('Content-Type', media.safe ? media.mimeType : 'application/octet-stream')
-    response.header('Content-Disposition', media.safe ? 'inline' : 'attachment')
+    response.header(
+      'Content-Disposition',
+      media.safe && !download ? 'inline' : `attachment; filename="${filename}"`
+    )
     response.header('X-Content-Type-Options', 'nosniff')
     response.header('Cache-Control', 'private, max-age=86400, immutable')
     response.header('Content-Length', String(media.bytes.length))
