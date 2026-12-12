@@ -19,8 +19,11 @@ import { BRAND, dataUrl, fonts } from "./store-og-image";
 
 export const MENU_IMAGE_WIDTH = 1080;
 export const MENU_IMAGE_HEIGHT = 1920;
-/** An album beyond this is too long to browse: the rest is on the menu online. */
-export const MAX_MENU_PAGES = 12;
+/**
+ * WhatsApp's carousel takes up to 10 cards: the items get tighter until
+ * the menu fits (`DENSITIES`); what still doesn't is on the menu online.
+ */
+export const MAX_MENU_PAGES = 10;
 const W = MENU_IMAGE_WIDTH;
 const H = MENU_IMAGE_HEIGHT;
 const PAD = 64;
@@ -44,17 +47,34 @@ const TOP = 150;
 const FOOT = 120;
 const SECTION_HEAD = 124;
 const DESCRIPTION = 44;
-const ROW = 164;
-const ROW_GAP = 16;
-const THUMB = 128;
 const CONTENT = H - TOP - FOOT - 40;
+
 /**
- * The row's text column, in pixels: Satori cuts a line with "…" only inside
- * a box of fixed width (a flexible one lets the text run past the card).
+ * How tight the item rows are: the roomiest that fits the menu in
+ * `MAX_MENU_PAGES` (large type and the description; then smaller, one-line
+ * names without descriptions). `text`: the row's text column, in pixels:
+ * Satori cuts a line with "…" only inside a box of fixed width (a flexible
+ * one lets the text run past the card). Geist bold averages ~0.54 of its
+ * size a character.
  */
-const ROW_TEXT = INNER - 4 - 18 - 28 - THUMB - 28;
-/** Geist bold at 36px averages ~19.5px a character. */
-const NAME_CHARS = Math.floor(ROW_TEXT / 19.5);
+type Density = {
+  row: number;
+  gap: number;
+  thumb: number;
+  name: number;
+  price: number;
+  /** Descriptions (the category's and the item's) and names on two lines. */
+  roomy: boolean;
+  text: number;
+  chars: number;
+};
+
+const density = (row: number, gap: number, thumb: number, name: number, price: number, roomy: boolean): Density => {
+  const text = INNER - 4 - 18 - 28 - thumb - 28;
+  return { row, gap, thumb, name, price, roomy, text, chars: Math.floor(text / (name * 0.54)) };
+};
+
+const DENSITIES: Density[] = [density(164, 16, 128, 36, 30, true), density(116, 10, 92, 32, 26, false), density(94, 8, 74, 28, 24, false)];
 
 const money = (value: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value).replace(/ /g, " ");
@@ -69,15 +89,17 @@ type Block =
 
 type Page = { kind: "cover" } | { kind: "items"; blocks: Block[] };
 
-const headHeight = (category: Category, continued: boolean) =>
-  SECTION_HEAD + (category.description && !continued ? DESCRIPTION : 0);
+const described = (category: Category, continued: boolean, size: Density) => Boolean(category.description && !continued && size.roomy);
+
+const headHeight = (category: Category, continued: boolean, size: Density) =>
+  SECTION_HEAD + (described(category, continued, size) ? DESCRIPTION : 0);
 
 /**
  * The cover, then the categories poured into item pages: a heading goes
  * only where at least one item fits under it, and a category that runs on
  * starts the next page with its heading again ("continuação").
  */
-function layout(categories: Category[]): Page[] {
+function pour(categories: Category[], size: Density): Page[] {
   const pages: Page[] = [{ kind: "cover" }];
   let blocks: Block[] = [];
   let used = 0;
@@ -90,23 +112,33 @@ function layout(categories: Category[]): Page[] {
     let continued = false;
     let placedHead = false;
     for (const item of category.items) {
-      const head = placedHead ? 0 : headHeight(category, continued) + (blocks.length ? 28 : 0);
-      if (used + head + ROW > CONTENT) {
+      const head = placedHead ? 0 : headHeight(category, continued, size) + (blocks.length ? 28 : 0);
+      if (used + head + size.row > CONTENT) {
         flush();
         if (placedHead) continued = true;
         placedHead = false;
       }
       if (!placedHead) {
-        used += headHeight(category, continued) + (blocks.length ? 28 : 0);
+        used += headHeight(category, continued, size) + (blocks.length ? 28 : 0);
         blocks.push({ type: "head", category, index, continued });
         placedHead = true;
       }
       blocks.push({ type: "item", item });
-      used += ROW + ROW_GAP;
+      used += size.row + size.gap;
     }
   });
   flush();
-  return pages.slice(0, MAX_MENU_PAGES);
+  return pages;
+}
+
+/** The pages at the roomiest density that fits in `MAX_MENU_PAGES`; else the tightest, cut there. */
+function layout(categories: Category[]) {
+  for (const size of DENSITIES) {
+    const pages = pour(categories, size);
+    if (pages.length <= MAX_MENU_PAGES) return { pages, size };
+  }
+  const size = DENSITIES.at(-1)!;
+  return { pages: pour(categories, size).slice(0, MAX_MENU_PAGES), size };
 }
 
 const PAYS: Record<CheckoutPaymentMethod, string> = { pix: "Pix", card: "cartão", counter: "no balcão" };
@@ -232,20 +264,21 @@ function Tag({ item }: { item: PublicMenuItem }) {
   );
 }
 
-function ItemRow({ item, photo }: { item: PublicMenuItem; photo: string | null }) {
-  const twoLines = item.name.length > NAME_CHARS;
+function ItemRow({ item, photo, size }: { item: PublicMenuItem; photo: string | null; size: Density }) {
+  const twoLines = size.roomy && item.name.length > size.chars;
   const promo = item.listPrice !== null;
-  const note = !twoLines && item.description;
+  const note = size.roomy && !twoLines && item.description;
+  const tight = !size.roomy;
   return (
     <div
       style={{
         display: "flex",
         alignItems: "center",
         width: INNER,
-        height: ROW,
+        height: size.row,
         padding: "0 28px 0 18px",
-        marginBottom: ROW_GAP,
-        borderRadius: 34,
+        marginBottom: size.gap,
+        borderRadius: tight ? 26 : 34,
         background: "#ffffff",
         border: `2px solid ${LINE}`,
       }}
@@ -253,10 +286,10 @@ function ItemRow({ item, photo }: { item: PublicMenuItem; photo: string | null }
       <div
         style={{
           display: "flex",
-          width: THUMB,
-          height: THUMB,
+          width: size.thumb,
+          height: size.thumb,
           flexShrink: 0,
-          borderRadius: 26,
+          borderRadius: tight ? 20 : 26,
           overflow: "hidden",
           alignItems: "center",
           justifyContent: "center",
@@ -265,32 +298,42 @@ function ItemRow({ item, photo }: { item: PublicMenuItem; photo: string | null }
       >
         {photo ? (
           // eslint-disable-next-line @next/next/no-img-element -- ImageResponse renders plain <img>
-          <img src={photo} alt="" width={THUMB} height={THUMB} style={{ width: THUMB, height: THUMB, objectFit: "cover" }} />
+          <img src={photo} alt="" width={size.thumb} height={size.thumb} style={{ width: size.thumb, height: size.thumb, objectFit: "cover" }} />
         ) : (
-          <Icon name="utensils" size={46} color={BRAND} stroke={1.6} />
+          <Icon name="utensils" size={Math.round(size.thumb * 0.36)} color={BRAND} stroke={1.6} />
         )}
       </div>
-      <div style={{ display: "flex", flexDirection: "column", width: ROW_TEXT, marginLeft: 28, overflow: "hidden" }}>
-        <div style={{ display: "flex", width: ROW_TEXT, fontSize: 36, fontWeight: 700, lineHeight: "42px", color: INK, letterSpacing: -0.5 }}>
-          {one(item.name, twoLines ? NAME_CHARS * 2 - 3 : NAME_CHARS)}
+      <div style={{ display: "flex", flexDirection: "column", width: size.text, marginLeft: 28, overflow: "hidden" }}>
+        <div
+          style={{
+            display: "flex",
+            width: size.text,
+            fontSize: size.name,
+            fontWeight: 700,
+            lineHeight: `${size.name + 6}px`,
+            color: INK,
+            letterSpacing: -0.5,
+          }}
+        >
+          {one(item.name, twoLines ? size.chars * 2 - 3 : size.chars)}
         </div>
         {note && (
-          <div style={{ ...ONE_LINE, width: ROW_TEXT, fontSize: 26, lineHeight: "34px", color: MUTED, marginTop: 4 }}>
+          <div style={{ ...ONE_LINE, width: size.text, fontSize: 26, lineHeight: "34px", color: MUTED, marginTop: 4 }}>
             {item.description}
           </div>
         )}
-        <div style={{ display: "flex", alignItems: "center", marginTop: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", marginTop: tight ? 8 : 12 }}>
           <Tag item={item} />
           <div
             style={{
               display: "flex",
-              height: 46,
+              height: Math.round(size.price * 1.5),
               alignItems: "center",
-              padding: "0 20px",
+              padding: tight ? "0 16px" : "0 20px",
               borderRadius: 999,
               background: promo ? BRAND : INK,
               color: "#ffffff",
-              fontSize: 30,
+              fontSize: size.price,
               fontWeight: 700,
               whiteSpace: "nowrap",
             }}
@@ -308,7 +351,19 @@ function ItemRow({ item, photo }: { item: PublicMenuItem; photo: string | null }
   );
 }
 
-function SectionHead({ category, index, continued, first }: { category: Category; index: number; continued: boolean; first: boolean }) {
+function SectionHead({
+  category,
+  index,
+  continued,
+  first,
+  size,
+}: {
+  category: Category;
+  index: number;
+  continued: boolean;
+  first: boolean;
+  size: Density;
+}) {
   const from = Math.min(...category.items.map((item) => item.price));
   const count = category.items.length;
   return (
@@ -342,7 +397,7 @@ function SectionHead({ category, index, continued, first }: { category: Category
           </div>
         </div>
       </div>
-      {category.description && !continued && (
+      {described(category, continued, size) && (
         <div style={{ ...ONE_LINE, width: INNER, height: DESCRIPTION, fontSize: 26, lineHeight: "34px", color: MUTED }}>
           {category.description}
         </div>
@@ -595,6 +650,7 @@ function Cover({
 function ItemsPage({
   menu,
   blocks,
+  size,
   logo,
   photos,
   page,
@@ -602,6 +658,7 @@ function ItemsPage({
 }: {
   menu: PublicMenu;
   blocks: Block[];
+  size: Density;
   logo: string | null;
   photos: Map<string, string | null>;
   page: number;
@@ -632,9 +689,10 @@ function ItemsPage({
               index={block.index}
               continued={block.continued}
               first={index === 0}
+              size={size}
             />
           ) : (
-            <ItemRow key={block.item.id} item={block.item} photo={photos.get(block.item.id) ?? null} />
+            <ItemRow key={block.item.id} item={block.item} photo={photos.get(block.item.id) ?? null} size={size} />
           )
         )}
       </div>
@@ -652,12 +710,12 @@ const available = (menu: PublicMenu): Category[] =>
     .filter((category) => category.items.length > 0);
 
 /** How many pages the menu has now (the API asks the first one and reads it from its header). */
-export const menuPageCount = (menu: PublicMenu) => layout(available(menu)).length;
+export const menuPageCount = (menu: PublicMenu) => layout(available(menu)).pages.length;
 
 /** One page of the menu (1-based); null past the last one. */
 export async function storeMenuImage(menu: PublicMenu, menuUrl: string, page = 1) {
   const categories = available(menu);
-  const pages = layout(categories);
+  const { pages, size } = layout(categories);
   const current = pages[page - 1];
   if (!current) return null;
   const { store } = menu;
@@ -672,7 +730,7 @@ export async function storeMenuImage(menu: PublicMenu, menuUrl: string, page = 1
     dataUrl(store.photoUrl, 240, 240, "contain"),
     fonts(),
     picks.length >= 2 ? Promise.all(picks.map((item) => dataUrl(item.photoUrl, pickWidth, HIGHLIGHT_PHOTO, "cover"))) : Promise.resolve([]),
-    Promise.all(items.map(async (item) => [item.id, await dataUrl(item.photoUrl, THUMB, THUMB, "cover")] as const)),
+    Promise.all(items.map(async (item) => [item.id, await dataUrl(item.photoUrl, size.thumb, size.thumb, "cover")] as const)),
   ]);
 
   return new ImageResponse(
@@ -681,7 +739,7 @@ export async function storeMenuImage(menu: PublicMenu, menuUrl: string, page = 1
         {current.kind === "cover" ? (
           <Cover menu={menu} categories={categories} banner={banner} logo={logo} picks={picks} photos={highlightPhotos} />
         ) : (
-          <ItemsPage menu={menu} blocks={current.blocks} logo={logo} photos={new Map(thumbs)} page={page} total={pages.length} />
+          <ItemsPage menu={menu} blocks={current.blocks} size={size} logo={logo} photos={new Map(thumbs)} page={page} total={pages.length} />
         )}
         <Foot link={link} page={page} total={pages.length} />
       </div>

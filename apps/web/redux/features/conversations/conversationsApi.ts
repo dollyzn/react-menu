@@ -70,18 +70,18 @@ export const conversationsApi = baseApi.injectEndpoints({
               status: "queued" as const,
               at,
             };
-            // The menu goes as its pages (as many as now) and its card: drawn as the album it becomes.
-            if ("menu" in input) {
-              for (let page = 1; page <= (draft.menuPageCount ?? 1); page++) {
-                draft.messages.push({ ...base, id: `local-${key}-p${page}`, text: "", link: null, menuPage: page });
-              }
-            }
+            // The menu goes as one message: a carousel of its pages (as many as now), or
+            // its one page on top of the card.
+            const pages = Math.min(draft.menuPageCount ?? 0, 10);
+            const menu = "menu" in input;
             draft.messages.push({
               ...base,
               id: `local-${key}`,
               text: "text" in input ? input.text : "📋 *Cardápio*\nItens e preços de agora.",
-              link: "menu" in input ? { label: "Abrir cardápio", url: "#" } : null,
+              link: menu && pages < 2 ? { label: "Abrir cardápio", url: "#" } : null,
+              menuImage: menu && pages === 1,
               menuPage: null,
+              menuCards: menu && pages >= 2 ? { pages, label: "Ver cardápio", url: "#" } : null,
             });
             draft.state = "human";
           })
@@ -142,6 +142,7 @@ export const conversationsApi = baseApi.injectEndpoints({
               link: null,
               menuImage: false,
               menuPage: null,
+              menuCards: null,
               media: {
                 kind: image ? "image" : "document",
                 name: image ? null : file.name,

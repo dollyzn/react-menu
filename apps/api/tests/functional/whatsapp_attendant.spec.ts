@@ -39,7 +39,12 @@ async function count(query: PromiseLike<unknown[]>) {
 type Sent = { to: string; body: Record<string, any> }
 
 /** What a sent message shows: a text's body, or an interactive's body and button ids. */
-function shown(message: Sent) {
+function shown(message: Sent): {
+  text: string
+  ids: string[]
+  image: string | null
+  cards?: string[]
+} {
   if (message.body.type === 'text') {
     return { text: message.body.text.body as string, ids: [], image: null }
   }
@@ -52,6 +57,16 @@ function shown(message: Sent) {
     }
   }
   const interactive = message.body.interactive
+  // The menu's carousel: the first card's page, every card's link.
+  if (interactive.type === 'carousel') {
+    const cards = interactive.action.cards as any[]
+    return {
+      text: interactive.body.text as string,
+      image: cards[0].header.image.id as string,
+      ids: cards.map((card) => card.action.parameters.url as string),
+      cards: cards.map((card) => card.header.image.id as string),
+    }
+  }
   return {
     text: interactive.body.text as string,
     /** The menu's picture on top (its media id). */
@@ -84,12 +99,18 @@ test.group('WhatsApp attendant', (group) => {
   let picture = Buffer.from('png-menu-1')
   /** Pages that rendered when one didn't (null: the whole menu came). */
   let partial: Buffer[] | null = null
+  /** How many pages the menu has (the cover is `picture`). */
+  let pageCount = 1
   group.each.setup(() => {
     picture = Buffer.from('png-menu-1')
     partial = null
+    pageCount = 1
     class FakeMenuPicture extends MenuImageSource {
       async pages() {
-        return partial ? { pages: partial, complete: false } : { pages: [picture], complete: true }
+        const whole = Array.from({ length: pageCount }, (_, index) =>
+          index === 0 ? picture : Buffer.from(`png-menu-page-${index + 1}`)
+        )
+        return partial ? { pages: partial, complete: false } : { pages: whole, complete: true }
       }
     }
     app.container.swap(MenuImageSource, () => new FakeMenuPicture())
@@ -167,19 +188,19 @@ test.group('WhatsApp attendant', (group) => {
     const again = await customerSays(client, account, says('Oi, boa tarde'), { id: 'wamid.HELLO' })
     assert.lengthOf(again, 0)
 
-    // The menu: its pages as photos (an album), then the card with the link.
+    // The menu: its one page on top of the card with the link (a carousel needs two).
     const menu = await customerSays(client, account, taps('menu', 'Ver cardápio'))
-    assert.lengthOf(menu, 2)
+    assert.lengthOf(menu, 1)
     // The same page: Meta's copy is sent again, nothing uploaded.
     assert.equal(menu[0].image, 'uploaded-1')
     assert.lengthOf(meta.graph.uploads, 1)
-    assert.include(menu[1].text, 'Cardápio da')
-    assert.isNull(menu[1].image)
-    assert.match(menu[1].ids[0], new RegExp(`/${store.slug}$`))
-    // Asked again a moment later (a tap while the photos arrived): only the card.
+    assert.include(menu[0].text, 'Cardápio da')
+    assert.match(menu[0].ids[0], new RegExp(`/${store.slug}$`))
+    // Asked again a moment later (a tap while the page arrived): only the card.
     const menuAgain = await customerSays(client, account, taps('menu', 'Ver cardápio'))
     assert.lengthOf(menuAgain, 1)
     assert.include(menuAgain[0].text, 'Cardápio da')
+    assert.isNull(menuAgain[0].image)
 
     const hours = await customerSays(client, account, says('vocês estão abertos?'))
     assert.include(hours[0].text, 'Abertos agora')
@@ -210,11 +231,54 @@ test.group('WhatsApp attendant', (group) => {
     )
 
     // The page never reached the customer: asked again, it goes again.
-    await WhatsAppMessage.query()
-      .whereRaw("content->>'menuPage' is not null")
-      .update({ status: 'failed' })
+    await WhatsAppMessage.query().whereRaw("content->>'menu' = 'true'").update({ status: 'failed' })
     const again = await customerSays(client, account, taps('menu', 'Ver cardápio'))
     assert.equal(again[0].image, 'uploaded-1')
+  })
+
+  test('the menu of several pages goes as one carousel, to the customer and from the panel', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    pageCount = 12
+    const menu = await customerSays(client, account, taps('menu', 'Ver cardápio'))
+    // One message: a card per page, up to Meta's 10, each with the link.
+    assert.lengthOf(menu, 1)
+    assert.include(menu[0].text, 'Cardápio da')
+    assert.deepEqual(
+      menu[0].cards,
+      Array.from({ length: 10 }, (_, index) => `uploaded-${index + 1}`)
+    )
+    assert.lengthOf(meta.graph.uploads, 10)
+    assert.isTrue(menu[0].ids.every((url) => url.endsWith(`/${store.slug}`)))
+
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    const cashier = await createStaff({ name: 'Bia' })
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    const url = `/api/v1/stores/${store.id}/conversations/${conversation.id}`
+    const sent = await client
+      .post(`${url}/messages`)
+      .header('Idempotency-Key', randomUUID())
+      .json({ menu: true })
+      .loginAs(cashier)
+    sent.assertStatus(200)
+    assert.deepEqual(sent.body().data.menuCards, {
+      pages: 10,
+      label: 'Ver cardápio',
+      url: menu[0].ids[0],
+    })
+    assert.include(sent.body().data.text, 'Cardápio da')
+    assert.isNull(sent.body().data.link)
+    assert.equal((meta.graph.sent.at(-1) as Sent).body.interactive.type, 'carousel')
+
+    const detail = await client.get(url).loginAs(cashier)
+    const data = detail.body().data
+    assert.equal(data.menuPageCount, 10)
+    assert.lengthOf(
+      data.messages.filter((message: any) => message.menuCards?.pages === 10),
+      2
+    )
   })
 
   test('menu pages: a page missing for a moment never replaces the whole menu', async ({
@@ -423,8 +487,8 @@ test.group('WhatsApp attendant', (group) => {
     resumed.assertStatus(200)
     assert.equal(resumed.body().data.state, 'bot')
     const back = await customerSays(client, account, says('cardápio'))
-    // The menu's page and its card.
-    assert.lengthOf(back, 2)
+    // The menu: its page on top of the card.
+    assert.lengthOf(back, 1)
 
     const paused = await client
       .post(`/api/v1/stores/${store.id}/conversations/${conversation.id}/pause`)
@@ -459,11 +523,11 @@ test.group('WhatsApp attendant', (group) => {
       say.text('Hoje o mais pedido é o *Pastel de Carne* (R$ 15,00). Quer um?')
     )
     const answer = await customerSays(client, account, says('o que vocês têm de bom?'))
-    assert.lengthOf(answer, 3)
+    assert.lengthOf(answer, 2)
     assert.equal(answer[0].image, 'uploaded-1')
-    assert.include(answer[1].text, 'Cardápio da')
-    assert.include(answer[2].text, 'mais pedido')
-    assert.deepEqual(answer[2].ids, ['say:0', 'say:1'])
+    assert.include(answer[0].text, 'Cardápio da')
+    assert.include(answer[1].text, 'mais pedido')
+    assert.deepEqual(answer[1].ids, ['say:0', 'say:1'])
 
     // The tap arrives as the customer's words for the model.
     turns.push(say.text('Perfeito! Com qual queijo?'))
@@ -529,13 +593,14 @@ test.group('WhatsApp attendant', (group) => {
 
     const detail = await client.get(url).loginAs(cashier)
     const data = detail.body().data
-    // The menu's page went before its card, and shows as that page.
+    // The menu's one page went on top of its card.
     assert.deepEqual(
       data.messages.map((message: any) => message.from),
-      ['customer', 'bot', 'staff', 'customer', 'staff', 'staff']
+      ['customer', 'bot', 'staff', 'customer', 'staff']
     )
-    assert.equal(data.messages.at(-2).menuPage, 1)
-    assert.isNull(data.messages.at(-2).media)
+    assert.isTrue(data.messages.at(-1).menuImage)
+    assert.isNull(data.messages.at(-1).menuCards)
+    assert.isNull(data.messages.at(-1).media)
     assert.equal(data.fullPhone, '(11) 98765-4321')
     assert.include(data.menuImageUrl, `/${store.slug}/cardapio.png`)
     assert.equal(data.lastFrom, 'staff')
@@ -560,8 +625,8 @@ test.group('WhatsApp attendant', (group) => {
     const late = await client.post(`${url}/messages`).json({ text: 'Ainda aí?' }).loginAs(cashier)
     late.assertStatus(409)
     assert.equal(late.body().code, 'E_WINDOW_CLOSED')
-    // The text, the menu's page and its card.
-    assert.equal(await count(WhatsAppMessage.query().where('kind', 'staff_reply')), 3)
+    // The text and the menu (its page on top of the card).
+    assert.equal(await count(WhatsAppMessage.query().where('kind', 'staff_reply')), 2)
   })
 
   test('audio: heard with the store’s key and answered like text; without a key, the customer is told', async ({

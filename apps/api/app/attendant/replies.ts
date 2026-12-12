@@ -1,5 +1,5 @@
 import type { OpeningInterval } from '#helpers/opening_hours'
-import type { MediaContent } from '#models/whatsapp_message'
+import type { InteractiveContent, MediaContent } from '#models/whatsapp_message'
 import { brl } from '#helpers/money'
 import { buttonId, type PayChoice } from '#attendant/intents'
 
@@ -10,10 +10,7 @@ import { buttonId, type PayChoice } from '#attendant/intents'
  * Unit-tested in `tests/unit/whatsapp_attendant_rules.spec.ts`.
  */
 
-export type Reply =
-  | { type: 'text'; body: string }
-  | { type: 'interactive'; interactive: Record<string, unknown> }
-  | MediaContent
+export type Reply = { type: 'text'; body: string } | InteractiveContent | MediaContent
 
 const BODY_MAX = 1024
 const TEXT_MAX = 4096
@@ -54,7 +51,7 @@ export function linkButton(
   label: string,
   url: string,
   options: { imageId?: string | null } = {}
-): Reply {
+): InteractiveContent {
   return {
     type: 'interactive',
     interactive: {
@@ -156,22 +153,57 @@ export function welcome(
   )
 }
 
+/** A carousel takes from 2 to 10 cards (Meta's limits); the web draws at most this many pages. */
+export const MENU_CARDS_MAX = 10
+
+/** The menu's words: what it is, the wait, and how to order (`how`: with the AI, without). */
+function menuText(store: StoreFacts, ai: boolean, how: { ai: string; plain: string }) {
+  const lines = [`📋 *Cardápio da ${store.name}*`, 'Itens e preços de agora.']
+  const ready = waitLine(store)
+  if (ready) lines.push(ready)
+  lines.push(
+    '',
+    ai ? `Me diga o que vai querer que eu monto o pedido por aqui, ${how.ai}` : how.plain
+  )
+  return lines.join('\n')
+}
+
 /**
- * The menu: its pages as photos (an album on WhatsApp, each the shape of a
- * phone's screen), then the card with the link. Only the card when the
- * pages couldn't be had.
+ * The menu as one message: its pages in a carousel (one card each, the
+ * page whole when tapped, "Ver cardápio" under every card: Meta asks for a
+ * button on each), the one page on top of the card, or only the card when
+ * the pages couldn't be had. `menu` marks it as the menu with its pages,
+ * so it isn't sent twice in a row.
  */
-export function menuPages(store: StoreFacts, ai: boolean, pages: string[] | null): Reply[] {
-  const photos: Reply[] = (pages ?? []).map((mediaId, index) => ({
-    type: 'media',
-    kind: 'image',
-    mediaId,
-    mimeType: 'image/png',
-    filename: `cardapio-${index + 1}.png`,
-    caption: null,
-    menuPage: index + 1,
-  }))
-  return [...photos, menuCard(store, ai)]
+export function menuMessage(store: StoreFacts, ai: boolean, pages: string[] | null): Reply {
+  const shown = (pages ?? []).slice(0, MENU_CARDS_MAX)
+  if (shown.length === 0) return menuCard(store, ai)
+  if (shown.length === 1) return { ...menuCard(store, ai, { imageId: shown[0] }), menu: true }
+  const link = { display_text: 'Ver cardápio', url: store.menuUrl }
+  return {
+    type: 'interactive',
+    menu: true,
+    interactive: {
+      type: 'carousel',
+      body: {
+        text: cut(
+          menuText(store, ai, {
+            ai: 'ou, se preferir, toque em *Ver cardápio* e escolha pelo site.',
+            plain: 'Deslize para ver as páginas e toque em *Ver cardápio* para pedir pelo site.',
+          }),
+          BODY_MAX
+        ),
+      },
+      action: {
+        cards: shown.map((mediaId, index) => ({
+          card_index: index,
+          type: 'cta_url',
+          header: { type: 'image', image: { id: mediaId } },
+          action: { name: 'cta_url', parameters: link },
+        })),
+      },
+    },
+  }
 }
 
 /** The menu's card: its picture (when given), the prices of now and the link. */
@@ -179,17 +211,12 @@ export function menuCard(
   store: StoreFacts,
   ai: boolean,
   options: { imageId?: string | null } = {}
-): Reply {
-  const lines = [`📋 *Cardápio da ${store.name}*`, 'Itens e preços de agora.']
-  const ready = waitLine(store)
-  if (ready) lines.push(ready)
-  lines.push(
-    '',
-    ai
-      ? 'Me diga o que vai querer que eu monto o pedido por aqui, ou, se preferir, escolha pelo site:'
-      : 'Toque no botão para escolher e fazer o pedido pelo site:'
-  )
-  return linkButton(lines.join('\n'), 'Abrir cardápio', store.menuUrl, options)
+): InteractiveContent {
+  const how = {
+    ai: 'ou, se preferir, escolha pelo site:',
+    plain: 'Toque no botão para escolher e fazer o pedido pelo site:',
+  }
+  return linkButton(menuText(store, ai, how), 'Abrir cardápio', store.menuUrl, options)
 }
 
 export function hours(store: StoreFacts): Reply {

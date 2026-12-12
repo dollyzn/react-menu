@@ -76,12 +76,14 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
     .poll(async () => (await sentTo(page.request)).some((body) => body.includes("Aqui é da loja")))
     .toBe(true);
 
-  // The menu goes as its pages, an album that opens as a gallery on the page tapped.
+  // The menu goes as one carousel of its pages, each opening the gallery on the page tapped.
   await conversation.getByRole("button", { name: "Enviar cardápio" }).click();
   await expect
-    .poll(async () => (await sentTo(page.request)).filter((body) => body.includes("Abrir cardápio")).length)
+    .poll(async () => (await sentTo(page.request)).filter((body) => body.includes('"carousel"')).length)
     .toBeGreaterThan(0);
-  await messages.getByRole("button", { name: "Abrir a página 1 do cardápio" }).last().click();
+  const carousel = messages.getByRole("group", { name: "Páginas do cardápio" }).last();
+  await expect(carousel.getByRole("link", { name: "Ver cardápio" })).toHaveCount(2);
+  await carousel.getByRole("button", { name: "Abrir a página 1 do cardápio" }).click();
   const viewer = page.getByRole("dialog");
   await expect(viewer.getByRole("heading", { name: "Cardápio · página 1 de 2" })).toBeVisible();
   await viewer.getByRole("button", { name: "Próxima página" }).click();

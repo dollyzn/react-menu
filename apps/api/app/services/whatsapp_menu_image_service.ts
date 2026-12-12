@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { inject } from '@adonisjs/core'
+import { MENU_CARDS_MAX } from '#attendant/replies'
 import logger from '@adonisjs/core/services/logger'
 import { DateTime } from 'luxon'
 import env from '#start/env'
@@ -14,8 +15,8 @@ const FRESH_MINUTES = 30
 /** Meta keeps an uploaded media 30 days: renewed before that. */
 const MEDIA_DAYS = 25
 
-/** A menu longer than this goes on the menu online (the web caps its pages too). */
-const MAX_PAGES = 12
+/** A carousel's cards at most: the web fits the menu in them, the rest is on the menu online. */
+const MAX_PAGES = MENU_CARDS_MAX
 
 /**
  * The menu's pages as the web renders them (`/<slug>/cardapio.png?pagina=N`,
@@ -99,7 +100,10 @@ export default class WhatsAppMenuImageService {
       return kept
     }
     try {
-      const { pages, complete } = await this.source.pages(store)
+      const read = await this.source.pages(store)
+      const { complete } = read
+      // Never more than a carousel takes.
+      const pages = read.pages.slice(0, MAX_PAGES)
       // A page missing for a moment: the whole menu Meta keeps beats a shorter one
       // (checked again next time, as nothing is saved).
       if (!complete && alive) return kept

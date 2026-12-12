@@ -244,3 +244,25 @@ review, for little more than a link to the menu gives.
   checking the connection and the window like a new reply; one older than
   24 hours is refused (409 `E_RETRY_TOO_OLD`): what it said may no longer
   hold, so the team writes a new one.
+
+
+## Addendum (2026-12-12): the menu as a carousel
+
+- **One message, not an album.** Pages sent as photos arrived one by one
+  (up to 12 notifications, the album building up while the customer was
+  in the chat). The menu now goes as WhatsApp's interactive media
+  carousel, a free-form message inside the 24-hour window (not the
+  carousel template, which is a marketing template with a fixed number of
+  cards): the menu card's text, then a card per page (2 to 10, Meta's
+  limits). Meta requires a button on every card, the same on all, so each
+  has "Ver cardápio" to the menu online; tapping a card opens the page
+  whole, so the pages keep the phone's shape (the card shows their top).
+  A menu of one page goes on top of the card, as before.
+- **Ten pages at most.** The web pours the items into the roomiest rows
+  that fit in 10 pages (large type and descriptions, then smaller rows,
+  then smaller still) and cuts at the 10th page only past the tightest;
+  the API never uploads more than 10.
+- The message is marked `menu` in its content (`menuSentSince` reads it,
+  and the older `menuPage` photos); the panel draws the carousel as a strip
+  of cards under the text (`menuCards`) and Pipo reads it as "enviou o
+  cardápio em N páginas".

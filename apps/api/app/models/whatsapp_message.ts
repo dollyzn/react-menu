@@ -21,8 +21,16 @@ export type TextContent = { type: 'text'; body: string }
 /** A login code (authentication template), sent in the request; the code itself is never kept. */
 export type CodeContent = { type: 'code'; name: string }
 
-/** Buttons, a list or a link button (ADR 0030): Graph's `interactive` object, inside the window too. */
-export type InteractiveContent = { type: 'interactive'; interactive: Record<string, unknown> }
+/**
+ * Buttons, a list, a link button or a carousel (ADR 0030): Graph's
+ * `interactive` object, inside the window too. `menu`: the menu with its
+ * pages (a carousel, or the one page on top), not sent twice in a row.
+ */
+export type InteractiveContent = {
+  type: 'interactive'
+  interactive: Record<string, unknown>
+  menu?: boolean
+}
 
 /**
  * A photo or document a person of the store sent from Conversas: uploaded

@@ -87,6 +87,82 @@ function DocumentCard({ name, href, ours }: { name: string | null; href: string 
 
 const pageUrl = (menuImageUrl: string, page: number) => (page > 1 ? `${menuImageUrl}?pagina=${page}` : menuImageUrl);
 
+/** Opens the menu's pages as a gallery, on the one tapped. */
+function openPage(pages: number[], menuImageUrl: string, onOpenImage: (image: ViewedImage) => void) {
+  const album = pages.map((page, index) => ({
+    src: pageUrl(menuImageUrl, page),
+    title: `Cardápio · página ${index + 1} de ${pages.length}`,
+  }));
+  return (index: number) =>
+    onOpenImage({
+      ...album[index],
+      description: "Como vai para os clientes, com os itens e os preços de agora.",
+      album: album.length > 1 ? album : undefined,
+    });
+}
+
+/**
+ * The menu's pages in WhatsApp's carousel, under the message's text: a
+ * strip of cards (the page's top, as the customer's phone crops it) each
+ * with the same link button; a page opens whole in the gallery.
+ */
+function MenuCarousel({
+  cards,
+  menuImageUrl,
+  ours,
+  onOpenImage,
+}: {
+  cards: NonNullable<WhatsAppConversationMessage["menuCards"]>;
+  menuImageUrl: string;
+  ours: boolean;
+  onOpenImage: (image: ViewedImage) => void;
+}) {
+  const pages = Array.from({ length: cards.pages }, (_, index) => index + 1);
+  const open = openPage(pages, menuImageUrl, onOpenImage);
+  return (
+    <div
+      role="group"
+      aria-label="Páginas do cardápio"
+      className={cn(
+        "mt-1 flex max-w-[min(85%,34rem)] snap-x gap-1.5 overflow-x-auto overscroll-x-contain pb-1 [scrollbar-width:thin]",
+        ours && "self-end"
+      )}
+    >
+      {pages.map((page, index) => (
+        <div
+          key={page}
+          className="flex w-40 shrink-0 snap-start flex-col overflow-hidden rounded-xl bg-white text-[#111b21] shadow-xs dark:bg-[#202c33] dark:text-[#e9edef]"
+        >
+          <button
+            type="button"
+            onClick={() => open(index)}
+            aria-label={`Abrir a página ${page} do cardápio`}
+            className="group/page relative m-1 mb-0 aspect-square overflow-hidden rounded-lg focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+          >
+            <ChatImage
+              src={pageUrl(menuImageUrl, page)}
+              alt={`Cardápio, página ${page}`}
+              width={320}
+              height={569}
+              unoptimized
+              className="size-full object-cover object-top group-hover/page:scale-[1.03]"
+            />
+          </button>
+          <a
+            href={cards.url === "#" || !cards.url ? undefined : cards.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            tabIndex={index === 0 ? undefined : -1}
+            className="flex items-center justify-center gap-1.5 py-1.5 text-sm font-medium text-[#008069] hover:bg-black/5 dark:text-[#00a884] dark:hover:bg-white/5"
+          >
+            <ExternalLink className="size-4" aria-hidden /> {cards.label}
+          </a>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The menu's pages sent as photos, like WhatsApp's album: up to four in a
  * grid, "+N" on the last when there are more; each opens the album whole,
@@ -103,16 +179,7 @@ function MenuAlbum({
 }) {
   const shown = pages.slice(0, 4);
   const more = pages.length - shown.length;
-  const album = pages.map((page, index) => ({
-    src: pageUrl(menuImageUrl, page),
-    title: `Cardápio · página ${index + 1} de ${pages.length}`,
-  }));
-  const open = (index: number) =>
-    onOpenImage({
-      ...album[index],
-      description: "Como vai para os clientes, com os itens e os preços de agora.",
-      album: album.length > 1 ? album : undefined,
-    });
+  const open = openPage(pages, menuImageUrl, onOpenImage);
   return (
     <div className={cn("grid w-72 gap-0.5 p-0.5", shown.length > 1 && "grid-cols-2")}>
       {shown.map((page, index) => (
@@ -322,6 +389,9 @@ export function MessageBubble({
           </a>
         )}
       </div>
+      {message.menuCards && (
+        <MenuCarousel cards={message.menuCards} menuImageUrl={menuImageUrl} ours={ours} onOpenImage={onOpenImage} />
+      )}
       {message.error && <NotSent error={message.error} onRetry={onRetry} />}
     </div>
   );

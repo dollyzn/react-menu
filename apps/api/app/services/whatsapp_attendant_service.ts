@@ -54,7 +54,7 @@ import {
   cartSummary,
   hours,
   menuCard,
-  menuPages,
+  menuMessage,
   type OrderFacts,
   orderPlaced,
   orderStatus,
@@ -509,13 +509,19 @@ export default class WhatsAppAttendantService {
     return await this.menuImages.pages(store, account)
   }
 
-  /** Whether the menu's pages went to this conversation since then (by us or the team; not failed ones). */
+  /**
+   * Whether the menu with its pages went to this conversation since then
+   * (by us or the team; not failed ones): the message marked `menu`, or
+   * the pages sent as photos before the carousel.
+   */
   async menuSentSince(conversation: WhatsAppConversation, since: DateTime) {
     const sent = await WhatsAppMessage.query()
       .where({ storeId: conversation.storeId, conversationId: conversation.id })
       .where('createdAt', '>=', since.toJSDate())
       .whereNotIn('status', [MessageStatus.FAILED, MessageStatus.SKIPPED])
-      .whereRaw("content->>'menuPage' is not null")
+      .where((query) =>
+        query.whereRaw("content->>'menu' = 'true'").orWhereRaw("content->>'menuPage' is not null")
+      )
       .first()
     return sent !== null
   }
@@ -1009,15 +1015,15 @@ class Turn {
   }
 
   /**
-   * The menu's pages as an album, then its card; only the card when the
-   * pages went a moment ago (a tap on "Ver cardápio" while they arrived).
+   * The menu with its pages (a carousel); only the card when they went a
+   * moment ago (a tap on "Ver cardápio" while they arrived).
    */
   private async menu(): Promise<Reply[]> {
     const facts = await this.facts()
     if (await this.menuJustSent()) return [menuCard(facts, Boolean(this.ai))]
     // Asked twice in one burst (a tap and "manda o cardápio"): the pages go once.
     this.#menuJustSent = Promise.resolve(true)
-    return menuPages(facts, Boolean(this.ai), await this.pages())
+    return [menuMessage(facts, Boolean(this.ai), await this.pages())]
   }
 
   /** The pages went a moment ago, or already in this turn's replies. */

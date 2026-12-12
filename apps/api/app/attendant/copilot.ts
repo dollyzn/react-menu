@@ -77,6 +77,14 @@ function menuPagesNote(pages?: { sent: number; failed: number }) {
     .join(' ')
 }
 
+/** The menu's pages in a carousel: one message, gone or not. */
+function carouselNote(message: WhatsAppConversationMessage) {
+  if (!message.menuCards) return ''
+  return message.error
+    ? '[o cardápio com as páginas não chegou]'
+    : `[enviou o cardápio em ${plural(message.menuCards.pages, 'página', 'páginas')}]`
+}
+
 /** The last messages as the model reads them, oldest first. */
 export function copilotTranscript(messages: WhatsAppConversationMessage[], limit = 30) {
   // The menu's pages (an album, one message each) read as one line: they'd fill the
@@ -109,6 +117,7 @@ export function copilotTranscript(messages: WhatsAppConversationMessage[], limit
         message.text ?? '',
         message.menuImage ? '[enviou a imagem do cardápio]' : '',
         menuPagesNote(message.pages),
+        carouselNote(message),
         message.buttons.length ? `[botões: ${message.buttons.join(' | ')}]` : '',
       ]
         .filter(Boolean)

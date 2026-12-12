@@ -9,7 +9,7 @@ import {
   hoursLines,
   linkButton,
   menuCard,
-  menuPages,
+  menuMessage,
   openLine,
   orderPlaced,
   payChoice,
@@ -200,15 +200,30 @@ test.group('WhatsApp attendant: replies', () => {
     assert.equal(card.interactive.action.parameters.url, store.menuUrl)
     assert.notProperty((menuCard(store, false) as any).interactive, 'header')
 
-    // The menu goes as its pages (an album), then the card; only the card without them.
-    const album = menuPages(store, false, ['p-1', 'p-2'])
-    assert.deepEqual(
-      album.map((reply: any) =>
-        reply.type === 'media' ? `${reply.mediaId}#${reply.menuPage}` : reply.type
-      ),
-      ['p-1#1', 'p-2#2', 'interactive']
-    )
-    assert.lengthOf(menuPages(store, false, null), 1)
+    // The menu goes as one carousel of its pages (up to 10), the link under every card.
+    const pages = Array.from({ length: 12 }, (_, index) => `p-${index + 1}`)
+    const carousel = menuMessage(store, false, pages) as any
+    assert.isTrue(carousel.menu)
+    assert.equal(carousel.interactive.type, 'carousel')
+    assert.include(carousel.interactive.body.text, 'Cardápio da')
+    assert.lengthOf(carousel.interactive.action.cards, 10)
+    assert.deepEqual(carousel.interactive.action.cards[1], {
+      card_index: 1,
+      type: 'cta_url',
+      header: { type: 'image', image: { id: 'p-2' } },
+      action: {
+        name: 'cta_url',
+        parameters: { display_text: 'Ver cardápio', url: store.menuUrl },
+      },
+    })
+    // One page goes on top of the card (a carousel takes at least 2); none, the card alone.
+    const one = menuMessage(store, false, ['p-1']) as any
+    assert.equal(one.interactive.type, 'cta_url')
+    assert.equal(one.interactive.header.image.id, 'p-1')
+    assert.isTrue(one.menu)
+    const none = menuMessage(store, false, null) as any
+    assert.notProperty(none.interactive, 'header')
+    assert.notProperty(none, 'menu')
 
     const hello = welcome(store, 'Ana', true, { imageId: 'media-9' }) as any
     assert.equal(hello.interactive.header.image.id, 'media-9')
@@ -266,6 +281,7 @@ test.group('WhatsApp copilot (pure)', () => {
       link: null,
       menuImage: false,
       menuPage: null,
+      menuCards: null,
       media: null,
       error: null,
       status: null,
@@ -299,6 +315,22 @@ test.group('WhatsApp copilot (pure)', () => {
         { ...pages[2], error: 'O WhatsApp recusou a mensagem (código 131053).' },
       ]),
       'Atendimento automático: [enviou o cardápio em 1 página] [2 páginas do cardápio não chegaram]'
+    )
+    // The carousel: its text and how many pages; one that didn't go says so.
+    const carousel = {
+      ...base,
+      id: 'out-10',
+      from: 'bot' as const,
+      text: 'Cardápio da JJ',
+      menuCards: { pages: 4, label: 'Ver cardápio', url: 'https://x/jj' },
+    }
+    assert.equal(
+      copilotTranscript([carousel]),
+      'Atendimento automático: Cardápio da JJ [enviou o cardápio em 4 páginas]'
+    )
+    assert.equal(
+      copilotTranscript([{ ...carousel, error: 'O WhatsApp não aceitou.' }]),
+      'Atendimento automático: Cardápio da JJ [o cardápio com as páginas não chegou]'
     )
     assert.include(
       copilotPrompt({
@@ -337,6 +369,7 @@ test.group('WhatsApp copilot (pure)', () => {
       link: null,
       menuImage: false,
       menuPage: null,
+      menuCards: null,
       error: null,
       status: null,
       at: '2026-12-11T12:00:00.000Z',

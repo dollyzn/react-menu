@@ -41,7 +41,7 @@ import env from '#start/env'
 import AssistantModels from '#assistant/models'
 import { usageCost } from '#assistant/pricing'
 import { CartError, unitsIn } from '#attendant/cart'
-import { menuPages, type Reply } from '#attendant/replies'
+import { menuMessage, type Reply } from '#attendant/replies'
 import Transcriber from '#attendant/transcriber'
 import {
   cleanCopilot,
@@ -61,7 +61,7 @@ import WhatsAppMediaService, {
 } from '#services/whatsapp_media_service'
 import { WhatsAppApiError } from '#whatsapp/client'
 
-/** What one of our replies showed: its text, buttons, link and the menu's picture. */
+/** What one of our replies showed: its text, buttons, link, the menu's picture or its pages. */
 export function replyParts(content: MessageContent | null) {
   const empty = {
     text: '',
@@ -69,6 +69,7 @@ export function replyParts(content: MessageContent | null) {
     link: null,
     menuImage: false,
     menuPage: null as number | null,
+    menuCards: null as WhatsAppConversationMessage['menuCards'],
   }
   if (!content) return empty
   if (content.type === 'text') return { ...empty, text: content.body }
@@ -76,16 +77,33 @@ export function replyParts(content: MessageContent | null) {
     return { ...empty, text: content.caption ?? '', menuPage: content.menuPage ?? null }
   }
   if (content.type !== 'interactive') return empty
+  type Link = { display_text?: string; url?: string }
   const interactive = content.interactive as {
     type?: string
     header?: { type?: string }
     body?: { text?: string }
     action?: {
       buttons?: { reply?: { title?: string } }[]
-      parameters?: { display_text?: string; url?: string }
+      parameters?: Link
+      cards?: { action?: { parameters?: Link } }[]
+    }
+  }
+  // The menu's pages in a carousel: the page of each card, its link under every one.
+  if (interactive.type === 'carousel') {
+    const cards = interactive.action?.cards ?? []
+    const link = cards[0]?.action?.parameters
+    return {
+      ...empty,
+      text: interactive.body?.text ?? '',
+      menuCards: {
+        pages: cards.length,
+        label: link?.display_text ?? 'Ver cardápio',
+        url: link?.url ?? '',
+      },
     }
   }
   return {
+    ...empty,
     text: interactive.body?.text ?? '',
     buttons: (interactive.action?.buttons ?? []).map((button) => button.reply?.title ?? ''),
     link:
@@ -96,7 +114,6 @@ export function replyParts(content: MessageContent | null) {
           }
         : null,
     menuImage: interactive.header?.type === 'image',
-    menuPage: null,
   }
 }
 
@@ -139,6 +156,7 @@ function inboundMessage(
     link: null,
     menuImage: false,
     menuPage: null,
+    menuCards: null,
     media,
     status: null,
     at: row.createdAt.toISO()!,
@@ -501,30 +519,18 @@ export default class WhatsAppConversationService {
     }
 
     const { conversation, account } = await this.#answerable(store, id)
-    // The menu: its pages first (an album), then the card this request answers with.
-    const out: Reply[] = input.menu
-      ? menuPages(
+    // The menu: its pages in a carousel with the link (one message).
+    const content: Reply = input.menu
+      ? menuMessage(
           await this.attendant.storeFacts(store),
           false,
           await this.attendant.menuPages(store, account)
         )
-      : [{ type: 'text', body: input.text!.trim() }]
-    const content = out.at(-1)!
+      : { type: 'text', body: input.text!.trim() }
 
     this.#takeOver(conversation, user)
     this.attendant.noteReply(conversation, content, 'staff')
     await conversation.save()
-    for (const [index, page] of out.slice(0, -1).entries()) {
-      await this.messages.sendNow({
-        storeId: store.id,
-        conversationId: conversation.id,
-        sentById: user.id,
-        kind: MessageKind.STAFF_REPLY,
-        dedupKey: `${dedupKey}:p${index + 1}`,
-        to: conversation.waId,
-        content: page,
-      })
-    }
     await this.messages.sendNow({
       storeId: store.id,
       conversationId: conversation.id,

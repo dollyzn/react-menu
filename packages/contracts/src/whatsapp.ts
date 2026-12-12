@@ -242,8 +242,16 @@ export type WhatsAppConversationMessage = {
   link: { label: string; url: string } | null;
   /** The menu's picture on top (`menuImageUrl`): the welcome's cover. */
   menuImage: boolean;
-  /** A page of the menu sent as a photo (`menuImageUrl?pagina=N`); consecutive ones make an album. */
+  /**
+   * A page of the menu sent as a photo (`menuImageUrl?pagina=N`), before the
+   * carousel; consecutive ones make an album.
+   */
   menuPage: number | null;
+  /**
+   * The menu's pages in a carousel (`menuImageUrl?pagina=1…pages`), each card
+   * with the same link button; `text` is the message over them.
+   */
+  menuCards: { pages: number; label: string; url: string } | null;
   /**
    * The customer's audio or photo, or a photo or document the store sent
    * (`…/attachments/:id`), kept 30 days for the team (ADR 0030):
@@ -329,7 +337,7 @@ export type WhatsAppConversationDetail = WhatsAppConversationSummary & {
   typing: boolean;
   /** The picture the bot sends as the menu. */
   menuImageUrl: string;
-  /** How many pages the menu goes in now (null: not uploaded yet): the optimistic album's size. */
+  /** How many pages the menu goes in now, up to 10 (null: not uploaded yet): the optimistic carousel's size. */
   menuPageCount: number | null;
   /** The order being built here; null when empty. */
   cart: WhatsAppConversationCart | null;
