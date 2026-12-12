@@ -49,6 +49,7 @@ import { ATTENDANT_PROMPT, turnContext } from '#attendant/prompt'
 import {
   cartSummary,
   hours,
+  menuCard,
   menuPages,
   type OrderFacts,
   orderPlaced,
@@ -64,15 +65,16 @@ import {
 } from '#attendant/replies'
 import { attendantTools, AttendantToolError, type AttendantSession } from '#attendant/tools'
 import Transcriber from '#attendant/transcriber'
+import { quietFor, turnWait } from '#attendant/turn_timing'
 import WhatsAppClient, { MediaTooLargeError } from '#whatsapp/client'
 import type { InboundMessage } from '#whatsapp/webhook'
 
-/** Seconds a burst of messages has to become one turn. */
-export const TURN_DELAY_SECONDS = 3
 /** How long a turn may hold its conversation (a crashed one frees it after this). */
 const BUSY_SECONDS = 240
 /** A person who takes over (or is called) has the conversation this long. */
 export const HUMAN_HOURS = 12
+/** The menu's pages went this recently: asked again, only its card goes (not every photo twice). */
+const MENU_AGAIN_MINUTES = 10
 /** A conversation quiet this long starts over (cart and AI history). */
 const FRESH_AFTER_HOURS = 12
 const DEFAULT_DAILY_LIMIT = 300
@@ -264,7 +266,7 @@ export default class WhatsAppAttendantService {
     }
 
     const { default: RunAttendantTurn } = await import('#jobs/run_attendant_turn')
-    await RunAttendantTurn.afterMessage(conversation.id)
+    await RunAttendantTurn.afterMessage(conversation.id, quietFor(inbound.type))
     return conversation
   }
 
@@ -329,8 +331,13 @@ export default class WhatsAppAttendantService {
   /**
    * Answers what the conversation has pending, one turn at a time (the
    * lease): 'busy' when another turn has it (the job tries again later).
+   * With `quiet` (the job), it first waits for the customer to pause
+   * (`turnWait`): `{ wait }` says how many seconds to try again in.
    */
-  async runTurn(conversationId: string): Promise<'done' | 'busy'> {
+  async runTurn(
+    conversationId: string,
+    options: { quiet?: boolean } = {}
+  ): Promise<'done' | 'busy' | { wait: number }> {
     const lease = await this.#claim(conversationId)
     if (!lease) return 'busy'
     try {
@@ -340,6 +347,13 @@ export default class WhatsAppAttendantService {
           .where({ conversationId, status: InboundStatus.PENDING })
           .orderBy('id')
         if (pending.length === 0 || lease.lost) break
+        if (options.quiet) {
+          const seconds = turnWait(
+            pending.map((row) => ({ type: row.type, at: row.createdAt.toJSDate() })),
+            new Date()
+          )
+          if (seconds > 0) return { wait: seconds }
+        }
         await this.#answer(conversationId, pending, lease)
       }
     } finally {
@@ -489,6 +503,16 @@ export default class WhatsAppAttendantService {
   /** Every page of the menu on Meta, in order (null: the link only). */
   async menuPages(store: Store, account: WhatsAppAccount) {
     return await this.menuImages.pages(store, account)
+  }
+
+  /** Whether the menu's pages went to this conversation since then (by us or the team). */
+  async menuSentSince(conversation: WhatsAppConversation, since: DateTime) {
+    const sent = await WhatsAppMessage.query()
+      .where({ storeId: conversation.storeId, conversationId: conversation.id })
+      .where('createdAt', '>=', since.toJSDate())
+      .whereRaw("content->>'menuPage' is not null")
+      .first()
+    return sent !== null
   }
 
   /** An audio's words, or the reply that says why it can't be heard. */
@@ -979,9 +1003,23 @@ class Turn {
     return pages?.[0] ?? null
   }
 
-  /** The menu's pages as an album, then its card. */
+  /**
+   * The menu's pages as an album, then its card; only the card when the
+   * pages went a moment ago (a tap on "Ver cardápio" while they arrived).
+   */
   private async menu(): Promise<Reply[]> {
-    return menuPages(await this.facts(), Boolean(this.ai), await this.pages())
+    const facts = await this.facts()
+    if (await this.menuJustSent()) return [menuCard(facts, Boolean(this.ai))]
+    return menuPages(facts, Boolean(this.ai), await this.pages())
+  }
+
+  #menuJustSent?: Promise<boolean>
+  private menuJustSent() {
+    this.#menuJustSent ??= this.service.menuSentSince(
+      this.conversation,
+      DateTime.now().minus({ minutes: MENU_AGAIN_MINUTES })
+    )
+    return this.#menuJustSent
   }
 
   /** The welcome; the first one of a conversation brings the menu's picture. */
@@ -1135,6 +1173,13 @@ class Turn {
       },
       sendMenu: async () => {
         sendMenu = true
+        if (await this.menuJustSent()) {
+          return {
+            enviado: true,
+            observacao:
+              'As fotos do cardápio já foram enviadas há pouco e estão logo acima na conversa: desta vez vai só o botão para abrir o cardápio no site. Não diga que reenviou as fotos.',
+          }
+        }
         return { enviado: true, observacao: 'O cardápio chega logo antes da sua resposta.' }
       },
       suggestReplies: async (options) => {

@@ -9,6 +9,7 @@ import SaveWhatsAppMedia from '#jobs/save_whatsapp_media'
 import AssistantUsage from '#models/assistant_usage'
 import WhatsAppMediaService from '#services/whatsapp_media_service'
 import { DateTime } from 'luxon'
+import db from '@adonisjs/lucid/services/db'
 import Notification from '#models/notification'
 import Order from '#models/order'
 import type Store from '#models/store'
@@ -17,6 +18,7 @@ import WhatsAppBotUsage from '#models/whatsapp_bot_usage'
 import WhatsAppConversation from '#models/whatsapp_conversation'
 import WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
 import Transcriber from '#attendant/transcriber'
+import { TURN_TIMING } from '#attendant/turn_timing'
 import WhatsAppMessage from '#models/whatsapp_message'
 import { MenuImageSource } from '#services/whatsapp_menu_image_service'
 import { say } from '#assistant/scripted_model'
@@ -70,6 +72,14 @@ test.group('WhatsApp attendant', (group) => {
   group.each.setup(() => emptyDatabase)
   const meta = useFakeGraph(group)
   group.each.setup(() => () => app.container.restore(Transcriber))
+  // Turns answer at once here; the test of the pause turns the wait back on.
+  group.each.setup(() => {
+    const timing = { ...TURN_TIMING }
+    Object.assign(TURN_TIMING, { quiet: 0, tapQuiet: 0 })
+    return () => {
+      Object.assign(TURN_TIMING, timing)
+    }
+  })
   /** The web's menu picture: a few bytes, the same until a test changes it. */
   let picture = Buffer.from('png-menu-1')
   group.each.setup(() => {
@@ -163,6 +173,10 @@ test.group('WhatsApp attendant', (group) => {
     assert.include(menu[1].text, 'Cardápio da')
     assert.isNull(menu[1].image)
     assert.match(menu[1].ids[0], new RegExp(`/${store.slug}$`))
+    // Asked again a moment later (a tap while the photos arrived): only the card.
+    const menuAgain = await customerSays(client, account, taps('menu', 'Ver cardápio'))
+    assert.lengthOf(menuAgain, 1)
+    assert.include(menuAgain[0].text, 'Cardápio da')
 
     const hours = await customerSays(client, account, says('vocês estão abertos?'))
     assert.include(hours[0].text, 'Abertos agora')
@@ -173,7 +187,41 @@ test.group('WhatsApp attendant', (group) => {
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     assert.equal(conversation.phone, FROM)
     assert.equal(conversation.profileName, 'Ana Souza')
-    assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'handled')), 4)
+    assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'handled')), 5)
+  })
+
+  test('a burst is one turn: the turn waits for the customer to pause, a tap less', async ({
+    client,
+    assert,
+  }) => {
+    const { account } = await setup()
+    Object.assign(TURN_TIMING, { quiet: 5, tapQuiet: 2, maxWait: 20 })
+    const queue = fakeQueue()
+
+    // "oi", then "quero pastel": the job comes before the pause, sends nothing and comes back.
+    assert.lengthOf(await customerSays(client, account, says('oi')), 0)
+    assert.lengthOf(await customerSays(client, account, says('quero ver o cardápio')), 0)
+    queue.assertPushed('RunAttendantTurn')
+    assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'pending')), 2)
+
+    // Quiet for 6 s: both are answered together, once.
+    await db
+      .from('whatsapp_inbound_messages')
+      .update({ created_at: DateTime.now().minus({ seconds: 6 }).toJSDate() })
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', account.storeId)
+    const before = meta.graph.sent.length
+    await runJob(RunAttendantTurn, { conversationId: conversation.id })
+    assert.isAbove(meta.graph.sent.length, before)
+    assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'handled')), 2)
+
+    // A customer who never stops is answered 20 s after the first message.
+    await customerSays(client, account, says('e bebida?'), { run: false })
+    await db
+      .from('whatsapp_inbound_messages')
+      .where('status', 'pending')
+      .update({ created_at: DateTime.now().minus({ seconds: 21 }).toJSDate() })
+    await customerSays(client, account, says('tem coca?'))
+    assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'pending')), 0)
   })
 
   test('a redelivered message never answered gets its turn; reactions get no answer', async ({

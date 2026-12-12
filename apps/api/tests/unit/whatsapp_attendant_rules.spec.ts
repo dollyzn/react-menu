@@ -19,6 +19,7 @@ import {
   withQuickReplies,
 } from '#attendant/replies'
 import { trimHistory } from '#attendant/history'
+import { quietFor, turnWait } from '#attendant/turn_timing'
 
 const CARNE = '11111111-1111-4111-8111-111111111111'
 const COCA = '22222222-2222-4222-8222-222222222222'
@@ -400,5 +401,48 @@ test.group('WhatsApp media states (pure)', () => {
     })
     assert.equal(mediaState({ ...input, kept: true, ageMinutes: 16 }).transcript, 'none')
     assert.equal(mediaState({ ...input, kept: true }).transcript, 'pending')
+  })
+})
+
+test.group('WhatsApp attendant: when a turn answers', () => {
+  const timing = { quiet: 5, tapQuiet: 2, maxWait: 20 }
+  const now = new Date('2026-12-12T12:00:00Z')
+  const ago = (seconds: number) => new Date(now.getTime() - seconds * 1000)
+
+  test('waits for the customer to pause after the last message', ({ assert }) => {
+    assert.equal(turnWait([], now, timing), 0)
+    // "oi" 6 s ago, "quero pastel" 1 s ago: 4 s more of quiet.
+    const burst = [
+      { type: 'text', at: ago(6) },
+      { type: 'text', at: ago(1) },
+    ]
+    assert.equal(turnWait(burst, now, timing), 4)
+    assert.equal(turnWait([{ type: 'text', at: ago(5) }], now, timing), 0)
+    // A tap on our buttons is answered sooner.
+    assert.equal(turnWait([{ type: 'button', at: ago(1) }], now, timing), 1)
+    assert.equal(quietFor('button', timing), 2)
+    assert.equal(quietFor('audio', timing), 5)
+    // Rounded up, and a fraction of a second isn't worth another round.
+    assert.equal(turnWait([{ type: 'text', at: ago(3.5) }], now, timing), 2)
+    assert.equal(turnWait([{ type: 'text', at: ago(4.9) }], now, timing), 0)
+  })
+
+  test('never waits past the longest wait since the first message', ({ assert }) => {
+    const typing = [
+      { type: 'text', at: ago(18) },
+      { type: 'text', at: ago(0) },
+    ]
+    assert.equal(turnWait(typing, now, timing), 2)
+    assert.equal(
+      turnWait(
+        [
+          { type: 'text', at: ago(25) },
+          { type: 'text', at: ago(0) },
+        ],
+        now,
+        timing
+      ),
+      0
+    )
   })
 })

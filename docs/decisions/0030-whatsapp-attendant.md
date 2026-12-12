@@ -32,7 +32,11 @@ review, for little more than a link to the menu gives.
 - **Webhook → job → one turn at a time.** The webhook saves the message and
   dispatches `RunAttendantTurn` a few seconds later (dedup per
   conversation), so a burst ("oi" / "quero 2 de carne" / "e uma coca") is
-  one turn. The turn takes the conversation's lease (`busy_until`), reads
+  one turn: the turn answers once the customer paused (5 s after the last
+  message, 2 s after a tap on our buttons, never more than 20 s after the
+  first; `#attendant/turn_timing`), scheduling itself again until then. A
+  fixed delay from the first message split "oi" and "quero pastel" sent
+  5 s apart into two answers. The turn takes the conversation's lease (`busy_until`), reads
   every pending message, answers, and runs again if more arrived meanwhile.
   Replies go out inside the turn, in order, each a `whatsapp_messages` row
   (`kind = chat_reply`, `dedup_key` from the inbound message), sent at once

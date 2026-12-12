@@ -34,11 +34,55 @@ export default class WhatsAppWebhookController {
   async receive({ request }: HttpContext) {
     const { appSecret } = whatsappConfig()
     const raw = request.raw() ?? ''
-    if (!appSecret || !isValidSignature(raw, request.header('x-hub-signature-256'), appSecret)) {
-      logger.warn('WhatsApp webhook with an invalid signature')
+    const signature = request.header('x-hub-signature-256')
+    if (!appSecret || !isValidSignature(raw, signature, appSecret)) {
+      logger.warn(
+        refusedWebhook(raw, signature, request),
+        'WhatsApp webhook with an invalid signature'
+      )
       throw new AppException('Assinatura inválida.', 401, 'E_WEBHOOK_SIGNATURE')
     }
     await this.webhooks.handle(request.body() as WebhookPayload)
     return messageOnly('ok')
+  }
+}
+
+/**
+ * What tells a refused delivery's sender apart, without its content: the
+ * WABAs and fields it is about (another app subscribed to our URL shows up
+ * with a WABA of ours and no valid signature; a scanner with none).
+ */
+function refusedWebhook(
+  raw: string,
+  signature: string | undefined,
+  request: HttpContext['request']
+) {
+  let about: { object?: unknown; entries?: unknown } = {}
+  try {
+    const body = JSON.parse(raw) as WebhookPayload
+    about = {
+      object: body.object,
+      entries: (body.entry ?? []).slice(0, 5).map((entry) => ({
+        id: entry.id,
+        fields: (entry.changes ?? []).map((change) => change.field),
+        statuses: (entry.changes ?? []).flatMap((change) =>
+          (change.value?.statuses ?? []).map((status) => status.status)
+        ),
+        messages: (entry.changes ?? []).reduce(
+          (sum, change) => sum + (change.value?.messages?.length ?? 0),
+          0
+        ),
+      })),
+    }
+  } catch {
+    // Not JSON: the sizes below say enough.
+  }
+  return {
+    signed: Boolean(signature),
+    bytes: Buffer.byteLength(raw),
+    contentLength: request.header('content-length'),
+    contentType: request.header('content-type'),
+    userAgent: request.header('user-agent'),
+    ...about,
   }
 }
