@@ -3,6 +3,8 @@ import logger from '@adonisjs/core/services/logger'
 import { NO_ANSWER } from '#whatsapp/errors'
 import db from '@adonisjs/lucid/services/db'
 import redis from '@adonisjs/redis/services/main'
+import { changedContent } from '#attendant/echo'
+import { dropPendingChange, pendingChange, PHONE_WAIT_SECONDS } from '#whatsapp/phone_changes'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import OrderChannel from '#enums/order_channel'
@@ -419,6 +421,27 @@ export default class WhatsAppMessageService {
       if (error instanceof WhatsAppApiError && error.transient) throw error
       await this.fail(message, account, error)
     }
+    await this.#phoneChangeOf(message)
+  }
+
+  /**
+   * The store edited or deleted on its phone a message of a conversation
+   * before we saved its wamid (coexistence's echoes): applied now.
+   */
+  async #phoneChangeOf(message: WhatsAppMessage) {
+    if (!message.wamid || !message.conversationId) return
+    try {
+      const pending = await pendingChange(message.storeId, message.wamid)
+      if (!pending) return
+      const content = changedContent(message.content, pending.change, pending.at)
+      if (content) {
+        message.content = content
+        await message.save()
+      }
+      await dropPendingChange(message.storeId, message.wamid)
+    } catch (error) {
+      logger.error({ err: error, messageId: message.id }, 'could not apply a change from the phone')
+    }
   }
 
   /**
@@ -490,7 +513,12 @@ export default class WhatsAppMessageService {
    * past the 2 in which statuses are delivered again.
    */
   async rememberPhoneMessage(storeId: string, wamid: string, how: 'skipped' | 'parked') {
-    await redis.set(phoneMessageKey(storeId, wamid), how, 'EX', 600)
+    await redis.set(
+      phoneMessageKey(storeId, wamid),
+      how,
+      'EX',
+      how === 'parked' ? PHONE_WAIT_SECONDS : 600
+    )
   }
 
   /**
@@ -519,7 +547,11 @@ export default class WhatsAppMessageService {
       const phone = await redis.get(phoneMessageKey(account.storeId, update.id))
       if (phone === 'parked') {
         const key = parkedStatusKey(account.storeId, update.id)
-        await redis.multi().rpush(key, JSON.stringify(update)).expire(key, 600).exec()
+        await redis
+          .multi()
+          .rpush(key, JSON.stringify(update))
+          .expire(key, PHONE_WAIT_SECONDS)
+          .exec()
         // Saved meanwhile: its statuses are applied now.
         const saved = await WhatsAppMessage.query()
           .where({ wamid: update.id, storeId: account.storeId })

@@ -32,6 +32,12 @@ import WhatsAppMessage, {
 } from '#models/whatsapp_message'
 import { sendFailure } from '#whatsapp/errors'
 import type { EchoMessage } from '#whatsapp/webhook'
+import {
+  dropPendingChange,
+  keepPendingChange,
+  pendingChange,
+  PHONE_WAIT_SECONDS,
+} from '#whatsapp/phone_changes'
 import CustomerRepository from '#repositories/customer_repository'
 import OrderRepository from '#repositories/order_repository'
 import WhatsAppBotUsageRepository from '#repositories/whatsapp_bot_usage_repository'
@@ -46,6 +52,7 @@ import { usageCost } from '#assistant/pricing'
 import { CartError, unitsIn } from '#attendant/cart'
 import {
   BROADCAST_AT,
+  BROADCAST_MIN_LENGTH,
   changedContent,
   contentPreview,
   echoAction,
@@ -696,7 +703,7 @@ export default class WhatsAppConversationService {
     // Those that waited for the customer go first (the thread is in arrival order).
     if (!options.parked) await this.replayParked(account, echo.to!)
     const sentAt = at ?? DateTime.now()
-    const broadcast = await sentToMany(storeId, echo.id, what.text, sentAt)
+    const broadcast = await broadcastOf(storeId, echo, what.text, sentAt)
 
     const conversation = await db.transaction(async (trx) => {
       await this.conversations.lockWamidInStore(trx, storeId, echo.id)
@@ -721,15 +728,18 @@ export default class WhatsAppConversationService {
         (await this.conversations.customerWroteByInStore(trx, storeId, locked.id, sentAt)) ??
         locked.lastInboundAt
       const automatic =
-        broadcast ||
+        broadcast !== null ||
         looksAutomatic(sentAt, wrote) ||
         (options.customerAt ? looksAutomatic(sentAt, options.customerAt) : false)
       if (!automatic) {
-        const pauseBefore: PauseState = {
-          state: locked.state,
-          humanUntil: locked.humanUntil?.toISO() ?? null,
-          handoffReason: locked.handoffReason,
-        }
+        // A pause that ran out is the bot's already.
+        const pauseBefore: PauseState = locked.humanNow()
+          ? {
+              state: locked.state,
+              humanUntil: locked.humanUntil?.toISO() ?? null,
+              handoffReason: locked.handoffReason,
+            }
+          : { state: ConversationState.BOT, humanUntil: null, handoffReason: null }
         // 12 hours from when it was written (a late delivery pauses less), never shortened.
         const until = sentAt.plus({ hours: HUMAN_HOURS })
         if (!locked.humanNow()) {
@@ -755,6 +765,11 @@ export default class WhatsAppConversationService {
         to: echo.to!,
         content,
         at: sentAt,
+        // Written before the customer's message it waited for: shown before it.
+        createdAt:
+          options.customerAt && sentAt < options.customerAt && sentAt < DateTime.now()
+            ? sentAt
+            : DateTime.now(),
       })
       if (!created) return null
       await locked.useTransaction(trx).save()
@@ -764,14 +779,41 @@ export default class WhatsAppConversationService {
     if (!conversation) return
     await this.messages.applyParkedStatuses(account, echo.id)
     changed(conversation)
+    // A broadcast list: the customers it reached before it read as one get their bot back.
+    for (const wamid of broadcast ?? []) {
+      if (wamid !== echo.id) await this.#givePauseBack(storeId, wamid)
+    }
+  }
+
+  /**
+   * The pause a message from the phone took, put back as it found it
+   * (`pauseBefore`), while it is still that message's (nobody paused the
+   * conversation since).
+   */
+  async #givePauseBack(storeId: string, wamid: string) {
+    const conversationId = await db.transaction(async (trx) => {
+      await this.conversations.lockWamidInStore(trx, storeId, wamid)
+      const row = await this.conversations.messageByWamidInStore(trx, storeId, wamid)
+      const before = row?.content.type === 'text' ? row.content.pauseBefore : undefined
+      if (!row?.conversationId || !before || !row.sentAt) return null
+      const locked = await this.conversations.lockInStore(trx, storeId, row.conversationId)
+      const theirs = row.sentAt.plus({ hours: HUMAN_HOURS }).toMillis()
+      if (locked.humanUntil?.toMillis() !== theirs) return null
+      locked.state = before.state
+      locked.humanUntil = before.humanUntil ? DateTime.fromISO(before.humanUntil) : null
+      locked.handoffReason = before.handoffReason
+      await locked.useTransaction(trx).save()
+      return locked.id
+    })
+    if (conversationId) changed({ storeId, id: conversationId })
   }
 
   /**
    * The customer's message reached the webhook (Meta's `timestamp`): the
    * phone's echoes that came before it, with no conversation yet, join it
    * now, in order, judged against it (the app's greeting reads as such).
-   * Each leaves the queue once saved: one that fails stays for Meta's new
-   * delivery of the message.
+   * Each leaves the queue once saved; one that fails is logged and dropped,
+   * so the rest (and the phone's next messages) still go.
    */
   async replayParked(account: WhatsAppAccount, from: string, timestamp?: string) {
     const phone = phoneFromWaId(from)
@@ -781,7 +823,14 @@ export default class WhatsAppConversationService {
     const key = parkedKey(account.storeId, phone)
     const customerAt = timestamp ? timeOf(timestamp) : null
     for (let raw = await redis.lindex(key, 0); raw; raw = await redis.lindex(key, 0)) {
-      await this.echo(account, JSON.parse(raw) as EchoMessage, { customerAt, parked: true })
+      try {
+        await this.echo(account, JSON.parse(raw) as EchoMessage, { customerAt, parked: true })
+      } catch (error) {
+        logger.error(
+          { err: error, storeId: account.storeId },
+          'could not keep a parked phone message'
+        )
+      }
       await redis.lrem(key, 1, raw)
     }
   }
@@ -906,55 +955,26 @@ function timeOf(timestamp: string) {
 const recent = (at: DateTime | null) =>
   at !== null && DateTime.now().diff(at, 'seconds').seconds < RECENT_SECONDS
 
-/** How long the phone's echoes and changes wait in Redis for what they need. */
-const WAIT_SECONDS = 600
-
 /** Echoes waiting for the customer's message, per store and phone. */
 const parkedKey = (storeId: string, phone: string) => `whatsapp:parked-echoes:${storeId}:${phone}`
 
 async function park(storeId: string, phone: string, echo: EchoMessage) {
   const key = parkedKey(storeId, phone)
-  await redis.multi().rpush(key, JSON.stringify(echo)).expire(key, WAIT_SECONDS).exec()
-}
-
-type PendingChange = {
-  change: Exclude<EchoAction, { action: 'new' } | { action: 'ignore' }>
-  at: number
-}
-
-const changeKey = (storeId: string, wamid: string) => `whatsapp:phone-change:${storeId}:${wamid}`
-
-/**
- * An edit or deletion of a message not here yet: the latest one waits for it
- * (a deletion wins), under the wamid's lock (`lockWamidInStore`).
- */
-async function keepPendingChange(storeId: string, change: PendingChange['change'], at: number) {
-  const key = changeKey(storeId, change.original)
-  const raw = await redis.get(key)
-  const kept = raw ? (JSON.parse(raw) as PendingChange) : null
-  if (kept && (kept.change.action === 'revoke' || kept.at > at)) return
-  await redis.set(key, JSON.stringify({ change, at }), 'EX', WAIT_SECONDS)
-}
-
-async function pendingChange(storeId: string, wamid: string) {
-  const raw = await redis.get(changeKey(storeId, wamid))
-  return raw ? (JSON.parse(raw) as PendingChange) : null
-}
-
-/** After the message is saved with it (a failure keeps it for Meta's new delivery). */
-async function dropPendingChange(storeId: string, wamid: string) {
-  await redis.del(changeKey(storeId, wamid))
+  await redis.multi().rpush(key, JSON.stringify(echo)).expire(key, PHONE_WAIT_SECONDS).exec()
 }
 
 /**
- * Whether this text went from the phone to `BROADCAST_AT` customers or more
- * in the last 2 minutes (a broadcast list): each wamid counted once.
+ * The wamids of this text sent from the phone in the last 2 minutes, one
+ * per customer, when it went to `BROADCAST_AT` of them or more (a broadcast
+ * list); null otherwise. Short texts ("Ok!") are a person's, never counted.
  */
-async function sentToMany(storeId: string, wamid: string, text: string, at: DateTime) {
-  if (DateTime.now().diff(at, 'minutes').minutes > 2) return false
+async function broadcastOf(storeId: string, echo: EchoMessage, text: string, at: DateTime) {
+  if (text.length < BROADCAST_MIN_LENGTH || !echo.to) return null
+  if (DateTime.now().diff(at, 'minutes').minutes > 2) return null
   const key = `whatsapp:phone-broadcast:${storeId}:${createHash('sha256').update(text).digest('hex')}`
-  const result = await redis.multi().sadd(key, wamid).scard(key).expire(key, 120).exec()
-  return Number(result?.[1]?.[1] ?? 0) >= BROADCAST_AT
+  const result = await redis.multi().hset(key, echo.to, echo.id).hvals(key).expire(key, 120).exec()
+  const wamids = (result?.[1]?.[1] as string[] | undefined) ?? []
+  return wamids.length >= BROADCAST_AT ? wamids : null
 }
 
 /** After the commit: the conversation's screens read it again (a hint). */

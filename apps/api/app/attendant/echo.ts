@@ -167,3 +167,5 @@ export function looksAutomatic(sentAt: DateTime, customerAt: DateTime) {
  * nobody taking the conversations over.
  */
 export const BROADCAST_AT = 3
+/** Shorter texts ("Ok!", "Bom dia!") are a person's even when repeated. */
+export const BROADCAST_MIN_LENGTH = 20

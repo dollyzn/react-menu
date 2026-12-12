@@ -138,6 +138,7 @@ export default class WhatsAppConversationRepository {
       to: string
       content: MessageContent
       at: DateTime
+      createdAt: DateTime
     }
   ) {
     const ours = await WhatsAppMessage.query({ client: trx })
@@ -157,8 +158,8 @@ export default class WhatsAppConversationRepository {
         wamid: input.wamid,
         status: MessageStatus.SENT,
         sent_at: input.at.toJSDate(),
-        // In the thread by arrival, like the customer's (Meta's time is in whole seconds).
-        created_at: new Date(),
+        // The thread's order: by arrival, like the customer's (Meta's time is in whole seconds).
+        created_at: input.createdAt.toJSDate(),
         updated_at: new Date(),
       })
       .onConflict('dedup_key')

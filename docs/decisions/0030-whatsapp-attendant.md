@@ -317,9 +317,10 @@ review, for little more than a link to the menu gives.
     one within 3 seconds after a customer's message (`looksAutomatic`,
     against the last one written by then: inbound rows keep Meta's
     `sent_at`) is shown but takes nothing over (Meta doesn't flag them);
-  - a broadcast list: the same text to 3 or more customers within 2
-    minutes (`BROADCAST_AT`, counted in Redis) takes nothing over from the
-    third on;
+  - a broadcast list: the same text (20 characters or more: a repeated
+    "Ok!" is a person's) to 3 or more customers within 2 minutes
+    (`BROADCAST_AT`, counted per recipient in Redis) takes nothing over,
+    and the first ones get their pause back;
   - an echo older than the customer's last message (a late delivery),
     which keeps the customer's message as the inbox's news and unread.
 
@@ -329,9 +330,11 @@ review, for little more than a link to the menu gives.
   changed the pause keeps the state it found, `pauseBefore`, even once
   deleted) if only such echoes, sent since it was written, followed it and
   nobody changed the pause since. An echo for a phone without a conversation waits 10
-  minutes in Redis for the customer's message and joins it then
-  (`replayParked`, judged against that message; each leaves the queue only
-  once saved, one parked as the conversation appeared is replayed at once,
+  hours in Redis for the customer's message and joins it then, before
+  it in the thread when written earlier (the store writing first to a new
+  contact)
+  (`replayParked`, judged against that message; each leaves the queue
+  once saved or, failing, logged and dropped, one parked as the conversation appeared is replayed at once,
   parked ones go before a newer echo, and their statuses wait with them). The phone's
   messages don't count as the bot's first contact (the welcome still
   goes), and with the attendant off (or the number unusable) they aren't
@@ -340,13 +343,15 @@ review, for little more than a link to the menu gives.
   An `edit` changes the words (or a file's caption) of the message it names,
   ours too (the app shows them); a `revoke` turns it into "Mensagem
   apagada" for good. Each change keeps Meta's time (`changedAt`), so an
-  older one delivered late is left out (Meta's time is in whole seconds:
+  older one delivered late is left out; a change that comes before its
+  message waits for it, ours too (applied when our send saves the wamid) (Meta's time is in whole seconds:
   two changes in the same second keep the one applied last). A message and
   its change handled at once are serialized by an advisory lock on the
   wamid. The inbox's preview follows when it
 showed that message. An edit or
-  deletion that arrives before its message waits 10 minutes in Redis and
-  is applied when it comes (a deletion wins); a deletion reads so on any
+  deletion that arrives before its message waits 24 hours in Redis
+  (`#whatsapp/phone_changes`) and is applied when it comes (a deletion
+  wins); a deletion reads so on any
   message, buttons and carousels included. Reactions are left out. Files go as their kind and caption ("📷 Olha o pastel"):
   the bytes aren't downloaded (a later step, if the team asks). Only
   conversations that exist get them (the customer wrote first): the inbox

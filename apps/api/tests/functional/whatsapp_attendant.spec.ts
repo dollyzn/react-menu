@@ -1285,11 +1285,62 @@ test.group('WhatsApp attendant', (group) => {
       account,
       [FROM, ...others].map((to, index) => ({ ...promo, id: `wamid.PROMO${index}`, to }))
     )
-    const third = await WhatsAppConversation.query()
-      .where({ storeId: store.id, phone: '5511922222222' })
-      .firstOrFail()
-    assert.equal(third.state, 'bot')
-    assert.equal(third.lastText, 'Hoje tem promoção de pastel!')
+    // All three keep the bot, the first two given back once it read as a list.
+    const reached = await WhatsAppConversation.query().where({ storeId: store.id })
+    assert.deepEqual(
+      reached.map((row) => row.state),
+      ['bot', 'bot', 'bot']
+    )
+
+    // A short answer repeated is a person's.
+    await phoneSends(
+      client,
+      account,
+      [FROM, ...others].map((to, index) => ({
+        id: `wamid.OK${index}`,
+        to,
+        timestamp: String(now + 10),
+        type: 'text',
+        text: { body: 'Ok!' },
+      }))
+    )
+    const answered = await WhatsAppConversation.query().where({ storeId: store.id })
+    assert.deepEqual(
+      answered.map((row) => row.state),
+      ['human', 'human', 'human']
+    )
+
+    // The store writes first to a new contact: shown before the reply it got.
+    const fresh = '5511933333333'
+    await phoneSends(client, account, [
+      {
+        id: 'wamid.FIRST',
+        to: fresh,
+        type: 'text',
+        text: { body: 'Seu pedido está pronto!' },
+        timestamp: String(now - 30),
+      },
+    ])
+    const reply = webhookBody(account.phoneNumberId, {
+      contacts: [{ wa_id: fresh, profile: { name: 'Novo' } }],
+      messages: [
+        {
+          from: fresh,
+          id: 'wamid.IN-FRESH',
+          timestamp: String(now),
+          type: 'text',
+          text: { body: 'Obrigado!' },
+        },
+      ],
+    })
+    const delivered = await client
+      .post('/api/v1/webhooks/whatsapp')
+      .header('x-hub-signature-256', reply.signature)
+      .json(reply.payload)
+    delivered.assertStatus(200)
+    const first = await WhatsAppMessage.findByOrFail('wamid', 'wamid.FIRST')
+    const answer = await WhatsAppInboundMessage.findByOrFail('wamid', 'wamid.IN-FRESH')
+    assert.isBelow(first.createdAt.toMillis(), answer.createdAt.toMillis())
   })
 
   test('audio: heard with the store’s key and answered like text; without a key, the customer is told', async ({
