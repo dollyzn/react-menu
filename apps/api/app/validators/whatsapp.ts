@@ -60,7 +60,13 @@ const QUOTED = /^(in-\d{1,18}|out-[0-9a-f-]{36})$/
 /** A person answers in a conversation: a text, or the menu's card. */
 export const conversationReplyValidator = vine.create(
   vine.object({
-    text: vine.string().trim().minLength(1).maxLength(4000).optional().requiredIfMissing('menu'),
+    text: vine
+      .string()
+      .trim()
+      .minLength(1)
+      .maxLength(4000)
+      .optional()
+      .requiredWhen('menu', '!=', true),
     menu: vine.boolean().optional(),
     /** The message it answers (WhatsApp's quote): its id in the panel. */
     replyTo: vine.string().regex(QUOTED).optional(),

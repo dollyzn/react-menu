@@ -98,6 +98,7 @@ services:
       WHATSAPP_WEBHOOK_VERIFY_TOKEN: ${WHATSAPP_WEBHOOK_VERIFY_TOKEN:-}
       # Store assistant: messages per store a day (model and key are set per store).
       ASSISTANT_DAILY_LIMIT: ${ASSISTANT_DAILY_LIMIT:-200}
+      WHATSAPP_ATTENDANT_DAILY_LIMIT: ${WHATSAPP_ATTENDANT_DAILY_LIMIT:-300}
       FIREBASE_CLIENT_EMAIL: ${FIREBASE_CLIENT_EMAIL:-}
       FIREBASE_PRIVATE_KEY: ${FIREBASE_PRIVATE_KEY:-}
       # OpenTelemetry to Grafana Cloud (off when the endpoint is empty), loaded

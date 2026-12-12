@@ -9,7 +9,9 @@ import WhatsAppClient, { MediaTooLargeError } from '#whatsapp/client'
 export const MAX_AUDIO_BYTES = 1_000_000
 export const MAX_IMAGE_BYTES = 5_000_000
 /** Customers' audios and photos are kept this long, then pruned. */
-export const MEDIA_RETENTION_DAYS = 30
+import { MEDIA_RETENTION_DAYS } from '#attendant/media_state'
+
+export { MEDIA_RETENTION_DAYS }
 
 /**
  * What a person of the store may send from Conversas, by extension: photos

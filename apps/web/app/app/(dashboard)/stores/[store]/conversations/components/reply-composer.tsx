@@ -30,7 +30,8 @@ export function quoteAuthor(quote: NonNullable<WhatsAppConversationMessage["repl
 }
 
 /** What the API takes (it checks again): photos become JPEG, documents go as they are. */
-const DOCUMENTS = [".pdf", ".txt", ".csv", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"];
+// No CSV: Meta refuses it (and so does the API).
+const DOCUMENTS = [".pdf", ".txt", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"];
 const ACCEPT = ["image/jpeg", "image/png", "image/webp", ...DOCUMENTS].join(",");
 const MAX_PHOTO = 5_000_000;
 const MAX_DOCUMENT = 10_000_000;
@@ -239,6 +240,9 @@ export function ReplyComposer({
       if (mounted.current) {
         setText(input.text);
         onQuoting(quote);
+      } else {
+        // Gone to another conversation meanwhile: the words stay as its draft.
+        keepDraft(input.text);
       }
       toast.error(getErrorMessage(error, "Não consegui enviar a mensagem."));
     }

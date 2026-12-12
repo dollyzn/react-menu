@@ -23,6 +23,28 @@ import {
 } from '#attendant/replies'
 import { trimHistory } from '#attendant/history'
 import { quietFor, turnWait } from '#attendant/turn_timing'
+import {
+  customerName,
+  firstName,
+  inboundOf,
+  isSilent,
+  previewOf,
+  replyPreview,
+  storeStatus,
+} from '#attendant/inbound'
+import {
+  inboundMessage,
+  noticeQuote,
+  outboundMessage,
+  quotePreview,
+  quotesOf,
+  replyParts,
+  withQuotes,
+} from '#attendant/present'
+import { DateTime } from 'luxon'
+import type WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
+import type WhatsAppMessage from '#models/whatsapp_message'
+import type { InboundMessage } from '#whatsapp/webhook'
 
 const CARNE = '11111111-1111-4111-8111-111111111111'
 const COCA = '22222222-2222-4222-8222-222222222222'
@@ -550,5 +572,171 @@ test.group('WhatsApp attendant: when a turn answers', () => {
       ),
       0
     )
+  })
+})
+
+test.group('WhatsApp attendant: what came in (pure)', () => {
+  const message = (fields: Record<string, unknown>) =>
+    ({ from: '5511987654321', id: 'wamid.X', timestamp: '1', ...fields }) as InboundMessage
+
+  test('each kind of message as the row keeps it', ({ assert }) => {
+    assert.deepEqual(inboundOf(message({ type: 'text', text: { body: 'oi' } })), {
+      type: 'text',
+      text: 'oi',
+      buttonId: null,
+      mediaId: null,
+    })
+    // A list's row is read like a button's.
+    assert.deepEqual(
+      inboundOf(
+        message({
+          type: 'interactive',
+          interactive: { list_reply: { id: 'cat:1', title: 'Pastéis' } },
+        })
+      ),
+      { type: 'button', text: 'Pastéis', buttonId: 'cat:1', mediaId: null }
+    )
+    // A template's button is the customer's words.
+    assert.equal(inboundOf(message({ type: 'button', button: { text: 'Quero' } })).type, 'text')
+    assert.deepEqual(inboundOf(message({ type: 'audio', audio: { id: 'a1' } })), {
+      type: 'audio',
+      text: null,
+      buttonId: null,
+      mediaId: 'a1',
+    })
+    assert.equal(
+      inboundOf(message({ type: 'image', image: { id: 'i1', caption: '  essa  ' } })).text,
+      'essa'
+    )
+    assert.equal(inboundOf(message({ type: 'sticker' })).type, 'other')
+    assert.isTrue(isSilent('reaction'))
+    assert.isFalse(isSilent('text'))
+  })
+
+  test('previews, the order’s name and the store’s state', ({ assert }) => {
+    assert.equal(previewOf({ type: 'audio', text: null }), '🎤 Áudio')
+    assert.equal(previewOf({ type: 'image', text: null }), '📷 Foto')
+    assert.equal(previewOf({ type: 'image', text: 'essa' }), '📷 essa')
+    assert.equal(customerName('  Ana   Souza '), 'Ana Souza')
+    assert.equal(customerName('.'), 'Cliente WhatsApp')
+    assert.equal(firstName('Ana Souza'), 'Ana')
+    assert.equal(storeStatus(store), 'aberta até hoje às 18:00')
+    assert.equal(
+      storeStatus({ ...store, isOpen: false, opensAt: 'sábado às 10:00' }),
+      'fechada, abre sábado às 10:00'
+    )
+    assert.equal(replyPreview(text('Oi!')), 'Oi!')
+    assert.include(replyPreview(menuCard(store, false)), 'Cardápio da JJ Pastéis')
+  })
+})
+
+test.group('WhatsApp Conversas: the messages as the panel shows them (pure)', () => {
+  const at = DateTime.fromISO('2026-12-12T12:00:00Z') as DateTime<true>
+  const inbound = (fields: Partial<WhatsAppInboundMessage>) =>
+    ({
+      id: 1,
+      storeId: 's',
+      conversationId: 'c',
+      wamid: 'wamid.IN1',
+      type: 'text',
+      text: 'oi',
+      mediaProblem: null,
+      replyToWamid: null,
+      createdAt: at,
+      ...fields,
+    }) as WhatsAppInboundMessage
+  const outbound = (fields: Partial<WhatsAppMessage>) =>
+    ({
+      id: 'out1',
+      storeId: 's',
+      conversationId: 'c',
+      kind: 'chat_reply',
+      wamid: 'wamid.OUT1',
+      status: 'sent',
+      content: { type: 'text', body: 'Olá' },
+      errorCode: null,
+      errorTitle: null,
+      sentBy: null,
+      createdAt: at,
+      ...fields,
+    }) as unknown as WhatsAppMessage
+
+  test('our replies: lists, the carousel, links and buttons', ({ assert }) => {
+    assert.deepEqual(replyParts(withQuickReplies('E aí?', ['a', 'b', 'c', 'd'])[0]).list, {
+      label: 'Ver opções',
+      rows: ['a', 'b', 'c', 'd'],
+    })
+    const carousel = menuMessage(store, false, ['p1', 'p2', 'p3'])
+    assert.deepEqual(replyParts(carousel).menuCards, {
+      pages: 3,
+      label: 'Ver cardápio',
+      url: store.menuUrl,
+    })
+    assert.isTrue(replyParts(menuCard(store, false, { imageId: 'cover' })).menuImage)
+    assert.deepEqual(replyParts(buttons('Confirma?', [{ id: 'x', title: 'Sim' }])).buttons, ['Sim'])
+    assert.equal(replyParts(null).text, '')
+  })
+
+  test('a customer’s audio, kept or given up; a reply that didn’t go says why', ({ assert }) => {
+    const kept = inboundMessage(inbound({ type: 'audio', text: null }), new Set([1]), true, at)
+    assert.equal(kept.media?.path, 'stores/s/conversations/c/media/1')
+    assert.isTrue(kept.audio)
+    const late = inboundMessage(
+      inbound({ type: 'audio', text: null }),
+      new Set(),
+      true,
+      at.plus({ hours: 1 })
+    )
+    assert.equal(late.media?.problem, 'failed')
+
+    const failed = outboundMessage(
+      outbound({ kind: 'staff_reply', status: 'failed', errorCode: 131026 } as never),
+      new Set(),
+      at
+    )
+    assert.equal(failed.from, 'staff')
+    assert.equal(failed.author, 'Equipe')
+    assert.isNotNull(failed.error)
+  })
+
+  test('quotes: the message answered, an order notice by kind, an older one', ({ assert }) => {
+    const asked = inbound({ id: 1, wamid: 'wamid.ASK', text: 'tem queijo?' })
+    const answer = outbound({
+      id: 'out1',
+      content: { type: 'text', body: 'Temos!', replyTo: { wamid: 'wamid.ASK', id: 'in-1' } },
+    })
+    const thanks = inbound({ id: 2, wamid: 'wamid.T', text: 'valeu', replyToWamid: 'wamid.OUT1' })
+    const notice = inbound({ id: 3, wamid: 'wamid.N', text: 'já vou', replyToWamid: 'wamid.READY' })
+    const old = inbound({ id: 4, wamid: 'wamid.O', text: 'e esse?', replyToWamid: 'wamid.GONE' })
+    const rows = [asked, thanks, notice, old]
+    const quotes = quotesOf(rows, [answer])
+    assert.deepEqual(quotes.get('in-3'), { wamid: 'wamid.READY' })
+    const shown = withQuotes(
+      [
+        ...rows.map((row) => inboundMessage(row, new Set(), false, at)),
+        outboundMessage(answer, new Set(), at),
+      ],
+      quotes,
+      new Map([['wamid.READY', 'order_ready']]),
+      'Ana'
+    )
+    const byId = new Map(shown.map((message) => [message.id, message.replyTo]))
+    assert.deepEqual(byId.get('out-out1'), {
+      id: 'in-1',
+      from: 'customer',
+      author: 'Ana',
+      text: 'tem queijo?',
+    })
+    assert.equal(byId.get('in-2')?.text, 'Temos!')
+    assert.deepEqual(byId.get('in-3'), {
+      id: null,
+      from: 'bot',
+      author: null,
+      text: '🔔 Aviso do pedido',
+    })
+    assert.equal(byId.get('in-4')?.text, 'Mensagem anterior')
+    assert.isNull(byId.get('in-1'))
+    assert.deepEqual(quotePreview(shown[0], null).text, 'tem queijo?')
+    assert.equal(noticeQuote('login_reply').text, '🔑 Acesso pelo WhatsApp')
   })
 })

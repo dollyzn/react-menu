@@ -156,7 +156,7 @@ test.group('WhatsApp attendant', (group) => {
     response.assertStatus(200)
     const conversation = await WhatsAppConversation.findBy('storeId', account.storeId)
     if (conversation && options.run !== false) {
-      await runJob(RunAttendantTurn, { conversationId: conversation.id })
+      await runJob(RunAttendantTurn, { storeId: account.storeId, conversationId: conversation.id })
     }
     return meta.graph.sent.slice(before).map((sent) => shown(sent as Sent))
   }
@@ -353,7 +353,7 @@ test.group('WhatsApp attendant', (group) => {
       .update({ created_at: DateTime.now().minus({ seconds: 6 }).toJSDate() })
     const conversation = await WhatsAppConversation.findByOrFail('storeId', account.storeId)
     const before = meta.graph.sent.length
-    await runJob(RunAttendantTurn, { conversationId: conversation.id })
+    await runJob(RunAttendantTurn, { storeId: account.storeId, conversationId: conversation.id })
     assert.isAbove(meta.graph.sent.length, before)
     assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'handled')), 2)
 
@@ -471,6 +471,9 @@ test.group('WhatsApp attendant', (group) => {
       taps(`pay:counter:${version}`, 'Pagar na retirada')
     )
     assert.include(repeat[0].text, `#${order.number}`)
+    // Another payment button of that version: the order as it was placed (paid at the counter).
+    const otherTap = await customerSays(client, account, taps(`pay:pix:${version}`, 'Pix'))
+    assert.equal(otherTap[0].text, repeat[0].text)
     assert.equal(await count(Order.query().where('storeId', store.id)), 1)
   })
 
@@ -532,12 +535,27 @@ test.group('WhatsApp attendant', (group) => {
     const outsider = await createStaff()
     const elsewhere = await createMenuStore()
     await linkUser(elsewhere.store, outsider, StoreRole.MANAGER)
-    const foreign = await client
-      .post(`/api/v1/stores/${elsewhere.store.id}/conversations/${conversation.id}/resume`)
-      .loginAs(outsider)
-    foreign.assertStatus(404)
-    const notMember = await client.get(`/api/v1/stores/${store.id}/conversations`).loginAs(outsider)
+    // Through their own store, this conversation isn't there: read, pause, resume or mark seen.
+    const theirs = `/api/v1/stores/${elsewhere.store.id}/conversations/${conversation.id}`
+    const foreignDetail = await client.get(theirs).loginAs(outsider)
+    foreignDetail.assertStatus(404)
+    for (const action of ['pause', 'resume', 'seen']) {
+      const foreign = await client.post(`${theirs}/${action}`).loginAs(outsider)
+      foreign.assertStatus(404)
+    }
+    // Through this store, none of it: not a member.
+    const ours = `/api/v1/stores/${store.id}`
+    const notMember = await client.get(`${ours}/conversations`).loginAs(outsider)
     notMember.assertStatus(403)
+    const notMemberDetail = await client
+      .get(`${ours}/conversations/${conversation.id}`)
+      .loginAs(outsider)
+    notMemberDetail.assertStatus(403)
+    const notMemberStatus = await client.get(`${ours}/whatsapp/attendant`).loginAs(outsider)
+    notMemberStatus.assertStatus(403)
+    // The usage is the managers' (the kitchen isn't even front of house).
+    const kitchenStatus = await client.get(`${ours}/whatsapp/attendant`).loginAs(cook)
+    kitchenStatus.assertStatus(403)
   })
 
   test('with the AI: the menu card before the answer, and quick replies read back as words', async ({
@@ -721,6 +739,9 @@ test.group('WhatsApp attendant', (group) => {
       .json({ menu: true, replyTo: asked.id })
       .loginAs(cashier)
     withMenu.assertStatus(422)
+    // Neither a text nor the menu: refused, not a crash.
+    const nothing = await client.post(`${url}/messages`).json({ menu: false }).loginAs(cashier)
+    nothing.assertStatus(422)
     const malformed = await client
       .post(`${url}/messages`)
       .json({ text: 'Oi', replyTo: 'drop table' })
@@ -890,7 +911,7 @@ test.group('WhatsApp attendant', (group) => {
     })
     assert.lengthOf(quiet, 0)
     const audio = await WhatsAppInboundMessage.findByOrFail('mediaId', 'voice-1')
-    await runJob(SaveWhatsAppMedia, { inboundId: audio.id })
+    await runJob(SaveWhatsAppMedia, { storeId: store.id, inboundId: audio.id })
 
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     const detail = await client
@@ -1122,12 +1143,16 @@ test.group('WhatsApp attendant', (group) => {
 
     // The turn finds a person there: no answer, and the photo goes to the job.
     const queue = fakeQueue()
-    await runJob(RunAttendantTurn, { conversationId: conversation.id })
+    await runJob(RunAttendantTurn, { storeId: store.id, conversationId: conversation.id })
     const photo = await WhatsAppInboundMessage.findByOrFail('mediaId', 'img-2')
-    queue.assertPushed('SaveWhatsAppMedia', { payload: { inboundId: photo.id } })
+    queue.assertPushed('SaveWhatsAppMedia', { payload: { storeId: store.id, inboundId: photo.id } })
 
     // Meta never hands it over: the panel stops waiting.
-    await failJob(SaveWhatsAppMedia, { inboundId: photo.id }, new Error('Meta is down'))
+    await failJob(
+      SaveWhatsAppMedia,
+      { storeId: store.id, inboundId: photo.id },
+      new Error('Meta is down')
+    )
     const detail = await client
       .get(`/api/v1/stores/${store.id}/conversations/${conversation.id}`)
       .loginAs(attendant)

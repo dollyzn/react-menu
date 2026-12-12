@@ -466,6 +466,8 @@ export const replies = {
     ai
       ? text('Claro! O que você quer mudar? Pode tirar, trocar ou acrescentar itens.')
       : linkButton('Para mudar o pedido, use o cardápio:', 'Abrir cardápio', menuUrl),
+  payMethodUnavailable: () =>
+    text('Essa forma de pagamento não está disponível agora. Escolha outra, por favor.'),
   staleButton: () =>
     text(
       'Esse botão é de uma versão anterior do pedido. Confira o resumo mais recente, logo acima. 👆'

@@ -239,14 +239,19 @@ export default class CustomerLoginService {
     const candidates = codesIn(text)
     if (candidates.length === 0) return false
 
+    // Unverified first; one this phone already verified is the same message
+    // delivered again (Meta resends a whole batch): still the login's, never
+    // the attendant's.
     const challenge = await CustomerLoginChallenge.query()
       .where({ storeId: account.storeId, method: LoginMethod.MESSAGE })
       .whereIn('code', candidates)
-      .whereNull('verifiedAt')
+      .where((query) => query.whereNull('verifiedAt').orWhere('phone', phone))
       .where('expiresAt', '>', DateTime.now().toSQL()!)
+      .orderByRaw('verified_at is null desc')
       .orderBy('createdAt', 'desc')
       .first()
     if (!challenge) return false
+    if (challenge.verifiedAt) return true
 
     // Conditional: two deliveries of the same webhook verify it once.
     const updated = await CustomerLoginChallenge.query()

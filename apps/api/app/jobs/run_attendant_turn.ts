@@ -5,7 +5,7 @@ import AppJob from '#jobs/app_job'
 import { TURN_TIMING } from '#attendant/turn_timing'
 import WhatsAppAttendantService from '#services/whatsapp_attendant_service'
 
-type Payload = { conversationId: string }
+type Payload = { storeId: string; conversationId: string }
 
 /**
  * Answers a WhatsApp conversation's pending messages (ADR 0030). Scheduled
@@ -25,19 +25,24 @@ export default class RunAttendantTurn extends AppJob<Payload> {
     super()
   }
 
-  static async afterMessage(conversationId: string, delaySeconds = TURN_TIMING.quiet) {
+  static async afterMessage(
+    storeId: string,
+    conversationId: string,
+    delaySeconds = TURN_TIMING.quiet
+  ) {
     // Whole seconds, at least one (the queue refuses "0s").
     const delay = Math.max(1, Math.ceil(delaySeconds))
-    await RunAttendantTurn.dispatch({ conversationId })
+    await RunAttendantTurn.dispatch({ storeId, conversationId })
       .in(`${delay}s`)
       .dedup({ id: conversationId, ttl: `${Math.max(1, delay - 1)}s` })
   }
 
   async execute() {
-    const outcome = await this.attendant.runTurn(this.payload.conversationId, { quiet: true })
-    if (outcome === 'busy') await RunAttendantTurn.afterMessage(this.payload.conversationId, 5)
+    const { storeId, conversationId } = this.payload
+    const outcome = await this.attendant.runTurn(storeId, conversationId, { quiet: true })
+    if (outcome === 'busy') await RunAttendantTurn.afterMessage(storeId, conversationId, 5)
     else if (outcome !== 'done') {
-      await RunAttendantTurn.afterMessage(this.payload.conversationId, outcome.wait)
+      await RunAttendantTurn.afterMessage(storeId, conversationId, outcome.wait)
     }
   }
 

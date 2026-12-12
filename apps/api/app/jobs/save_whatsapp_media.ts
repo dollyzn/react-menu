@@ -2,12 +2,12 @@ import { inject } from '@adonisjs/core'
 import { exponentialBackoff } from '@adonisjs/queue'
 import type { JobOptions } from '@adonisjs/queue/types'
 import AppJob from '#jobs/app_job'
-import WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
+import WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
 import WhatsAppAttendantService from '#services/whatsapp_attendant_service'
 import WhatsAppMediaService from '#services/whatsapp_media_service'
 import { MediaTooLargeError } from '#whatsapp/client'
 
-type Payload = { inboundId: number }
+type Payload = { storeId: string; inboundId: number }
 
 /**
  * Keeps a customer's audio or photo that no turn will read (a person has
@@ -23,17 +23,24 @@ export default class SaveWhatsAppMedia extends AppJob<Payload> {
 
   constructor(
     private media: WhatsAppMediaService,
-    private attendant: WhatsAppAttendantService
+    private attendant: WhatsAppAttendantService,
+    private conversations: WhatsAppConversationRepository
   ) {
     super()
   }
 
-  static async forMessage(inboundId: number) {
-    await SaveWhatsAppMedia.dispatch({ inboundId }).dedup({ id: String(inboundId), ttl: '1h' })
+  static async forMessage(storeId: string, inboundId: number) {
+    await SaveWhatsAppMedia.dispatch({ storeId, inboundId }).dedup({
+      id: String(inboundId),
+      ttl: '1h',
+    })
   }
 
   async execute() {
-    const row = await WhatsAppInboundMessage.find(this.payload.inboundId)
+    const row = await this.conversations.inboundInStore(
+      this.payload.storeId,
+      this.payload.inboundId
+    )
     if (!row) return
     try {
       await this.media.bytesOf(row)
@@ -49,11 +56,9 @@ export default class SaveWhatsAppMedia extends AppJob<Payload> {
   protected notifyFailureByEmail = false
 
   async failed(error: Error) {
-    await WhatsAppInboundMessage.query()
-      .where('id', this.payload.inboundId)
-      .whereNull('mediaProblem')
-      .update({ mediaProblem: 'failed' })
-    const row = await WhatsAppInboundMessage.find(this.payload.inboundId)
+    const { storeId, inboundId } = this.payload
+    await this.conversations.mediaFailedInStore(storeId, inboundId)
+    const row = await this.conversations.inboundInStore(storeId, inboundId)
     if (row) await this.attendant.mediaChanged(row)
     await super.failed(error)
   }

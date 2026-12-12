@@ -76,7 +76,7 @@ export default function e2eRoutes() {
         message,
         String(request.input('name', 'Cliente E2E'))
       )
-      if (conversation) await attendant.runTurn(conversation.id)
+      if (conversation) await attendant.runTurn(store.id, conversation.id)
       return { matched: false, conversationId: conversation?.id ?? null }
     })
     .as('e2e.whatsappInbound')

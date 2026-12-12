@@ -5,6 +5,9 @@
  * state ends, so the panel never spins forever.
  */
 
+/** Customers' audios and photos, and the files the store sent, are kept this long. */
+export const MEDIA_RETENTION_DAYS = 30
+
 /** A file or transcript not there after this long isn't coming any more. */
 export const MEDIA_GIVE_UP_MINUTES = 15
 

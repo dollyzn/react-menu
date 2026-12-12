@@ -4,6 +4,7 @@ import type { ApiClient } from '@japa/api-client'
 import StoreRole from '#enums/store_role'
 import CustomerLoginChallenge from '#models/customer_login_challenge'
 import WhatsAppMessage from '#models/whatsapp_message'
+import WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
 import { TEMPLATES } from '#whatsapp/templates'
 import { createMenuStore, createUser, linkUser } from '#tests/helpers/fixtures'
 import { emptyDatabase } from '#tests/helpers/database'
@@ -78,6 +79,9 @@ test.group('Customer order history', (group) => {
     waiting.assertStatus(200)
     assert.deepEqual(waiting.body().data, { status: 'pending' })
 
+    // With the attendant on, the login's message is still only the login's.
+    account.attendantEnabled = true
+    await account.save()
     // The message arrives from an older id without the ninth digit.
     const { payload, signature } = webhookBody(account.phoneNumberId, {
       contacts: [{ wa_id: '551187654321', profile: { name: 'Ana' } }],
@@ -96,11 +100,12 @@ test.group('Customer order history', (group) => {
       .header('x-hub-signature-256', signature)
       .json(payload)
     delivered.assertStatus(200)
-    // Delivered twice by Meta: still one reply.
+    // Delivered twice by Meta: still one reply, and the attendant never answers the code.
     await client
       .post('/api/v1/webhooks/whatsapp')
       .header('x-hub-signature-256', signature)
       .json(payload)
+    assert.lengthOf(await WhatsAppInboundMessage.all(), 0)
 
     const verified = await claim()
     verified.assertStatus(200)

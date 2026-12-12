@@ -18,6 +18,7 @@ import { kitchenTag, ordersTag } from "@/redux/features/order/orderTags";
 import { requestsTag, salesTag } from "@/redux/features/partner/partnersApi";
 import { storeApi } from "@/redux/features/store/storeApi";
 import { catalogTags } from "@/redux/features/catalog/catalogTags";
+import { attendantTag, whatsappTag } from "@/redux/features/whatsapp/whatsappTags";
 import { ingredientsTag } from "@/redux/features/inventory/inventoryTags";
 
 const statusTag = (storeId: string) => ({ type: "Assistant" as const, id: `status-${storeId}` });
@@ -133,8 +134,9 @@ export const panelTagsAfterWrite = (storeId: string) => [
   salesTag(storeId),
   requestsTag(storeId),
   kitchenTag(storeId),
-  // WhatsApp (ADR 0025): the notices turned on or off, as the tab shows them.
-  { type: "WhatsApp" as const, id: storeId },
+  // WhatsApp (ADR 0025, 0030): the notices and the attendant turned on or off, as the tab shows them.
+  whatsappTag(storeId),
+  attendantTag(storeId),
   // Promotions and coupons (ADR 0029): created, paused or resumed.
   promotionsTag(storeId),
   couponsTag(storeId),

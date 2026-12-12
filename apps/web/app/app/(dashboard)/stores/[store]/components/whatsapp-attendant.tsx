@@ -112,7 +112,7 @@ export function WhatsAppAttendantSection({
           <p className="flex gap-2 p-3 text-muted-foreground">
             <Mic className="mt-0.5 size-4 shrink-0" />
             {status.transcription
-              ? `Áudios: ouvidos com a chave ${PROVIDER[status.transcription]} do assistente e respondidos como texto. O áudio não fica guardado.`
+              ? `Áudios: ouvidos com a chave ${PROVIDER[status.transcription]} do assistente e respondidos como texto. Áudios e fotos dos clientes ficam guardados por 30 dias para a equipe ouvir e ver; depois são apagados.`
               : "Áudios: precisam de uma chave OpenAI ou Google na aba Assistente. Sem ela, o cliente recebe um pedido para escrever."}
           </p>
 
