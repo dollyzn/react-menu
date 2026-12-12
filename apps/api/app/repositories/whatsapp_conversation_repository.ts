@@ -64,7 +64,9 @@ export default class WhatsAppConversationRepository {
 
   /**
    * The store of a conversation or received message, for jobs queued before
-   * their payload carried it (they had the id alone). Remove once drained.
+   * their payload carried it (they had the id alone): the one lookup by id
+   * alone, to find the store every later query is scoped by. Temporary:
+   * remove with the jobs' fallback once the queue drained after the deploy.
    */
   async storeOfConversation(id: string) {
     const row = await WhatsAppConversation.query().where({ id }).select('storeId').first()

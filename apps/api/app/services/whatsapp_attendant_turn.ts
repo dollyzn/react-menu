@@ -3,6 +3,7 @@ import logger from '@adonisjs/core/services/logger'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import OrderStatus from '#enums/order_status'
+import PaymentStatus from '#enums/payment_status'
 import type Store from '#models/store'
 import type WhatsAppAccount from '#models/whatsapp_account'
 import type WhatsAppConversation from '#models/whatsapp_conversation'
@@ -421,6 +422,7 @@ export default class WhatsAppAttendantTurn {
               waitPhrase: placed.wait ? waitPhrase(placed.wait) : null,
               awaitingPayment:
                 placed.status === OrderStatus.PENDING_PAYMENT && method !== 'counter',
+              paid: placed.paymentStatus === PaymentStatus.PAID,
             }
       return [orderPlaced(facts, method)]
     } catch (error) {

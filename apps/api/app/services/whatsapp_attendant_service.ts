@@ -5,6 +5,7 @@ import { generateText, type LanguageModel, type ModelMessage, stepCountIs } from
 import { DateTime } from 'luxon'
 import OrderStatus from '#enums/order_status'
 import PaymentMethod from '#enums/payment_method'
+import PaymentStatus from '#enums/payment_status'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { phoneFromWaId } from '#helpers/phone'
@@ -618,6 +619,7 @@ export default class WhatsAppAttendantService {
         awaitingPayment:
           order.status === OrderStatus.PENDING_PAYMENT &&
           order.paymentMethod !== PaymentMethod.COUNTER,
+        paid: order.paymentStatus === PaymentStatus.PAID,
       })
     }
     return facts
@@ -736,7 +738,8 @@ export default class WhatsAppAttendantService {
       orderKey(conversation, version)
     )
     if (!placed) return null
-    // Paid another way since (the card machine at pickup): told as the counter's.
+    // Paid another way since (the card machine at pickup): not a pay button's
+    // choice; its answer says it was paid (`OrderFacts.paid`).
     const method = placed.paymentMethod
     return method === 'pix' || method === 'card' ? method : 'counter'
   }

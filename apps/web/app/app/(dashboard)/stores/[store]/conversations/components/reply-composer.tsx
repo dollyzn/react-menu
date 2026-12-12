@@ -107,16 +107,17 @@ export function ReplyComposer({
   const [text, setText] = useState(draft);
   // Text put in from outside (Pipo's suggestion): taken while it is on screen.
   const [takenSignal, setTakenSignal] = useState(focusSignal);
-  if (focusSignal !== takenSignal) {
+  const fromPipo = focusSignal !== takenSignal;
+  if (fromPipo) {
     setTakenSignal(focusSignal);
     setText(draft);
   }
   // A draft written from elsewhere meanwhile (a send of this conversation that failed after
-  // leaving it, and came back): taken while the field is empty.
+  // leaving it, and came back): put back in the field, before what was typed since.
   const [seenDraft, setSeenDraft] = useState(draft);
   if (draft !== seenDraft) {
     setSeenDraft(draft);
-    if (!text) setText(draft);
+    if (!fromPipo && draft && draft !== text) setText(text ? `${draft}\n${text}` : draft);
   }
   // A signal from another conversation doesn't grab the focus: only a change while on screen.
   const seenSignal = useRef(focusSignal);

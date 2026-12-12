@@ -50,8 +50,10 @@ export function WhatsAppMessageLog({ storeId }: { storeId: string }) {
   return (
     <Card role="region" aria-labelledby="whatsapp-messages">
       <CardHeader>
-        <CardTitle id="whatsapp-messages" className="font-semibold">
-          Últimas mensagens
+        <CardTitle>
+          <h3 id="whatsapp-messages" className="font-semibold">
+            Últimas mensagens
+          </h3>
         </CardTitle>
         <CardDescription className="tabular-nums">
           {today ? (

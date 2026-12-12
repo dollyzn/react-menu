@@ -477,8 +477,10 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(otherTap[0].text, repeat[0].text)
     // Paid on the card machine at pickup since: still the same order, not an old button.
     await Order.query().where('id', order.id).update({ paymentMethod: 'point' })
+    await Order.query().where('id', order.id).update({ paymentStatus: 'paid' })
     const afterPoint = await customerSays(client, account, taps(`pay:card:${version}`, 'Cartão'))
     assert.include(afterPoint[0].text, `#${order.number}`)
+    assert.include(afterPoint[0].text, 'Pagamento recebido')
     assert.equal(await count(Order.query().where('storeId', store.id)), 1)
   })
 
@@ -916,8 +918,7 @@ test.group('WhatsApp attendant', (group) => {
     })
     assert.lengthOf(quiet, 0)
     const audio = await WhatsAppInboundMessage.findByOrFail('mediaId', 'voice-1')
-    // Queued before the payload carried the store: found through the message.
-    await runJob(SaveWhatsAppMedia, { inboundId: audio.id })
+    await runJob(SaveWhatsAppMedia, { storeId: store.id, inboundId: audio.id })
 
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     const detail = await client
@@ -934,6 +935,14 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(detail.body().data.lastText, '🎤 é o pedido 12, já saiu?')
     // No sales yet: the contact panel's numbers start at zero.
     assert.deepInclude(detail.body().data.customer, { orders: 0, spent: 0, averageTicket: null })
+
+    // A job queued before its payload carried the store: found through the message.
+    meta.graph.media.set('voice-2', Buffer.from('fake-ogg-2'))
+    await customerSays(client, account, { type: 'audio', audio: { id: 'voice-2', voice: true } })
+    const older = await WhatsAppInboundMessage.findByOrFail('mediaId', 'voice-2')
+    await runJob(SaveWhatsAppMedia, { inboundId: older.id })
+    await older.refresh()
+    assert.isNotNull(older.text)
 
     const heard = await client.get(`/api/v1/${voice.media.path}`).loginAs(attendant)
     heard.assertStatus(200)
@@ -966,7 +975,8 @@ test.group('WhatsApp attendant', (group) => {
 
     // Kept 30 days.
     const media = await app.container.make(WhatsAppMediaService)
-    assert.equal(await media.prune(DateTime.now().plus({ days: 31 })), 2)
+    // The photo and the two audios.
+    assert.equal(await media.prune(DateTime.now().plus({ days: 31 })), 3)
   })
 
   test('a reply that didn’t go says why and is sent again once, only by the store', async ({

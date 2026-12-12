@@ -66,7 +66,6 @@ export default class OrderRepository {
     return order
   }
 
-  /** How the order placed with this Idempotency-Key is paid, or null when there is none. */
   /** The order placed with this Idempotency-Key (only its payment method), or null. */
   async placedByKeyInStore(storeId: string, idempotencyKey: string) {
     const order = await Order.query()

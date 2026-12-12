@@ -350,6 +350,8 @@ export type OrderFacts = {
   waitPhrase: string | null
   /** Waiting for the customer to pay online. */
   awaitingPayment: boolean
+  /** Already paid (online, or at the counter or on the card machine since). */
+  paid?: boolean
 }
 
 const STATUS: Record<string, string> = {
@@ -450,8 +452,9 @@ export function orderPlaced(order: OrderFacts, method: PayChoice): Reply {
     )
   }
   const when = order.waitPhrase ? `\nPrevisão: ${order.waitPhrase}.` : ''
+  const payment = order.paid ? 'Pagamento recebido.' : 'O pagamento é na retirada, no balcão.'
   return linkButton(
-    `${head}${when}\n\nO pagamento é na retirada, no balcão. Te aviso por aqui quando estiver pronto. 🙌`,
+    `${head}${when}\n\n${payment} Te aviso por aqui quando estiver pronto. 🙌`,
     'Acompanhar pedido',
     order.url
   )

@@ -32,7 +32,9 @@ export function WhatsAppFeatureCard({
   return (
     <Card role="region" aria-labelledby={id} className="min-w-0">
       <CardHeader>
-        <CardTitle id={id} className="flex items-center gap-2.5 font-semibold">
+        <CardTitle>
+          {/* A heading, so screen readers move through the tab by them. */}
+          <h3 id={id} className="flex items-center gap-2.5 font-semibold">
           <span
             className={cn(
               "flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors",
@@ -43,6 +45,7 @@ export function WhatsAppFeatureCard({
             <Icon className="size-4" />
           </span>
           {title}
+          </h3>
         </CardTitle>
         <CardDescription className="text-pretty">{description}</CardDescription>
         {/* Level with the title (its icon is 32px). */}
