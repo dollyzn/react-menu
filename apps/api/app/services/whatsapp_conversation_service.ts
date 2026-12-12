@@ -306,9 +306,10 @@ export default class WhatsAppConversationService {
         },
         'WhatsApp copilot: model call failed'
       )
+      // 424, not 5xx: the panel's automatic retries would pay the model again.
       throw new AppException(
         'O Pipo não conseguiu ler a conversa agora. Tente de novo em instantes.',
-        502,
+        424,
         'E_COPILOT_FAILED'
       )
     }
@@ -329,7 +330,7 @@ export default class WhatsAppConversationService {
     if (!read.summary && read.replies.length === 0) {
       throw new AppException(
         'O Pipo não conseguiu ler a conversa agora. Tente de novo em instantes.',
-        502,
+        424,
         'E_COPILOT_FAILED'
       )
     }

@@ -602,9 +602,9 @@ test.group('WhatsApp attendant', (group) => {
     const again = await client.post(url).json({}).loginAs(attendant)
     assert.isTrue(again.body().data.cached)
     assert.equal(await count(AssistantUsage.query()), 1)
-    // Asked anew, and the model answers nothing usable: a 502 the panel retries.
+    // Asked anew, and the model answers nothing usable: a 424 (not retried by itself).
     const failed = await client.post(url).json({ refresh: true }).loginAs(attendant)
-    failed.assertStatus(502)
+    failed.assertStatus(424)
     assert.equal(failed.body().code, 'E_COPILOT_FAILED')
 
     // The kitchen doesn't; other stores don't see it.
