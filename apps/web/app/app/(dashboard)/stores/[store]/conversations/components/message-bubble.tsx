@@ -1,11 +1,11 @@
 import { Check, CheckCheck, CircleAlert, Clock, Download, ExternalLink, FileText, ImageOff, Mic, MousePointerClick, RotateCw, TriangleAlert } from "lucide-react";
 import type { WhatsAppConversationMessage } from "@react-menu/contracts";
-import Image from "@/components/app/image";
 import { WhatsAppText } from "@/components/app/whatsapp/whatsapp-text";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import { AudioPlayer } from "./audio-player";
+import { ChatImage } from "./chat-image";
 import { timeOf } from "./chat-time";
 import type { ViewedImage } from "./image-viewer";
 import { mediaUrl } from "./media-url";
@@ -89,7 +89,8 @@ const pageUrl = (menuImageUrl: string, page: number) => (page > 1 ? `${menuImage
 
 /**
  * The menu's pages sent as photos, like WhatsApp's album: up to four in a
- * grid, "+N" on the last when there are more; each opens whole.
+ * grid, "+N" on the last when there are more; each opens the album whole,
+ * on that page, to go through all of them.
  */
 function MenuAlbum({
   pages,
@@ -102,11 +103,15 @@ function MenuAlbum({
 }) {
   const shown = pages.slice(0, 4);
   const more = pages.length - shown.length;
-  const open = (page: number) =>
+  const album = pages.map((page, index) => ({
+    src: pageUrl(menuImageUrl, page),
+    title: `Cardápio · página ${index + 1} de ${pages.length}`,
+  }));
+  const open = (index: number) =>
     onOpenImage({
-      src: pageUrl(menuImageUrl, page),
-      title: `Cardápio · página ${page} de ${pages.length}`,
+      ...album[index],
       description: "Como vai para os clientes, com os itens e os preços de agora.",
+      album: album.length > 1 ? album : undefined,
     });
   return (
     <div className={cn("grid w-72 gap-0.5 p-0.5", shown.length > 1 && "grid-cols-2")}>
@@ -114,24 +119,31 @@ function MenuAlbum({
         <button
           key={page}
           type="button"
-          onClick={() => open(page)}
-          aria-label={`Abrir a página ${page} do cardápio`}
+          onClick={() => open(index)}
+          aria-label={
+            more > 0 && index === shown.length - 1
+              ? `Ver as outras ${more + 1} páginas do cardápio`
+              : `Abrir a página ${page} do cardápio`
+          }
           className={cn(
             "group/page relative overflow-hidden rounded-lg focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
             shown.length === 1 ? "aspect-[9/16] max-h-80" : "aspect-square",
             shown.length === 3 && index === 0 && "col-span-2 aspect-[2/1]"
           )}
         >
-          <Image
+          <ChatImage
             src={pageUrl(menuImageUrl, page)}
             alt={`Cardápio, página ${page}`}
             width={540}
             height={960}
             unoptimized
-            className="size-full bg-black/5 object-cover object-top transition-transform duration-300 group-hover/page:scale-[1.03] motion-reduce:transition-none"
+            className="size-full object-cover object-top group-hover/page:scale-[1.03]"
           />
           {more > 0 && index === shown.length - 1 && (
-            <span className="absolute inset-0 flex items-center justify-center bg-black/50 text-2xl font-semibold text-white">
+            <span
+              aria-hidden
+              className="absolute inset-0 flex items-center justify-center bg-black/50 text-2xl font-semibold text-white transition-colors group-hover/page:bg-black/40"
+            >
               +{more}
             </span>
           )}
@@ -150,13 +162,14 @@ function PhotoButton({ src, alt, onOpen, className }: { src: string; alt: string
       aria-label={`Abrir ${alt.toLowerCase()}`}
       className="group/photo relative block w-full overflow-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
     >
-      <Image
+      <ChatImage
+        key={src}
         src={src}
         alt={alt}
         width={540}
         height={720}
         unoptimized
-        className={cn("w-full bg-black/5 transition-transform duration-300 group-hover/photo:scale-[1.02] motion-reduce:transition-none", className)}
+        className={cn("w-full group-hover/photo:scale-[1.02]", className)}
       />
     </button>
   );

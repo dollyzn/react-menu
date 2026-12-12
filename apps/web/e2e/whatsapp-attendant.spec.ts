@@ -1,5 +1,5 @@
 import type { APIRequestContext } from "@playwright/test";
-import { test, expect, signIn, createStoreViaApi } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 const waId = "5511987654321";
@@ -23,6 +23,10 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   test.slow();
   await page.setViewportSize({ width: 1280, height: 900 });
   const store = await createStoreViaApi(page, "Zap Atendimento");
+  // Something on the menu: its picture is the cover and a page of items.
+  const api = storeApi(page, store.id);
+  const category = await api.post("/categories", { name: "Pastéis" });
+  await api.post(`/categories/${category.id}/items`, { name: "Pastel de carne", price: 12 });
 
   // The manager connects the test number and turns the attendant on.
   await signIn(page);
@@ -71,6 +75,22 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   await expect
     .poll(async () => (await sentTo(page.request)).some((body) => body.includes("Aqui é da loja")))
     .toBe(true);
+
+  // The menu goes as its pages, an album that opens as a gallery on the page tapped.
+  await conversation.getByRole("button", { name: "Enviar cardápio" }).click();
+  await expect
+    .poll(async () => (await sentTo(page.request)).filter((body) => body.includes("Abrir cardápio")).length)
+    .toBeGreaterThan(0);
+  await messages.getByRole("button", { name: "Abrir a página 1 do cardápio" }).last().click();
+  const viewer = page.getByRole("dialog");
+  await expect(viewer.getByRole("heading", { name: "Cardápio · página 1 de 2" })).toBeVisible();
+  await viewer.getByRole("button", { name: "Próxima página" }).click();
+  await expect(viewer.getByRole("heading", { name: "Cardápio · página 2 de 2" })).toBeVisible();
+  await expect(viewer.getByRole("button", { name: "Ver a página 2" })).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer.getByRole("heading", { name: "Cardápio · página 1 de 2" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
 
   // The customer's panel gives it back to the bot.
   const details = page.getByRole("complementary", { name: "Dados do contato" });
