@@ -26,10 +26,21 @@ export type TextContent = { type: 'text'; body: string; replyTo?: ReplyTo } & Ph
 
 /**
  * Changed on the store's phone (coexistence's echoes): when, in Meta's
- * Unix seconds (an older change arriving late is left out), and whether it
- * was deleted (nothing changes it after that).
+ * Unix seconds (an older change arriving late is left out; Meta tells no
+ * finer time, so two in the same second keep the one applied last), and
+ * whether it was deleted (nothing changes it after that).
  */
-export type PhoneChange = { changedAt?: number; deleted?: boolean }
+export type PhoneChange = { changedAt?: number; deleted?: boolean; pauseBefore?: PauseState }
+
+/**
+ * The bot's pause before a message from the store's phone changed it: put
+ * back when that message turns out to be the app's own greeting.
+ */
+export type PauseState = {
+  state: 'bot' | 'human'
+  humanUntil: string | null
+  handoffReason: string | null
+}
 
 /** A login code (authentication template), sent in the request; the code itself is never kept. */
 export type CodeContent = { type: 'code'; name: string }

@@ -830,6 +830,20 @@ test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
     )
     assert.equal(recaptioned?.type === 'media' && recaptioned.caption, 'depois')
     assert.isNull(changedContent({ type: 'interactive', interactive: {} }, edit('b'), 100))
+    // An edit without its type is read by what it carries; one without words changes nothing.
+    assert.equal(
+      (
+        changedContent(
+          { type: 'text', body: 'a' },
+          { action: 'edit', message: { text: { body: 'c' } } } as any,
+          100
+        ) as any
+      ).body,
+      'c'
+    )
+    assert.isNull(
+      changedContent({ type: 'text', body: 'a' }, { action: 'edit', message: {} } as any, 100)
+    )
     // Buttons and carousels deleted on the phone read as deleted too.
     assert.equal(
       changedContent({ type: 'interactive', interactive: {} }, { action: 'revoke' }, 100)?.type,

@@ -176,18 +176,25 @@ export default class WhatsAppConversationRepository {
       .first()
   }
 
-  /** When the store wrote on its phone in this conversation after `since` (Meta's time). */
+  /** The store's phone messages in this conversation written after `since` (Meta's time). */
   async phoneRepliesSinceInStore(
     trx: TransactionClientContract,
     storeId: string,
     conversationId: string,
     since: DateTime
   ) {
-    const rows = await WhatsAppMessage.query({ client: trx })
+    return await WhatsAppMessage.query({ client: trx })
       .where({ storeId, conversationId, kind: MessageKind.PHONE_REPLY })
       .where('sentAt', '>', since.toJSDate())
-      .select('sentAt')
-    return rows.map((row) => row.sentAt!)
+      .orderBy('sentAt', 'asc')
+  }
+
+  /**
+   * One wamid at a time for the transaction: a message of the phone and its
+   * edit or deletion, handled at once, never miss each other.
+   */
+  async lockWamidInStore(trx: TransactionClientContract, storeId: string, wamid: string) {
+    await trx.rawQuery('select pg_advisory_xact_lock(hashtext(?))', [`echo:${storeId}:${wamid}`])
   }
 
   /** The store's conversation, locked for the transaction. */

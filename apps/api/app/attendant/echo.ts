@@ -101,8 +101,28 @@ export function changedContent(
     return { type: 'text', body: DELETED_TEXT, deleted: true, changedAt: at }
   }
   if (content.type !== 'text' && content.type !== 'media') return null
-  if (content.type === 'text') return { ...content, body: echoText(change.message), changedAt: at }
-  return { ...content, caption: captionOf(change.message), changedAt: at }
+  const message = editedMessage(change.message)
+  if (!message) return null
+  if (content.type === 'text') return { ...content, body: echoText(message), changedAt: at }
+  return { ...content, caption: captionOf(message), changedAt: at }
+}
+
+/** An edit's new message, its type told by what it carries when Meta leaves it out; null without words. */
+function editedMessage(message: EchoContent): EchoContent | null {
+  const type =
+    message.type ||
+    (message.text
+      ? 'text'
+      : message.image
+        ? 'image'
+        : message.video
+          ? 'video'
+          : message.document
+            ? 'document'
+            : null)
+  if (!type) return null
+  if (type === 'text' && !message.text?.body) return null
+  return { ...message, type }
 }
 
 /** The inbox's preview of one of our messages (as the panel and the bot set it). */

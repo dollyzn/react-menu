@@ -9,12 +9,12 @@ import PaymentStatus from '#enums/payment_status'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { phoneFromWaId } from '#helpers/phone'
-import { looksAutomatic, PHONE_HANDOFF } from '#attendant/echo'
+import { looksAutomatic } from '#attendant/echo'
 import Store from '#models/store'
 import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conversation'
 import WhatsAppInboundMessage, { InboundStatus } from '#models/whatsapp_inbound_message'
-import { MessageKind, MessageStatus } from '#models/whatsapp_message'
+import { MessageKind, MessageStatus, type TextContent } from '#models/whatsapp_message'
 import CustomerRepository from '#repositories/customer_repository'
 import OrderRepository from '#repositories/order_repository'
 import WhatsAppBotUsageRepository from '#repositories/whatsapp_bot_usage_repository'
@@ -223,31 +223,25 @@ export default class WhatsAppAttendantService {
         conversation.handoffReason = null
       }
       // The phone's echo got here before this message (a delivery Meta
-      // retried), so the app's greeting to it read as a person taking over.
-      if (
-        conversation.humanNow(now) &&
-        conversation.handoffReason === PHONE_HANDOFF &&
-        input.at > conversation.lastInboundAt
-      ) {
-        // The phone's messages since this one was written: answers to it.
-        const since = await this.conversations.phoneRepliesSinceInStore(
+      // retried), so the app's greeting to it read as a person taking over:
+      // the pause goes back to what it was before those echoes.
+      if (conversation.humanNow(now) && input.at > conversation.lastInboundAt) {
+        const answers = await this.conversations.phoneRepliesSinceInStore(
           trx,
           storeId,
           conversation.id,
           input.at.minus({ milliseconds: 1 })
         )
-        const latest = since.reduce<DateTime | null>(
-          (last, at) => (!last || at > last ? at : last),
-          null
-        )
+        const before = answers.find((row) => row.content.type === 'text' && row.content.pauseBefore)
+          ?.content as TextContent | undefined
         if (
-          latest &&
-          since.every((at) => looksAutomatic(at, input.at)) &&
-          conversation.humanUntil?.toMillis() === latest.plus({ hours: HUMAN_HOURS }).toMillis()
+          before?.pauseBefore &&
+          answers.every((row) => row.sentAt && looksAutomatic(row.sentAt, input.at))
         ) {
-          conversation.state = ConversationState.BOT
-          conversation.humanUntil = null
-          conversation.handoffReason = null
+          const pause = before.pauseBefore
+          conversation.state = pause.state
+          conversation.humanUntil = pause.humanUntil ? DateTime.fromISO(pause.humanUntil) : null
+          conversation.handoffReason = pause.handoffReason
         }
       }
       if (input.at > conversation.lastInboundAt) conversation.lastInboundAt = input.at

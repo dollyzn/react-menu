@@ -1160,6 +1160,9 @@ test.group('WhatsApp attendant', (group) => {
         },
       },
     ])
+    // Its ticks wait with it.
+    const read = await metaTells(client, account, 'wamid.GREET', 'read')
+    read.assertStatus(200)
     const welcome = await customerSays(client, account, { ...says('oi'), timestamp: String(now) })
     let conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     // Kept once the conversation exists, and the bot still welcomes them.
@@ -1168,6 +1171,7 @@ test.group('WhatsApp attendant', (group) => {
       greeting.content.type === 'text' && greeting.content.body,
       'Olá! Já te respondemos 😊'
     )
+    assert.equal(greeting.status, 'read')
     assert.equal(conversation.state, 'bot')
     assert.isAbove(welcome.length, 0)
 
@@ -1192,6 +1196,24 @@ test.group('WhatsApp attendant', (group) => {
     await conversation.refresh()
     assert.equal(conversation.state, 'bot')
     assert.isAbove(answer.length, 0)
+
+    // A person on the phone paused it; the greeting that beats the next message
+    // gives back that pause, not the bot.
+    await phoneSends(client, account, [
+      {
+        id: 'wamid.PERSON',
+        type: 'text',
+        text: { body: 'Já separo!' },
+        timestamp: String(now + 100),
+      },
+    ])
+    await phoneSends(client, account, [
+      { id: 'wamid.GREET3', type: 'text', text: { body: 'Olá!' }, timestamp: String(now + 200) },
+    ])
+    await customerSays(client, account, { ...says('obrigado'), timestamp: String(now + 199) })
+    await conversation.refresh()
+    assert.equal(conversation.state, 'human')
+    assert.equal(conversation.humanUntil?.toSeconds(), now + 100 + 12 * 3600)
 
     // Editing a message the store sent to someone who never wrote: nothing to do, no retry.
     await phoneSends(client, account, [

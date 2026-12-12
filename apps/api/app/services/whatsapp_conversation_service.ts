@@ -27,7 +27,8 @@ import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conver
 import WhatsAppMessage, {
   MessageKind,
   MessageStatus,
-  type MessageContent,
+  type PauseState,
+  type TextContent,
 } from '#models/whatsapp_message'
 import { sendFailure } from '#whatsapp/errors'
 import type { EchoMessage } from '#whatsapp/webhook'
@@ -669,7 +670,7 @@ export default class WhatsAppConversationService {
     const storeId = account.storeId
     const what = echoAction(echo)
     // Not kept: its statuses aren't taken for ours not saved yet.
-    const skip = () => this.messages.rememberPhoneMessage(storeId, echo.id)
+    const skip = () => this.messages.rememberPhoneMessage(storeId, echo.id, 'skipped')
     if (!account.attendantEnabled || what.action === 'ignore') return await skip()
     const at = timeOf(echo.timestamp)
     if (what.action !== 'new') {
@@ -679,8 +680,8 @@ export default class WhatsAppConversationService {
     const phone = echo.to ? phoneFromWaId(echo.to) : null
     if (!phone) return await skip()
     if (!(await this.conversations.findByPhoneInStore(storeId, phone))) {
-      await skip()
-      if (options.parked || !recent(at)) return
+      if (options.parked || !recent(at)) return await skip()
+      await this.messages.rememberPhoneMessage(storeId, echo.id, 'parked')
       await park(storeId, phone, echo)
       // The customer's message may have made the conversation meanwhile.
       if (await this.conversations.findByPhoneInStore(storeId, phone)) {
@@ -688,22 +689,20 @@ export default class WhatsAppConversationService {
       }
       return
     }
+    // Those that waited for the customer go first (the thread is in arrival order).
+    if (!options.parked) await this.replayParked(account, echo.to!)
     const sentAt = at ?? DateTime.now()
-    // An edit or deletion that came before it.
-    const pending = await takePendingChange(storeId, echo.id)
-    const text: MessageContent = { type: 'text', body: what.text }
-    const content = (pending && changedContent(text, pending.change, pending.at)) || text
 
     const conversation = await db.transaction(async (trx) => {
+      await this.conversations.lockWamidInStore(trx, storeId, echo.id)
       const locked = await this.conversations.lockByPhoneInStore(trx, storeId, phone)
-      const created = await this.conversations.insertEchoInStore(trx, storeId, {
-        conversationId: locked.id,
-        wamid: echo.id,
-        to: echo.to!,
-        content,
-        at: sentAt,
-      })
-      if (!created) return null
+      // An edit or deletion that came before it.
+      const pending = await pendingChange(storeId, echo.id)
+      const text: TextContent = { type: 'text', body: what.text }
+      const content: TextContent =
+        ((pending && changedContent(text, pending.change, pending.at)) as TextContent | null) ??
+        text
+
       // The customer wrote after it (a late delivery): their message stays the news.
       const latest = sentAt >= locked.lastInboundAt
       if (latest) {
@@ -716,6 +715,11 @@ export default class WhatsAppConversationService {
         looksAutomatic(sentAt, locked.lastInboundAt) ||
         (options.customerAt ? looksAutomatic(sentAt, options.customerAt) : false)
       if (!automatic) {
+        const pauseBefore: PauseState = {
+          state: locked.state,
+          humanUntil: locked.humanUntil?.toISO() ?? null,
+          handoffReason: locked.handoffReason,
+        }
         // 12 hours from when it was written (a late delivery pauses less), never shortened.
         const until = sentAt.plus({ hours: HUMAN_HOURS })
         if (!locked.humanNow()) {
@@ -727,13 +731,29 @@ export default class WhatsAppConversationService {
         } else if (locked.humanUntil && locked.humanUntil < until) {
           locked.humanUntil = until
         }
+        // Kept to be put back if the customer's message, arriving later, shows it was the app's.
+        const paused =
+          locked.state !== pauseBefore.state ||
+          (locked.humanUntil?.toISO() ?? null) !== pauseBefore.humanUntil
+        if (paused) content.pauseBefore = pauseBefore
         // Whoever answered on the phone read what came before it.
         if (latest) locked.seenAt = DateTime.now()
       }
+      const created = await this.conversations.insertEchoInStore(trx, storeId, {
+        conversationId: locked.id,
+        wamid: echo.id,
+        to: echo.to!,
+        content,
+        at: sentAt,
+      })
+      if (!created) return null
       await locked.useTransaction(trx).save()
       return locked
     })
-    if (conversation) changed(conversation)
+    await dropPendingChange(storeId, echo.id)
+    if (!conversation) return
+    await this.messages.applyParkedStatuses(account, echo.id)
+    changed(conversation)
   }
 
   /**
@@ -766,6 +786,7 @@ export default class WhatsAppConversationService {
   ) {
     const when = Math.floor((at ?? DateTime.now()).toSeconds())
     const conversationId = await db.transaction(async (trx) => {
+      await this.conversations.lockWamidInStore(trx, storeId, change.original)
       const row = await this.conversations.messageByWamidInStore(trx, storeId, change.original)
       if (!row?.conversationId) {
         if (!row) await keepPendingChange(storeId, change, when)
@@ -891,7 +912,10 @@ type PendingChange = {
 
 const changeKey = (storeId: string, wamid: string) => `whatsapp:phone-change:${storeId}:${wamid}`
 
-/** An edit or deletion of a message not here yet: the latest one waits for it (a deletion wins). */
+/**
+ * An edit or deletion of a message not here yet: the latest one waits for it
+ * (a deletion wins), under the wamid's lock (`lockWamidInStore`).
+ */
 async function keepPendingChange(storeId: string, change: PendingChange['change'], at: number) {
   const key = changeKey(storeId, change.original)
   const raw = await redis.get(key)
@@ -900,9 +924,14 @@ async function keepPendingChange(storeId: string, change: PendingChange['change'
   await redis.set(key, JSON.stringify({ change, at }), 'EX', WAIT_SECONDS)
 }
 
-async function takePendingChange(storeId: string, wamid: string) {
-  const raw = await redis.getdel(changeKey(storeId, wamid))
+async function pendingChange(storeId: string, wamid: string) {
+  const raw = await redis.get(changeKey(storeId, wamid))
   return raw ? (JSON.parse(raw) as PendingChange) : null
+}
+
+/** After the message is saved with it (a failure keeps it for Meta's new delivery). */
+async function dropPendingChange(storeId: string, wamid: string) {
+  await redis.del(changeKey(storeId, wamid))
 }
 
 /** After the commit: the conversation's screens read it again (a hint). */

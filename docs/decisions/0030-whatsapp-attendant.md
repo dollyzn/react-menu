@@ -321,19 +321,23 @@ review, for little more than a link to the menu gives.
 
   When the greeting's echo beats the customer's message (Meta retrying
   that delivery), it first reads as a person; the message, when it
-  arrives, gives the pause back if only such echoes, sent since it was
-  written, made it. An echo for a phone without a conversation waits 10
+  arrives, puts the pause back as it was before them (each echo that
+  changed the pause keeps the state it found, `pauseBefore`) if only such
+  echoes, sent since it was written, followed it. An echo for a phone without a conversation waits 10
   minutes in Redis for the customer's message and joins it then
   (`replayParked`, judged against that message; each leaves the queue only
-  once saved, and one parked as the conversation appeared is replayed at
-  once). The phone's
+  once saved, one parked as the conversation appeared is replayed at once,
+  parked ones go before a newer echo, and their statuses wait with them). The phone's
   messages don't count as the bot's first contact (the welcome still
   goes), and with the attendant off they aren't kept, like the customer's.
 
   An `edit` changes the words (or a file's caption) of the message it names,
   ours too (the app shows them); a `revoke` turns it into "Mensagem
   apagada" for good. Each change keeps Meta's time (`changedAt`), so an
-  older one delivered late is left out. The inbox's preview follows when it
+  older one delivered late is left out (Meta's time is in whole seconds:
+  two changes in the same second keep the one applied last). A message and
+  its change handled at once are serialized by an advisory lock on the
+  wamid. The inbox's preview follows when it
 showed that message. An edit or
   deletion that arrives before its message waits 10 minutes in Redis and
   is applied when it comes (a deletion wins); a deletion reads so on any

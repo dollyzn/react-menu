@@ -90,11 +90,14 @@ export default class WhatsAppWebhookService {
             // A history sign-in code is answered by the sign-in alone.
             const login = text && (await this.login.receiveMessage(account, message.from, text))
             if (!login) await this.attendant.receive(account, message, name)
-            // What the store wrote on its phone before this message reached us.
-            if (message.from) {
-              await this.conversations.replayParked(account, message.from, message.timestamp)
-            }
           })
+          // What the store wrote on its phone before this message reached us.
+          const from = message.from
+          if (from) {
+            await this.safely('message sent from the phone', account, () =>
+              this.conversations.replayParked(account, from, message.timestamp)
+            )
+          }
         }
       }
     }

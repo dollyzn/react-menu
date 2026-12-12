@@ -483,16 +483,22 @@ export default class WhatsAppMessageService {
 
   /**
    * A message the store sent from its phone that Conversas doesn't keep
-   * (to someone who never wrote, a reaction, the attendant off): its
-   * statuses, edits and deletion aren't ours waiting to be saved. Kept 10
-   * minutes, past the 2 in which those are delivered again.
+   * (`skipped`: to someone who never wrote, a reaction, the attendant off)
+   * or keeps later (`parked`: it waits for the customer's message). Their
+   * statuses aren't ours waiting to be saved: a skipped one's are dropped, a
+   * parked one's wait with it (`applyParkedStatuses`). Kept 10 minutes,
+   * past the 2 in which statuses are delivered again.
    */
-  async rememberPhoneMessage(storeId: string, wamid: string) {
-    await redis.set(phoneMessageKey(storeId, wamid), '1', 'EX', 600)
+  async rememberPhoneMessage(storeId: string, wamid: string, how: 'skipped' | 'parked') {
+    await redis.set(phoneMessageKey(storeId, wamid), how, 'EX', 600)
   }
 
-  async isPhoneMessage(storeId: string, wamid: string) {
-    return (await redis.exists(phoneMessageKey(storeId, wamid))) > 0
+  /** The statuses of a parked message of the phone, once it is saved. */
+  async applyParkedStatuses(account: WhatsAppAccount, wamid: string) {
+    const key = parkedStatusKey(account.storeId, wamid)
+    const items = await redis.lrange(key, 0, -1)
+    for (const item of items) await this.applyStatus(account, JSON.parse(item) as StatusUpdate)
+    if (items.length) await redis.del(key)
   }
 
   /** A status webhook: moves the row forward (never back) and notes payment problems. */
@@ -504,13 +510,16 @@ export default class WhatsAppMessageService {
       // Meta can tell a status before our send has saved its wamid: a recent
       // one throws, so the webhook answers 500 and Meta delivers it again.
       // Older unknown ids are messages that aren't ours (the store's app),
-      // and so are the phone's messages not kept (`rememberPhoneMessage`).
+      // and so are the phone's messages not kept (`rememberPhoneMessage`);
+      // a parked one's wait for it.
+      const phone = await redis.get(phoneMessageKey(account.storeId, update.id))
+      if (phone === 'parked') {
+        const key = parkedStatusKey(account.storeId, update.id)
+        await redis.multi().rpush(key, JSON.stringify(update)).expire(key, 600).exec()
+        return
+      }
       const age = Date.now() / 1000 - Number(update.timestamp)
-      if (
-        Number.isFinite(age) &&
-        age < 120 &&
-        !(await this.isPhoneMessage(account.storeId, update.id))
-      ) {
+      if (Number.isFinite(age) && age < 120 && !phone) {
         throw new Error(`Status for a message not saved yet (${update.status})`)
       }
       return
@@ -576,3 +585,6 @@ export default class WhatsAppMessageService {
 
 const phoneMessageKey = (storeId: string, wamid: string) =>
   `whatsapp:phone-message:${storeId}:${wamid}`
+
+const parkedStatusKey = (storeId: string, wamid: string) =>
+  `whatsapp:phone-message-statuses:${storeId}:${wamid}`
