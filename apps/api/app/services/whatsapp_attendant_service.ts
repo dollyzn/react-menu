@@ -1,3 +1,4 @@
+import { brl } from '#helpers/money'
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
 import db from '@adonisjs/lucid/services/db'
@@ -1113,13 +1114,17 @@ class Turn {
       return [reply]
     }
     if (choice) {
-      const used = await this.service.turnsToday(this.store.id, this.conversation.id)
-      if (used.store < this.service.dailyLimit() && used.phone < PHONE_DAILY_LIMIT) {
-        return await this.withAi(choice, words)
-      }
+      if (await this.aiAnswers()) return await this.withAi(choice, words)
       return await this.byRules(words, true)
     }
     return await this.byRules(words, false)
+  }
+
+  /** The AI answers the customer's next words: a model, and under the day's limits. */
+  private async aiAnswers() {
+    if (!this.ai) return false
+    const used = await this.service.turnsToday(this.store.id, this.conversation.id)
+    return used.store < this.service.dailyLimit() && used.phone < PHONE_DAILY_LIMIT
   }
 
   /** Without the AI (or past its limits): keywords, else the welcome. */
@@ -1240,7 +1245,7 @@ class Turn {
           return {
             enviado: true,
             observacao:
-              'As fotos do cardápio já foram enviadas há pouco e estão logo acima na conversa: desta vez vai só o botão para abrir o cardápio no site. Não diga que reenviou as fotos.',
+              'As fotos do cardápio já foram enviadas há pouco e estão logo acima na conversa: desta vez vai uma lista "Ver categorias", em que o cliente toca numa categoria e recebe os itens dela com os preços. Não diga que reenviou as fotos.',
           }
         }
         return { enviado: true, observacao: 'O cardápio chega logo antes da sua resposta.' }
@@ -1353,7 +1358,16 @@ class Turn {
         const category = categories.find((one) => one.id === button.id)
         // Gone or sold out since the list went: the menu as it is now.
         if (!category) return await this.menu()
-        return [categoryItems(category, facts, Boolean(this.ai))]
+        // The model reads what the customer saw ("quero 2 do segundo").
+        const seen = category.items.map((item) => `${item.name} (${brl(item.price)})`).join('; ')
+        this.service.remember(
+          conversation,
+          `O cliente abriu a categoria "${category.name}" pela lista e recebeu os itens: ${seen}`.slice(
+            0,
+            2000
+          )
+        )
+        return [categoryItems(category, facts, await this.aiAnswers())]
       }
     }
   }

@@ -247,6 +247,20 @@ test.group('WhatsApp attendant: replies', () => {
     assert.include(items.body, `• Queijo: *${brl(10)}* ~${brl(12)}~`)
     assert.include(items.body, 'monto o pedido')
     assert.include((categoryItems(pastries, store, false) as any).body, store.menuUrl)
+    // A huge category fits a text: the rest is on the site, and how to order still shows.
+    const huge = {
+      ...pastries,
+      items: Array.from({ length: 200 }, (_, index) => ({
+        name: `Pastel número ${index + 1}`,
+        price: 10,
+        listPrice: null,
+        description: 'Recheio caprichado com muito queijo e um toque de orégano',
+      })),
+    }
+    const cutShort = (categoryItems(huge, store, true) as any).body as string
+    assert.isAtMost(cutShort.length, 4096)
+    assert.match(cutShort, /…e mais \d+ no site/)
+    assert.isTrue(cutShort.endsWith('Me diga o que vai querer que eu monto o pedido por aqui.'))
     const none = menuMessage(store, false, null) as any
     assert.notProperty(none.interactive, 'header')
     assert.notProperty(none, 'menu')

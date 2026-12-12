@@ -310,21 +310,35 @@ export function categoryList(store: StoreFacts, categories: MenuCategory[]): Int
   )
 }
 
-/** A category's items with their prices, then how to order. */
+/**
+ * A category's items with their prices, then how to order (`ai`: the AI
+ * answers the next words). Never past a text's limit: the items that don't
+ * fit are on the site, and how to order always shows.
+ */
 export function categoryItems(category: MenuCategory, store: StoreFacts, ai: boolean): Reply {
-  const lines = [`📋 *${category.name}*`, '']
-  for (const item of category.items) {
-    const was = item.listPrice !== null ? ` ~${brl(item.listPrice)}~` : ''
-    lines.push(`• ${item.name}: *${brl(item.price)}*${was}`)
-    if (item.description) lines.push(`  _${cut(item.description, 80)}_`)
-  }
-  lines.push(
+  const foot = [
     '',
     ai
       ? 'Me diga o que vai querer que eu monto o pedido por aqui.'
-      : `Para pedir, escolha pelo site: ${store.menuUrl}`
-  )
-  return text(lines.join('\n'))
+      : `Para pedir, escolha pelo site: ${store.menuUrl}`,
+  ]
+  const more = (count: number) => `…e mais ${count} no site: ${store.menuUrl}`
+  const lines = [`📋 *${category.name}*`, '']
+  let size =
+    lines.join('\n').length + foot.join('\n').length + more(category.items.length).length + 2
+  for (const [index, item] of category.items.entries()) {
+    const was = item.listPrice !== null ? ` ~${brl(item.listPrice)}~` : ''
+    const entry = [`• ${item.name}: *${brl(item.price)}*${was}`]
+    if (item.description) entry.push(`  _${cut(item.description, 80)}_`)
+    const length = entry.join('\n').length + 1
+    if (size + length > TEXT_MAX) {
+      lines.push(more(category.items.length - index))
+      break
+    }
+    lines.push(...entry)
+    size += length
+  }
+  return text([...lines, ...foot].join('\n'))
 }
 
 export type OrderFacts = {
