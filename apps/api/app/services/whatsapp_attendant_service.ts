@@ -49,7 +49,7 @@ import { ATTENDANT_PROMPT, turnContext } from '#attendant/prompt'
 import {
   cartSummary,
   hours,
-  menuCard,
+  menuPages,
   type OrderFacts,
   orderPlaced,
   orderStatus,
@@ -484,6 +484,11 @@ export default class WhatsAppAttendantService {
   /** The menu's picture on the store's number, or null (the card goes without it). */
   async menuImageId(store: Store, account: WhatsAppAccount) {
     return await this.menuImages.mediaId(store, account)
+  }
+
+  /** Every page of the menu on Meta, in order (null: the link only). */
+  async menuPages(store: Store, account: WhatsAppAccount) {
+    return await this.menuImages.pages(store, account)
   }
 
   /** An audio's words, or the reply that says why it can't be heard. */
@@ -962,15 +967,21 @@ class Turn {
     private firstContact: boolean
   ) {}
 
-  /** The menu's picture goes once per turn at most (and only when asked for). */
-  #imageId?: Promise<string | null>
-  private imageId() {
-    this.#imageId ??= this.service.menuImageId(this.store, this.account)
-    return this.#imageId
+  /** The menu's pages are looked up once per turn at most (and only when asked for). */
+  #pages?: Promise<string[] | null>
+  private pages() {
+    this.#pages ??= this.service.menuPages(this.store, this.account)
+    return this.#pages
   }
 
-  private async menu(): Promise<Reply> {
-    return menuCard(await this.facts(), Boolean(this.ai), { imageId: await this.imageId() })
+  private async imageId() {
+    const pages = await this.pages()
+    return pages?.[0] ?? null
+  }
+
+  /** The menu's pages as an album, then its card. */
+  private async menu(): Promise<Reply[]> {
+    return menuPages(await this.facts(), Boolean(this.ai), await this.pages())
   }
 
   /** The welcome; the first one of a conversation brings the menu's picture. */
@@ -1015,7 +1026,7 @@ class Turn {
     const facts = await this.facts()
     switch (ruleIntent(words)) {
       case 'menu':
-        return [await this.menu()]
+        return await this.menu()
       case 'hours':
         return [hours(facts)]
       case 'wait':
@@ -1161,7 +1172,7 @@ class Turn {
       return out
     }
     // The menu's card first: the answer below it talks about it.
-    if (sendMenu) out.push(await this.menu())
+    if (sendMenu) out.push(...(await this.menu()))
     if (summary) {
       if (said) out.push(text(said))
       out.push(...(await this.summary()))
@@ -1203,7 +1214,7 @@ class Turn {
     const facts = await this.facts()
     switch (button.kind) {
       case 'menu':
-        return [await this.menu()]
+        return await this.menu()
       case 'hours':
         return [hours(facts)]
       case 'orders':

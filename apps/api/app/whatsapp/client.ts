@@ -263,6 +263,29 @@ export default class WhatsAppClient {
   }
 
   /**
+   * A photo or document already uploaded (`uploadMedia`), with its caption;
+   * a document keeps its file name. Inside the window, like free text.
+   */
+  async sendMedia(
+    token: string,
+    phoneNumberId: string,
+    to: string,
+    media: { kind: 'image' | 'document'; id: string; caption: string | null; filename: string }
+  ) {
+    return await this.send(token, phoneNumberId, {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: media.kind,
+      [media.kind]: {
+        id: media.id,
+        ...(media.caption && { caption: media.caption }),
+        ...(media.kind === 'document' && { filename: media.filename }),
+      },
+    })
+  }
+
+  /**
    * Uploads a file to the number's media (kept by Meta for 30 days) and
    * answers its id, so a picture Meta can't fetch by link (development,
    * a private web) is still sent.

@@ -9,6 +9,7 @@ import {
   hoursLines,
   linkButton,
   menuCard,
+  menuPages,
   openLine,
   orderPlaced,
   payChoice,
@@ -198,6 +199,16 @@ test.group('WhatsApp attendant: replies', () => {
     assert.equal(card.interactive.action.parameters.url, store.menuUrl)
     assert.notProperty((menuCard(store, false) as any).interactive, 'header')
 
+    // The menu goes as its pages (an album), then the card; only the card without them.
+    const album = menuPages(store, false, ['p-1', 'p-2'])
+    assert.deepEqual(
+      album.map((reply: any) =>
+        reply.type === 'media' ? `${reply.mediaId}#${reply.menuPage}` : reply.type
+      ),
+      ['p-1#1', 'p-2#2', 'interactive']
+    )
+    assert.lengthOf(menuPages(store, false, null), 1)
+
     const hello = welcome(store, 'Ana', true, { imageId: 'media-9' }) as any
     assert.equal(hello.interactive.header.image.id, 'media-9')
     assert.deepEqual(
@@ -253,7 +264,9 @@ test.group('WhatsApp copilot (pure)', () => {
       buttons: [],
       link: null,
       menuImage: false,
+      menuPage: null,
       media: null,
+      error: null,
       status: null,
       at: '2026-12-11T12:00:00.000Z',
     }
@@ -302,6 +315,8 @@ test.group('WhatsApp copilot (pure)', () => {
       buttons: [],
       link: null,
       menuImage: false,
+      menuPage: null,
+      error: null,
       status: null,
       at: '2026-12-11T12:00:00.000Z',
     }
@@ -310,13 +325,13 @@ test.group('WhatsApp copilot (pure)', () => {
       id: 'in-2',
       from: 'customer' as const,
       audio: true,
-      media: { kind: 'audio' as const, path: null, problem: null, transcript },
+      media: { kind: 'audio' as const, name: null, path: null, problem: null, transcript },
     })
     const photo = {
       ...base,
       id: 'in-1',
       from: 'customer' as const,
-      media: { kind: 'image' as const, path: null, problem: null, transcript: null },
+      media: { kind: 'image' as const, name: null, path: null, problem: null, transcript: null },
     }
     assert.equal(
       copilotTranscript([photo, audio('pending')]),

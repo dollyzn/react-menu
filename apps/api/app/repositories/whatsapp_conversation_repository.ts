@@ -69,6 +69,15 @@ export default class WhatsAppConversationRepository {
     return { inbound, outbound }
   }
 
+  /** One of the conversation's replies (the bot's or a person's), by the store. */
+  async replyInConversationInStore(storeId: string, conversationId: string, messageId: string) {
+    return await WhatsAppMessage.query()
+      .where({ storeId, conversationId, id: messageId })
+      .whereIn('kind', CONVERSATION_KINDS)
+      .preload('sentBy', (user) => user.select('id', 'name'))
+      .first()
+  }
+
   /** A reply already sent with this key (the same request again). */
   async replyByKey(storeId: string, dedupKey: string) {
     return await WhatsAppMessage.query()

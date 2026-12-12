@@ -24,7 +24,12 @@ import type User from '#models/user'
 import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conversation'
 import type WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
-import WhatsAppMessage, { MessageKind, type MessageContent } from '#models/whatsapp_message'
+import WhatsAppMessage, {
+  MessageKind,
+  MessageStatus,
+  type MessageContent,
+} from '#models/whatsapp_message'
+import { sendFailure } from '#whatsapp/errors'
 import CustomerRepository from '#repositories/customer_repository'
 import OrderRepository from '#repositories/order_repository'
 import WhatsAppConversationRepository, {
@@ -36,7 +41,7 @@ import env from '#start/env'
 import AssistantModels from '#assistant/models'
 import { usageCost } from '#assistant/pricing'
 import { CartError, unitsIn } from '#attendant/cart'
-import { menuCard, type Reply } from '#attendant/replies'
+import { menuPages, type Reply } from '#attendant/replies'
 import Transcriber from '#attendant/transcriber'
 import {
   cleanCopilot,
@@ -48,13 +53,28 @@ import {
 import { mediaState } from '#attendant/media_state'
 import { tokensOf } from '#assistant/messages'
 import AssistantUsage from '#models/assistant_usage'
-import WhatsAppMediaService, { MEDIA_RETENTION_DAYS } from '#services/whatsapp_media_service'
+import WhatsAppMediaService, {
+  ATTACHMENT_TYPES,
+  MAX_DOCUMENT_BYTES,
+  MAX_IMAGE_BYTES,
+  MEDIA_RETENTION_DAYS,
+} from '#services/whatsapp_media_service'
+import { WhatsAppApiError } from '#whatsapp/client'
 
 /** What one of our replies showed: its text, buttons, link and the menu's picture. */
 export function replyParts(content: MessageContent | null) {
-  const empty = { text: '', buttons: [] as string[], link: null, menuImage: false }
+  const empty = {
+    text: '',
+    buttons: [] as string[],
+    link: null,
+    menuImage: false,
+    menuPage: null as number | null,
+  }
   if (!content) return empty
   if (content.type === 'text') return { ...empty, text: content.body }
+  if (content.type === 'media') {
+    return { ...empty, text: content.caption ?? '', menuPage: content.menuPage ?? null }
+  }
   if (content.type !== 'interactive') return empty
   const interactive = content.interactive as {
     type?: string
@@ -76,6 +96,7 @@ export function replyParts(content: MessageContent | null) {
           }
         : null,
     menuImage: interactive.header?.type === 'image',
+    menuPage: null,
   }
 }
 
@@ -90,6 +111,7 @@ function inboundMessage(
     const has = kept.has(row.id)
     media = {
       kind: row.type,
+      name: null,
       path: has
         ? `stores/${row.storeId}/conversations/${row.conversationId}/media/${row.id}`
         : null,
@@ -105,6 +127,7 @@ function inboundMessage(
     }
   }
   return {
+    error: null,
     id: `in-${row.id}`,
     from: 'customer',
     author: null,
@@ -115,16 +138,44 @@ function inboundMessage(
     buttons: [],
     link: null,
     menuImage: false,
+    menuPage: null,
     media,
     status: null,
     at: row.createdAt.toISO()!,
   }
 }
 
-function outboundMessage(row: WhatsAppMessage): WhatsAppConversationMessage {
-  const staff = row.kind === MessageKind.STAFF_REPLY
+/**
+ * A file the store sent: served from our copy while it is kept (`files`);
+ * none yet is "on its way" (saved right after the send), none after the
+ * retention is gone for good.
+ */
+function sentFile(row: WhatsAppMessage, files: Set<string>, now: DateTime) {
+  const content = row.content
+  if (content.type !== 'media' || content.menuPage) return null
+  const has = files.has(row.id)
+  const expired = !has && now.diff(row.createdAt, 'days').days >= MEDIA_RETENTION_DAYS
   return {
-    media: null,
+    kind: content.kind,
+    name: content.filename,
+    path: has
+      ? `stores/${row.storeId}/conversations/${row.conversationId}/attachments/${row.id}`
+      : null,
+    problem: expired ? ('expired' as const) : null,
+    transcript: null,
+  }
+}
+
+function outboundMessage(
+  row: WhatsAppMessage,
+  files = new Set<string>(),
+  now = DateTime.now()
+): WhatsAppConversationMessage {
+  const staff = row.kind === MessageKind.STAFF_REPLY
+  const lost = row.status === MessageStatus.FAILED || row.status === MessageStatus.SKIPPED
+  return {
+    media: sentFile(row, files, now),
+    error: lost ? sendFailure(row.errorCode, row.errorTitle) : null,
     id: `out-${row.id}`,
     from: staff ? 'staff' : 'bot',
     author: staff ? (row.sentBy?.name ?? 'Equipe') : null,
@@ -187,11 +238,15 @@ export default class WhatsAppConversationService {
       store.id,
       inbound.filter((row) => row.mediaId).map((row) => row.id)
     )
+    const files = await this.media.attachmentsAmong(
+      store.id,
+      outbound.filter((row) => row.content.type === 'media').map((row) => row.id)
+    )
     const canHear = Boolean(this.transcriber.providerFor(store))
     const now = DateTime.now()
     const messages = [
       ...inbound.map((row) => inboundMessage(row, kept, canHear, now)),
-      ...outbound.map(outboundMessage),
+      ...outbound.map((row) => outboundMessage(row, files, now)),
     ]
       .sort((a, b) => a.at.localeCompare(b.at))
       .slice(-80)
@@ -240,6 +295,22 @@ export default class WhatsAppConversationService {
     const media = await this.media.forMessageInStore(storeId, conversationId, messageId)
     if (!media) throw new AppException('Mídia não encontrada', 404)
     return media
+  }
+
+  /** A file the store sent, for the panel (404 when not kept, or another store's). */
+  async attachmentOf(storeId: string, conversationId: string, messageId: string) {
+    const file = await this.media.attachmentInStore(storeId, conversationId, messageId)
+    if (!file) throw new AppException('Arquivo não encontrado', 404)
+    return file
+  }
+
+  /** One of ours as the panel shows it, its file looked up. */
+  async #present(row: WhatsAppMessage) {
+    const files =
+      row.content.type === 'media'
+        ? await this.media.attachmentsAmong(row.storeId, [row.id])
+        : new Set<string>()
+    return outboundMessage(row, files)
   }
 
   /**
@@ -417,18 +488,145 @@ export default class WhatsAppConversationService {
     input: { text?: string; menu?: boolean },
     key: string | null
   ): Promise<WhatsAppConversationMessage> {
-    // Within the column's 120 characters, whatever the key's length.
-    const tag = createHash('sha256')
-      .update(key ?? randomUUID())
-      .digest('hex')
-      .slice(0, 40)
-    const dedupKey = `staff:${id}:${tag}`
+    const dedupKey = staffKey(id, key)
     const repeated = await this.conversations.replyByKey(store.id, dedupKey)
     if (repeated) {
       await this.messages.resumeStuck(repeated)
-      return outboundMessage(repeated)
+      return await this.#present(repeated)
     }
 
+    const { conversation, account } = await this.#answerable(store, id)
+    // The menu: its pages first (an album), then the card this request answers with.
+    const out: Reply[] = input.menu
+      ? menuPages(
+          await this.attendant.storeFacts(store),
+          false,
+          await this.attendant.menuPages(store, account)
+        )
+      : [{ type: 'text', body: input.text!.trim() }]
+    const content = out.at(-1)!
+
+    this.#takeOver(conversation, user)
+    this.attendant.noteReply(conversation, content, 'staff')
+    await conversation.save()
+    for (const [index, page] of out.slice(0, -1).entries()) {
+      await this.messages.sendNow({
+        storeId: store.id,
+        conversationId: conversation.id,
+        sentById: user.id,
+        kind: MessageKind.STAFF_REPLY,
+        dedupKey: `${dedupKey}:p${index + 1}`,
+        to: conversation.waId,
+        content: page,
+      })
+    }
+    await this.messages.sendNow({
+      storeId: store.id,
+      conversationId: conversation.id,
+      sentById: user.id,
+      kind: MessageKind.STAFF_REPLY,
+      dedupKey,
+      to: conversation.waId,
+      content,
+    })
+    changed(conversation)
+    // Sent now, or by a request with the same key that got there first.
+    const sent = await this.conversations.replyByKey(store.id, dedupKey)
+    return await this.#present(sent!)
+  }
+
+  /**
+   * A person sends a photo or a document (with a caption) inside the
+   * window: uploaded to the number's media, sent, and our copy kept for the
+   * panel. The type comes from the extension (`ATTACHMENT_TYPES`). The same
+   * Idempotency-Key again answers the one already sent, uploading nothing.
+   */
+  async attach(
+    store: Store,
+    id: string,
+    user: User,
+    file: { bytes: Buffer; extname: string; filename: string },
+    caption: string | null,
+    key: string | null
+  ): Promise<WhatsAppConversationMessage> {
+    const type = ATTACHMENT_TYPES[file.extname.toLowerCase()]
+    if (!type)
+      throw new AppException('Esse tipo de arquivo não pode ser enviado.', 422, 'E_FILE_TYPE')
+    const max = type.kind === 'image' ? MAX_IMAGE_BYTES : MAX_DOCUMENT_BYTES
+    if (file.bytes.length > max) {
+      throw new AppException(
+        `O arquivo passa de ${max / 1_000_000} MB, o limite para ${type.kind === 'image' ? 'fotos' : 'documentos'}.`,
+        422,
+        'E_FILE_TOO_LARGE'
+      )
+    }
+    const dedupKey = staffKey(id, key)
+    const repeated = await this.conversations.replyByKey(store.id, dedupKey)
+    if (repeated) {
+      await this.messages.resumeStuck(repeated)
+      return await this.#present(repeated)
+    }
+
+    const { conversation, account } = await this.#answerable(store, id)
+    const filename =
+      file.filename.replace(/[\\/\r\n]/g, '_').slice(-200) || `arquivo.${file.extname}`
+    let mediaId: string
+    try {
+      mediaId = await this.media.upload(account, {
+        bytes: file.bytes,
+        mimeType: type.mimeType,
+        filename,
+      })
+    } catch (error) {
+      if (!(error instanceof WhatsAppApiError)) throw error
+      throw new AppException(
+        error.transient
+          ? 'O WhatsApp não respondeu agora. Tente de novo em instantes.'
+          : sendFailure(error.code, null),
+        error.transient ? 503 : 422,
+        'E_WHATSAPP_SEND'
+      )
+    }
+
+    this.#takeOver(conversation, user)
+    conversation.lastText = (
+      caption || (type.kind === 'image' ? '📷 Foto' : `📄 ${filename}`)
+    ).slice(0, 300)
+    conversation.lastFrom = 'staff'
+    conversation.lastMessageAt = DateTime.now()
+    await conversation.save()
+    const sent = await this.messages.sendNow({
+      storeId: store.id,
+      conversationId: conversation.id,
+      sentById: user.id,
+      kind: MessageKind.STAFF_REPLY,
+      dedupKey,
+      to: conversation.waId,
+      content: {
+        type: 'media',
+        kind: type.kind,
+        mediaId,
+        mimeType: type.mimeType,
+        filename,
+        caption,
+      },
+    })
+    if (sent) {
+      await this.media.keepAttachment({
+        storeId: store.id,
+        messageId: sent.id,
+        mimeType: type.mimeType,
+        filename,
+        bytes: file.bytes,
+      })
+    }
+    changed(conversation)
+    const row = await this.conversations.replyByKey(store.id, dedupKey)
+    return await this.#present(row!)
+  }
+
+  /** The conversation, when the store may write in it now (connected, inside the window). */
+  async #answerable(store: Store, id: string) {
     const conversation = await this.conversations.findInStore(store.id, id)
     const account = await WhatsAppAccount.findBy('storeId', store.id)
     if (!account?.isUsable) {
@@ -445,12 +643,11 @@ export default class WhatsAppConversationService {
         'E_WINDOW_CLOSED'
       )
     }
-    const content: Reply = input.menu
-      ? menuCard(await this.attendant.storeFacts(store), false, {
-          imageId: await this.attendant.menuImageId(store, account),
-        })
-      : { type: 'text', body: input.text!.trim() }
+    return { conversation, account }
+  }
 
+  /** A person answers: the bot steps aside for a while, and it was seen. */
+  #takeOver(conversation: WhatsAppConversation, user: User) {
     const now = DateTime.now()
     if (!conversation.humanNow()) {
       conversation.state = ConversationState.HUMAN
@@ -458,22 +655,38 @@ export default class WhatsAppConversationService {
     }
     conversation.humanUntil = now.plus({ hours: HUMAN_HOURS })
     conversation.seenAt = now
-    this.attendant.noteReply(conversation, content, 'staff')
-    await conversation.save()
+  }
 
-    await this.messages.sendNow({
-      storeId: store.id,
-      conversationId: conversation.id,
-      sentById: user.id,
-      kind: MessageKind.STAFF_REPLY,
-      dedupKey,
-      to: conversation.waId,
-      content,
-    })
-    changed(conversation)
-    // Sent now, or by a request with the same key that got there first.
-    const sent = await this.conversations.replyByKey(store.id, dedupKey)
-    return outboundMessage(sent!)
+  /**
+   * A reply that didn't go (the bot's or a person's), sent again from the
+   * panel with the same content. One that went meanwhile (or a repeated
+   * request) answers as it is; the window and the connection are checked
+   * like a new reply.
+   */
+  async retryReply(store: Store, id: string, messageId: string) {
+    const conversation = await this.conversations.findInStore(store.id, id)
+    const row = await this.conversations.replyInConversationInStore(store.id, id, messageId)
+    if (!row) throw new AppException('Mensagem não encontrada.', 404, 'E_NOT_FOUND')
+    if (row.status === MessageStatus.FAILED || row.status === MessageStatus.SKIPPED) {
+      const account = await WhatsAppAccount.findBy('storeId', store.id)
+      if (!account?.isUsable) {
+        throw new AppException(
+          'O WhatsApp da loja não está conectado.',
+          409,
+          'E_WHATSAPP_UNAVAILABLE'
+        )
+      }
+      if (!conversation.windowOpen()) {
+        throw new AppException(
+          'Passaram 24 horas da última mensagem do cliente: só ele pode reabrir a conversa.',
+          409,
+          'E_WINDOW_CLOSED'
+        )
+      }
+      if (await this.messages.retry(row.id)) changed(conversation)
+    }
+    const now = await this.conversations.replyInConversationInStore(store.id, id, messageId)
+    return await this.#present(now!)
   }
 
   /** A person takes it: the bot keeps quiet for a while. Repeating it is harmless. */
@@ -563,6 +776,15 @@ export default class WhatsAppConversationService {
 }
 
 /** After the commit: the conversation's screens read it again (a hint). */
+/** A person's reply, once per Idempotency-Key (within the column's 120 characters). */
+function staffKey(conversationId: string, key: string | null) {
+  const tag = createHash('sha256')
+    .update(key ?? randomUUID())
+    .digest('hex')
+    .slice(0, 40)
+  return `staff:${conversationId}:${tag}`
+}
+
 function changed(conversation: WhatsAppConversation) {
   broadcastStoreEvent({
     type: 'conversation.changed',

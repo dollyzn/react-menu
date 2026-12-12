@@ -68,12 +68,76 @@ export default class WhatsAppMediaRepository {
       .ignore()
   }
 
-  /** The nightly prune, every store at once: how many went. */
+  /** A file a person of the store sent (`whatsapp_attachments`), kept once per message. */
+  async insertAttachment(file: {
+    storeId: string
+    messageId: string
+    mimeType: string
+    filename: string
+    bytes: Buffer
+  }) {
+    await db
+      .insertQuery()
+      .table('whatsapp_attachments')
+      .insert({
+        store_id: file.storeId,
+        message_id: file.messageId,
+        mime_type: file.mimeType,
+        filename: file.filename,
+        size: file.bytes.length,
+        bytes: file.bytes,
+        created_at: new Date(),
+      })
+      .onConflict('message_id')
+      .ignore()
+  }
+
+  /** A file the store sent, by the store and its conversation, for the panel. */
+  async findAttachmentInConversationInStore(
+    storeId: string,
+    conversationId: string,
+    messageId: string
+  ): Promise<(KeptMedia & { filename: string }) | null> {
+    const row = await db
+      .from('whatsapp_attachments')
+      .join('whatsapp_messages', 'whatsapp_messages.id', 'whatsapp_attachments.message_id')
+      .where('whatsapp_attachments.store_id', storeId)
+      .where('whatsapp_messages.store_id', storeId)
+      .where('whatsapp_messages.conversation_id', conversationId)
+      .where('whatsapp_attachments.message_id', messageId)
+      .select(
+        'whatsapp_attachments.bytes',
+        'whatsapp_attachments.mime_type',
+        'whatsapp_attachments.filename'
+      )
+      .first()
+    return row
+      ? {
+          bytes: row.bytes as Buffer,
+          mimeType: row.mime_type as string,
+          filename: row.filename as string,
+        }
+      : null
+  }
+
+  /** Which of these messages of the store still have their file. */
+  async attachmentsAmongInStore(storeId: string, messageIds: string[]) {
+    if (!messageIds.length) return new Set<string>()
+    const rows = await db
+      .from('whatsapp_attachments')
+      .where('store_id', storeId)
+      .whereIn('message_id', messageIds)
+      .select('message_id')
+    return new Set(rows.map((row) => String(row.message_id)))
+  }
+
+  /** The nightly prune, every store at once, customers' media and the store's files: how many went. */
   async deleteOlderThanAcrossStores(cutoff: Date) {
-    const deleted: unknown = await db
-      .from('whatsapp_media')
-      .where('created_at', '<', cutoff)
-      .delete()
-    return Array.isArray(deleted) ? deleted.length : Number(deleted)
+    let total = 0
+    for (const table of ['whatsapp_media', 'whatsapp_attachments']) {
+      const deleted: unknown = await db.from(table).where('created_at', '<', cutoff).delete()
+      total += Array.isArray(deleted) ? deleted.length : Number(deleted)
+    }
+    return total
   }
 }

@@ -85,6 +85,10 @@ export default class WhatsAppAccount extends BaseModel {
   @column()
   declare menuImageMediaId: string | null
 
+  /** Every page of the menu on Meta, in order (the first is `menuImageMediaId`, the cover). */
+  @column({ prepare: (value: string[] | null) => (value ? JSON.stringify(value) : null) })
+  declare menuImagePages: string[] | null
+
   @column()
   declare menuImageHash: string | null
 

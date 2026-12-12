@@ -248,6 +248,28 @@ export default class WhatsAppMessageService {
   }
 
   /**
+   * A conversation's reply that didn't go (failed or skipped), sent again
+   * by someone of the team: back to queued once (a conditional update, so a
+   * repeated request sends nothing twice), then sent like `sendNow`. True
+   * when this call sent it again.
+   */
+  async retry(messageId: string) {
+    const changed = await WhatsAppMessage.query()
+      .where('id', messageId)
+      .whereIn('status', [MessageStatus.FAILED, MessageStatus.SKIPPED])
+      .update({ status: MessageStatus.QUEUED, errorCode: null, errorTitle: null })
+    if (Number(Array.isArray(changed) ? changed[0] : changed) === 0) return false
+    try {
+      await this.deliver(messageId)
+    } catch (error) {
+      const { default: SendWhatsAppMessage } = await import('#jobs/send_whatsapp_message')
+      await SendWhatsAppMessage.dispatchFor(await WhatsAppMessage.findOrFail(messageId))
+      logger.warn({ err: error, messageId }, 'WhatsApp reply left to the queue')
+    }
+    return true
+  }
+
+  /**
    * A reply asked for again (same key). Still queued well after its own send
    * would have ended: that process died before handing it to Meta, so the
    * queue sends it.
@@ -348,12 +370,24 @@ export default class WhatsAppMessageService {
                 message.to,
                 content.interactive
               )
-            : await this.client.sendText(
-                account.accessToken,
-                account.phoneNumberId,
-                message.to,
-                content.body
-              )
+            : content.type === 'media'
+              ? await this.client.sendMedia(
+                  account.accessToken,
+                  account.phoneNumberId,
+                  message.to,
+                  {
+                    kind: content.kind,
+                    id: content.mediaId,
+                    caption: content.caption,
+                    filename: content.filename,
+                  }
+                )
+              : await this.client.sendText(
+                  account.accessToken,
+                  account.phoneNumberId,
+                  message.to,
+                  content.body
+                )
       message.wamid = result.messages?.[0]?.id ?? null
       message.status = MessageStatus.SENT
       message.sentAt = DateTime.now()

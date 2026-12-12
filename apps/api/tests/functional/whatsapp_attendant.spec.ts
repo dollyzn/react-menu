@@ -4,6 +4,7 @@ import app from '@adonisjs/core/services/app'
 import type { ApiClient } from '@japa/api-client'
 import StoreRole from '#enums/store_role'
 import RunAttendantTurn from '#jobs/run_attendant_turn'
+import { WhatsAppApiError } from '#whatsapp/client'
 import SaveWhatsAppMedia from '#jobs/save_whatsapp_media'
 import AssistantUsage from '#models/assistant_usage'
 import WhatsAppMediaService from '#services/whatsapp_media_service'
@@ -40,6 +41,14 @@ function shown(message: Sent) {
   if (message.body.type === 'text') {
     return { text: message.body.text.body as string, ids: [], image: null }
   }
+  // A photo (a page of the menu): its media id.
+  if (message.body.type === 'image') {
+    return {
+      text: (message.body.image.caption as string) ?? '',
+      ids: [],
+      image: message.body.image.id as string,
+    }
+  }
   const interactive = message.body.interactive
   return {
     text: interactive.body.text as string,
@@ -66,8 +75,8 @@ test.group('WhatsApp attendant', (group) => {
   group.each.setup(() => {
     picture = Buffer.from('png-menu-1')
     class FakeMenuPicture extends MenuImageSource {
-      async render() {
-        return picture
+      async pages() {
+        return [picture]
       }
     }
     app.container.swap(MenuImageSource, () => new FakeMenuPicture())
@@ -145,13 +154,15 @@ test.group('WhatsApp attendant', (group) => {
     const again = await customerSays(client, account, says('Oi, boa tarde'), { id: 'wamid.HELLO' })
     assert.lengthOf(again, 0)
 
+    // The menu: its pages as photos (an album), then the card with the link.
     const menu = await customerSays(client, account, taps('menu', 'Ver cardápio'))
-    assert.lengthOf(menu, 1)
-    assert.include(menu[0].text, 'Cardápio da')
-    assert.match(menu[0].ids[0], new RegExp(`/${store.slug}$`))
-    // The same picture: Meta's copy is sent again, nothing uploaded.
+    assert.lengthOf(menu, 2)
+    // The same page: Meta's copy is sent again, nothing uploaded.
     assert.equal(menu[0].image, 'uploaded-1')
     assert.lengthOf(meta.graph.uploads, 1)
+    assert.include(menu[1].text, 'Cardápio da')
+    assert.isNull(menu[1].image)
+    assert.match(menu[1].ids[0], new RegExp(`/${store.slug}$`))
 
     const hours = await customerSays(client, account, says('vocês estão abertos?'))
     assert.include(hours[0].text, 'Abertos agora')
@@ -316,7 +327,8 @@ test.group('WhatsApp attendant', (group) => {
     resumed.assertStatus(200)
     assert.equal(resumed.body().data.state, 'bot')
     const back = await customerSays(client, account, says('cardápio'))
-    assert.lengthOf(back, 1)
+    // The menu's page and its card.
+    assert.lengthOf(back, 2)
 
     const paused = await client
       .post(`/api/v1/stores/${store.id}/conversations/${conversation.id}/pause`)
@@ -351,11 +363,11 @@ test.group('WhatsApp attendant', (group) => {
       say.text('Hoje o mais pedido é o *Pastel de Carne* (R$ 15,00). Quer um?')
     )
     const answer = await customerSays(client, account, says('o que vocês têm de bom?'))
-    assert.lengthOf(answer, 2)
-    assert.include(answer[0].text, 'Cardápio da')
+    assert.lengthOf(answer, 3)
     assert.equal(answer[0].image, 'uploaded-1')
-    assert.include(answer[1].text, 'mais pedido')
-    assert.deepEqual(answer[1].ids, ['say:0', 'say:1'])
+    assert.include(answer[1].text, 'Cardápio da')
+    assert.include(answer[2].text, 'mais pedido')
+    assert.deepEqual(answer[2].ids, ['say:0', 'say:1'])
 
     // The tap arrives as the customer's words for the model.
     turns.push(say.text('Perfeito! Com qual queijo?'))
@@ -417,15 +429,17 @@ test.group('WhatsApp attendant', (group) => {
 
     const menu = await client.post(`${url}/messages`).json({ menu: true }).loginAs(cashier)
     menu.assertStatus(200)
-    assert.isTrue(menu.body().data.menuImage)
     assert.equal(menu.body().data.link.label, 'Abrir cardápio')
 
     const detail = await client.get(url).loginAs(cashier)
     const data = detail.body().data
+    // The menu's page went before its card, and shows as that page.
     assert.deepEqual(
       data.messages.map((message: any) => message.from),
-      ['customer', 'bot', 'staff', 'customer', 'staff']
+      ['customer', 'bot', 'staff', 'customer', 'staff', 'staff']
     )
+    assert.equal(data.messages.at(-2).menuPage, 1)
+    assert.isNull(data.messages.at(-2).media)
     assert.equal(data.fullPhone, '(11) 98765-4321')
     assert.include(data.menuImageUrl, `/${store.slug}/cardapio.png`)
     assert.equal(data.lastFrom, 'staff')
@@ -450,7 +464,8 @@ test.group('WhatsApp attendant', (group) => {
     const late = await client.post(`${url}/messages`).json({ text: 'Ainda aí?' }).loginAs(cashier)
     late.assertStatus(409)
     assert.equal(late.body().code, 'E_WINDOW_CLOSED')
-    assert.equal(await count(WhatsAppMessage.query().where('kind', 'staff_reply')), 2)
+    // The text, the menu's page and its card.
+    assert.equal(await count(WhatsAppMessage.query().where('kind', 'staff_reply')), 3)
   })
 
   test('audio: heard with the store’s key and answered like text; without a key, the customer is told', async ({
@@ -567,6 +582,154 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(await media.prune(DateTime.now().plus({ days: 31 })), 2)
   })
 
+  test('a reply that didn’t go says why and is sent again once, only by the store', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const cashier = await createStaff({ name: 'Bia' })
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    const cook = await createStaff()
+    await linkUser(store, cook, StoreRole.KITCHEN)
+    await customerSays(client, account, says('oi'))
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    const url = `/api/v1/stores/${store.id}/conversations/${conversation.id}`
+
+    meta.graph.failNextSend = new WhatsAppApiError('Message undeliverable', 400, 131026)
+    const sent = await client
+      .post(`${url}/messages`)
+      .header('Idempotency-Key', randomUUID())
+      .json({ text: 'Já sai!' })
+      .loginAs(cashier)
+    assert.equal(sent.body().data.status, 'failed')
+    assert.include(sent.body().data.error, 'não entregou')
+    const messageId = (sent.body().data.id as string).replace(/^out-/, '')
+
+    const kitchen = await client.post(`${url}/messages/${messageId}/retry`).loginAs(cook)
+    kitchen.assertStatus(403)
+    const outsider = await createStaff()
+    const elsewhere = await createMenuStore()
+    await linkUser(elsewhere.store, outsider, StoreRole.MANAGER)
+    const foreign = await client
+      .post(
+        `/api/v1/stores/${elsewhere.store.id}/conversations/${conversation.id}/messages/${messageId}/retry`
+      )
+      .loginAs(outsider)
+    foreign.assertStatus(404)
+    const unknown = await client.post(`${url}/messages/${randomUUID()}/retry`).loginAs(cashier)
+    unknown.assertStatus(404)
+
+    const before = meta.graph.sent.length
+    const again = await client.post(`${url}/messages/${messageId}/retry`).loginAs(cashier)
+    again.assertStatus(200)
+    assert.equal(again.body().data.status, 'sent')
+    assert.isNull(again.body().data.error)
+    // Asked twice (a double tap, a retried request): sent once.
+    const twice = await client.post(`${url}/messages/${messageId}/retry`).loginAs(cashier)
+    twice.assertStatus(200)
+    assert.equal(meta.graph.sent.length, before + 1)
+  })
+
+  test('a person sends a photo or a document: uploaded, sent once, kept for the panel, only by the store', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const cashier = await createStaff({ name: 'Bia' })
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    const cook = await createStaff()
+    await linkUser(store, cook, StoreRole.KITCHEN)
+    await customerSays(client, account, says('tem cardápio em pdf?'))
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    const url = `/api/v1/stores/${store.id}/conversations/${conversation.id}`
+    const pdf = Buffer.from('%PDF-1.4 cardápio')
+
+    const key = randomUUID()
+    const sent = await client
+      .post(`${url}/attachments`)
+      .header('Idempotency-Key', key)
+      .file('file', pdf, { filename: 'Cardápio de Natal.pdf' })
+      .field('caption', 'Segue o cardápio')
+      .loginAs(cashier)
+    sent.assertStatus(200)
+    const message = sent.body().data
+    assert.equal(message.status, 'sent')
+    assert.equal(message.text, 'Segue o cardápio')
+    assert.equal(message.media.kind, 'document')
+    assert.equal(message.media.name, 'Cardápio de Natal.pdf')
+    const last = meta.graph.sent.at(-1)!
+    assert.equal(last.body.type, 'document')
+    assert.deepEqual(last.body.document, {
+      id: `uploaded-${meta.graph.uploads.length}`,
+      caption: 'Segue o cardápio',
+      filename: 'Cardápio de Natal.pdf',
+    })
+    assert.equal(meta.graph.uploads.at(-1)!.mimeType, 'application/pdf')
+    await conversation.refresh()
+    assert.equal(conversation.state, 'human')
+    assert.equal(conversation.lastText, 'Segue o cardápio')
+
+    // Read back by the store, as a download with its name.
+    const file = await client.get(`/api/v1/${message.media.path}`).loginAs(cashier)
+    file.assertStatus(200)
+    assert.equal(file.header('content-type'), 'application/octet-stream')
+    assert.include(file.header('content-disposition'), 'attachment')
+    const detail = await client.get(url).loginAs(cashier)
+    assert.equal(detail.body().data.messages.at(-1).media.path, message.media.path)
+
+    // The same key again (a lost answer): the same message, nothing uploaded or sent again.
+    const uploads = meta.graph.uploads.length
+    const sends = meta.graph.sent.length
+    const repeated = await client
+      .post(`${url}/attachments`)
+      .header('Idempotency-Key', key)
+      .file('file', pdf, { filename: 'Cardápio de Natal.pdf' })
+      .loginAs(cashier)
+    assert.equal(repeated.body().data.id, message.id)
+    assert.equal(meta.graph.uploads.length, uploads)
+    assert.equal(meta.graph.sent.length, sends)
+
+    // A photo goes as a photo and is served inline.
+    const photo = await client
+      .post(`${url}/attachments`)
+      .header('Idempotency-Key', randomUUID())
+      .file('file', Buffer.from('fake-jpeg'), { filename: 'pastel.JPG' })
+      .loginAs(cashier)
+    photo.assertStatus(200)
+    assert.equal(photo.body().data.media.kind, 'image')
+    assert.equal(meta.graph.sent.at(-1)!.body.type, 'image')
+    const inline = await client.get(`/api/v1/${photo.body().data.media.path}`).loginAs(cashier)
+    assert.equal(inline.header('content-type'), 'image/jpeg')
+
+    // What can't go: another type, the kitchen, another store.
+    const script = await client
+      .post(`${url}/attachments`)
+      .file('file', Buffer.from('<svg/>'), { filename: 'x.svg' })
+      .loginAs(cashier)
+    script.assertStatus(422)
+    const kitchen = await client
+      .post(`${url}/attachments`)
+      .file('file', pdf, { filename: 'a.pdf' })
+      .loginAs(cook)
+    kitchen.assertStatus(403)
+    const outsider = await createStaff()
+    const elsewhere = await createMenuStore()
+    await linkUser(elsewhere.store, outsider, StoreRole.MANAGER)
+    const foreignPost = await client
+      .post(`/api/v1/stores/${elsewhere.store.id}/conversations/${conversation.id}/attachments`)
+      .file('file', pdf, { filename: 'a.pdf' })
+      .loginAs(outsider)
+    foreignPost.assertStatus(404)
+    const foreignRead = await client
+      .get(
+        `/api/v1/stores/${elsewhere.store.id}/conversations/${conversation.id}/attachments/${message.id.replace(/^out-/, '')}`
+      )
+      .loginAs(outsider)
+    foreignRead.assertStatus(404)
+    const kitchenRead = await client.get(`/api/v1/${message.media.path}`).loginAs(cook)
+    kitchenRead.assertStatus(403)
+  })
+
   test('media: a photo whose turn a person took over is still kept, and a job that gives up says so', async ({
     client,
     assert,
@@ -598,6 +761,7 @@ test.group('WhatsApp attendant', (group) => {
     )
     assert.deepEqual(image.media, {
       kind: 'image',
+      name: null,
       path: null,
       problem: 'failed',
       transcript: null,

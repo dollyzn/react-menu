@@ -76,6 +76,7 @@ export function copilotTranscript(messages: WhatsAppConversationMessage[], limit
         message.audio ? audioNote(message) : '',
         message.tapped ? '(tocou no botão)' : '',
         message.media?.kind === 'image' ? '[enviou uma foto]' : '',
+        message.media?.kind === 'document' ? `[enviou o arquivo ${message.media.name ?? ''}]` : '',
         message.text ?? '',
         message.menuImage ? '[enviou a imagem do cardápio]' : '',
         message.buttons.length ? `[botões: ${message.buttons.join(' | ')}]` : '',

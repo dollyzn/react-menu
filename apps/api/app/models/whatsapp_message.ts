@@ -24,7 +24,24 @@ export type CodeContent = { type: 'code'; name: string }
 /** Buttons, a list or a link button (ADR 0030): Graph's `interactive` object, inside the window too. */
 export type InteractiveContent = { type: 'interactive'; interactive: Record<string, unknown> }
 
-export type MessageContent = TemplateContent | TextContent | CodeContent | InteractiveContent
+/**
+ * A photo or document a person of the store sent from Conversas: uploaded
+ * to the number's media first (`mediaId`, kept by Meta 30 days), our copy
+ * in `whatsapp_attachments`. Inside the window, like free text.
+ */
+export type MediaContent = {
+  type: 'media'
+  kind: 'image' | 'document'
+  mediaId: string
+  mimeType: string
+  filename: string
+  caption: string | null
+  /** A page of the menu (1-based) the attendant sent, not a file of the store's. */
+  menuPage?: number
+}
+
+export type MessageContent =
+  TemplateContent | TextContent | CodeContent | InteractiveContent | MediaContent
 
 export const MessageKind = {
   ORDER_RECEIVED: 'order_received',

@@ -194,3 +194,41 @@ review, for little more than a link to the menu gives.
   whole. Work pages (POS, board, kitchen, partner screens, Conversas) take
   the whole width on large screens (`data-workspace`); the other pages
   keep the centered container.
+
+
+## Addendum (2026-12-11): the menu in pages, files from the panel, replies sent again
+
+- **The menu goes as pages, not one long picture.** One PNG of the whole
+  menu was cropped in the card's header and unreadable when opened (a
+  thin strip shrunk to the phone's width). The web now renders pages the
+  shape of a phone's screen (1080×1920, `/<slug>/cardapio.png?pagina=N`,
+  `X-Menu-Pages` with the count, up to 12): a cover (banner, name, how
+  ordering works, today's highlights, the categories with counts and
+  starting prices), then the items in one column with large type, each
+  page with the call to order and "N/M". The API uploads every page
+  (`whatsapp_accounts.menu_image_pages`, in order; `menu_image_media_id`
+  stays the cover's, the welcome's header) and sends the menu as those
+  photos one after the other (WhatsApp shows them as an album) followed by
+  the card with the link (`menuPages` in `#attendant/replies`); the hash
+  covers all pages, so they are uploaded again only when one changed. The
+  panel joins consecutive pages into one album bubble (`menuPage`).
+- **Files from the panel.** A person may send a photo (JPEG/PNG, 5 MB:
+  the panel turns any picture into a JPEG, since WhatsApp sends WebP as a
+  sticker) or a document (PDF, Word, Excel, PowerPoint, text, CSV; 10 MB,
+  ours, under Meta's 100) with a caption: `POST
+  /conversations/:id/attachments` (multipart, front of house, the type
+  taken from the extension, the same Idempotency-Key answers the message
+  already sent without uploading again). It is uploaded to the number's
+  media, sent (`MediaContent`, `WhatsAppClient.sendMedia`) and our copy kept
+  in `whatsapp_attachments` (bytea, per message, pruned with the
+  customers' media after 30 days), read through `GET
+  /conversations/:id/attachments/:messageId` (photos inline, documents as a
+  download with their name). A refusal at the upload is answered at once
+  (422, or 503 when Meta didn't answer); nothing is recorded.
+- **A reply that didn't go says why and goes again.** Failed and skipped
+  replies carry `error`, Meta's code in the team's words (`sendFailure` in
+  `#whatsapp/errors`: the token expired, the 24-hour window, undeliverable,
+  payment, rate limits), and `POST
+  /conversations/:id/messages/:messageId/retry` sends the same content
+  again once (a conditional update from failed/skipped to queued), after
+  checking the connection and the window like a new reply.

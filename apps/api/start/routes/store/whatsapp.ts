@@ -38,6 +38,21 @@ export function registerStoreConversationRoutes() {
       router
         .post('/:conversationId/messages', [WhatsAppConversationsController, 'reply'])
         .as('reply')
+      router
+        .post('/:conversationId/messages/:messageId/retry', [
+          WhatsAppConversationsController,
+          'retry',
+        ])
+        .as('retry')
+      router
+        .post('/:conversationId/attachments', [WhatsAppConversationsController, 'attach'])
+        .as('attach')
+      router
+        .get('/:conversationId/attachments/:messageId', [
+          WhatsAppConversationsController,
+          'attachment',
+        ])
+        .as('attachment')
       router.post('/:conversationId/seen', [WhatsAppConversationsController, 'seen']).as('seen')
       router
         .get('/:conversationId/media/:messageId', [WhatsAppConversationsController, 'media'])

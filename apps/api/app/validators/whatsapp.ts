@@ -71,3 +71,31 @@ export const conversationCopilotValidator = vine.create(
 export const conversationMediaValidator = vine.create(
   vine.object({ messageId: vine.number().withoutDecimals().positive() })
 )
+
+/**
+ * POST /conversations/:id/attachments: a photo (JPEG/PNG, 5 MB) or a
+ * document (10 MB) with an optional caption; the service checks the size
+ * by kind and takes the type from the extension.
+ */
+export const conversationAttachmentValidator = vine.create(
+  vine.object({
+    file: vine.file({
+      size: '10mb',
+      extnames: [
+        'jpg',
+        'jpeg',
+        'png',
+        'pdf',
+        'txt',
+        'csv',
+        'doc',
+        'docx',
+        'xls',
+        'xlsx',
+        'ppt',
+        'pptx',
+      ],
+    }),
+    caption: vine.string().trim().maxLength(1024).optional(),
+  })
+)

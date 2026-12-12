@@ -1,10 +1,12 @@
 import type { HttpContext } from '@adonisjs/core/http'
+import { readFile } from 'node:fs/promises'
 import { inject } from '@adonisjs/core'
 import { created, messageOnly, ok, updated } from '#helpers/api_response'
 import Store from '#models/store'
 import WhatsAppConversationService from '#services/whatsapp_conversation_service'
 import { storeExistValidator, uuidValidator } from '#validators/common'
 import {
+  conversationAttachmentValidator,
   conversationCopilotValidator,
   conversationListValidator,
   conversationMediaValidator,
@@ -48,6 +50,57 @@ export default class WhatsAppConversationsController {
       request.header('idempotency-key') ?? null
     )
     return created(message, 'Mensagem enviada.')
+  }
+
+  /** A person sends a photo or a document (multipart `file`, `caption`). */
+  async attach({ params, request, auth }: HttpContext) {
+    const storeId = await storeExistValidator.validate(params.storeId)
+    const id = await uuidValidator.validate(params.conversationId)
+    const { file, caption } = await conversationAttachmentValidator.validate({
+      file: request.file('file'),
+      caption: request.input('caption'),
+    })
+    const store = await Store.findOrFail(storeId)
+    const message = await this.conversations.attach(
+      store,
+      id,
+      auth.getUserOrFail(),
+      {
+        bytes: await readFile(file.tmpPath!),
+        extname: file.extname ?? '',
+        filename: file.clientName,
+      },
+      caption || null,
+      request.header('idempotency-key') ?? null
+    )
+    return created(message, 'Arquivo enviado.')
+  }
+
+  /** A file the store sent: photos inline, documents as a download with their name. */
+  async attachment({ params, response }: HttpContext) {
+    const storeId = await storeExistValidator.validate(params.storeId)
+    const id = await uuidValidator.validate(params.conversationId)
+    const messageId = await uuidValidator.validate(params.messageId)
+    const file = await this.conversations.attachmentOf(storeId, id, messageId)
+    const inline = file.safe && file.mimeType.startsWith('image/')
+    response.header('Content-Type', inline ? file.mimeType : 'application/octet-stream')
+    response.header(
+      'Content-Disposition',
+      inline ? 'inline' : `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`
+    )
+    response.header('X-Content-Type-Options', 'nosniff')
+    response.header('Cache-Control', 'private, max-age=86400, immutable')
+    response.header('Content-Length', String(file.bytes.length))
+    return response.send(file.bytes)
+  }
+
+  /** A reply that didn't go, sent again (the same content). */
+  async retry({ params }: HttpContext) {
+    const storeId = await storeExistValidator.validate(params.storeId)
+    const id = await uuidValidator.validate(params.conversationId)
+    const messageId = await uuidValidator.validate(params.messageId)
+    const store = await Store.findOrFail(storeId)
+    return ok(await this.conversations.retryReply(store, id, messageId))
   }
 
   /**

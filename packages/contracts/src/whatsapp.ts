@@ -240,10 +240,13 @@ export type WhatsAppConversationMessage = {
   buttons: string[];
   /** A link button under it. */
   link: { label: string; url: string } | null;
-  /** The menu's picture on top (`menuImageUrl`). */
+  /** The menu's picture on top (`menuImageUrl`): the welcome's cover. */
   menuImage: boolean;
+  /** A page of the menu sent as a photo (`menuImageUrl?pagina=N`); consecutive ones make an album. */
+  menuPage: number | null;
   /**
-   * The customer's audio or photo, kept 30 days for the team (ADR 0030):
+   * The customer's audio or photo, or a photo or document the store sent
+   * (`…/attachments/:id`), kept 30 days for the team (ADR 0030):
    * `path` under the API (`stores/:storeId/conversations/:id/media/:n`, the
    * session's cookie), null while it is fetched (`problem` null) or when it
    * isn't there for good (`problem`: too large, failed or not fetched in 15
@@ -252,11 +255,16 @@ export type WhatsAppConversationMessage = {
    * up); null for photos.
    */
   media: {
-    kind: 'audio' | 'image';
+    /** A document only goes from the store (sent from Conversas, ADR 0030). */
+    kind: 'audio' | 'image' | 'document';
+    /** A document's file name; null otherwise. */
+    name: string | null;
     path: string | null;
     problem: 'too_large' | 'failed' | 'expired' | null;
     transcript: 'done' | 'pending' | 'none' | null;
   } | null;
+  /** Ours that didn't go (failed or skipped): why, in the team's words (retry with POST …/messages/:id/retry). */
+  error: string | null;
   /** Ours: WhatsApp's ticks; null for the customer's. */
   status: 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'skipped' | null;
   at: string;

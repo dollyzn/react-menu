@@ -1,4 +1,5 @@
 import type { OpeningInterval } from '#helpers/opening_hours'
+import type { MediaContent } from '#models/whatsapp_message'
 import { brl } from '#helpers/money'
 import { buttonId, type PayChoice } from '#attendant/intents'
 
@@ -10,7 +11,9 @@ import { buttonId, type PayChoice } from '#attendant/intents'
  */
 
 export type Reply =
-  { type: 'text'; body: string } | { type: 'interactive'; interactive: Record<string, unknown> }
+  | { type: 'text'; body: string }
+  | { type: 'interactive'; interactive: Record<string, unknown> }
+  | MediaContent
 
 const BODY_MAX = 1024
 const TEXT_MAX = 4096
@@ -153,7 +156,25 @@ export function welcome(
   )
 }
 
-/** The menu's card: its picture (when it could be had), the prices of now and the link. */
+/**
+ * The menu: its pages as photos (an album on WhatsApp, each the shape of a
+ * phone's screen), then the card with the link. Only the card when the
+ * pages couldn't be had.
+ */
+export function menuPages(store: StoreFacts, ai: boolean, pages: string[] | null): Reply[] {
+  const photos: Reply[] = (pages ?? []).map((mediaId, index) => ({
+    type: 'media',
+    kind: 'image',
+    mediaId,
+    mimeType: 'image/png',
+    filename: `cardapio-${index + 1}.png`,
+    caption: null,
+    menuPage: index + 1,
+  }))
+  return [...photos, menuCard(store, ai)]
+}
+
+/** The menu's card: its picture (when given), the prices of now and the link. */
 export function menuCard(
   store: StoreFacts,
   ai: boolean,
