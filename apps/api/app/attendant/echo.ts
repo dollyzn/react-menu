@@ -160,12 +160,3 @@ export function looksAutomatic(sentAt: DateTime, customerAt: DateTime) {
   const seconds = sentAt.diff(customerAt, 'seconds').seconds
   return seconds >= 0 && seconds <= AUTOMATIC_WITHIN_SECONDS
 }
-
-/**
- * The same text sent from the phone to this many customers within a couple
- * of minutes is a broadcast list (or a promotion pasted around): shown, but
- * nobody taking the conversations over.
- */
-export const BROADCAST_AT = 3
-/** Shorter texts ("Ok!", "Bom dia!") are a person's even when repeated. */
-export const BROADCAST_MIN_LENGTH = 20

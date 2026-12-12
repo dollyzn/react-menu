@@ -317,10 +317,6 @@ review, for little more than a link to the menu gives.
     one within 3 seconds after a customer's message (`looksAutomatic`,
     against the last one written by then: inbound rows keep Meta's
     `sent_at`) is shown but takes nothing over (Meta doesn't flag them);
-  - a broadcast list: the same text (20 characters or more: a repeated
-    "Ok!" is a person's) to 3 or more customers within 2 minutes
-    (`BROADCAST_AT`, counted per recipient in Redis) takes nothing over,
-    and the first ones get their pause back;
   - an echo older than the customer's last message (a late delivery),
     which keeps the customer's message as the inbox's news and unread.
 
@@ -359,6 +355,11 @@ showed that message. An edit or
   wamid is remembered 10 minutes in Redis, so its statuses aren't taken for
   ours not saved yet (those answer 500 for 2 minutes). The panel
   never sends such a message again (409 `E_SENT_FROM_PHONE`).
+- Known limit: a broadcast list sent from the app echoes once per
+  recipient, with nothing that tells it apart from a person writing, so it
+  pauses the bot in the conversations of those who wrote before (12 hours;
+  "Retomar" in Conversas gives it back). Guessing it by repeated texts
+  paused or freed the wrong conversations, so it isn't guessed.
 - The "Hand-over without echoes" point above still holds for numbers
   whose app isn't subscribed: the bot then can't see the phone's answers.
 

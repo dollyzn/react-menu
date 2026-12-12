@@ -3,8 +3,13 @@ import logger from '@adonisjs/core/services/logger'
 import { NO_ANSWER } from '#whatsapp/errors'
 import db from '@adonisjs/lucid/services/db'
 import redis from '@adonisjs/redis/services/main'
-import { changedContent } from '#attendant/echo'
-import { dropPendingChange, pendingChange, PHONE_WAIT_SECONDS } from '#whatsapp/phone_changes'
+import {
+  applyPhoneChange,
+  dropPendingChange,
+  pendingChange,
+  PHONE_WAIT_SECONDS,
+} from '#whatsapp/phone_changes'
+import WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import OrderChannel from '#enums/order_channel'
@@ -426,19 +431,26 @@ export default class WhatsAppMessageService {
 
   /**
    * The store edited or deleted on its phone a message of a conversation
-   * before we saved its wamid (coexistence's echoes): applied now.
+   * before we saved its wamid (coexistence's echoes): applied now, like one
+   * that comes after (`applyPhoneChange`), and the screens told.
    */
   async #phoneChangeOf(message: WhatsAppMessage) {
-    if (!message.wamid || !message.conversationId) return
+    const wamid = message.wamid
+    if (!wamid || !message.conversationId) return
     try {
-      const pending = await pendingChange(message.storeId, message.wamid)
+      const pending = await pendingChange(message.storeId, wamid)
       if (!pending) return
-      const content = changedContent(message.content, pending.change, pending.at)
-      if (content) {
-        message.content = content
-        await message.save()
+      const conversationId = await db.transaction((trx) =>
+        applyPhoneChange(trx, new WhatsAppConversationRepository(), message.storeId, pending)
+      )
+      await dropPendingChange(message.storeId, wamid)
+      if (conversationId && conversationId !== 'missing') {
+        broadcastStoreEvent({
+          type: 'conversation.changed',
+          storeId: message.storeId,
+          conversationId,
+        })
       }
-      await dropPendingChange(message.storeId, message.wamid)
     } catch (error) {
       logger.error({ err: error, messageId: message.id }, 'could not apply a change from the phone')
     }
@@ -522,14 +534,16 @@ export default class WhatsAppMessageService {
   }
 
   /**
-   * The statuses of a parked message of the phone, once it is saved: taken
-   * one at a time (a status pushed meanwhile is taken too, by this or by
+   * The statuses of a parked message of the phone, once it is saved: one at
+   * a time (a status pushed meanwhile is taken too, by this or by
    * `applyStatus` itself, which looks for the row again after pushing).
    */
   async applyParkedStatuses(account: WhatsAppAccount, wamid: string) {
     const key = parkedStatusKey(account.storeId, wamid)
-    for (let item = await redis.lpop(key); item; item = await redis.lpop(key)) {
+    // Each leaves the list once applied: one that fails stays for the next status.
+    for (let item = await redis.lindex(key, 0); item; item = await redis.lindex(key, 0)) {
       await this.applyStatus(account, JSON.parse(item) as StatusUpdate)
+      await redis.lrem(key, 1, item)
     }
   }
 
