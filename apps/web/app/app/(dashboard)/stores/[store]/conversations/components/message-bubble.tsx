@@ -1,4 +1,4 @@
-import { Check, CheckCheck, CircleAlert, Clock, Download, ExternalLink, FileText, ImageOff, Mic, MousePointerClick, RotateCw, TriangleAlert } from "lucide-react";
+import { Check, CheckCheck, CircleAlert, Clock, Download, ExternalLink, FileText, ImageOff, List, Mic, MousePointerClick, RotateCw, TriangleAlert } from "lucide-react";
 import type { WhatsAppConversationMessage } from "@react-menu/contracts";
 import { WhatsAppText } from "@/components/app/whatsapp/whatsapp-text";
 import { cn } from "@/lib/utils";
@@ -378,6 +378,7 @@ export function MessageBubble({
             ))}
           </div>
         )}
+        {message.list && <ListButton list={message.list} />}
         {message.link && (
           <a
             href={message.link.url === "#" ? undefined : message.link.url}
@@ -394,6 +395,37 @@ export function MessageBubble({
       )}
       {message.error && <NotSent error={message.error} onRetry={onRetry} />}
     </div>
+  );
+}
+
+/**
+ * A list's button, as WhatsApp draws it under the text; the choices it
+ * opens show in a popover (what the customer could pick).
+ */
+function ListButton({ list }: { list: NonNullable<WhatsAppConversationMessage["list"]> }) {
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            className="flex items-center justify-center gap-1.5 border-t border-black/10 py-1.5 text-sm font-medium text-[#008069] outline-none hover:bg-black/5 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset dark:border-white/10 dark:text-[#00a884] dark:hover:bg-white/5"
+          />
+        }
+      >
+        <List className="size-4" aria-hidden /> {list.label}
+      </PopoverTrigger>
+      <PopoverContent side="top" className="flex w-64 flex-col gap-1 text-sm">
+        <span className="font-medium">Opções da lista</span>
+        <ul className="flex flex-col">
+          {list.rows.map((row, index) => (
+            <li key={index} className="border-b py-1.5 last:border-b-0">
+              {row}
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
   );
 }
 

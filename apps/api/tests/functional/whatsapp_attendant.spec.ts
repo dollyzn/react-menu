@@ -44,6 +44,7 @@ function shown(message: Sent): {
   ids: string[]
   image: string | null
   cards?: string[]
+  list?: string
 } {
   if (message.body.type === 'text') {
     return { text: message.body.text.body as string, ids: [], image: null }
@@ -65,6 +66,17 @@ function shown(message: Sent): {
       image: cards[0].header.image.id as string,
       ids: cards.map((card) => card.action.parameters.url as string),
       cards: cards.map((card) => card.header.image.id as string),
+    }
+  }
+  // A list: its rows' ids.
+  if (interactive.type === 'list') {
+    return {
+      text: interactive.body.text as string,
+      image: null,
+      ids: (interactive.action.sections as any[]).flatMap((section) =>
+        section.rows.map((row: any) => row.id as string)
+      ),
+      list: interactive.action.button as string,
     }
   }
   return {
@@ -152,6 +164,10 @@ test.group('WhatsApp attendant', (group) => {
   const taps = (id: string, title = 'Botão') => ({
     type: 'interactive',
     interactive: { type: 'button_reply', button_reply: { id, title } },
+  })
+  const picks = (id: string, title: string) => ({
+    type: 'interactive',
+    interactive: { type: 'list_reply', list_reply: { id, title } },
   })
 
   async function setup(attendant: Partial<WhatsAppAccount> = {}) {
@@ -286,6 +302,7 @@ test.group('WhatsApp attendant', (group) => {
     assert.deepEqual(data.menuPreview, {
       text: sent.body().data.text,
       link: null,
+      list: null,
       menuImage: false,
       menuCards: sent.body().data.menuCards,
     })
@@ -550,6 +567,52 @@ test.group('WhatsApp attendant', (group) => {
     const conversation = await WhatsAppConversation.findByOrFail('storeId', account.storeId)
     const lastUser = conversation.aiMessages.filter((message) => message.role === 'user').at(-1)
     assert.include(String(lastUser?.content), 'Pastel de carne')
+  })
+
+  test('lists: the menu asked again opens its categories, a category answers its items; more than three suggestions go in a list', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    await customerSays(client, account, taps('menu', 'Ver cardápio'))
+    const again = await customerSays(client, account, taps('menu', 'Ver cardápio'))
+    assert.lengthOf(again, 1)
+    assert.equal(again[0].list, 'Ver categorias')
+    assert.include(again[0].text, store.slug)
+    const category = again[0].ids.find((id) => id === `cat:${carne.categoryId}`)
+    assert.exists(category)
+
+    const items = await customerSays(client, account, picks(category!, 'Pastéis'))
+    assert.lengthOf(items, 1)
+    assert.include(items[0].text, carne.name)
+    assert.include(items[0].text, 'monto o pedido')
+    // A category that isn't there any more (or made up): the menu as it is now.
+    const gone = await customerSays(client, account, picks('cat:999999', 'Sumiu'))
+    assert.lengthOf(gone, 1)
+    assert.equal(gone[0].list, 'Ver categorias')
+
+    turns.push(
+      say.tool('sugerir_respostas', {
+        opcoes: ['Carne', 'Queijo', 'Frango', 'Pizza', 'Palmito'],
+      }),
+      say.text('Qual sabor vai ser?')
+    )
+    const flavors = await customerSays(client, account, says('quero um pastel'))
+    assert.equal(flavors[0].list, 'Ver opções')
+    assert.deepEqual(flavors[0].ids, ['say:0', 'say:1', 'say:2', 'say:3', 'say:4'])
+
+    // The panel shows the list's button and its rows.
+    const cashier = await createStaff()
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    const detail = await client
+      .get(`/api/v1/stores/${store.id}/conversations/${conversation.id}`)
+      .loginAs(cashier)
+    assert.deepEqual(detail.body().data.messages.at(-1).list, {
+      label: 'Ver opções',
+      rows: ['Carne', 'Queijo', 'Frango', 'Pizza', 'Palmito'],
+    })
   })
 
   test('a person answers from the panel: the bot steps aside, the reply is sent once, the window is kept', async ({

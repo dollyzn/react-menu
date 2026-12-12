@@ -67,6 +67,7 @@ export function replyParts(content: MessageContent | null) {
     text: '',
     buttons: [] as string[],
     link: null,
+    list: null as WhatsAppConversationMessage['list'],
     menuImage: false,
     menuPage: null as number | null,
     menuCards: null as WhatsAppConversationMessage['menuCards'],
@@ -86,6 +87,20 @@ export function replyParts(content: MessageContent | null) {
       buttons?: { reply?: { title?: string } }[]
       parameters?: Link
       cards?: { action?: { parameters?: Link } }[]
+      button?: string
+      sections?: { rows?: { title?: string }[] }[]
+    }
+  }
+  if (interactive.type === 'list') {
+    return {
+      ...empty,
+      text: interactive.body?.text ?? '',
+      list: {
+        label: interactive.action?.button ?? 'Ver opções',
+        rows: (interactive.action?.sections ?? []).flatMap((section) =>
+          (section.rows ?? []).map((row) => row.title ?? '')
+        ),
+      },
     }
   }
   // The menu's pages in a carousel: the page of each card, its link under every one.
@@ -154,6 +169,7 @@ function inboundMessage(
     tapped: row.type === 'button',
     buttons: [],
     link: null,
+    list: null,
     menuImage: false,
     menuPage: null,
     menuCards: null,
@@ -254,10 +270,10 @@ export default class WhatsAppConversationService {
 
   /** What "Enviar cardápio" sends now, as the thread draws it: the optimistic bubble. */
   #menuPreview(facts: StoreFacts, account: WhatsAppAccount | null) {
-    const { text, link, menuImage, menuCards } = replyParts(
+    const { text, link, list, menuImage, menuCards } = replyParts(
       menuMessage(facts, false, account?.menuImagePages ?? null)
     )
-    return { text, link, menuImage, menuCards }
+    return { text, link, list, menuImage, menuCards }
   }
 
   async detail(store: Store, id: string): Promise<WhatsAppConversationDetail> {

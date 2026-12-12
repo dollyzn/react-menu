@@ -120,9 +120,9 @@ export function attendantTools(session: AttendantSession): ToolSet {
     }),
     sugerir_respostas: tool({
       description:
-        'Mostra até três botões de resposta rápida embaixo da sua resposta (até 20 letras cada). O toque do cliente chega como se ele tivesse escrito o texto do botão. Use quando houver escolhas óbvias para o próximo passo.',
+        'Mostra respostas rápidas embaixo da sua resposta (até 20 letras cada): até três viram botões; de quatro a dez, uma lista que o cliente abre em "Ver opções" (por exemplo os sabores de uma categoria). O toque do cliente chega como se ele tivesse escrito o texto da opção. Use quando houver escolhas óbvias para o próximo passo.',
       inputSchema: z.object({
-        opcoes: z.array(z.string().min(1).max(20)).min(1).max(3),
+        opcoes: z.array(z.string().min(1).max(20)).min(1).max(10),
       }),
       execute: run((input: { opcoes: string[] }) => session.suggestReplies(input.opcoes)),
     }),

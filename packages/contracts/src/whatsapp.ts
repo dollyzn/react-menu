@@ -240,6 +240,8 @@ export type WhatsAppConversationMessage = {
   buttons: string[];
   /** A link button under it. */
   link: { label: string; url: string } | null;
+  /** A button that opens a list of choices (`label`), with the rows' titles. */
+  list: { label: string; rows: string[] } | null;
   /** The menu's picture on top (`menuImageUrl`): the welcome's cover. */
   menuImage: boolean;
   /**
@@ -338,7 +340,7 @@ export type WhatsAppConversationDetail = WhatsAppConversationSummary & {
   /** The picture the bot sends as the menu. */
   menuImageUrl: string;
   /** What "Enviar cardápio" sends now (its text, the carousel or the card): the optimistic bubble. */
-  menuPreview: Pick<WhatsAppConversationMessage, 'text' | 'link' | 'menuImage' | 'menuCards'>;
+  menuPreview: Pick<WhatsAppConversationMessage, 'text' | 'link' | 'list' | 'menuImage' | 'menuCards'>;
   /** The order being built here; null when empty. */
   cart: WhatsAppConversationCart | null;
   /** The phone's latest orders at the store. */

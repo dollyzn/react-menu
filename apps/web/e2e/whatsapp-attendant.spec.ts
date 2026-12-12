@@ -119,4 +119,13 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   await expect(rail.getByRole("button", { name: "Dados do contato" })).toHaveAttribute("aria-pressed", "false");
   await rail.getByRole("button", { name: "Dados do contato" }).click();
   await expect(details.getByText("Na loja")).toBeVisible();
+
+  // Back with the bot, the menu asked again right after it went: its categories in a list,
+  // whose choices the panel shows.
+  await inbound(page.request, store.slug, "manda o cardápio");
+  const categories = messages.getByRole("button", { name: "Ver categorias" });
+  await expect(categories).toBeVisible();
+  await categories.click();
+  await expect(page.getByRole("dialog").getByText("Pastéis")).toBeVisible();
+  await page.keyboard.press("Escape");
 });

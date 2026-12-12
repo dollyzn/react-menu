@@ -76,7 +76,7 @@ export const conversationsApi = baseApi.injectEndpoints({
               id: `local-${key}`,
               ...("menu" in input
                 ? draft.menuPreview
-                : { text: input.text, link: null, menuImage: false, menuCards: null }),
+                : { text: input.text, link: null, list: null, menuImage: false, menuCards: null }),
               menuPage: null,
             });
             draft.state = "human";
@@ -136,6 +136,7 @@ export const conversationsApi = baseApi.injectEndpoints({
               tapped: false,
               buttons: [],
               link: null,
+              list: null,
               menuImage: false,
               menuPage: null,
               menuCards: null,

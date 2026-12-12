@@ -63,17 +63,56 @@ export function linkButton(
   }
 }
 
+/** A list's rows: up to 10, a title of 24 characters and a description of 72 (Meta's limits). */
+export const LIST_ROWS_MAX = 10
+
+export type ListRow = { id: string; title: string; description?: string | null }
+
 /**
- * The AI's answer with the quick replies it suggested (up to three); the
- * customer's tap comes back as their words. A long answer goes as a text,
- * and the replies under a short line.
+ * A text with one button that opens a list of up to 10 choices (`label`,
+ * up to 20 characters); the tap comes back as a `list_reply` with the row's
+ * id and title.
+ */
+export function list(body: string, label: string, rows: ListRow[]): InteractiveContent {
+  return {
+    type: 'interactive',
+    interactive: {
+      type: 'list',
+      body: { text: cut(body, BODY_MAX) },
+      action: {
+        button: cut(label, 20),
+        sections: [
+          {
+            rows: rows.slice(0, LIST_ROWS_MAX).map((row) => ({
+              id: row.id,
+              title: cut(row.title, 24),
+              ...(row.description && { description: cut(row.description, 72) }),
+            })),
+          },
+        ],
+      },
+    },
+  }
+}
+
+/**
+ * The AI's answer with the quick replies it suggested: up to three as
+ * buttons, more (up to 10) in a list; the customer's tap comes back as
+ * their words. A long answer goes as a text, and the replies under a
+ * short line.
  */
 export function withQuickReplies(body: string, options: string[]): Reply[] {
-  const titles = [...new Set(options.map((option) => option.trim()).filter(Boolean))].slice(0, 3)
+  const titles = [...new Set(options.map((option) => option.trim()).filter(Boolean))].slice(
+    0,
+    LIST_ROWS_MAX
+  )
   if (titles.length === 0) return [text(body)]
   const choices = titles.map((title, index) => ({ id: buttonId.say(index), title }))
-  if (body.length <= BODY_MAX) return [buttons(body, choices)]
-  return [text(body), buttons('Como prefere seguir?', choices)]
+  const short = body.length <= BODY_MAX
+  const ask = (words: string) =>
+    choices.length > 3 ? list(words, 'Ver opções', choices) : buttons(words, choices)
+  if (short) return [ask(body)]
+  return [text(body), ask('Como prefere seguir?')]
 }
 
 export type StoreFacts = {
@@ -234,6 +273,58 @@ export function wait(store: StoreFacts): Reply {
       ? `⏱️ Agora um pedido fica pronto em cerca de *${store.waitMinutes} minutos*.`
       : '⏱️ Agora os pedidos estão saindo na hora!'
   )
+}
+
+/** A category of the menu on sale now, as the list and its items show it. */
+export type MenuCategory = {
+  id: number
+  name: string
+  items: { name: string; price: number; listPrice: number | null; description: string | null }[]
+}
+
+/**
+ * The menu by category, in a list (the menu asked again right after its
+ * pages): a row per category with how many and from how much; the tap
+ * answers that category's items (`categoryItems`). Past 10 categories the
+ * rest is on the site, whose link is in the text.
+ */
+export function categoryList(store: StoreFacts, categories: MenuCategory[]): InteractiveContent {
+  const body = [
+    `📋 *Cardápio da ${store.name}*`,
+    'Escolha uma categoria para ver os itens e os preços de agora.',
+    '',
+    `Ou veja tudo no site: ${store.menuUrl}`,
+  ].join('\n')
+  return list(
+    body,
+    'Ver categorias',
+    categories.map((category) => {
+      const from = Math.min(...category.items.map((item) => item.price))
+      const count = category.items.length
+      return {
+        id: buttonId.category(category.id),
+        title: category.name,
+        description: `${count} ${count === 1 ? 'opção' : 'opções'} · a partir de ${brl(from)}`,
+      }
+    })
+  )
+}
+
+/** A category's items with their prices, then how to order. */
+export function categoryItems(category: MenuCategory, store: StoreFacts, ai: boolean): Reply {
+  const lines = [`📋 *${category.name}*`, '']
+  for (const item of category.items) {
+    const was = item.listPrice !== null ? ` ~${brl(item.listPrice)}~` : ''
+    lines.push(`• ${item.name}: *${brl(item.price)}*${was}`)
+    if (item.description) lines.push(`  _${cut(item.description, 80)}_`)
+  }
+  lines.push(
+    '',
+    ai
+      ? 'Me diga o que vai querer que eu monto o pedido por aqui.'
+      : `Para pedir, escolha pelo site: ${store.menuUrl}`
+  )
+  return text(lines.join('\n'))
 }
 
 export type OrderFacts = {

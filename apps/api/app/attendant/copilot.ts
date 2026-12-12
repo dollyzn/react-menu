@@ -119,6 +119,7 @@ export function copilotTranscript(messages: WhatsAppConversationMessage[], limit
         menuPagesNote(message.pages),
         carouselNote(message),
         message.buttons.length ? `[botões: ${message.buttons.join(' | ')}]` : '',
+        message.list ? `[lista "${message.list.label}": ${message.list.rows.join(' | ')}]` : '',
       ]
         .filter(Boolean)
         .join(' ')

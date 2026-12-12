@@ -269,3 +269,20 @@ review, for little more than a link to the menu gives.
   and the older `menuPage` photos); the panel draws the carousel as a strip
   of cards under the text (`menuCards`) and Pipo reads it as "enviou o
   cardápio em N páginas".
+
+
+## Addendum (2026-12-12): lists
+
+- **More than three suggestions.** The model's `sugerir_respostas` takes up
+  to 10 options: three or fewer go as reply buttons, as before; more go in
+  a list (one "Ver opções" button that opens up to 10 rows, Meta's limit),
+  the same `say:<n>` ids, so a tap still reads back as the customer's words.
+- **The menu by category.** Asked again within 10 minutes of the carousel
+  (the customer wanting it another way), the menu goes as a list of its
+  categories (a row each, with how many items and from how much; the site's
+  link in the text) instead of repeating the card. A category's row
+  (`cat:<id>`) answers its items with their prices in a text, with or
+  without the AI. A list can't take more than 10 rows, so a menu of more
+  categories shows the first 10 and the site has the rest.
+- The panel shows a list's button under the text and its choices in a
+  popover; Pipo reads it as `[lista "<botão>": a | b]`.

@@ -16,6 +16,7 @@ export type Button =
   | { kind: 'edit'; version: number }
   | { kind: 'cancel'; version: number }
   | { kind: 'pay'; method: PayChoice; version: number }
+  | { kind: 'category'; id: number }
 
 export const buttonId = {
   menu: () => 'menu',
@@ -26,12 +27,15 @@ export const buttonId = {
   edit: (version: number) => `edit:${version}`,
   cancel: (version: number) => `cancel:${version}`,
   pay: (method: PayChoice, version: number) => `pay:${method}:${version}`,
+  /** A category of the menu, from its list: its items. */
+  category: (id: number) => `cat:${id}`,
   /** A quick reply the AI suggested: its title is read as the customer's words. */
   say: (index: number) => `say:${index}`,
 }
 
 const VERSIONED = /^(confirm|edit|cancel):(\d{1,9})$/
 const PAY = /^pay:(pix|card|counter):(\d{1,9})$/
+const CATEGORY = /^cat:(\d{1,9})$/
 
 /** One of our buttons, or null (someone else's id, or made up). */
 export function parseButton(id: string | null | undefined): Button | null {
@@ -43,6 +47,8 @@ export function parseButton(id: string | null | undefined): Button | null {
   }
   const pay = PAY.exec(id)
   if (pay) return { kind: 'pay', method: pay[1] as PayChoice, version: Number(pay[2]) }
+  const category = CATEGORY.exec(id)
+  if (category) return { kind: 'category', id: Number(category[1]) }
   return null
 }
 

@@ -1,3 +1,4 @@
+import { brl } from '#helpers/money'
 import { cleanCopilot, copilotKey, copilotPrompt, copilotTranscript } from '#attendant/copilot'
 import { mediaState } from '#attendant/media_state'
 import { test } from '@japa/runner'
@@ -9,6 +10,8 @@ import {
   hoursLines,
   linkButton,
   menuCard,
+  categoryItems,
+  categoryList,
   menuMessage,
   openLine,
   orderPlaced,
@@ -82,6 +85,8 @@ test.group('WhatsApp attendant: buttons and words', () => {
       version: 3,
     })
     assert.deepEqual(parseButton(buttonId.menu()), { kind: 'menu' })
+    assert.deepEqual(parseButton(buttonId.category(12)), { kind: 'category', id: 12 })
+    assert.isNull(parseButton('cat:abc'))
     assert.isNull(parseButton('pay:boleto:1'))
     assert.isNull(parseButton('confirm:x'))
     assert.isNull(parseButton('drop table'))
@@ -221,6 +226,27 @@ test.group('WhatsApp attendant: replies', () => {
     assert.equal(one.interactive.type, 'cta_url')
     assert.equal(one.interactive.header.image.id, 'p-1')
     assert.isTrue(one.menu)
+    // Asked again: the categories in a list; a tap answers that one's items.
+    const pastries = {
+      id: 7,
+      name: 'Pastéis',
+      items: [
+        { name: 'Carne', price: 12, listPrice: null, description: 'Moída' },
+        { name: 'Queijo', price: 10, listPrice: 12, description: null },
+      ],
+    }
+    const categories = categoryList(store, [pastries]) as any
+    assert.equal(categories.interactive.type, 'list')
+    assert.include(categories.interactive.body.text, store.menuUrl)
+    assert.deepEqual(categories.interactive.action.sections[0].rows, [
+      { id: 'cat:7', title: 'Pastéis', description: `2 opções · a partir de ${brl(10)}` },
+    ])
+    const items = categoryItems(pastries, store, true) as any
+    assert.include(items.body, `• Carne: *${brl(12)}*`)
+    assert.include(items.body, '_Moída_')
+    assert.include(items.body, `• Queijo: *${brl(10)}* ~${brl(12)}~`)
+    assert.include(items.body, 'monto o pedido')
+    assert.include((categoryItems(pastries, store, false) as any).body, store.menuUrl)
     const none = menuMessage(store, false, null) as any
     assert.notProperty(none.interactive, 'header')
     assert.notProperty(none, 'menu')
@@ -233,7 +259,7 @@ test.group('WhatsApp attendant: replies', () => {
     )
     assert.isNull(parseButton('say:0'))
 
-    const [quick] = withQuickReplies('Quer uma bebida?', ['Sim', 'Sim', 'Não', 'Só isso', 'Mais'])
+    const [quick] = withQuickReplies('Quer uma bebida?', ['Sim', 'Sim', 'Não', 'Só isso'])
     assert.deepEqual(
       (quick as any).interactive.action.buttons.map((button: any) => button.reply),
       [
@@ -242,6 +268,14 @@ test.group('WhatsApp attendant: replies', () => {
         { id: 'say:2', title: 'Só isso' },
       ]
     )
+    // More than three go in a list (up to 10), the same ids.
+    const flavors = Array.from({ length: 12 }, (_, index) => `Sabor ${index + 1}`)
+    const [picked] = withQuickReplies('Qual sabor?', flavors) as any[]
+    assert.equal(picked.interactive.type, 'list')
+    assert.equal(picked.interactive.action.button, 'Ver opções')
+    const rows = picked.interactive.action.sections[0].rows
+    assert.lengthOf(rows, 10)
+    assert.deepEqual(rows[3], { id: 'say:3', title: 'Sabor 4' })
     assert.deepEqual(withQuickReplies('Oi', []), [text('Oi')])
     const long = withQuickReplies('x'.repeat(1500), ['Sim'])
     assert.lengthOf(long, 2)
@@ -279,6 +313,7 @@ test.group('WhatsApp copilot (pure)', () => {
       tapped: false,
       buttons: [],
       link: null,
+      list: null,
       menuImage: false,
       menuPage: null,
       menuCards: null,
@@ -332,6 +367,18 @@ test.group('WhatsApp copilot (pure)', () => {
       copilotTranscript([{ ...carousel, error: 'O WhatsApp não aceitou.' }]),
       'Atendimento automático: Cardápio da JJ [o cardápio com as páginas não chegou]'
     )
+    assert.equal(
+      copilotTranscript([
+        {
+          ...base,
+          id: 'out-11',
+          from: 'bot',
+          text: 'Qual sabor?',
+          list: { label: 'Ver opções', rows: ['Carne', 'Queijo'] },
+        },
+      ]),
+      'Atendimento automático: Qual sabor? [lista "Ver opções": Carne | Queijo]'
+    )
     assert.include(
       copilotPrompt({
         storeName: 'JJ',
@@ -367,6 +414,7 @@ test.group('WhatsApp copilot (pure)', () => {
       tapped: false,
       buttons: [],
       link: null,
+      list: null,
       menuImage: false,
       menuPage: null,
       menuCards: null,

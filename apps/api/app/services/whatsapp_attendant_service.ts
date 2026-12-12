@@ -53,8 +53,11 @@ import { ATTENDANT_PROMPT, turnContext } from '#attendant/prompt'
 import {
   cartSummary,
   hours,
+  categoryItems,
+  categoryList,
   menuCard,
   menuMessage,
+  type MenuCategory,
   type OrderFacts,
   orderPlaced,
   orderStatus,
@@ -738,6 +741,25 @@ export default class WhatsAppAttendantService {
     return facts
   }
 
+  /** The categories with something on sale now, their items in the menu's order. */
+  async menuCategories(store: Store): Promise<MenuCategory[]> {
+    const { categories } = await this.menus.menu(store.slug, undefined, { track: false })
+    return categories
+      .map((category) => ({
+        id: category.id,
+        name: category.name,
+        items: category.items
+          .filter((item) => item.isAvailable)
+          .map((item) => ({
+            name: item.name,
+            price: item.price,
+            listPrice: item.listPrice,
+            description: item.description,
+          })),
+      }))
+      .filter((category) => category.items.length > 0)
+  }
+
   /** The menu as the model reads it: what is on sale, groups once each. */
   async menuForModel(store: Store) {
     const { categories } = await this.menus.menu(store.slug, undefined, { track: false })
@@ -1036,12 +1058,18 @@ class Turn {
   }
 
   /**
-   * The menu with its pages (a carousel); only the card when they went a
-   * moment ago (a tap on "Ver cardápio" while they arrived).
+   * The menu with its pages (a carousel); asked again a moment later (a tap
+   * on "Ver cardápio" while it arrived, or wanting it another way), the
+   * categories in a list, or the card when there are none.
    */
   private async menu(): Promise<Reply[]> {
     const facts = await this.facts()
-    if (await this.menuJustSent()) return [menuCard(facts, Boolean(this.ai))]
+    if (await this.menuJustSent()) {
+      const categories = await this.service.menuCategories(this.store)
+      return [
+        categories.length ? categoryList(facts, categories) : menuCard(facts, Boolean(this.ai)),
+      ]
+    }
     // Asked twice in one burst (a tap and "manda o cardápio"): the pages go once.
     this.#menuJustSent = Promise.resolve(true)
     return [menuMessage(facts, Boolean(this.ai), await this.pages())]
@@ -1320,6 +1348,13 @@ class Turn {
       }
       case 'pay':
         return await this.place(button.method, button.version)
+      case 'category': {
+        const categories = await this.service.menuCategories(this.store)
+        const category = categories.find((one) => one.id === button.id)
+        // Gone or sold out since the list went: the menu as it is now.
+        if (!category) return await this.menu()
+        return [categoryItems(category, facts, Boolean(this.ai))]
+      }
     }
   }
 
