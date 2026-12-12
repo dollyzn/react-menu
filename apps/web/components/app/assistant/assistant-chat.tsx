@@ -241,7 +241,7 @@ export function AssistantChat({
   onAnswered,
   onMoodChange,
   corner,
-  open,
+  shown,
   question,
   onQuestionDone,
 }: {
@@ -265,8 +265,8 @@ export function AssistantChat({
   onMoodChange?: (mood: PipoMood, answering: boolean) => void;
   /** The header's spot, where Pipo flies to once the conversation starts. */
   corner: HTMLElement | null;
-  /** The sheet is on screen (closed, Pipo holds still). */
-  open: boolean;
+  /** The sheet is on screen, or still sliding closed (gone, Pipo holds still). */
+  shown: boolean;
   /** Asked as soon as the chat is up ("Perguntar ao Pipo" on a chart, the morning brief). */
   question?: string;
   /** The question was sent (or dropped over the day's limit): the conversation can forget it. */
@@ -395,7 +395,7 @@ export function AssistantChat({
   return (
     // Someone's there: Pipo wakes up (he dozes after a while alone).
     <div className="flex min-h-0 flex-1 flex-col" onPointerMove={wake} onPointerDown={wake} onKeyDown={wake}>
-      {!staged && corner && createPortal(<PipoFigure size={PIPO_CORNER} mood={mood} paused={!open} interactive />, corner)}
+      {!staged && corner && createPortal(<PipoFigure size={PIPO_CORNER} mood={mood} paused={!shown} interactive />, corner)}
       <div className="min-h-0 flex-1">
         {staged ? (
           <Empty className="h-full justify-center gap-4 border-0 px-4">
@@ -409,7 +409,7 @@ export function AssistantChat({
                   animate={{ opacity: 1, scale: 1 }}
                   transition={{ duration: 0.8, ease: EASE }}
                 />
-                <PipoFigure size={PIPO_STAGE} mood={mood} paused={!open} interactive />
+                <PipoFigure size={PIPO_STAGE} mood={mood} paused={!shown} interactive />
               </EmptyMedia>
               <motion.div {...enter(0.15)}>
                 <EmptyTitle>Oi, eu sou o {ASSISTANT_NAME}! Como posso ajudar?</EmptyTitle>
