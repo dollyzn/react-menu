@@ -3,9 +3,11 @@ import { exponentialBackoff } from '@adonisjs/queue'
 import type { JobOptions } from '@adonisjs/queue/types'
 import AppJob from '#jobs/app_job'
 import { TURN_TIMING } from '#attendant/turn_timing'
+import WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
 import WhatsAppAttendantService from '#services/whatsapp_attendant_service'
 
-type Payload = { storeId: string; conversationId: string }
+/** `storeId` is missing only in jobs queued before it was added. */
+type Payload = { storeId?: string; conversationId: string }
 
 /**
  * Answers a WhatsApp conversation's pending messages (ADR 0030). Scheduled
@@ -21,7 +23,10 @@ export default class RunAttendantTurn extends AppJob<Payload> {
     retry: { backoff: exponentialBackoff({ baseDelay: '10s', maxDelay: '2m' }) },
   }
 
-  constructor(private attendant: WhatsAppAttendantService) {
+  constructor(
+    private attendant: WhatsAppAttendantService,
+    private conversations: WhatsAppConversationRepository
+  ) {
     super()
   }
 
@@ -38,7 +43,10 @@ export default class RunAttendantTurn extends AppJob<Payload> {
   }
 
   async execute() {
-    const { storeId, conversationId } = this.payload
+    const { conversationId } = this.payload
+    const storeId =
+      this.payload.storeId ?? (await this.conversations.storeOfConversation(conversationId))
+    if (!storeId) return
     const outcome = await this.attendant.runTurn(storeId, conversationId, { quiet: true })
     if (outcome === 'busy') await RunAttendantTurn.afterMessage(storeId, conversationId, 5)
     else if (outcome !== 'done') {

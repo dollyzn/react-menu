@@ -111,6 +111,13 @@ export function ReplyComposer({
     setTakenSignal(focusSignal);
     setText(draft);
   }
+  // A draft written from elsewhere meanwhile (a send of this conversation that failed after
+  // leaving it, and came back): taken while the field is empty.
+  const [seenDraft, setSeenDraft] = useState(draft);
+  if (draft !== seenDraft) {
+    setSeenDraft(draft);
+    if (!text) setText(draft);
+  }
   // A signal from another conversation doesn't grab the focus: only a change while on screen.
   const seenSignal = useRef(focusSignal);
   useEffect(() => {

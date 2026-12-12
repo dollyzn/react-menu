@@ -353,7 +353,8 @@ test.group('WhatsApp attendant', (group) => {
       .update({ created_at: DateTime.now().minus({ seconds: 6 }).toJSDate() })
     const conversation = await WhatsAppConversation.findByOrFail('storeId', account.storeId)
     const before = meta.graph.sent.length
-    await runJob(RunAttendantTurn, { storeId: account.storeId, conversationId: conversation.id })
+    // A job queued before its payload carried the store still answers.
+    await runJob(RunAttendantTurn, { conversationId: conversation.id })
     assert.isAbove(meta.graph.sent.length, before)
     assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'handled')), 2)
 
@@ -474,6 +475,10 @@ test.group('WhatsApp attendant', (group) => {
     // Another payment button of that version: the order as it was placed (paid at the counter).
     const otherTap = await customerSays(client, account, taps(`pay:pix:${version}`, 'Pix'))
     assert.equal(otherTap[0].text, repeat[0].text)
+    // Paid on the card machine at pickup since: still the same order, not an old button.
+    await Order.query().where('id', order.id).update({ paymentMethod: 'point' })
+    const afterPoint = await customerSays(client, account, taps(`pay:card:${version}`, 'Cartão'))
+    assert.include(afterPoint[0].text, `#${order.number}`)
     assert.equal(await count(Order.query().where('storeId', store.id)), 1)
   })
 
@@ -911,7 +916,8 @@ test.group('WhatsApp attendant', (group) => {
     })
     assert.lengthOf(quiet, 0)
     const audio = await WhatsAppInboundMessage.findByOrFail('mediaId', 'voice-1')
-    await runJob(SaveWhatsAppMedia, { storeId: store.id, inboundId: audio.id })
+    // Queued before the payload carried the store: found through the message.
+    await runJob(SaveWhatsAppMedia, { inboundId: audio.id })
 
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     const detail = await client

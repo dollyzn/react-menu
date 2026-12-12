@@ -72,5 +72,3 @@ export function replyPreview(reply: { type: string; body?: string; interactive?:
   const interactive = reply.interactive as { body?: { text?: string } } | undefined
   return interactive?.body?.text ?? ''
 }
-
-/** After the commit: the conversation's screens read it again (a hint, ADR 0030). */

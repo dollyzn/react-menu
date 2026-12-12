@@ -67,12 +67,13 @@ export default class OrderRepository {
   }
 
   /** How the order placed with this Idempotency-Key is paid, or null when there is none. */
-  async paymentMethodByKeyInStore(storeId: string, idempotencyKey: string) {
+  /** The order placed with this Idempotency-Key (only its payment method), or null. */
+  async placedByKeyInStore(storeId: string, idempotencyKey: string) {
     const order = await Order.query()
       .where({ storeId, idempotencyKey })
       .select('paymentMethod')
       .first()
-    return order?.paymentMethod ?? null
+    return order ? { paymentMethod: order.paymentMethod } : null
   }
 
   async findByToken(publicToken: string) {

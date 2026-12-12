@@ -86,6 +86,7 @@ const orderKey = (conversation: WhatsAppConversation, version: number) =>
 /** The start of the business day, for the daily limits. */
 const startOfToday = () => DateTime.now().setZone(BUSINESS_TIMEZONE).startOf('day')
 
+/** After the commit: the conversation's screens read it again (a hint, ADR 0030). */
 function changedConversation(conversation: WhatsAppConversation) {
   broadcastStoreEvent({
     type: 'conversation.changed',
@@ -730,11 +731,14 @@ export default class WhatsAppAttendantService {
 
   /** How the cart of `version` is paid when it became an order, else null. */
   async placedMethod(store: Store, conversation: WhatsAppConversation, version: number) {
-    const method = await this.orderRepo.paymentMethodByKeyInStore(
+    const placed = await this.orderRepo.placedByKeyInStore(
       store.id,
       orderKey(conversation, version)
     )
-    return method === 'pix' || method === 'card' || method === 'counter' ? method : null
+    if (!placed) return null
+    // Paid another way since (the card machine at pickup): told as the counter's.
+    const method = placed.paymentMethod
+    return method === 'pix' || method === 'card' ? method : 'counter'
   }
 
   // ─── Hand-over ──────────────────────────────────────────────────────────

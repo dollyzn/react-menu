@@ -4,13 +4,12 @@ import WhatsAppAccount from '#models/whatsapp_account'
 import type WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
 import WhatsAppMediaRepository, { type KeptMedia } from '#repositories/whatsapp_media_repository'
 import WhatsAppClient, { MediaTooLargeError } from '#whatsapp/client'
+import { MEDIA_RETENTION_DAYS } from '#attendant/media_state'
 
 /** Audios over this aren't kept (nor heard): ~8 minutes of a voice note. */
 export const MAX_AUDIO_BYTES = 1_000_000
 export const MAX_IMAGE_BYTES = 5_000_000
 /** Customers' audios and photos are kept this long, then pruned. */
-import { MEDIA_RETENTION_DAYS } from '#attendant/media_state'
-
 export { MEDIA_RETENTION_DAYS }
 
 /**

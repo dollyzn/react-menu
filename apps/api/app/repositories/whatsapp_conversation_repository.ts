@@ -62,6 +62,20 @@ export default class WhatsAppConversationRepository {
     return { waiting: Number(row?.waiting ?? 0), unread: Number(row?.unread ?? 0) }
   }
 
+  /**
+   * The store of a conversation or received message, for jobs queued before
+   * their payload carried it (they had the id alone). Remove once drained.
+   */
+  async storeOfConversation(id: string) {
+    const row = await WhatsAppConversation.query().where({ id }).select('storeId').first()
+    return row?.storeId ?? null
+  }
+
+  async storeOfInbound(id: number) {
+    const row = await WhatsAppInboundMessage.query().where({ id }).select('storeId').first()
+    return row?.storeId ?? null
+  }
+
   /** Another store's conversation is a 404. */
   async findInStore(storeId: string, id: string) {
     return await WhatsAppConversation.query().where({ id, storeId }).firstOrFail()
