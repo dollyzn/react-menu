@@ -67,6 +67,7 @@ export function replyParts(content: MessageContent | null) {
     text: '',
     buttons: [] as string[],
     link: null,
+    replyTo: null as WhatsAppConversationMessage['replyTo'],
     list: null as WhatsAppConversationMessage['list'],
     menuImage: false,
     menuPage: null as number | null,
@@ -169,6 +170,7 @@ function inboundMessage(
     tapped: row.type === 'button',
     buttons: [],
     link: null,
+    replyTo: null,
     list: null,
     menuImage: false,
     menuPage: null,
@@ -219,6 +221,55 @@ function outboundMessage(
     status: row.status,
     at: row.createdAt.toISO()!,
   }
+}
+
+/** Who quotes which message (panel ids): the team's from the content, the customer's by wamid. */
+function quotesOf(inbound: WhatsAppInboundMessage[], outbound: WhatsAppMessage[]) {
+  const byWamid = new Map<string, string>()
+  for (const row of inbound) byWamid.set(row.wamid, `in-${row.id}`)
+  for (const row of outbound) if (row.wamid) byWamid.set(row.wamid, `out-${row.id}`)
+  const quotes = new Map<string, string | null>()
+  for (const row of inbound) {
+    if (row.replyToWamid) quotes.set(`in-${row.id}`, byWamid.get(row.replyToWamid) ?? null)
+  }
+  for (const row of outbound) {
+    const content = row.content
+    if ((content.type === 'text' || content.type === 'media') && content.replyTo) {
+      quotes.set(`out-${row.id}`, content.replyTo.id)
+    }
+  }
+  return quotes
+}
+
+/** What a quoted message shows on top of its reply: who and a piece of it. */
+function quotePreview(message: WhatsAppConversationMessage) {
+  const text =
+    message.text ||
+    (message.media?.kind === 'audio'
+      ? '🎤 Áudio'
+      : message.media?.kind === 'image'
+        ? '📷 Foto'
+        : message.media?.kind === 'document'
+          ? `📄 ${message.media.name ?? 'Documento'}`
+          : message.menuCards || message.menuPage
+            ? '📋 Cardápio'
+            : 'Mensagem')
+  return { id: message.id, from: message.from, author: message.author, text: text.slice(0, 160) }
+}
+
+/** Each reply with the message it quotes (one not listed any more: "Mensagem anterior"). */
+function withQuotes(messages: WhatsAppConversationMessage[], quotes: Map<string, string | null>) {
+  const byId = new Map(messages.map((message) => [message.id, message]))
+  return messages.map((message) => {
+    if (!quotes.has(message.id)) return message
+    const quoted = byId.get(quotes.get(message.id) ?? '')
+    return {
+      ...message,
+      replyTo: quoted
+        ? quotePreview(quoted)
+        : { id: null, from: null, author: null, text: 'Mensagem anterior' },
+    }
+  })
 }
 
 /** A reply that didn't go is sent again only this long after it was written. */
@@ -289,12 +340,15 @@ export default class WhatsAppConversationService {
     )
     const canHear = Boolean(this.transcriber.providerFor(store))
     const now = DateTime.now()
-    const messages = [
-      ...inbound.map((row) => inboundMessage(row, kept, canHear, now)),
-      ...outbound.map((row) => outboundMessage(row, files, now)),
-    ]
-      .sort((a, b) => a.at.localeCompare(b.at))
-      .slice(-80)
+    const messages = withQuotes(
+      [
+        ...inbound.map((row) => inboundMessage(row, kept, canHear, now)),
+        ...outbound.map((row) => outboundMessage(row, files, now)),
+      ]
+        .sort((a, b) => a.at.localeCompare(b.at))
+        .slice(-80),
+      quotesOf(inbound, outbound)
+    )
     const account = await WhatsAppAccount.findBy('storeId', store.id)
     const orders = await this.orders.findByCustomersInStore(
       store.id,
@@ -352,6 +406,20 @@ export default class WhatsAppConversationService {
   }
 
   /** One of ours as the panel shows it, its file looked up. */
+  /** The message a reply quotes, in this conversation; 422 when it isn't one Meta knows. */
+  async #quote(store: Store, conversation: WhatsAppConversation, ref: string | null) {
+    if (!ref) return {}
+    const wamid = await this.conversations.quotableInStore(store.id, conversation.id, ref)
+    if (!wamid) {
+      throw new AppException(
+        'Essa mensagem não pode ser respondida: ela não está nesta conversa ou não chegou ao WhatsApp.',
+        422,
+        'E_REPLY_NOT_FOUND'
+      )
+    }
+    return { replyTo: { wamid, id: ref } }
+  }
+
   async #present(row: WhatsAppMessage) {
     const files =
       row.content.type === 'media'
@@ -532,7 +600,7 @@ export default class WhatsAppConversationService {
     store: Store,
     id: string,
     user: User,
-    input: { text?: string; menu?: boolean },
+    input: { text?: string; menu?: boolean; replyTo?: string },
     key: string | null
   ): Promise<WhatsAppConversationMessage> {
     const dedupKey = staffKey(id, key)
@@ -550,7 +618,11 @@ export default class WhatsAppConversationService {
           false,
           await this.attendant.menuPagesFor(store, account, conversation)
         )
-      : { type: 'text', body: input.text!.trim() }
+      : {
+          type: 'text',
+          body: input.text!.trim(),
+          ...(await this.#quote(store, conversation, input.replyTo ?? null)),
+        }
 
     this.#takeOver(conversation, user)
     this.attendant.noteReply(conversation, content, 'staff')
@@ -582,7 +654,8 @@ export default class WhatsAppConversationService {
     user: User,
     file: { bytes: Buffer; extname: string; filename: string },
     caption: string | null,
-    key: string | null
+    key: string | null,
+    replyTo: string | null = null
   ): Promise<WhatsAppConversationMessage> {
     const type = ATTACHMENT_TYPES[file.extname.toLowerCase()]
     if (!type)
@@ -603,6 +676,7 @@ export default class WhatsAppConversationService {
     }
 
     const { conversation, account } = await this.#answerable(store, id)
+    const quote = await this.#quote(store, conversation, replyTo)
     const filename =
       file.filename.replace(/[\\/\r\n]/g, '_').slice(-200) || `arquivo.${file.extname}`
     let mediaId: string
@@ -644,6 +718,7 @@ export default class WhatsAppConversationService {
         mimeType: type.mimeType,
         filename,
         caption,
+        ...quote,
       },
     })
     if (sent) {

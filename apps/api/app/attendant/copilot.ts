@@ -112,6 +112,7 @@ export function copilotTranscript(messages: WhatsAppConversationMessage[], limit
       const what = [
         message.audio ? audioNote(message) : '',
         message.tapped ? '(tocou no botão)' : '',
+        message.replyTo ? `(respondendo a "${message.replyTo.text.slice(0, 80)}")` : '',
         message.media?.kind === 'image' ? '[enviou uma foto]' : '',
         message.media?.kind === 'document' ? `[enviou o arquivo ${message.media.name ?? ''}]` : '',
         message.text ?? '',

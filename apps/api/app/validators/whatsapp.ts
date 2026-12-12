@@ -54,11 +54,16 @@ export const conversationListValidator = vine.create(
   })
 )
 
+/** A message of the conversation as the panel names it: `in-<n>` or `out-<uuid>`. */
+const QUOTED = /^(in-\d{1,18}|out-[0-9a-f-]{36})$/
+
 /** A person answers in a conversation: a text, or the menu's card. */
 export const conversationReplyValidator = vine.create(
   vine.object({
     text: vine.string().trim().minLength(1).maxLength(4000).optional().requiredIfMissing('menu'),
     menu: vine.boolean().optional(),
+    /** The message it answers (WhatsApp's quote): its id in the panel. */
+    replyTo: vine.string().regex(QUOTED).optional(),
   })
 )
 
@@ -84,5 +89,6 @@ export const conversationAttachmentValidator = vine.create(
       extnames: ['jpg', 'jpeg', 'png', 'pdf', 'txt', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'],
     }),
     caption: vine.string().trim().maxLength(1024).optional(),
+    replyTo: vine.string().regex(QUOTED).optional(),
   })
 )

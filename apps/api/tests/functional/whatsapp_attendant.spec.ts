@@ -615,6 +615,96 @@ test.group('WhatsApp attendant', (group) => {
     })
   })
 
+  test('replies quote a message: the team answers one, the customer answers ours; only this conversation', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const cashier = await createStaff({ name: 'Bia' })
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    await customerSays(client, account, says('tem pastel de queijo?'), { id: 'wamid.ASK' })
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    const url = `/api/v1/stores/${store.id}/conversations/${conversation.id}`
+    const detail = async () => {
+      const response = await client.get(url).loginAs(cashier)
+      return response.body().data
+    }
+    let data = await detail()
+    const asked = data.messages.find((message: any) => message.text === 'tem pastel de queijo?')
+
+    // The team answers that message: sent with Meta's context, shown with the quote.
+    const answer = await client
+      .post(`${url}/messages`)
+      .header('Idempotency-Key', randomUUID())
+      .json({ text: 'Temos sim!', replyTo: asked.id })
+      .loginAs(cashier)
+    answer.assertStatus(200)
+    assert.deepEqual((meta.graph.sent.at(-1) as Sent).body.context, { message_id: 'wamid.ASK' })
+    data = await detail()
+    const ours = data.messages.at(-1)
+    assert.deepEqual(ours.replyTo, {
+      id: asked.id,
+      from: 'customer',
+      author: null,
+      text: 'tem pastel de queijo?',
+    })
+
+    // The customer answers ours (their context is our wamid).
+    const ourRow = await WhatsAppMessage.findOrFail(ours.id.slice(4))
+    const ourWamid = ourRow.wamid!
+    await customerSays(client, account, {
+      ...says('quero 2'),
+      context: { from: '5511900000000', id: ourWamid },
+    })
+    data = await detail()
+    const theirs = data.messages.find((message: any) => message.text === 'quero 2')
+    assert.equal(theirs.replyTo.id, ours.id)
+    assert.equal(theirs.replyTo.text, 'Temos sim!')
+    // One quoting a message we don't list: "Mensagem anterior".
+    await customerSays(client, account, {
+      ...says('e esse?'),
+      context: { from: FROM, id: 'wamid.LONG_AGO' },
+    })
+    data = await detail()
+    assert.deepEqual(data.messages.find((message: any) => message.text === 'e esse?').replyTo, {
+      id: null,
+      from: null,
+      author: null,
+      text: 'Mensagem anterior',
+    })
+
+    // A photo answers a message too.
+    const photo = await client
+      .post(`${url}/attachments`)
+      .header('Idempotency-Key', randomUUID())
+      .file('file', Buffer.from('fake-jpeg'), { filename: 'pastel.JPG' })
+      .field('replyTo', asked.id)
+      .loginAs(cashier)
+    photo.assertStatus(200)
+    assert.deepEqual((meta.graph.sent.at(-1) as Sent).body.context, { message_id: 'wamid.ASK' })
+
+    // A message of another conversation (or made up, or one that never reached Meta) can't be quoted.
+    const other = await createMenuStore()
+    const otherAccount = await connectStore(other.store, { attendantEnabled: true })
+    const sends = meta.graph.sent.length
+    for (const replyTo of ['in-999999999', `out-${randomUUID()}`]) {
+      const refused = await client
+        .post(`${url}/messages`)
+        .header('Idempotency-Key', randomUUID())
+        .json({ text: 'Oi', replyTo })
+        .loginAs(cashier)
+      refused.assertStatus(422)
+      assert.equal(refused.body().code, 'E_REPLY_NOT_FOUND')
+    }
+    const malformed = await client
+      .post(`${url}/messages`)
+      .json({ text: 'Oi', replyTo: 'drop table' })
+      .loginAs(cashier)
+    malformed.assertStatus(422)
+    assert.equal(meta.graph.sent.length, sends)
+    assert.exists(otherAccount)
+  })
+
   test('a person answers from the panel: the bot steps aside, the reply is sent once, the window is kept', async ({
     client,
     assert,

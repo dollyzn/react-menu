@@ -2,9 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { BookOpenText, Clock3, FileText, Paperclip, SendHorizontal, X } from "lucide-react";
+import { BookOpenText, Clock3, FileText, Paperclip, Reply, SendHorizontal, X } from "lucide-react";
+import type { WhatsAppConversationMessage } from "@react-menu/contracts";
 import { toast } from "sonner";
 import Image from "@/components/app/image";
+import { plainWhatsApp } from "@/components/app/whatsapp/whatsapp-text";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Kbd } from "@/components/ui/kbd";
@@ -17,6 +19,14 @@ import {
 } from "@/redux/features/conversations/conversationsApi";
 import { useAppSelector } from "@/redux/hooks";
 import { getErrorMessage } from "@/utils/get-error-message";
+
+/** Who wrote a quoted message, as its bar says it. */
+export function quoteAuthor(quote: NonNullable<WhatsAppConversationMessage["replyTo"]>) {
+  if (quote.from === "customer") return quote.author ?? "cliente";
+  if (quote.from === "bot") return "atendimento automático";
+  if (quote.from === "staff") return quote.author ?? "equipe";
+  return "uma mensagem anterior";
+}
 
 /** What the API takes (it checks again): photos become JPEG, documents go as they are. */
 const DOCUMENTS = [".pdf", ".txt", ".csv", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"];
@@ -65,9 +75,15 @@ export function ReplyComposer({
   text: draft,
   onTextChange: keepDraft,
   focusSignal,
+  quoting,
+  onQuoting,
 }: {
   storeId: string;
   conversationId: string;
+  /** The message being answered (WhatsApp's quote), from a bubble's "Responder"; null for none. */
+  quoting: NonNullable<WhatsAppConversationMessage["replyTo"]> | null;
+  /** Sets or clears it (sent, cancelled, or given back after a failure). */
+  onQuoting: (quote: NonNullable<WhatsAppConversationMessage["replyTo"]> | null) => void;
   windowOpen: boolean;
   botActive: boolean;
   /** The conversation's draft: where the box starts, and what Pipo put in. */
@@ -102,6 +118,11 @@ export function ReplyComposer({
     element.focus();
     element.setSelectionRange(element.value.length, element.value.length);
   }, [focusSignal]);
+
+  // Answering a message: the field takes the focus.
+  useEffect(() => {
+    if (quoting) field.current?.focus();
+  }, [quoting]);
 
   // The draft goes to the page when the box goes away (another conversation), with a photo's
   // preview that wasn't sent (the browser's copy, freed).
@@ -158,9 +179,11 @@ export function ReplyComposer({
         return;
       }
       const sending = attachment;
+      const quote = quoting;
       setAttachment(null);
       setText("");
       keepDraft("");
+      onQuoting(null);
       try {
         await sendAttachment({
           storeId,
@@ -170,6 +193,7 @@ export function ReplyComposer({
           key,
           author,
           preview: sending.preview,
+          quote,
         }).unwrap();
         // Its preview is now the mutation's: freed once the API's copy replaced the bubble.
       } catch (error) {
@@ -182,17 +206,30 @@ export function ReplyComposer({
         }
         setAttachment(sending);
         setText(input.text);
+        onQuoting(quote);
       }
       field.current?.focus();
       return;
     }
     if (!input.text.trim()) return;
+    const quote = quoting;
     setText("");
     keepDraft("");
+    onQuoting(null);
     try {
-      await reply({ storeId, id: conversationId, input, key, author }).unwrap();
+      await reply({
+        storeId,
+        id: conversationId,
+        input: quote?.id ? { ...input, replyTo: quote.id } : input,
+        key,
+        author,
+        quote,
+      }).unwrap();
     } catch (error) {
-      setText(input.text);
+      if (mounted.current) {
+        setText(input.text);
+        onQuoting(quote);
+      }
       toast.error(getErrorMessage(error, "Não consegui enviar a mensagem."));
     }
     field.current?.focus();
@@ -219,6 +256,29 @@ export function ReplyComposer({
         void send({ text });
       }}
     >
+      {quoting && (
+        <motion.div
+          initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="ml-13 flex items-center gap-2 rounded-xl border-l-4 border-whatsapp bg-muted/60 py-1.5 pr-1.5 pl-3 max-sm:ml-0"
+        >
+          <Reply className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="flex min-w-0 flex-1 flex-col text-sm">
+            <span className="text-xs font-semibold text-whatsapp">Respondendo a {quoteAuthor(quoting)}</span>
+            <span className="truncate text-muted-foreground">{plainWhatsApp(quoting.text)}</span>
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="rounded-full"
+            onClick={() => onQuoting(null)}
+            aria-label="Cancelar resposta"
+          >
+            <X />
+          </Button>
+        </motion.div>
+      )}
       {attachment && (
         <motion.div
           initial={reduceMotion ? false : { opacity: 0, y: 6 }}
@@ -326,6 +386,11 @@ export function ReplyComposer({
               void attach(file);
             }}
             onKeyDown={(event) => {
+              if (event.key === "Escape" && quoting) {
+                event.preventDefault();
+                onQuoting(null);
+                return;
+              }
               const touch = window.matchMedia("(pointer: coarse)").matches;
               if (event.key === "Enter" && !event.shiftKey && !touch && !event.nativeEvent.isComposing) {
                 event.preventDefault();

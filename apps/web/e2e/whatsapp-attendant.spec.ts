@@ -76,6 +76,23 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
     .poll(async () => (await sentTo(page.request)).some((body) => body.includes("Aqui é da loja")))
     .toBe(true);
 
+  // Answering one message: "Responder" on it, the bar over the field, the quote on the bubble.
+  const asked = messages.locator('[id^="mensagem-"]').filter({ hasText: "quero falar com um atendente" });
+  await asked.hover();
+  await asked.getByRole("button", { name: "Responder" }).click();
+  const composer = conversation.getByRole("textbox", { name: "Resposta ao cliente" });
+  await expect(composer).toBeFocused();
+  await expect(conversation.getByText("Respondendo a Cliente Zap")).toBeVisible();
+  await composer.fill("Já vou te atender!");
+  await composer.press("Enter");
+  await expect(conversation.getByText("Respondendo a Cliente Zap")).toBeHidden();
+  await expect(
+    messages.getByRole("button", { name: "Ir para a mensagem respondida: quero falar com um atendente" })
+  ).toBeVisible();
+  await expect
+    .poll(async () => (await sentTo(page.request)).some((body) => body.includes("Já vou te atender") && body.includes('"context"')))
+    .toBe(true);
+
   // The menu goes as one carousel of its pages, each opening the gallery on the page tapped.
   await conversation.getByRole("button", { name: "Enviar cardápio" }).click();
   await expect

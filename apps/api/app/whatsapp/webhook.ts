@@ -36,6 +36,8 @@ export type InboundMessage = {
   audio?: { id: string; mime_type?: string; voice?: boolean }
   /** A photo, with the customer's caption. */
   image?: { id: string; mime_type?: string; caption?: string }
+  /** A reply to a message (ours or theirs): the quoted one's wamid. */
+  context?: { id?: string; from?: string }
 }
 
 export type StatusUpdate = {

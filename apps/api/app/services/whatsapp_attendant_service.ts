@@ -236,6 +236,7 @@ export default class WhatsAppAttendantService {
         text: inbound.text,
         button_id: inbound.buttonId,
         media_id: inbound.mediaId,
+        reply_to_wamid: message.context?.id?.slice(0, 255) ?? null,
         status: conversation.humanNow() ? InboundStatus.IGNORED : InboundStatus.PENDING,
         created_at: new Date(),
       })

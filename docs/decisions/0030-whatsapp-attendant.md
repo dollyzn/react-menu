@@ -286,3 +286,15 @@ review, for little more than a link to the menu gives.
   categories shows the first 10 and the site has the rest.
 - The panel shows a list's button under the text and its choices in a
   popover; Pipo reads it as `[lista "<botão>": a | b]`.
+
+
+## Addendum (2026-12-12): replying to a message
+
+- The team answers one message (WhatsApp's quote): `replyTo` on a text or
+  an attachment names it by its panel id; the API finds it in the same
+  store and conversation (ours only once Meta gave it a wamid) and sends
+  Meta's `context.message_id`. Customers' quotes (`context.id`) are kept on
+  their inbound row (`reply_to_wamid`). The thread shows the quoted
+  message on top of the reply ("Mensagem anterior" when it is older than
+  the 80 listed) and goes to it on a click; Pipo reads `(respondendo a
+  "…")`. The bot itself never quotes.

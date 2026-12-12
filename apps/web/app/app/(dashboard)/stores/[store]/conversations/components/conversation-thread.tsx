@@ -25,7 +25,7 @@ import { getErrorMessage } from "@/utils/get-error-message";
 import { ConversationAvatar } from "./conversation-avatar";
 import { dayLabel, dayOf } from "./chat-time";
 import { ImageViewer, type ViewedImage } from "./image-viewer";
-import { MessageBubble, TypingBubble } from "./message-bubble";
+import { messageAnchor, MessageBubble, TypingBubble } from "./message-bubble";
 import { useAppSelector } from "@/redux/hooks";
 import { ReplyComposer } from "./reply-composer";
 
@@ -75,6 +75,32 @@ function albums(messages: WhatsAppConversationMessage[]) {
   return out;
 }
 
+/** A message Meta knows (the customer's, or ours once sent) can be answered. */
+const quotable = (message: WhatsAppConversationMessage) =>
+  message.id.startsWith("in-") ||
+  (message.id.startsWith("out-") && ["sent", "delivered", "read"].includes(message.status ?? ""));
+
+/** A message as its quote shows it (the same words the API gives once sent). */
+function quotePreview(message: WhatsAppConversationMessage, customer: string | null) {
+  const text =
+    message.text ||
+    (message.media?.kind === "audio"
+      ? "🎤 Áudio"
+      : message.media?.kind === "image"
+        ? "📷 Foto"
+        : message.media?.kind === "document"
+          ? `📄 ${message.media.name ?? "Documento"}`
+          : message.menuCards || message.menuPage
+            ? "📋 Cardápio"
+            : "Mensagem");
+  return {
+    id: message.id,
+    from: message.from,
+    author: message.from === "customer" ? customer : message.author,
+    text: text.slice(0, 160),
+  };
+}
+
 /** A reply that didn't go is sent again only within this (the API refuses older ones). */
 const RETRY_MS = 24 * 60 * 60 * 1000;
 
@@ -106,6 +132,8 @@ export function ConversationThread({
   const now = useNow(60_000);
   const reduceMotion = useReducedMotion();
   const [image, setImage] = useState<ViewedImage | null>(null);
+  // The message being answered (one thread per conversation: keyed by id, so it never leaks).
+  const [quoting, setQuoting] = useState<NonNullable<WhatsAppConversationMessage["replyTo"]> | null>(null);
   const [retry] = useRetryConversationMessageMutation();
   // Replies written here showed at once (optimistic): the author's own aren't new when the API's copy comes.
   const me = useAppSelector((state) => state.auth.user?.name ?? "Você");
@@ -202,7 +230,8 @@ export function ConversationThread({
                           initial={fresh && !reduceMotion ? { opacity: 0, y: 12, scale: 0.97 } : false}
                           animate={{ opacity: 1, y: 0, scale: 1 }}
                           transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                          className="flex"
+                          className="flex rounded-lg"
+                          id={messageAnchor(message.id)}
                         >
                           <MessageBubble
                             message={message}
@@ -211,6 +240,11 @@ export function ConversationThread({
                             hydrated={hydrated}
                             first={first}
                             onOpenImage={setImage}
+                            onReply={
+                              windowOpen && quotable(message)
+                                ? () => setQuoting(quotePreview(message, conversation.name))
+                                : undefined
+                            }
                             onRetry={
                               message.error &&
                               (!hydrated || (windowOpen && now - new Date(message.at).getTime() < RETRY_MS))
@@ -263,6 +297,8 @@ export function ConversationThread({
         text={draft}
         onTextChange={onDraft}
         focusSignal={focusSignal}
+        quoting={quoting}
+        onQuoting={setQuoting}
       />
 
       <ImageViewer image={image} onClose={() => setImage(null)} />

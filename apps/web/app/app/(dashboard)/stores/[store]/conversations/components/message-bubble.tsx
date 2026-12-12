@@ -1,6 +1,7 @@
-import { Check, CheckCheck, CircleAlert, Clock, Download, ExternalLink, FileText, ImageOff, List, Mic, MousePointerClick, RotateCw, TriangleAlert } from "lucide-react";
+import { Check, CheckCheck, CircleAlert, Clock, Download, ExternalLink, FileText, ImageOff, List, Mic, Reply, MousePointerClick, RotateCw, TriangleAlert } from "lucide-react";
 import type { WhatsAppConversationMessage } from "@react-menu/contracts";
-import { WhatsAppText } from "@/components/app/whatsapp/whatsapp-text";
+import { plainWhatsApp, WhatsAppText } from "@/components/app/whatsapp/whatsapp-text";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
@@ -82,6 +83,63 @@ function DocumentCard({ name, href, ours }: { name: string | null; href: string 
     </a>
   ) : (
     <div className={box}>{body}</div>
+  );
+}
+
+/** Where a message is in the thread: a quote's click goes there. */
+export const messageAnchor = (id: string) => `mensagem-${id}`;
+
+/** Brings a quoted message into view and flashes it, like WhatsApp. */
+function goTo(id: string) {
+  const element = document.getElementById(messageAnchor(id));
+  if (!element) return;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  element.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+  element.animate([{ backgroundColor: "rgb(0 168 132 / 0.28)" }, { backgroundColor: "transparent" }], {
+    duration: 1600,
+    easing: "ease-out",
+  });
+}
+
+/** The message a reply answers, on top of its bubble: who and a piece of it; a click goes there. */
+function Quote({ quote, ours }: { quote: NonNullable<WhatsAppConversationMessage["replyTo"]>; ours: boolean }) {
+  const who =
+    quote.from === "customer"
+      ? (quote.author ?? "Cliente")
+      : quote.from === "bot"
+        ? "Atendimento automático"
+        : quote.from === "staff"
+          ? (quote.author ?? "Equipe")
+          : "Mensagem anterior";
+  const body = (
+    <>
+      <span
+        className={cn(
+          "text-xs font-semibold",
+          quote.from === "customer" ? "text-[#06cf9c]" : quote.from === "staff" ? "text-[#1f7aec]" : "text-[#008069] dark:text-[#25d366]"
+        )}
+      >
+        {who}
+      </span>
+      <span className="line-clamp-2 text-xs text-black/60 dark:text-white/65">{plainWhatsApp(quote.text)}</span>
+    </>
+  );
+  const box = cn(
+    "m-1 mb-0 flex flex-col items-start gap-0.5 rounded-md border-l-4 px-2 py-1 text-left",
+    quote.from === "customer" ? "border-[#06cf9c]" : quote.from === "staff" ? "border-[#1f7aec]" : "border-[#008069]",
+    ours ? "bg-black/5 dark:bg-black/20" : "bg-black/5 dark:bg-white/5"
+  );
+  if (!quote.id) return <div className={box}>{body}</div>;
+  const id = quote.id;
+  return (
+    <button
+      type="button"
+      onClick={() => goTo(id)}
+      aria-label={`Ir para a mensagem respondida: ${plainWhatsApp(quote.text)}`}
+      className={cn(box, "outline-none hover:bg-black/10 focus-visible:ring-[3px] focus-visible:ring-ring/50")}
+    >
+      {body}
+    </button>
   );
 }
 
@@ -254,9 +312,12 @@ export function MessageBubble({
   first,
   onOpenImage,
   onRetry,
+  onReply,
   pages,
 }: {
   message: WhatsAppConversationMessage;
+  /** Answers this message (WhatsApp's quote); absent when it can't be (not sent, window closed). */
+  onReply?: () => void;
   /** The menu's pages this bubble shows as an album (consecutive ones joined by the thread). */
   pages?: number[];
   menuImageUrl: string;
@@ -274,6 +335,7 @@ export function MessageBubble({
     media && !media.path && !(ours && !media.problem) ? MISSING[media.kind][media.problem ?? "waiting"] : null;
   return (
     <div className={cn("flex w-full flex-col", ours ? "items-end" : "items-start", first ? "mt-2.5" : "mt-0.5")}>
+      <div className={cn("group/message flex w-full items-center gap-1", ours && "flex-row-reverse")}>
       <div
         className={cn(
           "relative flex max-w-[min(85%,34rem)] flex-col overflow-hidden rounded-xl text-sm shadow-xs",
@@ -284,6 +346,7 @@ export function MessageBubble({
         )}
       >
         <span className="sr-only">{message.author ?? WHO[message.from]}:</span>
+        {message.replyTo && <Quote quote={message.replyTo} ours={ours} />}
         {message.menuImage && (
           <PhotoButton
             src={menuImageUrl}
@@ -389,6 +452,20 @@ export function MessageBubble({
             <ExternalLink className="size-4" aria-hidden /> {message.link.label}
           </a>
         )}
+      </div>
+      {onReply && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={onReply}
+          aria-label="Responder"
+          title="Responder"
+          className="shrink-0 rounded-full bg-white/80 text-[#54656f] opacity-0 shadow-xs transition-opacity group-hover/message:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 dark:bg-[#202c33]/80 dark:text-[#aebac1]"
+        >
+          <Reply />
+        </Button>
+      )}
       </div>
       {message.menuCards && (
         <MenuCarousel cards={message.menuCards} menuImageUrl={menuImageUrl} ours={ours} onOpenImage={onOpenImage} />

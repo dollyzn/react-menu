@@ -382,13 +382,15 @@ export default class WhatsAppMessageService {
                     id: content.mediaId,
                     caption: content.caption,
                     filename: content.filename,
-                  }
+                  },
+                  content.replyTo?.wamid
                 )
               : await this.client.sendText(
                   account.accessToken,
                   account.phoneNumberId,
                   message.to,
-                  content.body
+                  content.body,
+                  content.replyTo?.wamid
                 )
       message.wamid = result.messages?.[0]?.id ?? null
       message.status = MessageStatus.SENT

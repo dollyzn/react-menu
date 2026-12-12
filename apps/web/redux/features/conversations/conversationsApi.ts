@@ -44,7 +44,15 @@ export const conversationsApi = baseApi.injectEndpoints({
      */
     replyToConversation: build.mutation<
       WhatsAppConversationMessage,
-      { storeId: string; id: string; input: WhatsAppConversationReplyInput; key: string; author: string }
+      {
+        storeId: string;
+        id: string;
+        input: WhatsAppConversationReplyInput;
+        key: string;
+        author: string;
+        /** The quoted message as the bubble shows it at once (`input.replyTo`'s). */
+        quote?: WhatsAppConversationMessage["replyTo"];
+      }
     >({
       query: ({ storeId, id, input, key }) => ({
         url: `stores/${storeId}/conversations/${id}/messages`,
@@ -54,7 +62,7 @@ export const conversationsApi = baseApi.injectEndpoints({
       }),
       // The composer says why it didn't go (and gives the text back): no second, global toast.
       extraOptions: { quiet: true },
-      async onQueryStarted({ storeId, id, input, key, author }, { dispatch, queryFulfilled }) {
+      async onQueryStarted({ storeId, id, input, key, author, quote }, { dispatch, queryFulfilled }) {
         const patch = dispatch(
           conversationsApi.util.updateQueryData("getConversation", { storeId, id }, (draft) => {
             const at = new Date().toISOString();
@@ -77,6 +85,7 @@ export const conversationsApi = baseApi.injectEndpoints({
               ...("menu" in input
                 ? draft.menuPreview
                 : { text: input.text, link: null, list: null, menuImage: false, menuCards: null }),
+              replyTo: quote ?? null,
               menuPage: null,
             });
             draft.state = "human";
@@ -104,6 +113,8 @@ export const conversationsApi = baseApi.injectEndpoints({
         caption: string;
         key: string;
         author: string;
+        /** The message it answers (its id in the thread) and how its bubble shows it. */
+        quote?: NonNullable<WhatsAppConversationMessage["replyTo"]> | null;
         /**
          * A `blob:` URL of the photo while it goes. Once sent, this endpoint frees it when
          * the API's copy has replaced the bubble; a send that failed gives it back to the box.
@@ -111,10 +122,11 @@ export const conversationsApi = baseApi.injectEndpoints({
         preview: string | null;
       }
     >({
-      query: ({ storeId, id, file, caption, key }) => {
+      query: ({ storeId, id, file, caption, key, quote }) => {
         const body = new FormData();
         body.append("file", file);
         if (caption.trim()) body.append("caption", caption.trim());
+        if (quote?.id) body.append("replyTo", quote.id);
         return {
           url: `stores/${storeId}/conversations/${id}/attachments`,
           method: "POST",
@@ -123,7 +135,7 @@ export const conversationsApi = baseApi.injectEndpoints({
         };
       },
       extraOptions: { quiet: true },
-      async onQueryStarted({ storeId, id, file, caption, key, author, preview }, { dispatch, getState, queryFulfilled }) {
+      async onQueryStarted({ storeId, id, file, caption, key, author, preview, quote }, { dispatch, getState, queryFulfilled }) {
         const image = preview !== null;
         const patch = dispatch(
           conversationsApi.util.updateQueryData("getConversation", { storeId, id }, (draft) => {
@@ -136,6 +148,7 @@ export const conversationsApi = baseApi.injectEndpoints({
               tapped: false,
               buttons: [],
               link: null,
+              replyTo: quote ?? null,
               list: null,
               menuImage: false,
               menuPage: null,

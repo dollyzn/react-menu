@@ -15,8 +15,14 @@ export type TemplateContent = {
   urlSuffix?: string
 }
 
+/**
+ * A reply to a message of the conversation (WhatsApp's quote): its wamid,
+ * sent as `context.message_id`, and its id in the panel (`in-<n>`/`out-<id>`).
+ */
+export type ReplyTo = { wamid: string; id: string }
+
 /** Free text: only inside the customer service window (the customer wrote to us). */
-export type TextContent = { type: 'text'; body: string }
+export type TextContent = { type: 'text'; body: string; replyTo?: ReplyTo }
 
 /** A login code (authentication template), sent in the request; the code itself is never kept. */
 export type CodeContent = { type: 'code'; name: string }
@@ -46,6 +52,7 @@ export type MediaContent = {
   caption: string | null
   /** A page of the menu (1-based) the attendant sent, not a file of the store's. */
   menuPage?: number
+  replyTo?: ReplyTo
 }
 
 export type MessageContent =

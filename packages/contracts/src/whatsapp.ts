@@ -240,6 +240,17 @@ export type WhatsAppConversationMessage = {
   buttons: string[];
   /** A link button under it. */
   link: { label: string; url: string } | null;
+  /**
+   * The message it answers (WhatsApp's quote), ours or the customer's: its
+   * id (null when it is older than the messages listed), who wrote it and a
+   * piece of it.
+   */
+  replyTo: {
+    id: string | null;
+    from: WhatsAppConversationAuthor | null;
+    author: string | null;
+    text: string;
+  } | null;
   /** A button that opens a list of choices (`label`), with the rows' titles. */
   list: { label: string; rows: string[] } | null;
   /** The menu's picture on top (`menuImageUrl`): the welcome's cover. */
@@ -351,4 +362,5 @@ export type WhatsAppConversationDetail = WhatsAppConversationSummary & {
 };
 
 /** POST /stores/:storeId/conversations/:id/messages: a person answers (text, or the menu's card). */
-export type WhatsAppConversationReplyInput = { text: string } | { menu: true };
+/** A text (`replyTo`: the message it answers, its id in the thread) or the menu. */
+export type WhatsAppConversationReplyInput = { text: string; replyTo?: string } | { menu: true };

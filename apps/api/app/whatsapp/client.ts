@@ -80,6 +80,9 @@ export type SendResult = {
 
 type Paged<T> = { data?: T[]; paging?: { next?: string } }
 
+/** A reply to a message (WhatsApp's quote): the quoted one's wamid. */
+const quoting = (wamid: string | null) => (wamid ? { context: { message_id: wamid } } : {})
+
 /**
  * Minimal Graph API client for WhatsApp Cloud (ADR 0025). Every call is
  * made with the store's business token, except the signup code exchange,
@@ -233,11 +236,18 @@ export default class WhatsAppClient {
   }
 
   /** Free text: only inside the 24-hour window the customer opened by writing to us. */
-  async sendText(token: string, phoneNumberId: string, to: string, body: string) {
+  async sendText(
+    token: string,
+    phoneNumberId: string,
+    to: string,
+    body: string,
+    replyTo: string | null = null
+  ) {
     return await this.send(token, phoneNumberId, {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
       to,
+      ...quoting(replyTo),
       type: 'text',
       text: { preview_url: true, body },
     })
@@ -270,12 +280,14 @@ export default class WhatsAppClient {
     token: string,
     phoneNumberId: string,
     to: string,
-    media: { kind: 'image' | 'document'; id: string; caption: string | null; filename: string }
+    media: { kind: 'image' | 'document'; id: string; caption: string | null; filename: string },
+    replyTo: string | null = null
   ) {
     return await this.send(token, phoneNumberId, {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
       to,
+      ...quoting(replyTo),
       type: media.kind,
       [media.kind]: {
         id: media.id,

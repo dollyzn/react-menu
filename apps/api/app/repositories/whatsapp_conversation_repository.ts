@@ -78,6 +78,29 @@ export default class WhatsAppConversationRepository {
       .first()
   }
 
+  /**
+   * The wamid of a message of this conversation the team may quote, by its
+   * panel id (`in-<n>` the customer's, `out-<id>` ours, once Meta took it);
+   * null when it isn't one.
+   */
+  async quotableInStore(storeId: string, conversationId: string, ref: string) {
+    const inbound = /^in-(\d{1,18})$/.exec(ref)
+    if (inbound) {
+      const row = await WhatsAppInboundMessage.query()
+        .where({ storeId, conversationId, id: Number(inbound[1]) })
+        .first()
+      return row?.wamid ?? null
+    }
+    const outbound = /^out-([0-9a-f-]{36})$/.exec(ref)
+    if (!outbound) return null
+    const row = await WhatsAppMessage.query()
+      .where({ storeId, conversationId, id: outbound[1] })
+      .whereIn('kind', CONVERSATION_KINDS)
+      .whereNotNull('wamid')
+      .first()
+    return row?.wamid ?? null
+  }
+
   /** A reply already sent with this key (the same request again). */
   async replyByKey(storeId: string, dedupKey: string) {
     return await WhatsAppMessage.query()

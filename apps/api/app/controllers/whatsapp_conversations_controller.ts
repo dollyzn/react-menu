@@ -56,9 +56,10 @@ export default class WhatsAppConversationsController {
   async attach({ params, request, auth }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
     const id = await uuidValidator.validate(params.conversationId)
-    const { file, caption } = await conversationAttachmentValidator.validate({
+    const { file, caption, replyTo } = await conversationAttachmentValidator.validate({
       file: request.file('file'),
       caption: request.input('caption'),
+      replyTo: request.input('replyTo') || undefined,
     })
     const store = await Store.findOrFail(storeId)
     const message = await this.conversations.attach(
@@ -71,7 +72,8 @@ export default class WhatsAppConversationsController {
         filename: file.clientName,
       },
       caption || null,
-      request.header('idempotency-key') ?? null
+      request.header('idempotency-key') ?? null,
+      replyTo ?? null
     )
     return created(message, 'Arquivo enviado.')
   }

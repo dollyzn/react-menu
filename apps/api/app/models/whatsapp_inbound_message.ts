@@ -40,6 +40,10 @@ export default class WhatsAppInboundMessage extends BaseModel {
   @column()
   declare mediaId: string | null
 
+  /** The message it quotes (a reply on WhatsApp): its wamid, ours or the customer's. */
+  @column()
+  declare replyToWamid: string | null
+
   @column()
   declare status: InboundStatus
 
