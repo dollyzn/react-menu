@@ -309,13 +309,26 @@ review, for little more than a link to the menu gives.
   customer's conversation in Conversas: a `whatsapp_messages` row of kind
   `phone_reply` (never sent by us, status `sent` and then Meta's ticks),
   once per wamid (`echo:<wamid>`), shown as the team's ("Celular da loja",
-  `fromPhone`). It pauses the bot for 12 hours like a reply from the panel
-  and marks the conversation seen. An `edit` changes the text of the
-  message it names, a `revoke` turns it into "Mensagem apagada"; reactions
-  are left out. Files go as their kind and caption ("📷 Olha o pastel"):
+  `fromPhone`). Saved with the conversation's changes in one transaction
+  (a failure leaves nothing; Meta's new delivery does it all). It pauses
+  the bot for 12 hours from when it was written, like a reply from the
+  panel, and marks the conversation seen, except for:
+  - the app's own greeting or away message, which echoes like a person's:
+    one within 3 seconds of the customer's message (`looksAutomatic`) is
+    shown but takes nothing over (Meta doesn't flag them);
+  - an echo older than the customer's last message (a late delivery),
+    which keeps the customer's message as the inbox's news and unread.
+
+  An `edit` changes the words (or a file's caption) of the message it names,
+  ours too (the app shows them); a `revoke` turns it into "Mensagem
+  apagada". The inbox's preview follows when it showed that message. A change
+  that arrives before its message answers 500 while recent, so Meta
+  delivers it again. Reactions are left out. Files go as their kind and caption ("📷 Olha o pastel"):
   the bytes aren't downloaded (a later step, if the team asks). Only
   conversations that exist get them (the customer wrote first): the inbox
-  lists who talks to the store, not every contact of the phone. The panel
+  lists who talks to the store, not every contact of the phone; such a
+  wamid is remembered 10 minutes in Redis, so its statuses aren't taken for
+  ours not saved yet (those answer 500 for 2 minutes). The panel
   never sends such a message again (409 `E_SENT_FROM_PHONE`).
 - The "Hand-over without echoes" point above still holds for numbers
   whose app isn't subscribed: the bot then can't see the phone's answers.

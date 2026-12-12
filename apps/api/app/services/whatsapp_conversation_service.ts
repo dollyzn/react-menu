@@ -38,7 +38,8 @@ import env from '#start/env'
 import AssistantModels from '#assistant/models'
 import { usageCost } from '#assistant/pricing'
 import { CartError, unitsIn } from '#attendant/cart'
-import { DELETED_TEXT, echoAction } from '#attendant/echo'
+import { replyPreview } from '#attendant/inbound'
+import { changedContent, echoAction, looksAutomatic, type EchoAction } from '#attendant/echo'
 import { menuMessage, type Reply, type StoreFacts } from '#attendant/replies'
 import Transcriber from '#attendant/transcriber'
 import {
@@ -636,61 +637,102 @@ export default class WhatsAppConversationService {
   /**
    * A message the store sent from the WhatsApp Business app on its phone
    * (coexistence's `smb_message_echoes`): kept in the customer's
-   * conversation as the team's, once per wamid, and the bot steps aside as
-   * for a reply from the panel. Only where the customer wrote before (a
-   * conversation exists): the inbox lists who talks to the store. An edit
-   * or a deletion changes the message it names.
+   * conversation as the team's, once per wamid, with the conversation's
+   * changes in the same transaction (a failure leaves nothing, and Meta's
+   * new delivery does it all). A person writing on the phone pauses the bot
+   * as a reply from the panel does and has read the conversation; the
+   * app's own greeting or away message (`looksAutomatic`) and an echo older
+   * than the customer's last message don't. Only where the customer wrote
+   * before (a conversation exists): the inbox lists who talks to the store.
+   * An edit or a deletion changes the message it names.
    */
   async echo(account: WhatsAppAccount, echo: EchoMessage) {
     const storeId = account.storeId
     const what = echoAction(echo)
     if (what.action === 'ignore') return
-    if (what.action !== 'new') {
-      const row = await this.conversations.echoByWamidInStore(storeId, what.original)
-      if (!row) return
-      const body = what.action === 'edit' ? what.text : DELETED_TEXT
-      row.content = { type: 'text', body }
-      await row.save()
-      if (row.conversationId) {
-        changed({ storeId, id: row.conversationId })
-      }
+    const at = timeOf(echo.timestamp)
+    if (what.action !== 'new') return await this.#echoChange(storeId, what, at)
+
+    const phone = echo.to ? phoneFromWaId(echo.to) : null
+    const found = phone ? await this.conversations.findByPhoneInStore(storeId, phone) : null
+    if (!phone || !found) {
+      // Not kept: its statuses are told apart from ours not saved yet.
+      await this.messages.rememberPhoneMessage(storeId, echo.id)
       return
     }
 
-    const phone = echo.to ? phoneFromWaId(echo.to) : null
-    if (!phone) return
-    const found = await this.conversations.findByPhoneInStore(storeId, phone)
-    if (!found) return
-    const seconds = Number(echo.timestamp)
-    const at =
-      Number.isFinite(seconds) && seconds > 0 ? DateTime.fromSeconds(seconds) : DateTime.now()
-    const created = await this.conversations.insertEchoInStore(storeId, {
-      conversationId: found.id,
-      wamid: echo.id,
-      to: echo.to!,
-      text: what.text,
-      at,
-    })
-    if (!created) return
-
     const conversation = await db.transaction(async (trx) => {
       const locked = await this.conversations.lockByPhoneInStore(trx, storeId, phone)
-      const now = DateTime.now()
-      if (!locked.humanNow(now)) {
-        locked.state = ConversationState.HUMAN
-        locked.handoffReason = 'A loja respondeu pelo celular.'
+      const created = await this.conversations.insertEchoInStore(trx, storeId, {
+        conversationId: locked.id,
+        wamid: echo.id,
+        to: echo.to!,
+        text: what.text,
+        at,
+      })
+      if (!created) return null
+      // The customer wrote after it (a late delivery): their message stays the news.
+      const latest = at >= locked.lastInboundAt
+      if (latest) {
+        locked.lastText = what.text.slice(0, 300) || locked.lastText
+        locked.lastFrom = 'staff'
+        locked.lastAuthorId = null
+        locked.lastMessageAt = DateTime.now()
       }
-      locked.humanUntil = now.plus({ hours: HUMAN_HOURS })
-      // Whoever answered on the phone read the conversation.
-      locked.seenAt = now
-      locked.lastText = what.text.slice(0, 300) || locked.lastText
-      locked.lastFrom = 'staff'
-      locked.lastAuthorId = null
-      locked.lastMessageAt = now
+      if (!looksAutomatic(at, locked.lastInboundAt)) {
+        // 12 hours from when it was written (a late delivery pauses less), never shortened.
+        const until = at.plus({ hours: HUMAN_HOURS })
+        if (!locked.humanNow()) {
+          if (until > DateTime.now()) {
+            locked.state = ConversationState.HUMAN
+            locked.handoffReason = 'A loja respondeu pelo celular.'
+            locked.humanUntil = until
+          }
+        } else if (locked.humanUntil && locked.humanUntil < until) {
+          locked.humanUntil = until
+        }
+        // Whoever answered on the phone read what came before it.
+        if (latest) locked.seenAt = DateTime.now()
+      }
       await locked.useTransaction(trx).save()
       return locked
     })
-    changed(conversation)
+    if (conversation) changed(conversation)
+  }
+
+  /**
+   * The phone edited or deleted a message of the conversation (ours too: the
+   * app shows them). One not saved yet throws while it is recent, so Meta
+   * delivers the change again after the message itself.
+   */
+  async #echoChange(
+    storeId: string,
+    change: Exclude<EchoAction, { action: 'new' } | { action: 'ignore' }>,
+    at: DateTime
+  ) {
+    const conversationId = await db.transaction(async (trx) => {
+      const row = await this.conversations.messageByWamidInStore(trx, storeId, change.original)
+      if (!row?.conversationId) {
+        if (!row && DateTime.now().diff(at, 'seconds').seconds < RECENT_SECONDS) {
+          throw new Error('A change from the phone before its message; Meta will deliver again')
+        }
+        return null
+      }
+      const content = changedContent(row.content, change)
+      if (!content) return null
+      const locked = await this.conversations.lockInStore(trx, storeId, row.conversationId)
+      // The inbox's preview, when it still shows the message changed.
+      const before = replyPreview(row.content).slice(0, 300)
+      const after = replyPreview(content).slice(0, 300)
+      if (before && after && locked.lastFrom !== 'customer' && locked.lastText === before) {
+        locked.lastText = after
+        await locked.useTransaction(trx).save()
+      }
+      row.content = content
+      await row.useTransaction(trx).save()
+      return locked.id
+    })
+    if (conversationId) changed({ storeId, id: conversationId })
   }
 
   /** A person takes it: the bot keeps quiet for a while. Repeating it is harmless. */
@@ -766,6 +808,15 @@ function staffKey(conversationId: string, key: string | null) {
 }
 
 /** After the commit: the conversation's screens read it again (a hint). */
+/** A webhook item this recent is delivered again by Meta when it fails. */
+const RECENT_SECONDS = 120
+
+/** Meta's time (Unix seconds), or now. */
+function timeOf(timestamp: string) {
+  const seconds = Number(timestamp)
+  return Number.isFinite(seconds) && seconds > 0 ? DateTime.fromSeconds(seconds) : DateTime.now()
+}
+
 function changed(conversation: Pick<WhatsAppConversation, 'storeId' | 'id'>) {
   broadcastStoreEvent({
     type: 'conversation.changed',

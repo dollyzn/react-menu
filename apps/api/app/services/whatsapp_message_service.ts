@@ -2,6 +2,7 @@ import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
 import { NO_ANSWER } from '#whatsapp/errors'
 import db from '@adonisjs/lucid/services/db'
+import redis from '@adonisjs/redis/services/main'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import OrderChannel from '#enums/order_channel'
@@ -481,6 +482,15 @@ export default class WhatsAppMessageService {
   }
 
   /** A status webhook: moves the row forward (never back) and notes payment problems. */
+  /**
+   * A message the store sent from its phone that Conversas doesn't keep
+   * (to someone who never wrote): its statuses aren't ours waiting to be
+   * saved. Kept 10 minutes, past the 2 in which those are delivered again.
+   */
+  async rememberPhoneMessage(storeId: string, wamid: string) {
+    await redis.set(phoneMessageKey(storeId, wamid), '1', 'EX', 600)
+  }
+
   async applyStatus(account: WhatsAppAccount, update: StatusUpdate) {
     const message = await WhatsAppMessage.query()
       .where({ wamid: update.id, storeId: account.storeId })
@@ -488,9 +498,14 @@ export default class WhatsAppMessageService {
     if (!message) {
       // Meta can tell a status before our send has saved its wamid: a recent
       // one throws, so the webhook answers 500 and Meta delivers it again.
-      // Older unknown ids are messages that aren't ours (the store's app).
+      // Older unknown ids are messages that aren't ours (the store's app),
+      // and so are the phone's messages not kept (`rememberPhoneMessage`).
       const age = Date.now() / 1000 - Number(update.timestamp)
-      if (Number.isFinite(age) && age < 120) {
+      if (
+        Number.isFinite(age) &&
+        age < 120 &&
+        !(await redis.exists(phoneMessageKey(account.storeId, update.id)))
+      ) {
         throw new Error(`Status for a message not saved yet (${update.status})`)
       }
       return
@@ -553,3 +568,6 @@ export default class WhatsAppMessageService {
     await message.save()
   }
 }
+
+const phoneMessageKey = (storeId: string, wamid: string) =>
+  `whatsapp:phone-message:${storeId}:${wamid}`

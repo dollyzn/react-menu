@@ -129,12 +129,15 @@ export default class WhatsAppConversationRepository {
    * the wamid is one of ours.
    */
   async insertEchoInStore(
+    trx: TransactionClientContract,
     storeId: string,
     input: { conversationId: string; wamid: string; to: string; text: string; at: DateTime }
   ) {
-    const ours = await WhatsAppMessage.query().where({ storeId, wamid: input.wamid }).first()
+    const ours = await WhatsAppMessage.query({ client: trx })
+      .where({ storeId, wamid: input.wamid })
+      .first()
     if (ours) return false
-    const [row] = await db
+    const [row] = await trx
       .knexQuery()
       .table('whatsapp_messages')
       .insert({
@@ -157,11 +160,21 @@ export default class WhatsAppConversationRepository {
     return Boolean(row)
   }
 
-  /** A message sent from the store's phone, by its wamid (an edit or deletion names it). */
-  async echoByWamidInStore(storeId: string, wamid: string) {
-    return await WhatsAppMessage.query()
-      .where({ storeId, wamid, kind: MessageKind.PHONE_REPLY })
+  /** A message of a conversation (any of ours), by its wamid, locked: the phone edits or deletes it. */
+  async messageByWamidInStore(trx: TransactionClientContract, storeId: string, wamid: string) {
+    return await WhatsAppMessage.query({ client: trx })
+      .where({ storeId, wamid })
+      .whereIn('kind', CONVERSATION_KINDS)
+      .forUpdate()
       .first()
+  }
+
+  /** The store's conversation, locked for the transaction. */
+  async lockInStore(trx: TransactionClientContract, storeId: string, id: string) {
+    return await WhatsAppConversation.query({ client: trx })
+      .where({ storeId, id })
+      .forUpdate()
+      .firstOrFail()
   }
 
   /** The store and phone's conversation, locked for the transaction. */

@@ -32,7 +32,7 @@ import {
   replyPreview,
   storeStatus,
 } from '#attendant/inbound'
-import { DELETED_TEXT, echoAction, echoText } from '#attendant/echo'
+import { changedContent, DELETED_TEXT, echoAction, echoText, looksAutomatic } from '#attendant/echo'
 import {
   inboundMessage,
   noticeQuote,
@@ -779,7 +779,7 @@ test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
         type: 'edit',
         edit: { original_message_id: 'w0', message: { type: 'text', text: { body: 'Olá' } } },
       }),
-      { action: 'edit', original: 'w0', text: 'Olá' }
+      { action: 'edit', original: 'w0', message: { type: 'text', text: { body: 'Olá' } } }
     )
     assert.deepEqual(
       echoAction({ ...base, type: 'revoke', revoke: { original_message_id: 'w0' } }),
@@ -791,5 +791,48 @@ test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
     assert.deepEqual(echoAction({ ...base, type: 'edit', edit: { original_message_id: 'w0' } }), {
       action: 'ignore',
     })
+  })
+
+  test('an edit takes new words or a new caption, a deletion empties any; the app answers at once', ({
+    assert,
+  }) => {
+    const edit = (body: string) => ({
+      action: 'edit' as const,
+      message: { type: 'text', text: { body } },
+    })
+    const quoted = { wamid: 'w0', id: 'in-1' }
+    assert.deepEqual(changedContent({ type: 'text', body: 'a', replyTo: quoted }, edit('b')), {
+      type: 'text',
+      body: 'b',
+      replyTo: quoted,
+    })
+    const photo = {
+      type: 'media' as const,
+      kind: 'image' as const,
+      mediaId: 'm',
+      mimeType: 'image/jpeg',
+      filename: 'f.jpg',
+      caption: 'antes',
+    }
+    assert.equal(
+      (
+        changedContent(photo, {
+          action: 'edit',
+          message: { type: 'image', image: { caption: ' depois ' } },
+        }) as any
+      ).caption,
+      'depois'
+    )
+    assert.deepEqual(changedContent(photo, { action: 'revoke' }), {
+      type: 'text',
+      body: DELETED_TEXT,
+    })
+    assert.isNull(changedContent({ type: 'interactive', interactive: {} }, edit('b')))
+
+    const customer = DateTime.fromISO('2026-12-12T12:00:00Z')
+    assert.isTrue(looksAutomatic(customer, customer))
+    assert.isTrue(looksAutomatic(customer.plus({ seconds: 3 }), customer))
+    assert.isFalse(looksAutomatic(customer.plus({ seconds: 4 }), customer))
+    assert.isFalse(looksAutomatic(customer.minus({ seconds: 1 }), customer))
   })
 })

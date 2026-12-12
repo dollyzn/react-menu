@@ -1,3 +1,5 @@
+import type { DateTime } from 'luxon'
+import type { MessageContent } from '#models/whatsapp_message'
 import type { EchoContent, EchoMessage } from '#whatsapp/webhook'
 import { isSilent } from '#attendant/inbound'
 
@@ -49,7 +51,7 @@ export function echoText(content: EchoContent): string {
 /** What to do with an echo: a new message, a change to one sent before, or nothing. */
 export type EchoAction =
   | { action: 'new'; text: string }
-  | { action: 'edit'; original: string; text: string }
+  | { action: 'edit'; original: string; message: EchoContent }
   | { action: 'revoke'; original: string }
   | { action: 'ignore' }
 
@@ -64,9 +66,44 @@ export function echoAction(echo: EchoMessage): EchoAction {
     const original = echo.edit?.original_message_id
     const message = echo.edit?.message
     if (!original || !message) return { action: 'ignore' }
-    return { action: 'edit', original, text: echoText(message) }
+    return { action: 'edit', original, message }
   }
   // Reactions and system notices aren't messages in the thread.
   if (isSilent(echo.type)) return { action: 'ignore' }
   return { action: 'new', text: echoText(echo) }
+}
+
+/** A file's caption in an edit (what WhatsApp lets one change in a photo or document). */
+function captionOf(content: EchoContent) {
+  const caption =
+    content.image?.caption ?? content.video?.caption ?? content.document?.caption ?? null
+  return caption?.trim() || null
+}
+
+/**
+ * A message of the conversation once the phone edited or deleted it (the
+ * app shows ours too, so any of them): deleted, it reads "Mensagem
+ * apagada"; edited, a text takes the new words and a file the new caption;
+ * null when there's nothing it could change (a carousel, buttons).
+ */
+export function changedContent(
+  content: MessageContent,
+  change: { action: 'edit'; message: EchoContent } | { action: 'revoke' }
+): MessageContent | null {
+  if (change.action === 'revoke') return { type: 'text', body: DELETED_TEXT }
+  if (content.type === 'text') return { ...content, body: echoText(change.message) }
+  if (content.type === 'media') return { ...content, caption: captionOf(change.message) }
+  return null
+}
+
+/**
+ * The WhatsApp Business app's own greeting and away messages go out at once
+ * and echo like a person's: one this close after the customer's message is
+ * taken for the app's, shown but not a person taking over.
+ */
+export const AUTOMATIC_WITHIN_SECONDS = 3
+
+export function looksAutomatic(sentAt: DateTime, customerAt: DateTime) {
+  const seconds = sentAt.diff(customerAt, 'seconds').seconds
+  return seconds >= 0 && seconds <= AUTOMATIC_WITHIN_SECONDS
 }

@@ -896,6 +896,51 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(await count(WhatsAppMessage.query().where('kind', 'staff_reply')), 2)
   })
 
+  /** Echoes of the WhatsApp Business app (coexistence) reaching the webhook. */
+  async function phoneSends(
+    client: ApiClient,
+    account: WhatsAppAccount,
+    echoes: Record<string, unknown>[],
+    expected = 200
+  ) {
+    const { payload, signature } = webhookBody(
+      account.phoneNumberId,
+      {
+        contacts: [{ wa_id: FROM }],
+        message_echoes: echoes.map((echo) => ({
+          from: '551133334444',
+          to: FROM,
+          timestamp: String(Math.floor(Date.now() / 1000)),
+          ...echo,
+        })),
+      },
+      'smb_message_echoes'
+    )
+    const response = await client
+      .post('/api/v1/webhooks/whatsapp')
+      .header('x-hub-signature-256', signature)
+      .json(payload)
+    response.assertStatus(expected)
+  }
+
+  /** Meta's status of a message, through the webhook. */
+  async function metaTells(
+    client: ApiClient,
+    account: WhatsAppAccount,
+    id: string,
+    status: string
+  ) {
+    const body = webhookBody(account.phoneNumberId, {
+      statuses: [
+        { id, status, timestamp: String(Math.floor(Date.now() / 1000)), recipient_id: FROM },
+      ],
+    })
+    return await client
+      .post('/api/v1/webhooks/whatsapp')
+      .header('x-hub-signature-256', body.signature)
+      .json(body.payload)
+  }
+
   test('messages the store sends from its phone (coexistence) join the conversation and pause the bot', async ({
     client,
     assert,
@@ -903,36 +948,16 @@ test.group('WhatsApp attendant', (group) => {
     const { store, account } = await setup()
     const cashier = await createStaff({ name: 'Bia' })
     await linkUser(store, cashier, StoreRole.ATTENDANT)
-    await customerSays(client, account, says('oi'))
+    const earlier = String(Math.floor(Date.now() / 1000) - 60)
+    await customerSays(client, account, { ...says('oi'), timestamp: earlier })
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     const url = `/api/v1/stores/${store.id}/conversations/${conversation.id}`
-
-    /** Echoes of the WhatsApp Business app reaching the webhook. */
-    async function phoneSends(...echoes: Record<string, unknown>[]) {
-      const { payload, signature } = webhookBody(
-        account.phoneNumberId,
-        {
-          contacts: [{ wa_id: FROM }],
-          message_echoes: echoes.map((echo) => ({
-            from: '551133334444',
-            to: FROM,
-            timestamp: String(Math.floor(Date.now() / 1000)),
-            ...echo,
-          })),
-        },
-        'smb_message_echoes'
-      )
-      const response = await client
-        .post('/api/v1/webhooks/whatsapp')
-        .header('x-hub-signature-256', signature)
-        .json(payload)
-      response.assertStatus(200)
-    }
+    const echo = (id: string, body: string) => ({ id, type: 'text', text: { body } })
 
     const before = meta.graph.sent.length
-    await phoneSends({ id: 'wamid.PHONE1', type: 'text', text: { body: 'Oi Ana, já te atendo!' } })
+    await phoneSends(client, account, [echo('wamid.PHONE1', 'Oi Ana, já te atendo!')])
     // Delivered again by Meta: kept once.
-    await phoneSends({ id: 'wamid.PHONE1', type: 'text', text: { body: 'Oi Ana, já te atendo!' } })
+    await phoneSends(client, account, [echo('wamid.PHONE1', 'Oi Ana, já te atendo!')])
     // Nothing goes out from us.
     assert.equal(meta.graph.sent.length, before)
     assert.equal(await count(WhatsAppMessage.query().where('kind', 'phone_reply')), 1)
@@ -947,8 +972,12 @@ test.group('WhatsApp attendant', (group) => {
       status: 'sent',
     })
     // The inbox shows it as the team's, and the store read the conversation.
-    const list = await client.get(`/api/v1/stores/${store.id}/conversations`).loginAs(cashier)
-    assert.deepInclude(list.body().data[0], {
+    const inbox = async () => {
+      const response = await client.get(`/api/v1/stores/${store.id}/conversations`).loginAs(cashier)
+      return response.body().data[0]
+    }
+    let summary = await inbox()
+    assert.deepInclude(summary, {
       lastFrom: 'staff',
       lastAuthorId: null,
       lastText: 'Oi Ana, já te atendo!',
@@ -957,27 +986,15 @@ test.group('WhatsApp attendant', (group) => {
     })
 
     // Meta's ticks reach it like ours.
-    const status = webhookBody(account.phoneNumberId, {
-      statuses: [
-        {
-          id: 'wamid.PHONE1',
-          status: 'read',
-          timestamp: String(Math.floor(Date.now() / 1000)),
-          recipient_id: FROM,
-        },
-      ],
-    })
-    await client
-      .post('/api/v1/webhooks/whatsapp')
-      .header('x-hub-signature-256', status.signature)
-      .json(status.payload)
+    const read = await metaTells(client, account, 'wamid.PHONE1', 'read')
+    read.assertStatus(200)
 
     // The bot keeps quiet while the store talks from the phone.
     const quiet = await customerSays(client, account, says('quero um pastel'))
     assert.lengthOf(quiet, 0)
 
-    // A photo by its caption; an edit and a deletion change the message they name.
-    await phoneSends(
+    // A photo by its caption; an edit changes the message it names; reactions are left out.
+    await phoneSends(client, account, [
       { id: 'wamid.PHONE2', type: 'image', image: { id: 'media-1', caption: 'Olha o pastel' } },
       {
         id: 'wamid.PHONE3',
@@ -987,8 +1004,8 @@ test.group('WhatsApp attendant', (group) => {
           message: { type: 'text', text: { body: 'Oi Ana! Já te atendo.' } },
         },
       },
-      { id: 'wamid.PHONE4', type: 'reaction', reaction: { emoji: '👍' } }
-    )
+      { id: 'wamid.PHONE4', type: 'reaction', reaction: { emoji: '👍' } },
+    ])
     detail = await client.get(url).loginAs(cashier)
     const phone = detail.body().data.messages.filter((message: any) => message.fromPhone)
     assert.deepEqual(
@@ -998,14 +1015,49 @@ test.group('WhatsApp attendant', (group) => {
         ['📷 Olha o pastel', 'sent'],
       ]
     )
-    await phoneSends({
-      id: 'wamid.PHONE5',
-      type: 'revoke',
-      revoke: { original_message_id: 'wamid.PHONE2' },
-    })
+    // Deleted: the thread and the inbox's preview say so.
+    await phoneSends(client, account, [
+      { id: 'wamid.PHONE5', type: 'revoke', revoke: { original_message_id: 'wamid.PHONE2' } },
+    ])
     detail = await client.get(url).loginAs(cashier)
     last = detail.body().data.messages.at(-1)
     assert.equal(last.text, '🚫 Mensagem apagada')
+    summary = await inbox()
+    assert.equal(summary.lastText, '🚫 Mensagem apagada')
+
+    // The phone edits a reply sent from the panel too (the app shows ours).
+    const sent = await client
+      .post(`${url}/messages`)
+      .json({ text: 'Sai em 10 min' })
+      .loginAs(cashier)
+    sent.assertStatus(200)
+    const panelReply = await WhatsAppMessage.findOrFail(sent.body().data.id.slice('out-'.length))
+    await phoneSends(client, account, [
+      {
+        id: 'wamid.PHONE6',
+        type: 'edit',
+        edit: {
+          original_message_id: panelReply.wamid,
+          message: { type: 'text', text: { body: 'Sai em 15 min' } },
+        },
+      },
+    ])
+    detail = await client.get(url).loginAs(cashier)
+    assert.deepInclude(detail.body().data.messages.at(-1), {
+      text: 'Sai em 15 min',
+      author: 'Bia',
+      fromPhone: false,
+    })
+    summary = await inbox()
+    assert.equal(summary.lastText, 'Sai em 15 min')
+
+    // A change that arrives before its message: Meta is asked to deliver it again.
+    await phoneSends(
+      client,
+      account,
+      [{ id: 'wamid.PHONE7', type: 'revoke', revoke: { original_message_id: 'wamid.LATER' } }],
+      500
+    )
 
     // It isn't sent again from the panel.
     const row = await WhatsAppMessage.findByOrFail('wamid', 'wamid.PHONE2')
@@ -1015,15 +1067,59 @@ test.group('WhatsApp attendant', (group) => {
     retry.assertStatus(409)
     assert.equal(retry.body().code, 'E_SENT_FROM_PHONE')
 
-    // Someone who never wrote to the store: no conversation is started.
-    await phoneSends({
-      id: 'wamid.PHONE6',
-      to: '5511912345678',
-      type: 'text',
-      text: { body: 'Promoção hoje!' },
-    })
+    // Someone who never wrote to the store: no conversation is started, and
+    // the message's statuses aren't mistaken for ours not saved yet.
+    await phoneSends(client, account, [
+      { ...echo('wamid.PHONE8', 'Promoção hoje!'), to: '5511912345678' },
+    ])
     assert.equal(await count(WhatsAppConversation.query().where('storeId', store.id)), 1)
-    assert.isNull(await WhatsAppMessage.findBy('wamid', 'wamid.PHONE6'))
+    assert.isNull(await WhatsAppMessage.findBy('wamid', 'wamid.PHONE8'))
+    const notKept = await metaTells(client, account, 'wamid.PHONE8', 'delivered')
+    notKept.assertStatus(200)
+    const unknown = await metaTells(client, account, 'wamid.UNKNOWN', 'delivered')
+    unknown.assertStatus(500)
+  })
+
+  test("from the phone: the app's greeting doesn't take over, and a late one keeps the customer's news", async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const cashier = await createStaff()
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    await customerSays(client, account, says('oi'), { run: false })
+    // The app's greeting goes out with the customer's message.
+    await phoneSends(client, account, [
+      { id: 'wamid.HELLO', type: 'text', text: { body: 'Olá! Responderemos em breve.' } },
+    ])
+    let conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    assert.equal(conversation.state, 'bot')
+    assert.isNull(conversation.seenAt)
+    assert.equal(conversation.lastText, 'Olá! Responderemos em breve.')
+
+    // Written a minute ago, delivered after the customer's newer message.
+    await customerSays(client, account, says('tem pastel de queijo?'), { run: false })
+    await phoneSends(client, account, [
+      {
+        id: 'wamid.LATE',
+        type: 'text',
+        text: { body: 'Pode vir!' },
+        timestamp: String(Math.floor(Date.now() / 1000) - 60),
+      },
+    ])
+    conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    // A person did write: the bot steps aside, for 12 hours from then.
+    assert.equal(conversation.state, 'human')
+    assert.isBelow(
+      conversation.humanUntil!.toMillis(),
+      DateTime.now().plus({ hours: 12 }).toMillis()
+    )
+    assert.deepInclude(
+      { lastText: conversation.lastText, lastFrom: conversation.lastFrom },
+      { lastText: 'tem pastel de queijo?', lastFrom: 'customer' }
+    )
+    const list = await client.get(`/api/v1/stores/${store.id}/conversations`).loginAs(cashier)
+    assert.isTrue(list.body().data[0].unread)
   })
 
   test('audio: heard with the store’s key and answered like text; without a key, the customer is told', async ({
