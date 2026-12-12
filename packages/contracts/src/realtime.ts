@@ -38,6 +38,12 @@ export type StoreEvent =
       /** An item or add-on was changed (sold out by hand, price) or stock tracking turned on/off. */
       type: 'menu.changed';
       storeId: string;
+    }
+  | {
+      /** A WhatsApp conversation got a message, an answer or a new state (ADR 0030). */
+      type: 'conversation.changed';
+      storeId: string;
+      conversationId: string;
     };
 
 /** Published on `orders/:publicToken` for the customer's tracking page. */

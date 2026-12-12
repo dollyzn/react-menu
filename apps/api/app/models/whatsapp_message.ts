@@ -3,6 +3,7 @@ import { BaseModel, belongsTo, column } from '@adonisjs/lucid/orm'
 import type { BelongsTo } from '@adonisjs/lucid/types/relations'
 import Order from '#models/order'
 import Store from '#models/store'
+import User from '#models/user'
 
 /** Template with its parameters (named body ones, plus the URL button's suffix). */
 export type TemplateContent = {
@@ -20,7 +21,27 @@ export type TextContent = { type: 'text'; body: string }
 /** A login code (authentication template), sent in the request; the code itself is never kept. */
 export type CodeContent = { type: 'code'; name: string }
 
-export type MessageContent = TemplateContent | TextContent | CodeContent
+/** Buttons, a list or a link button (ADR 0030): Graph's `interactive` object, inside the window too. */
+export type InteractiveContent = { type: 'interactive'; interactive: Record<string, unknown> }
+
+/**
+ * A photo or document a person of the store sent from Conversas: uploaded
+ * to the number's media first (`mediaId`, kept by Meta 30 days), our copy
+ * in `whatsapp_attachments`. Inside the window, like free text.
+ */
+export type MediaContent = {
+  type: 'media'
+  kind: 'image' | 'document'
+  mediaId: string
+  mimeType: string
+  filename: string
+  caption: string | null
+  /** A page of the menu (1-based) the attendant sent, not a file of the store's. */
+  menuPage?: number
+}
+
+export type MessageContent =
+  TemplateContent | TextContent | CodeContent | InteractiveContent | MediaContent
 
 export const MessageKind = {
   ORDER_RECEIVED: 'order_received',
@@ -30,8 +51,15 @@ export const MessageKind = {
   ORDER_CANCELLED: 'order_cancelled',
   LOGIN_CODE: 'login_code',
   LOGIN_REPLY: 'login_reply',
+  /** The attendant's answers in a conversation (ADR 0030). */
+  CHAT_REPLY: 'chat_reply',
+  /** A person of the store answering from the panel's Conversas. */
+  STAFF_REPLY: 'staff_reply',
 } as const
 export type MessageKind = (typeof MessageKind)[keyof typeof MessageKind]
+
+/** Messages of a conversation (ADR 0030): Conversas shows them, the tab's log doesn't. */
+export const CONVERSATION_KINDS: MessageKind[] = [MessageKind.CHAT_REPLY, MessageKind.STAFF_REPLY]
 
 /**
  * queued → sent → delivered → read, or failed; skipped: never sent (the
@@ -70,6 +98,17 @@ export default class WhatsAppMessage extends BaseModel {
 
   @column()
   declare orderId: string | null
+
+  /** A reply in a conversation (ADR 0030). */
+  @column()
+  declare conversationId: string | null
+
+  /** A person of the store wrote it (not the bot). */
+  @column()
+  declare sentById: string | null
+
+  @belongsTo(() => User, { foreignKey: 'sentById' })
+  declare sentBy: BelongsTo<typeof User>
 
   @column()
   declare kind: MessageKind

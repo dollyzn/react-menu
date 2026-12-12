@@ -1,0 +1,379 @@
+import { Check, CheckCheck, CircleAlert, Clock, Download, ExternalLink, FileText, ImageOff, Mic, MousePointerClick, RotateCw, TriangleAlert } from "lucide-react";
+import type { WhatsAppConversationMessage } from "@react-menu/contracts";
+import Image from "@/components/app/image";
+import { WhatsAppText } from "@/components/app/whatsapp/whatsapp-text";
+import { cn } from "@/lib/utils";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Spinner } from "@/components/ui/spinner";
+import { AudioPlayer } from "./audio-player";
+import { timeOf } from "./chat-time";
+import type { ViewedImage } from "./image-viewer";
+import { mediaUrl } from "./media-url";
+
+/** WhatsApp's ticks on our messages: sending, sent, delivered, read (blue), failed. */
+function Ticks({ status }: { status: WhatsAppConversationMessage["status"] }) {
+  if (!status) return null;
+  if (status === "queued") return <Clock className="size-3.5" aria-label="Enviando" />;
+  if (status === "failed" || status === "skipped") {
+    return <TriangleAlert className="size-3.5 text-destructive" aria-label="Não enviada" />;
+  }
+  if (status === "sent") return <Check className="size-3.5" aria-label="Enviada" />;
+  return (
+    <CheckCheck
+      className={cn("size-3.5", status === "read" && "text-sky-500")}
+      aria-label={status === "read" ? "Lida" : "Entregue"}
+    />
+  );
+}
+
+const WHO = { customer: "Cliente", bot: "Atendimento automático", staff: "Equipe" } as const;
+
+const MISSING = {
+  audio: {
+    too_large: "Áudio longo demais para guardar",
+    failed: "Não consegui baixar o áudio",
+    expired: "Áudio de mais de 30 dias: não fica mais guardado",
+    waiting: "Baixando o áudio…",
+  },
+  image: {
+    too_large: "Foto grande demais para guardar",
+    failed: "Não consegui baixar a foto",
+    expired: "Foto de mais de 30 dias: não fica mais guardada",
+    waiting: "Baixando a foto…",
+  },
+  document: {
+    too_large: "Arquivo grande demais para guardar",
+    failed: "Não consegui guardar o arquivo",
+    expired: "Arquivo de mais de 30 dias: não fica mais guardado",
+    waiting: "Guardando o arquivo…",
+  },
+} as const;
+
+/** "PDF", "DOCX": the kind of a file by its name. */
+const extensionOf = (name: string | null) => name?.split(".").pop()?.toUpperCase().slice(0, 5) ?? "ARQUIVO";
+
+/** A document sent from the panel, like WhatsApp's: its icon, name and kind; a click downloads it. */
+function DocumentCard({ name, href, ours }: { name: string | null; href: string | null; ours: boolean }) {
+  const body = (
+    <>
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#f15c6d] text-white">
+        <FileText className="size-5" aria-hidden />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate font-medium">{name ?? "Arquivo"}</span>
+        <span className="text-xs text-black/50 dark:text-white/60">{extensionOf(name)}</span>
+      </span>
+      {href && <Download className="size-4 shrink-0 text-black/45 dark:text-white/60" aria-hidden />}
+    </>
+  );
+  const box = cn(
+    "m-1 mb-0 flex items-center gap-3 rounded-lg p-2.5 text-left",
+    ours ? "bg-black/5 dark:bg-black/15" : "bg-black/5 dark:bg-white/5"
+  );
+  return href ? (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`Baixar ${name ?? "arquivo"}`}
+      className={cn(box, "transition-colors hover:bg-black/10 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none dark:hover:bg-white/10")}
+    >
+      {body}
+    </a>
+  ) : (
+    <div className={box}>{body}</div>
+  );
+}
+
+const pageUrl = (menuImageUrl: string, page: number) => (page > 1 ? `${menuImageUrl}?pagina=${page}` : menuImageUrl);
+
+/**
+ * The menu's pages sent as photos, like WhatsApp's album: up to four in a
+ * grid, "+N" on the last when there are more; each opens whole.
+ */
+function MenuAlbum({
+  pages,
+  menuImageUrl,
+  onOpenImage,
+}: {
+  pages: number[];
+  menuImageUrl: string;
+  onOpenImage: (image: ViewedImage) => void;
+}) {
+  const shown = pages.slice(0, 4);
+  const more = pages.length - shown.length;
+  const open = (page: number) =>
+    onOpenImage({
+      src: pageUrl(menuImageUrl, page),
+      title: `Cardápio · página ${page} de ${pages.length}`,
+      description: "Como vai para os clientes, com os itens e os preços de agora.",
+    });
+  return (
+    <div className={cn("grid w-72 gap-0.5 p-0.5", shown.length > 1 && "grid-cols-2")}>
+      {shown.map((page, index) => (
+        <button
+          key={page}
+          type="button"
+          onClick={() => open(page)}
+          aria-label={`Abrir a página ${page} do cardápio`}
+          className={cn(
+            "group/page relative overflow-hidden rounded-lg focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+            shown.length === 1 ? "aspect-[9/16] max-h-80" : "aspect-square",
+            shown.length === 3 && index === 0 && "col-span-2 aspect-[2/1]"
+          )}
+        >
+          <Image
+            src={pageUrl(menuImageUrl, page)}
+            alt={`Cardápio, página ${page}`}
+            width={540}
+            height={960}
+            unoptimized
+            className="size-full bg-black/5 object-cover object-top transition-transform duration-300 group-hover/page:scale-[1.03] motion-reduce:transition-none"
+          />
+          {more > 0 && index === shown.length - 1 && (
+            <span className="absolute inset-0 flex items-center justify-center bg-black/50 text-2xl font-semibold text-white">
+              +{more}
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A photo that opens whole on a click. */
+function PhotoButton({ src, alt, onOpen, className }: { src: string; alt: string; onOpen: () => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={`Abrir ${alt.toLowerCase()}`}
+      className="group/photo relative block w-full overflow-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
+    >
+      <Image
+        src={src}
+        alt={alt}
+        width={540}
+        height={720}
+        unoptimized
+        className={cn("w-full bg-black/5 transition-transform duration-300 group-hover/photo:scale-[1.02] motion-reduce:transition-none", className)}
+      />
+    </button>
+  );
+}
+
+/**
+ * One message as WhatsApp draws it: the customer's on the left, ours on the
+ * right (the bot's and a person's told apart by a label), with the menu's
+ * picture, the buttons the customer saw and the ticks.
+ */
+export function MessageBubble({
+  message,
+  menuImageUrl,
+  hydrated,
+  first,
+  onOpenImage,
+  onRetry,
+  pages,
+}: {
+  message: WhatsAppConversationMessage;
+  /** The menu's pages this bubble shows as an album (consecutive ones joined by the thread). */
+  pages?: number[];
+  menuImageUrl: string;
+  hydrated: boolean;
+  /** The first of a run from the same side: it gets the tail. */
+  first: boolean;
+  onOpenImage: (image: ViewedImage) => void;
+  /** Sends again a reply that didn't go; absent when it can't (the window closed). */
+  onRetry?: () => void;
+}) {
+  const ours = message.from !== "customer";
+  const media = message.media;
+  // A file on its way from the panel shows as it is (no "baixando"); a document has its card.
+  const missing =
+    media && !media.path && !(ours && !media.problem) ? MISSING[media.kind][media.problem ?? "waiting"] : null;
+  return (
+    <div className={cn("flex w-full flex-col", ours ? "items-end" : "items-start", first ? "mt-2.5" : "mt-0.5")}>
+      <div
+        className={cn(
+          "relative flex max-w-[min(85%,34rem)] flex-col overflow-hidden rounded-xl text-sm shadow-xs",
+          ours
+            ? "bg-[#d9fdd3] text-[#111b21] dark:bg-[#005c4b] dark:text-[#e9edef]"
+            : "bg-white text-[#111b21] dark:bg-[#202c33] dark:text-[#e9edef]",
+          first && (ours ? "rounded-tr-sm" : "rounded-tl-sm")
+        )}
+      >
+        <span className="sr-only">{message.author ?? WHO[message.from]}:</span>
+        {message.menuImage && (
+          <PhotoButton
+            src={menuImageUrl}
+            alt="Imagem do cardápio"
+            className="max-h-72 object-cover object-top"
+            onOpen={() =>
+              onOpenImage({
+                src: menuImageUrl,
+                title: "Imagem do cardápio",
+                description: "A que vai para os clientes, com os itens e os preços de agora.",
+              })
+            }
+          />
+        )}
+        {(pages ?? (message.menuPage !== null ? [message.menuPage] : null)) && (
+          <MenuAlbum
+            pages={pages ?? [message.menuPage!]}
+            menuImageUrl={menuImageUrl}
+            onOpenImage={onOpenImage}
+          />
+        )}
+        {media?.kind === "image" && media.path && (
+          <PhotoButton
+            src={mediaUrl(media.path)}
+            alt={ours ? "Foto enviada" : "Foto do cliente"}
+            className="max-h-80 object-cover"
+            onOpen={() =>
+              onOpenImage({
+                src: mediaUrl(media.path!),
+                title: ours ? "Foto enviada" : "Foto do cliente",
+                description: message.text || "Enviada pelo WhatsApp. Fica guardada por 30 dias.",
+              })
+            }
+          />
+        )}
+        {media?.kind === "document" && (
+          <DocumentCard name={media.name} href={media.path ? mediaUrl(media.path) : null} ours={ours} />
+        )}
+        <div className="flex flex-col gap-0.5 px-2.5 pt-1.5 pb-1">
+          {first && ours && (
+            <span className={cn("text-xs font-semibold", message.from === "staff" ? "text-[#1f7aec]" : "text-[#008069] dark:text-[#25d366]")}>
+              {message.from === "staff" ? (message.author ?? "Equipe") : "Atendimento automático"}
+            </span>
+          )}
+          {media?.kind === "audio" && media.path && <AudioPlayer src={mediaUrl(media.path)} />}
+          {missing && (
+            <span className="flex items-center gap-1.5 py-1 text-xs text-black/55 dark:text-white/60">
+              {media?.problem ? (
+                media.kind === "audio" ? (
+                  <Mic className="size-3.5" aria-hidden />
+                ) : media.kind === "document" ? (
+                  <FileText className="size-3.5" aria-hidden />
+                ) : (
+                  <ImageOff className="size-3.5" aria-hidden />
+                )
+              ) : (
+                <Spinner className="size-3.5" />
+              )}
+              {missing}
+            </span>
+          )}
+          {message.audio && (
+            <span className="flex items-center gap-1 text-xs font-medium text-black/50 dark:text-white/60">
+              <Mic className="size-3.5" aria-hidden />
+              {message.text ? "Transcrição" : media?.transcript === "pending" ? "Transcrevendo…" : "Sem transcrição"}
+            </span>
+          )}
+          {message.tapped && (
+            <span className="flex items-center gap-1 text-xs text-black/50 dark:text-white/60">
+              <MousePointerClick className="size-3.5" aria-hidden /> Tocou no botão
+            </span>
+          )}
+          <p className={cn("break-words whitespace-pre-line", message.audio && "italic opacity-90")}>
+            <WhatsAppText text={message.text} />
+            {/* Room for the time, like WhatsApp: the text never runs under it. */}
+            <span className="inline-block w-16" aria-hidden />
+          </p>
+          <span className="-mt-4 flex items-center justify-end gap-1 self-end text-[0.68rem] text-black/45 tabular-nums dark:text-white/55">
+            {hydrated ? timeOf(message.at) : null}
+            {ours && <Ticks status={message.status} />}
+          </span>
+        </div>
+        {message.buttons.length > 0 && (
+          <div className="flex flex-col border-t border-black/10 dark:border-white/10">
+            {message.buttons.map((title, index) => (
+              <span
+                key={index}
+                className="border-black/10 py-1.5 text-center text-sm font-medium text-[#008069] not-first:border-t dark:border-white/10 dark:text-[#00a884]"
+              >
+                {title}
+              </span>
+            ))}
+          </div>
+        )}
+        {message.link && (
+          <a
+            href={message.link.url === "#" ? undefined : message.link.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-center gap-1.5 border-t border-black/10 py-1.5 text-sm font-medium text-[#008069] hover:bg-black/5 dark:border-white/10 dark:text-[#00a884] dark:hover:bg-white/5"
+          >
+            <ExternalLink className="size-4" aria-hidden /> {message.link.label}
+          </a>
+        )}
+      </div>
+      {message.error && <NotSent error={message.error} onRetry={onRetry} />}
+    </div>
+  );
+}
+
+/**
+ * Under a reply that didn't go, like WhatsApp: "Não enviada" (why, in a
+ * popover that opens on hover or tap) and "Tentar de novo".
+ */
+function NotSent({ error, onRetry }: { error: string; onRetry?: () => void }) {
+  return (
+    <div className="mt-1 flex items-center gap-1 rounded-full bg-white/85 py-0.5 pr-1 pl-2 text-xs shadow-xs backdrop-blur dark:bg-[#182229]/90">
+      <Popover>
+        <PopoverTrigger
+          openOnHover
+          delay={10}
+          closeDelay={100}
+          render={
+            <button
+              type="button"
+              className="flex items-center gap-1 rounded-full font-medium text-destructive outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            />
+          }
+        >
+          <CircleAlert className="size-3.5" aria-hidden />
+          Não enviada
+        </PopoverTrigger>
+        <PopoverContent side="top" align="end" className="flex w-72 flex-col gap-1 text-sm">
+          <span className="font-medium">Por que não foi</span>
+          <span className="text-muted-foreground">{error}</span>
+        </PopoverContent>
+      </Popover>
+      {onRetry && (
+        <>
+          <span aria-hidden className="text-black/30 dark:text-white/30">
+            ·
+          </span>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="flex items-center gap-1 rounded-full px-1.5 py-0.5 font-medium text-[#008069] outline-none transition-colors hover:bg-[#008069]/10 focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:text-[#25d366] dark:hover:bg-[#25d366]/10"
+          >
+            <RotateCw className="size-3.5" aria-hidden />
+            Tentar de novo
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** "digitando…" while the bot answers. */
+export function TypingBubble() {
+  return (
+    <div className="mt-2.5 flex justify-end" role="status">
+      <span className="sr-only">O atendimento automático está respondendo</span>
+      <span aria-hidden className="flex items-center gap-1 rounded-xl rounded-tr-sm bg-[#d9fdd3] px-3 py-2.5 shadow-xs dark:bg-[#005c4b]">
+        {[0, 1, 2].map((dot) => (
+          <span
+            key={dot}
+            className="size-1.5 animate-bounce rounded-full bg-[#008069] motion-reduce:animate-none dark:bg-[#e9edef]"
+            style={{ animationDelay: `${dot * 150}ms` }}
+          />
+        ))}
+      </span>
+    </div>
+  );
+}

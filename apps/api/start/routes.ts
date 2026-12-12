@@ -35,7 +35,9 @@ import registerStorePointRoutes from '#routes/store/point'
 import registerStoreAssistantRoutes from '#routes/store/assistant'
 import registerStorePartnerRoutes from '#routes/store/partners'
 import registerPartnerAreaRoutes from '#routes/store/partner_area'
-import registerStoreWhatsAppRoutes from '#routes/store/whatsapp'
+import registerStoreWhatsAppRoutes, {
+  registerStoreConversationRoutes,
+} from '#routes/store/whatsapp'
 import registerStoreDiscountRoutes from '#routes/store/discounts'
 import { authThrottle } from '#routes/store/shared'
 
@@ -77,6 +79,7 @@ router
             registerStoreAssistantRoutes()
             registerStorePartnerRoutes()
             registerStoreWhatsAppRoutes()
+            registerStoreConversationRoutes()
             registerStoreDiscountRoutes()
             registerPartnerAreaRoutes()
           })

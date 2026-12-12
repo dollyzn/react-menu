@@ -1,4 +1,5 @@
 import { test } from '@japa/runner'
+import { NO_ANSWER } from '#whatsapp/errors'
 import app from '@adonisjs/core/services/app'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
 import StoreRole from '#enums/store_role'
@@ -261,7 +262,7 @@ test.group('WhatsApp order notices', (group) => {
     await failJob(SendWhatsAppMessage, { messageId: lost.id }, new Error('Meta did not answer'))
     await lost.refresh()
     assert.equal(lost.status, 'failed')
-    assert.equal(lost.errorTitle, 'Meta did not answer')
+    assert.equal(lost.errorTitle, NO_ANSWER)
   })
 
   test('a payment problem is recorded and shown; the status webhook moves the message forward', async ({

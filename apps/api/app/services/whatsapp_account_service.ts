@@ -392,10 +392,23 @@ export default class WhatsAppAccountService {
     input: {
       notifyOrders?: boolean
       customerLogin?: boolean
+      attendantEnabled?: boolean
+      attendantAi?: boolean
+      attendantModel?: string | null
       notices?: Partial<Record<NoticeKind, boolean>>
     }
   ) {
     const { notices, ...switches } = input
+    if (switches.attendantModel) {
+      const store = await account.related('store').query().firstOrFail()
+      if (!store.usableAssistantModels().some((model) => model.id === switches.attendantModel)) {
+        throw new AppException(
+          'Esse modelo não está entre os modelos do assistente da loja.',
+          422,
+          'E_ASSISTANT_MODEL'
+        )
+      }
+    }
     account.merge(switches)
     if (notices) {
       // Only what differs from each notice's default is kept.
@@ -483,6 +496,12 @@ export default class WhatsAppAccountService {
               account.coexistence && account.appOnboardedAt ? this.appSyncState(account) : null,
             notifyOrders: account.notifyOrders,
             customerLogin: account.customerLogin,
+            attendant: {
+              // A row just inserted hasn't read the database's defaults back.
+              enabled: account.attendantEnabled ?? false,
+              ai: account.attendantAi ?? false,
+              model: account.attendantModel ?? null,
+            },
             broken: Boolean(account.brokenAt),
             lastError: account.lastError,
             paymentIssue: Boolean(account.paymentIssueAt),

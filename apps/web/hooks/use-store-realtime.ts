@@ -8,6 +8,7 @@ import { getTransmit } from "@/lib/transmit";
 import type { StoreEvent } from "@/types/realtime";
 import { publicMenuTag } from "@/redux/features/catalog/catalogTags";
 import { ingredientsTag } from "@/redux/features/inventory/inventoryTags";
+import { conversationTag, conversationsTag } from "@/redux/features/conversations/conversationTags";
 
 /**
  * Keeps the store's cached data fresh from server-sent events. Events are
@@ -33,6 +34,8 @@ export function useStoreRealtime(storeId: string) {
           ordersTag(storeId),
           payLaterTag(storeId),
           kitchenTag(storeId),
+          // The inbox and the open conversation (tagged by its id).
+          "Conversation",
           ...menuTags,
         ])
       );
@@ -44,6 +47,11 @@ export function useStoreRealtime(storeId: string) {
       // row changed meanwhile (409 E_STALE_ROWS), not have it swapped under it.
       else if (event.type === "stock.changed" || event.type === "menu.changed")
         dispatch(baseApi.util.invalidateTags(menuTags));
+      // WhatsApp (ADR 0030): the inbox and the open conversation read again.
+      else if (event.type === "conversation.changed")
+        dispatch(
+          baseApi.util.invalidateTags([conversationsTag(storeId), conversationTag(event.conversationId)])
+        );
       else
         dispatch(
           baseApi.util.invalidateTags([

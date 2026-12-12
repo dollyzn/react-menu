@@ -59,6 +59,7 @@ services:
       APP_KEY: ${APP_KEY:?set APP_KEY (32+ random characters)}
       APP_URL: ${PUBLIC_URL}
       FRONTEND_URL: ${PUBLIC_URL}
+      WEB_INTERNAL_URL: http://web:3000
       AUTH_COOKIE_NAME: session-token
       AUTH_COOKIE_ENABLED: "true"
       ADMIN_USER: ${ADMIN_USER:?set ADMIN_USER}

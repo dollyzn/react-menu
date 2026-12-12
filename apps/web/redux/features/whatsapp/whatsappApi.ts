@@ -1,5 +1,6 @@
 import { baseApi } from "@/redux/api/baseApi";
 import type {
+  WhatsAppAttendantStatus,
   WhatsAppConnectInput,
   WhatsAppConnection,
   WhatsAppMessageLog,
@@ -40,8 +41,11 @@ export const whatsappApi = baseApi.injectEndpoints({
         const patch = dispatch(
           whatsappApi.util.updateQueryData("getWhatsApp", storeId, (draft) => {
             if (!draft.account) return;
-            const { notices, ...switches } = input;
+            const { notices, attendantEnabled, attendantAi, attendantModel, ...switches } = input;
             Object.assign(draft.account, switches);
+            if (attendantEnabled !== undefined) draft.account.attendant.enabled = attendantEnabled;
+            if (attendantAi !== undefined) draft.account.attendant.ai = attendantAi;
+            if (attendantModel !== undefined) draft.account.attendant.model = attendantModel;
             for (const notice of draft.account.notices) {
               const on = notices?.[notice.kind];
               if (on !== undefined) notice.enabled = on;
@@ -66,6 +70,12 @@ export const whatsappApi = baseApi.injectEndpoints({
       providesTags: (_res, _err, storeId) => [messagesTag(storeId)],
       extraOptions: { quiet: true },
     }),
+    /** The attendant's models, audios and usage today and this month (ADR 0030). */
+    getWhatsAppAttendant: build.query<WhatsAppAttendantStatus, string>({
+      query: (storeId) => `stores/${storeId}/whatsapp/attendant`,
+      providesTags: (_res, _err, storeId) => [{ type: "WhatsApp" as const, id: `attendant-${storeId}` }],
+      extraOptions: { quiet: true },
+    }),
   }),
 });
 
@@ -76,4 +86,5 @@ export const {
   useUpdateWhatsAppSettingsMutation,
   useDisconnectWhatsAppMutation,
   useGetWhatsAppMessagesQuery,
+  useGetWhatsAppAttendantQuery,
 } = whatsappApi;

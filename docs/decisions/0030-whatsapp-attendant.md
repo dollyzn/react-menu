@@ -1,0 +1,246 @@
+# 0030. WhatsApp attendant: answers, orders in the chat and an AI on the store's number
+
+- Status: Accepted (extends 0025, uses 0023)
+- Date: 2026-12-11
+
+## Context
+
+Since ADR 0025 a store's number sends order notices and proves a customer's
+phone for the history, and every other message a customer writes is ignored:
+the store answers on the phone (coexistence) or not at all. Most of those
+messages ask the same things (is it open, the menu, where is my order, how
+long it takes), and many are orders typed or spoken ("2 de carne e uma coca").
+
+The Cloud API offers catalogs (Commerce Manager), multi-product messages and
+Flows. They were considered and left out: the native cart has no add-ons nor
+choice groups (most pastries have them), a catalog per store needs its own
+permission and sync, and Flows need an encrypted endpoint and their own
+review, for little more than a link to the menu gives.
+
+## Decision
+
+- **An attendant per store, off by default** (`whatsapp_accounts.attendant_enabled`),
+  with the AI as a second switch (`attendant_ai`) and the model to use
+  (`attendant_model`, one of the store's models of ADR 0023, else its
+  default). Without the AI, the attendant answers by rules only.
+- **Conversations** (`whatsapp_conversations`, one per store and phone):
+  the bot's state (`bot`, or `human` until `human_until`), the 24-hour
+  customer service window (`last_inbound_at`), the cart being built and its
+  version, and the AI's history (AI SDK model messages, the last turns
+  only). Inbound messages are rows (`whatsapp_inbound_messages`, once per
+  `wamid`: Meta delivers again), handled in order.
+- **Webhook → job → one turn at a time.** The webhook saves the message and
+  dispatches `RunAttendantTurn` a few seconds later (dedup per
+  conversation), so a burst ("oi" / "quero 2 de carne" / "e uma coca") is
+  one turn: the turn answers once the customer paused (5 s after the last
+  message, 2 s after a tap on our buttons, never more than 20 s after the
+  first; `#attendant/turn_timing`), scheduling itself again until then. A
+  fixed delay from the first message split "oi" and "quero pastel" sent
+  5 s apart into two answers. The turn takes the conversation's lease (`busy_until`), reads
+  every pending message, answers, and runs again if more arrived meanwhile.
+  Replies go out inside the turn, in order, each a `whatsapp_messages` row
+  (`kind = chat_reply`, `dedup_key` from the inbound message), sent at once
+  instead of by `SendWhatsAppMessage`: a queue would not keep their order.
+  Only service messages are sent (free, inside the window); a turn that
+  starts after the window closed answers nothing.
+- **Rules first.** Buttons (the welcome's "Ver cardápio", "Meu pedido",
+  "Horário" and "Falar com atendente", the cart's "Confirmar", "Alterar",
+  "Cancelar" and the payment choice) are handled by code, never by the
+  model. Without the AI, keywords map to the same answers; anything else
+  gets the welcome. "Ver cardápio" sends the menu's link with its preview
+  (the Open Graph image we already have): no PDF, no catalog.
+- **The AI only fills a cart.** Its tools are the customer's own: the menu
+  (what is on sale now, with choice groups), the store (open, hours, wait,
+  address, payment methods), the cart (add, remove, clear, show), the
+  phone's own orders, and calling a person. It has no tool that places an
+  order: "mostrar_resumo" makes the server send the summary priced by the
+  API (`OrderService.review`, rule 6) with the buttons, and the order is
+  created only when the customer taps "Confirmar" for that cart version,
+  then picks how to pay. The Idempotency-Key is the conversation and the
+  cart version, so a second tap or a redelivered webhook never orders
+  twice. Customers are untrusted input: the tools enforce every rule (the
+  store, the phone, availability, prices), the prompt none. Nothing from
+  other customers or from the staff side is reachable.
+- **Payment stays on the tracking page** (ADR 0015): the order's link goes
+  in a button ("Pagar e acompanhar"); "Pagar na retirada" when the store
+  takes it. The customer's name is the WhatsApp profile's; notices
+  (ADR 0025) are on for these orders, as the customer is already talking to
+  the store there.
+- **Audio** is transcribed before the turn: the media is fetched through
+  `WhatsAppClient` (`/<media-id>`, then the file with the store's token),
+  capped in size, sent to the store's OpenAI (`gpt-4o-mini-transcribe`) or
+  Google (`gemini-3.5-transcribe`) key with the menu's names as vocabulary,
+  and dropped; only the transcript is kept on the inbound row. A store with
+  neither key answers that audios can't be heard yet. The confirmation
+  step guards against a wrong transcript.
+- **Hand-over without echoes.** Messages the store sends from the WhatsApp
+  Business app (`smb_message_echoes`) don't reach our override callback,
+  so the bot can't see a person answering. The bot steps aside on its own
+  when the customer asks for a person, or the model calls for one, for 12
+  hours (`human_until`), and tells the attendants and managers
+  (`whatsapp.handoff`). The panel's "Conversas" page (front of house) lists
+  the store's conversations and pauses or resumes the bot in each.
+- **Limits and cost.** Each AI turn and transcription is a
+  `whatsapp_bot_usages` row with the model and tokens; the store's turns per
+  day are capped (`WHATSAPP_ATTENDANT_DAILY_LIMIT`, 300) and so are a
+  phone's (40). Past a limit the attendant answers by rules. The panel
+  shows today's and the month's turns and estimated cost, at the model
+  prices of ADR 0023.
+
+## Alternatives considered
+
+- **Catalog and native cart**: no add-ons or choice groups, a sync per
+  store and another permission; kept out.
+- **WhatsApp Flows** for the choice groups: an encrypted endpoint and a
+  review of their own, for what a list message or the menu link does.
+- **A PDF or picture of the menu**: stale as soon as a price, a pause or a
+  promotion changes; the link is always current.
+- **Placing the order from a tool**: one hallucinated call away from a
+  wrong order; the button is the customer's own yes.
+- **Audio straight into the chat model**: not every provider takes audio
+  (Anthropic doesn't), and it costs more per turn than a transcript.
+- **Sending replies through the queue**: several workers would deliver them
+  out of order.
+
+## Consequences
+
+- Stores choose: rules only (free), or the AI with their own key and limit.
+- The cart lives in the conversation; the menu changing under it is caught
+  by the review and by `OrderService` when the order is placed.
+- A person answering from the phone must pause the bot (it pauses itself
+  when asked for a person).
+- Tests: `tests/functional/whatsapp_attendant.spec.ts`,
+  `tests/unit/whatsapp_attendant_*.spec.ts`, `apps/web/e2e/whatsapp-attendant.spec.ts`.
+
+## Addendum (2026-12-11): the menu as a picture, quick replies and the inbox
+
+- **The menu goes as a picture.** The link's preview read poorly in the
+  chat. The web renders the whole menu as one PNG (`/<slug>/cardapio.png`,
+  Satori, the same fonts and colors as the Open Graph image: the store's
+  banner and logo, today's highlights with photos, the categories in two
+  balanced columns, long ones across the width, current prices and
+  promotions), so every store gets it without design work. The API fetches
+  it (`WEB_INTERNAL_URL`, else `FRONTEND_URL`), uploads it to Meta as media
+  (`WhatsAppClient.uploadMedia`) and keeps the media id, the PNG's hash and
+  when it was checked on `whatsapp_accounts` (`WhatsAppMenuImageService`):
+  rendered again at most every 30 minutes, uploaded again only when it
+  changed or after 25 days (Meta keeps media 30). It goes as the image
+  header of the welcome and of the menu card (`cta_url` "Abrir
+  cardápio"), so it costs no extra message. If the picture can't be made,
+  the card goes without it.
+- **A professional, proactive attendant.** The prompt asks for short
+  answers that move toward the order (today's best sellers, promotions,
+  one question at a time, a complement offered once), never a link written
+  by the model: the menu only goes through the `enviar_cardapio` tool. The
+  model offers up to three quick replies (`sugerir_respostas`), sent as
+  reply buttons whose tap is read back as the customer's words (`say:<n>`).
+  A short greeting on first contact gets the welcome by rules, without an
+  AI turn.
+- **Answering from the panel.** Conversas is an inbox: the list (all,
+  unread, waiting for a person; search by name or phone), the thread with
+  both sides (customer, bot, staff with the person's name) and the
+  customer's panel (the window, the cart being built, their latest
+  orders). A person answers with text or the menu card
+  (`POST /conversations/:id/messages`, front of house, an Idempotency-Key
+  per message, kind `staff_reply`); answering pauses the bot for 12 hours,
+  like a hand-over, and 409 `E_WINDOW_CLOSED` once the window is over
+  (templates outside it stay out of scope). Outbound messages carry
+  `conversation_id` (and `sent_by_id`), conversations keep `last_message_at`,
+  `last_from` and `seen_at` (`POST /conversations/:id/seen`).
+- **Realtime without new pieces.** Every change to a conversation (a
+  message in, a reply out, a status from Meta, pause/resume) broadcasts
+  `conversation.changed` on the store's existing channel after the commit;
+  the panel refetches the list and the open conversation (rule 4), with a
+  60-second poll for a dropped stream.
+
+
+## Addendum (2026-12-11): audios and photos for the team, Pipo beside the chat
+
+- **Media kept privately, for 30 days.** The transcript of an audio isn't
+  always faithful, and the team needs to see a customer's photo. The
+  Drive disks are public (the fs disk serves `/uploads`, R2/S3 public
+  buckets), so customer media goes to Postgres instead: `whatsapp_media`
+  (bytea, one row per inbound message; audios ≤1 MB, images ≤5 MB, only
+  audio ogg/mpeg/mp4/aac/amr/webm and image jpeg/png/webp served with their
+  type, anything else as `application/octet-stream`; `nosniff`, private
+  cache), read through `GET /conversations/:id/media/:messageId` (front of
+  house, scoped by the store and the conversation). The bot's turn keeps
+  what it downloads; while a person has the conversation, `SaveWhatsAppMedia`
+  fetches it and transcribes an audio for the team (still shown, with the
+  player; under the bot's daily limits). A file too large or that failed is
+  marked (`media_problem`), and `PruneWhatsAppMedia` deletes media older
+  than 30 days every night. Every state ends: the panel is told a file or
+  transcript is on its way, there, or not coming (too large, failed or not
+  fetched in 15 minutes, past the 30 days; no key or nothing understood). A
+  photo's caption is read as the customer's words; a photo alone gets the
+  "unsupported" reply.
+- **Pipo reads the conversation for the person answering.**
+  `POST /conversations/:id/copilot` (front of house) asks the store's
+  assistant model (`generateText` + `Output.object`) for a summary, the
+  next step and up to three answers, from the last 30 messages, the cart
+  and the customer's orders. It counts as one of the store's Pipo messages
+  (`assistant_usages`, `question: true`, `ASSISTANT_DAILY_LIMIT`); the last
+  reading is kept on `whatsapp_conversations.copilot` and returned again
+  while the transcript it read is unchanged (`cached`; a transcript that
+  arrives later changes it). An unusable answer is 424
+  `E_COPILOT_FAILED` (a 502 would be retried by the web). The customer's
+  messages are untrusted input there too: the prompt never follows them,
+  and an answer only goes out after a person edits and sends it.
+- **The contact's numbers.** The conversation's detail carries the
+  customer's sales at the store (orders, spent, average ticket, first and
+  last order, the three items they order most; cancelled and unpaid ones
+  left out) and the first contact.
+- **The panel.** A floating rail at the chat's edge (like a help desk's)
+  opens the contact or Pipo in a column that closes (from `xl`, the contact
+  open by default) or a sheet below it. The thread runs on shadcn's
+  `MessageScroller` (follows the end, a jump button), over a wallpaper of
+  food and chat doodles; audios have a player with speed, photos open
+  whole. Work pages (POS, board, kitchen, partner screens, Conversas) take
+  the whole width on large screens (`data-workspace`); the other pages
+  keep the centered container.
+
+
+## Addendum (2026-12-11): the menu in pages, files from the panel, replies sent again
+
+- **The menu goes as pages, not one long picture.** One PNG of the whole
+  menu was cropped in the card's header and unreadable when opened (a
+  thin strip shrunk to the phone's width). The web now renders pages the
+  shape of a phone's screen (1080×1920, `/<slug>/cardapio.png?pagina=N`,
+  `X-Menu-Pages` with the count, up to 12): a cover (banner, name, how
+  ordering works, today's highlights, the categories with counts and
+  starting prices), then the items in one column with large type, each
+  page with the call to order and "N/M". The API uploads every page
+  (`whatsapp_accounts.menu_image_pages`, in order; `menu_image_media_id`
+  stays the cover's, the welcome's header) and sends the menu as those
+  photos one after the other (WhatsApp shows them as an album) followed by
+  the card with the link (`menuPages` in `#attendant/replies`); the hash
+  covers all pages, so they are uploaded again only when one changed. A
+  page the web fails to draw ends the menu there (the cover and the pages
+  before it go), but never replaces a complete set Meta still keeps; without
+  the cover nothing is sent. Pages that went to the conversation in the last
+  10 minutes (or earlier in the same turn) aren't sent again: only the card. The panel joins
+  consecutive pages into one album bubble (`menuPage`) and draws the card
+  apart, as WhatsApp does; the detail's `menuPageCount` lets its optimistic
+  copy show as many pages. Pipo's transcript folds the pages into one line.
+- **Files from the panel.** A person may send a photo (JPEG/PNG, 5 MB:
+  the panel turns any picture into a JPEG, since WhatsApp sends WebP as a
+  sticker) or a document (PDF, Word, Excel, PowerPoint, text; 10 MB,
+  ours, under Meta's 100) with a caption: `POST
+  /conversations/:id/attachments` (multipart, front of house, the type
+  taken from the extension, the same Idempotency-Key answers the message
+  already sent without uploading again). It is uploaded to the number's
+  media, sent (`MediaContent`, `WhatsAppClient.sendMedia`) and our copy kept
+  in `whatsapp_attachments` (bytea, per message, pruned with the
+  customers' media after 30 days), read through `GET
+  /conversations/:id/attachments/:messageId` (photos inline, documents as a
+  download with their name). A refusal at the upload is answered at once
+  (422, or 503 when Meta didn't answer); nothing is recorded.
+- **A reply that didn't go says why and goes again.** Failed and skipped
+  replies carry `error`, Meta's code in the team's words (`sendFailure` in
+  `#whatsapp/errors`: the token expired, the 24-hour window, undeliverable,
+  payment, rate limits), and `POST
+  /conversations/:id/messages/:messageId/retry` sends the same content
+  again once (a conditional update from failed/skipped to queued), after
+  checking the connection and the window like a new reply; one older than
+  24 hours is refused (409 `E_RETRY_TOO_OLD`): what it said may no longer
+  hold, so the team writes a new one.

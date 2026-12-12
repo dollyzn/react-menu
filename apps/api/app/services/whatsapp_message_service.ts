@@ -1,5 +1,6 @@
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
+import { NO_ANSWER } from '#whatsapp/errors'
 import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
@@ -8,9 +9,11 @@ import OrderStatus from '#enums/order_status'
 import type Order from '#models/order'
 import Store from '#models/store'
 import WhatsAppAccount from '#models/whatsapp_account'
+import { broadcastStoreEvent } from '#helpers/realtime'
 import WhatsAppMessage, {
   isAfter,
   type MessageContent,
+  CONVERSATION_KINDS,
   MessageKind,
   MessageStatus,
 } from '#models/whatsapp_message'
@@ -80,6 +83,9 @@ function paymentLabel(order: Order) {
  * once per `dedup_key`, then sent by `SendWhatsAppMessage`; Meta's status
  * webhooks update it.
  */
+/** A reply still queued this long after it was saved was never handed to Meta (the send times out first). */
+const STUCK_AFTER_SECONDS = 60
+
 @inject()
 export default class WhatsAppMessageService {
   constructor(
@@ -191,11 +197,97 @@ export default class WhatsAppMessageService {
     return message
   }
 
+  /**
+   * A reply in a conversation (ADR 0030), sent right away so the replies of
+   * a turn arrive in order: a row once per key (a turn run again sends
+   * nothing twice), then `deliver`. Meta not answering leaves it to
+   * `SendWhatsAppMessage`'s retries; anything else is recorded on the row.
+   */
+  async sendNow(input: {
+    storeId: string
+    orderId?: string | null
+    conversationId?: string | null
+    sentById?: string | null
+    kind: MessageKind
+    dedupKey: string
+    to: string
+    content: MessageContent
+  }) {
+    const [row] = await db
+      .knexQuery()
+      .table('whatsapp_messages')
+      .insert({
+        store_id: input.storeId,
+        order_id: input.orderId ?? null,
+        conversation_id: input.conversationId ?? null,
+        sent_by_id: input.sentById ?? null,
+        kind: input.kind,
+        dedup_key: input.dedupKey,
+        to: input.to,
+        content: JSON.stringify(input.content),
+        status: MessageStatus.QUEUED,
+        created_at: new Date(),
+        updated_at: new Date(),
+      })
+      .onConflict('dedup_key')
+      .ignore()
+      .returning('id')
+    if (!row) {
+      const existing = await WhatsAppMessage.findBy('dedupKey', input.dedupKey)
+      if (existing) await this.resumeStuck(existing)
+      return existing
+    }
+    const id = row.id ?? row
+    try {
+      await this.deliver(id)
+    } catch (error) {
+      const { default: SendWhatsAppMessage } = await import('#jobs/send_whatsapp_message')
+      await SendWhatsAppMessage.dispatchFor(await WhatsAppMessage.findOrFail(id))
+      logger.warn({ err: error, messageId: id }, 'WhatsApp reply left to the queue')
+    }
+    return await WhatsAppMessage.find(id)
+  }
+
+  /**
+   * A conversation's reply that didn't go (failed or skipped), sent again
+   * by someone of the team: back to queued once (a conditional update, so a
+   * repeated request sends nothing twice), then sent like `sendNow`. True
+   * when this call sent it again.
+   */
+  async retry(messageId: string) {
+    const changed = await WhatsAppMessage.query()
+      .where('id', messageId)
+      .whereIn('status', [MessageStatus.FAILED, MessageStatus.SKIPPED])
+      .update({ status: MessageStatus.QUEUED, errorCode: null, errorTitle: null })
+    if (Number(Array.isArray(changed) ? changed[0] : changed) === 0) return false
+    try {
+      await this.deliver(messageId)
+    } catch (error) {
+      const { default: SendWhatsAppMessage } = await import('#jobs/send_whatsapp_message')
+      await SendWhatsAppMessage.dispatchFor(await WhatsAppMessage.findOrFail(messageId))
+      logger.warn({ err: error, messageId }, 'WhatsApp reply left to the queue')
+    }
+    return true
+  }
+
+  /**
+   * A reply asked for again (same key). Still queued well after its own send
+   * would have ended: that process died before handing it to Meta, so the
+   * queue sends it.
+   */
+  async resumeStuck(message: WhatsAppMessage) {
+    if (message.status !== MessageStatus.QUEUED) return
+    if (message.createdAt > DateTime.now().minus({ seconds: STUCK_AFTER_SECONDS })) return
+    const { default: SendWhatsAppMessage } = await import('#jobs/send_whatsapp_message')
+    await SendWhatsAppMessage.dispatchFor(message)
+  }
+
   /** The job gave up (Meta kept not answering): the row says so instead of staying queued. */
   async giveUp(messageId: string, error: Error) {
+    logger.warn({ err: error, messageId }, 'WhatsApp: gave up sending a message')
     await WhatsAppMessage.query()
       .where({ id: messageId, status: MessageStatus.QUEUED })
-      .update({ status: MessageStatus.FAILED, errorTitle: error.message.slice(0, 300) })
+      .update({ status: MessageStatus.FAILED, errorTitle: NO_ANSWER })
   }
 
   /**
@@ -203,8 +295,10 @@ export default class WhatsAppMessageService {
    * never kept anyway), and today's count per status.
    */
   async recent(storeId: string, limit = 30) {
+    // The attendant's replies are in the conversations, not in this log (ADR 0030).
     const rows = await WhatsAppMessage.query()
       .where('storeId', storeId)
+      .whereNotIn('kind', CONVERSATION_KINDS)
       .preload('order', (order) => order.select('id', 'number', 'customerName'))
       .orderBy('createdAt', 'desc')
       .limit(limit)
@@ -212,6 +306,7 @@ export default class WhatsAppMessageService {
     const counts = await db
       .from('whatsapp_messages')
       .where('store_id', storeId)
+      .whereNotIn('kind', CONVERSATION_KINDS)
       .where('created_at', '>=', startOfDay.toJSDate())
       .groupBy('status')
       .select('status')
@@ -270,12 +365,31 @@ export default class WhatsAppMessageService {
               language: TEMPLATE_LANGUAGE,
               components: templateComponents(content.params, content.urlSuffix),
             })
-          : await this.client.sendText(
-              account.accessToken,
-              account.phoneNumberId,
-              message.to,
-              content.body
-            )
+          : content.type === 'interactive'
+            ? await this.client.sendInteractive(
+                account.accessToken,
+                account.phoneNumberId,
+                message.to,
+                content.interactive
+              )
+            : content.type === 'media'
+              ? await this.client.sendMedia(
+                  account.accessToken,
+                  account.phoneNumberId,
+                  message.to,
+                  {
+                    kind: content.kind,
+                    id: content.mediaId,
+                    caption: content.caption,
+                    filename: content.filename,
+                  }
+                )
+              : await this.client.sendText(
+                  account.accessToken,
+                  account.phoneNumberId,
+                  message.to,
+                  content.body
+                )
       message.wamid = result.messages?.[0]?.id ?? null
       message.status = MessageStatus.SENT
       message.sentAt = DateTime.now()
@@ -384,6 +498,14 @@ export default class WhatsAppMessageService {
       }
     }
     await message.save()
+    // Conversas shows the ticks of the conversation's messages (ADR 0030).
+    if (message.conversationId) {
+      broadcastStoreEvent({
+        type: 'conversation.changed',
+        storeId: message.storeId,
+        conversationId: message.conversationId,
+      })
+    }
 
     // Something got through: the payment method is fine again.
     if (next === MessageStatus.DELIVERED && account.paymentIssueAt) {

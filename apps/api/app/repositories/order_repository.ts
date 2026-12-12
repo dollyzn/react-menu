@@ -119,6 +119,50 @@ export default class OrderRepository {
       .limit(limit)
   }
 
+  /**
+   * A customer's numbers at the store (the WhatsApp contact panel): orders,
+   * what they spent, first and last order, and what they order most. Sales
+   * only, like the reports: not cancelled, not waiting for payment.
+   * `customerIds` gives a fresh subquery per call (`idsByPhoneInStore`).
+   */
+  async customerStatsInStore(
+    storeId: string,
+    customerIds: () => ModelQueryBuilderContract<typeof Customer>
+  ) {
+    const sales = (query: ModelQueryBuilderContract<typeof Order>) =>
+      query
+        .where('storeId', storeId)
+        .whereIn('customerId', customerIds())
+        .whereNotIn('status', [OrderStatus.CANCELLED, OrderStatus.PENDING_PAYMENT])
+    const totals = await sales(Order.query())
+      .count('* as orders')
+      .sum('total as spent')
+      .min('created_at as first')
+      .max('created_at as last')
+      .first()
+    const favorites = await db
+      .from('order_items')
+      .whereIn('order_id', sales(Order.query()).select('id'))
+      .select(db.raw('coalesce(display_name, name) as name'))
+      .sum('quantity as quantity')
+      .groupByRaw('coalesce(display_name, name)')
+      .orderBy('quantity', 'desc')
+      .limit(3)
+    const extras = totals?.$extras ?? {}
+    const at = (value: unknown) =>
+      value ? DateTime.fromJSDate(new Date(value as string)).toISO() : null
+    return {
+      orders: Number(extras.orders ?? 0),
+      spent: money(Number(extras.spent ?? 0)),
+      firstOrderAt: at(extras.first),
+      lastOrderAt: at(extras.last),
+      favorites: favorites.map((row) => ({
+        name: String(row.name),
+        quantity: Number(row.quantity),
+      })),
+    }
+  }
+
   /** One of a partner's orders (404 for anyone else's). */
   async findForPartnerInStore(storeId: string, partnerId: string, orderId: string) {
     const order = await Order.query()

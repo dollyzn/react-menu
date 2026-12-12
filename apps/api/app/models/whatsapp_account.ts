@@ -69,6 +69,35 @@ export default class WhatsAppAccount extends BaseModel {
   @column()
   declare customerLogin: boolean
 
+  /** The attendant answers customers' messages (ADR 0030). */
+  @column()
+  declare attendantEnabled: boolean
+
+  /** …with the AI (the store's own model), not only by rules. */
+  @column()
+  declare attendantAi: boolean
+
+  /** One of the store's models ("openai:gpt-6.2-sol"); null: its default. */
+  @column()
+  declare attendantModel: string | null
+
+  /** The menu's picture on Meta (ADR 0030): reused while it is the same and under 30 days old. */
+  @column()
+  declare menuImageMediaId: string | null
+
+  /** Every page of the menu on Meta, in order (the first is `menuImageMediaId`, the cover). */
+  @column({ prepare: (value: string[] | null) => (value ? JSON.stringify(value) : null) })
+  declare menuImagePages: string[] | null
+
+  @column()
+  declare menuImageHash: string | null
+
+  @column.dateTime()
+  declare menuImageUploadedAt: DateTime | null
+
+  @column.dateTime()
+  declare menuImageCheckedAt: DateTime | null
+
   @column({ prepare: (value: Record<string, TemplateState>) => JSON.stringify(value ?? {}) })
   declare templates: Record<string, TemplateState>
 

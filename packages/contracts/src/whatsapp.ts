@@ -1,3 +1,5 @@
+import type { OrderStatus } from './orders.ts';
+
 /** WhatsApp Cloud API per store (ADR 0025). */
 
 /**
@@ -61,6 +63,14 @@ export type WhatsAppConnection = {
     } | null;
     notifyOrders: boolean;
     customerLogin: boolean;
+    /** The attendant that answers customers' messages (ADR 0030). */
+    attendant: {
+      enabled: boolean;
+      /** With the AI (the store's own model), not only by rules. */
+      ai: boolean;
+      /** One of the store's assistant models; null: its default. */
+      model: string | null;
+    };
     /** The token stopped working: connect again. */
     broken: boolean;
     lastError: string | null;
@@ -113,6 +123,9 @@ export type WhatsAppLoginStep = {
 export type WhatsAppSettingsInput = {
   notifyOrders?: boolean;
   customerLogin?: boolean;
+  attendantEnabled?: boolean;
+  attendantAi?: boolean;
+  attendantModel?: string | null;
   notices?: Partial<Record<WhatsAppNoticeKind, boolean>>;
 };
 
@@ -123,7 +136,9 @@ export type WhatsAppMessageKind =
   | 'order_completed'
   | 'order_cancelled'
   | 'login_code'
-  | 'login_reply';
+  | 'login_reply'
+  | 'chat_reply'
+  | 'staff_reply';
 
 /** GET /stores/:storeId/whatsapp/messages: the last 30 sent through the number. */
 export type WhatsAppMessageLog = {
@@ -145,3 +160,185 @@ export type WhatsAppMessageLog = {
 export type WhatsAppMessagesMeta = {
   today: Record<WhatsAppMessageLog['status'], number>;
 };
+
+/** Turns and audios of the attendant in a period, with the AI's estimated US$. */
+export type WhatsAppAttendantPeriod = {
+  turns: number;
+  audios: number;
+  /** null: none of the models had a price. */
+  cost: number | null;
+  /** Some tokens had no price: the cost is short. */
+  partial: boolean;
+};
+
+/** GET /stores/:storeId/whatsapp/attendant (managers): what the attendant's settings show. */
+export type WhatsAppAttendantStatus = {
+  /** The store has an assistant model the AI can use (ADR 0023). */
+  aiAvailable: boolean;
+  /** The models it can choose (the store's assistant models) and the store's default. */
+  models: { id: string; name: string }[];
+  defaultModel: string | null;
+  /** Whose key hears the audios (OpenAI first); null: audios can't be heard. */
+  transcription: 'openai' | 'google' | 'fake' | null;
+  /** AI turns per store a day; past it, rules only. */
+  dailyLimit: number;
+  /** The menu's picture the attendant sends (rendered from the menu of now). */
+  menuImageUrl: string;
+  today: WhatsAppAttendantPeriod;
+  month: WhatsAppAttendantPeriod;
+};
+
+export type WhatsAppConversationState = 'bot' | 'human';
+
+/** Who wrote a message of a conversation: the customer, the bot or a person of the store. */
+export type WhatsAppConversationAuthor = 'customer' | 'bot' | 'staff';
+
+/** GET /stores/:storeId/conversations (front of house): the store's WhatsApp conversations. */
+export type WhatsAppConversationSummary = {
+  id: string;
+  /** The WhatsApp profile's name, when it has one. */
+  name: string | null;
+  /** The phone, partly hidden. */
+  phone: string;
+  /** "human": a person has it (the bot keeps quiet) until `humanUntil`. */
+  state: WhatsAppConversationState;
+  humanUntil: string | null;
+  /** Why the bot handed it over. */
+  handoffReason: string | null;
+  /** The latest message (in or out) and who wrote it. */
+  lastText: string | null;
+  lastFrom: WhatsAppConversationAuthor | null;
+  lastMessageAt: string;
+  lastInboundAt: string;
+  /** Replies are allowed until then (24 hours after the customer's last message). */
+  windowEndsAt: string;
+  /** Items in the cart being built. */
+  cartUnits: number;
+  /** The customer wrote after the store last opened it. */
+  unread: boolean;
+};
+
+/** `meta` of GET /stores/:storeId/conversations. */
+export type WhatsAppConversationsMeta = {
+  /** Conversations a person has now (the bot keeps quiet). */
+  waiting: number;
+  unread: number;
+};
+
+export type WhatsAppConversationMessage = {
+  id: string;
+  from: WhatsAppConversationAuthor;
+  /** A person of the store: their name. */
+  author: string | null;
+  /** What it says (an audio: its transcript; a button: its title). */
+  text: string;
+  /** The customer sent an audio (its transcript is the text). */
+  audio: boolean;
+  /** The customer tapped one of our buttons. */
+  tapped: boolean;
+  /** Reply buttons under it. */
+  buttons: string[];
+  /** A link button under it. */
+  link: { label: string; url: string } | null;
+  /** The menu's picture on top (`menuImageUrl`): the welcome's cover. */
+  menuImage: boolean;
+  /** A page of the menu sent as a photo (`menuImageUrl?pagina=N`); consecutive ones make an album. */
+  menuPage: number | null;
+  /**
+   * The customer's audio or photo, or a photo or document the store sent
+   * (`…/attachments/:id`), kept 30 days for the team (ADR 0030):
+   * `path` under the API (`stores/:storeId/conversations/:id/media/:n`, the
+   * session's cookie), null while it is fetched (`problem` null) or when it
+   * isn't there for good (`problem`: too large, failed or not fetched in 15
+   * minutes, `expired` after the 30 days). An audio's `transcript` is `done`
+   * (in `text`), `pending` or `none` (no key, nothing understood, or gave
+   * up); null for photos.
+   */
+  media: {
+    /** A document only goes from the store (sent from Conversas, ADR 0030). */
+    kind: 'audio' | 'image' | 'document';
+    /** A document's file name; null otherwise. */
+    name: string | null;
+    path: string | null;
+    problem: 'too_large' | 'failed' | 'expired' | null;
+    transcript: 'done' | 'pending' | 'none' | null;
+  } | null;
+  /** Ours that didn't go (failed or skipped): why, in the team's words (retry with POST …/messages/:id/retry). */
+  error: string | null;
+  /** Ours: WhatsApp's ticks; null for the customer's. */
+  status: 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'skipped' | null;
+  at: string;
+};
+
+export type WhatsAppConversationCart = {
+  lines: { quantity: number; name: string; details: string[]; total: number }[];
+  total: number;
+  /** It can't be ordered as is (an item sold out since): why. */
+  problem: string | null;
+};
+
+export type WhatsAppConversationOrder = {
+  id: string;
+  number: number;
+  status: OrderStatus;
+  total: number;
+  createdAt: string;
+};
+
+/** The customer at the store, for the contact panel (orders not cancelled nor unpaid). */
+export type WhatsAppConversationCustomer = {
+  /** First message on WhatsApp. */
+  firstContactAt: string;
+  orders: number;
+  spent: number;
+  averageTicket: number | null;
+  firstOrderAt: string | null;
+  lastOrderAt: string | null;
+  /** What they order most. */
+  favorites: { name: string; quantity: number }[];
+};
+
+/**
+ * POST /stores/:storeId/conversations/:id/copilot: Pipo reads the
+ * conversation for the person answering (the store's assistant model).
+ */
+export type WhatsAppConversationCopilot = {
+  summary: string;
+  /** What the team could do now; null when nothing is pending. */
+  nextStep: string | null;
+  /** Up to 3 answers to send (the composer takes them to be edited). */
+  replies: string[];
+  /** The model's name. */
+  model: string;
+  generatedAt: string;
+  /** The last message it read. */
+  upTo: string | null;
+  /** Read before and nothing new since: it cost nothing. */
+  cached: boolean;
+};
+
+/** GET /stores/:storeId/conversations/:id */
+export type WhatsAppConversationDetail = WhatsAppConversationSummary & {
+  /** The whole phone ("(11) 91234-5678"): the staff calls or writes back. */
+  fullPhone: string;
+  /** Oldest first, the last 80. */
+  messages: WhatsAppConversationMessage[];
+  /** wa.me link to answer from the store's own WhatsApp. */
+  chatLink: string;
+  /** The bot is answering right now. */
+  typing: boolean;
+  /** The picture the bot sends as the menu. */
+  menuImageUrl: string;
+  /** How many pages the menu goes in now (null: not uploaded yet): the optimistic album's size. */
+  menuPageCount: number | null;
+  /** The order being built here; null when empty. */
+  cart: WhatsAppConversationCart | null;
+  /** The phone's latest orders at the store. */
+  orders: WhatsAppConversationOrder[];
+  customer: WhatsAppConversationCustomer;
+  /** Pipo can read the conversation (the store has an assistant model). */
+  copilot: boolean;
+};
+
+/** POST /stores/:storeId/conversations/:id/messages: a person answers (text, or the menu's card). */
+export type WhatsAppConversationReplyInput = { text: string } | { menu: true };

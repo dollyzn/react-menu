@@ -1,0 +1,370 @@
+import type { OpeningInterval } from '#helpers/opening_hours'
+import type { MediaContent } from '#models/whatsapp_message'
+import { brl } from '#helpers/money'
+import { buttonId, type PayChoice } from '#attendant/intents'
+
+/**
+ * What the attendant sends (ADR 0030), pure: texts and Graph's
+ * `interactive` objects. Limits are Meta's: a reply button's title has up to
+ * 20 characters, a link button's too, an interactive body up to 1024.
+ * Unit-tested in `tests/unit/whatsapp_attendant_rules.spec.ts`.
+ */
+
+export type Reply =
+  | { type: 'text'; body: string }
+  | { type: 'interactive'; interactive: Record<string, unknown> }
+  | MediaContent
+
+const BODY_MAX = 1024
+const TEXT_MAX = 4096
+
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+export const text = (body: string): Reply => ({ type: 'text', body: cut(body, TEXT_MAX) })
+
+/** The menu's picture on top of an interactive message (a media id uploaded to Meta). */
+const imageHeader = (mediaId: string | null | undefined) =>
+  mediaId ? { header: { type: 'image', image: { id: mediaId } } } : {}
+
+/** Up to three reply buttons under a text (and the menu's picture on top, when given). */
+export function buttons(
+  body: string,
+  choices: { id: string; title: string }[],
+  options: { imageId?: string | null } = {}
+): Reply {
+  return {
+    type: 'interactive',
+    interactive: {
+      type: 'button',
+      ...imageHeader(options.imageId),
+      body: { text: cut(body, BODY_MAX) },
+      action: {
+        buttons: choices.slice(0, 3).map((choice) => ({
+          type: 'reply',
+          reply: { id: choice.id, title: cut(choice.title, 20) },
+        })),
+      },
+    },
+  }
+}
+
+/** A text with one link button (and the menu's picture on top, when given). */
+export function linkButton(
+  body: string,
+  label: string,
+  url: string,
+  options: { imageId?: string | null } = {}
+): Reply {
+  return {
+    type: 'interactive',
+    interactive: {
+      type: 'cta_url',
+      ...imageHeader(options.imageId),
+      body: { text: cut(body, BODY_MAX) },
+      action: { name: 'cta_url', parameters: { display_text: cut(label, 20), url } },
+    },
+  }
+}
+
+/**
+ * The AI's answer with the quick replies it suggested (up to three); the
+ * customer's tap comes back as their words. A long answer goes as a text,
+ * and the replies under a short line.
+ */
+export function withQuickReplies(body: string, options: string[]): Reply[] {
+  const titles = [...new Set(options.map((option) => option.trim()).filter(Boolean))].slice(0, 3)
+  if (titles.length === 0) return [text(body)]
+  const choices = titles.map((title, index) => ({ id: buttonId.say(index), title }))
+  if (body.length <= BODY_MAX) return [buttons(body, choices)]
+  return [text(body), buttons('Como prefere seguir?', choices)]
+}
+
+export type StoreFacts = {
+  name: string
+  isOpen: boolean
+  /** "hoje às 18:00", "sábado às 10:00"; null when unknown. */
+  closesAt: string | null
+  opensAt: string | null
+  openingHours: OpeningInterval[] | null
+  address: string | null
+  menuUrl: string
+  /** Minutes a new order takes now. */
+  waitMinutes: number
+}
+
+const DAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado']
+
+/** "Segunda: 10:00–18:00" per day, days without hours as "fechado". */
+export function hoursLines(intervals: OpeningInterval[]) {
+  return DAYS.map((label, day) => {
+    const spans = intervals
+      .filter((interval) => interval.day === day)
+      .sort((a, b) => a.opens.localeCompare(b.opens))
+      .map((interval) => `${interval.opens}–${interval.closes}`)
+    return `${label}: ${spans.length ? spans.join(', ') : 'fechado'}`
+  })
+}
+
+/** "🟢 Abertos agora, até hoje às 18:00." / "🔴 Fechados agora. Abrimos sábado às 10:00." */
+export function openLine(store: StoreFacts) {
+  if (store.isOpen) {
+    return store.closesAt ? `🟢 Abertos agora, até ${store.closesAt}.` : '🟢 Abertos agora.'
+  }
+  return store.opensAt ? `🔴 Fechados agora. Abrimos ${store.opensAt}.` : '🔴 Fechados agora.'
+}
+
+/** "Pedidos ficam prontos em ~15 min." while open. */
+function waitLine(store: StoreFacts) {
+  if (!store.isOpen) return null
+  return store.waitMinutes > 0
+    ? `⏱️ Pedidos ficando prontos em ~${store.waitMinutes} min.`
+    : '⏱️ Pedidos saindo na hora.'
+}
+
+/**
+ * The first answer of a conversation (or to a greeting): who we are, open
+ * or not, and what to do next. With the menu's picture on top the first
+ * time, so the customer sees what there is without asking.
+ */
+export function welcome(
+  store: StoreFacts,
+  firstName: string | null,
+  ai: boolean,
+  options: { imageId?: string | null } = {}
+): Reply {
+  const hello = firstName ? `Olá, ${firstName}! 👋` : 'Olá! 👋'
+  const status = [openLine(store), waitLine(store)].filter(Boolean).join('\n')
+  if (ai) {
+    return buttons(
+      `${hello} Que bom te ver na *${store.name}*.\n${status}\n\nPosso montar seu pedido por aqui: é só me dizer o que vai querer, por texto ou áudio 🎤. A retirada é no balcão.`,
+      [
+        { id: buttonId.say(0), title: 'Fazer um pedido' },
+        { id: buttonId.orders(), title: 'Meu pedido' },
+        { id: buttonId.human(), title: 'Falar com a equipe' },
+      ],
+      options
+    )
+  }
+  return buttons(
+    `${hello} Que bom te ver na *${store.name}*.\n${status}\n\nComo posso ajudar?`,
+    [
+      { id: buttonId.menu(), title: 'Ver cardápio' },
+      { id: buttonId.orders(), title: 'Meu pedido' },
+      { id: buttonId.hours(), title: 'Horários' },
+    ],
+    options
+  )
+}
+
+/**
+ * The menu: its pages as photos (an album on WhatsApp, each the shape of a
+ * phone's screen), then the card with the link. Only the card when the
+ * pages couldn't be had.
+ */
+export function menuPages(store: StoreFacts, ai: boolean, pages: string[] | null): Reply[] {
+  const photos: Reply[] = (pages ?? []).map((mediaId, index) => ({
+    type: 'media',
+    kind: 'image',
+    mediaId,
+    mimeType: 'image/png',
+    filename: `cardapio-${index + 1}.png`,
+    caption: null,
+    menuPage: index + 1,
+  }))
+  return [...photos, menuCard(store, ai)]
+}
+
+/** The menu's card: its picture (when given), the prices of now and the link. */
+export function menuCard(
+  store: StoreFacts,
+  ai: boolean,
+  options: { imageId?: string | null } = {}
+): Reply {
+  const lines = [`📋 *Cardápio da ${store.name}*`, 'Itens e preços de agora.']
+  const ready = waitLine(store)
+  if (ready) lines.push(ready)
+  lines.push(
+    '',
+    ai
+      ? 'Me diga o que vai querer que eu monto o pedido por aqui, ou, se preferir, escolha pelo site:'
+      : 'Toque no botão para escolher e fazer o pedido pelo site:'
+  )
+  return linkButton(lines.join('\n'), 'Abrir cardápio', store.menuUrl, options)
+}
+
+export function hours(store: StoreFacts): Reply {
+  const lines = ['🕒 *Horários*', openLine(store)]
+  if (store.openingHours?.length) lines.push('', ...hoursLines(store.openingHours))
+  if (store.address) lines.push('', `📍 ${store.address}`)
+  lines.push('', 'Os pedidos são retirados no balcão.')
+  return text(lines.join('\n'))
+}
+
+export function wait(store: StoreFacts): Reply {
+  if (!store.isOpen) return text(openLine(store))
+  return text(
+    store.waitMinutes > 0
+      ? `⏱️ Agora um pedido fica pronto em cerca de *${store.waitMinutes} minutos*.`
+      : '⏱️ Agora os pedidos estão saindo na hora!'
+  )
+}
+
+export type OrderFacts = {
+  number: number
+  status: string
+  total: number
+  url: string
+  /** "fica pronto em cerca de 12 minutos" while in the kitchen. */
+  waitPhrase: string | null
+  /** Waiting for the customer to pay online. */
+  awaitingPayment: boolean
+}
+
+const STATUS: Record<string, string> = {
+  pending_payment: 'aguardando o pagamento',
+  received: 'na fila da cozinha',
+  preparing: 'sendo preparado',
+  ready: 'pronto para retirar! 🎉',
+  completed: 'retirado',
+  cancelled: 'cancelado',
+}
+
+/** The phone's latest order with its link, or none. */
+export function orderStatus(order: OrderFacts | null, store: StoreFacts, ai: boolean): Reply {
+  if (!order) {
+    return ai
+      ? buttons(
+          `Não encontrei pedidos deste número na *${store.name}* nos últimos dias. Quer fazer um agora? É só me dizer o que vai querer.`,
+          [
+            { id: buttonId.say(0), title: 'Fazer um pedido' },
+            { id: buttonId.menu(), title: 'Ver cardápio' },
+          ]
+        )
+      : linkButton(
+          `Não encontrei pedidos deste número na *${store.name}* nos últimos dias. Para pedir, use o cardápio:`,
+          'Abrir cardápio',
+          store.menuUrl
+        )
+  }
+  const lines = [`🧾 *Pedido #${order.number}*`, `Status: ${STATUS[order.status] ?? order.status}`]
+  if (order.waitPhrase && (order.status === 'received' || order.status === 'preparing')) {
+    lines.push(`Previsão: ${order.waitPhrase}.`)
+  }
+  lines.push(`Total: ${brl(order.total)}`)
+  if (order.awaitingPayment) lines.push('', 'Falta só o pagamento: toque no botão para pagar.')
+  return linkButton(
+    lines.join('\n'),
+    order.awaitingPayment ? 'Pagar pedido' : 'Acompanhar pedido',
+    order.url
+  )
+}
+
+export type SummaryLine = { quantity: number; name: string; details: string[]; total: number }
+
+export type CartSummary = {
+  lines: SummaryLine[]
+  subtotal: number
+  promotionSavings: number
+  total: number
+}
+
+/** The cart as the API priced it, with Confirmar / Alterar / Cancelar for this version. */
+/**
+ * The cart with its total and the confirm buttons. A long cart (many lines,
+ * notes) passes the interactive body's limit: the lines go as a text first,
+ * so the total is never cut off above "Confirmar pedido".
+ */
+export function cartSummary(summary: CartSummary, version: number): Reply[] {
+  const lines = summary.lines.map((line) => {
+    const details = line.details.length ? `\n   _${line.details.join(' · ')}_` : ''
+    return `• ${line.quantity}x ${line.name}: ${brl(line.total)}${details}`
+  })
+  const savings =
+    summary.promotionSavings > 0 ? `🏷️ Promoção: −${brl(summary.promotionSavings)}\n` : ''
+  const close = `${savings}💰 *Total: ${brl(summary.total)}*\n\nRetirada no balcão. Posso confirmar?`
+  const choices = [
+    { id: buttonId.confirm(version), title: 'Confirmar pedido' },
+    { id: buttonId.edit(version), title: 'Alterar' },
+    { id: buttonId.cancel(version), title: 'Cancelar' },
+  ]
+  const whole = `🧾 *Resumo do pedido*\n\n${lines.join('\n')}\n\n${close}`
+  if (whole.length <= BODY_MAX) return [buttons(whole, choices)]
+  return [text(`🧾 *Resumo do pedido*\n\n${lines.join('\n')}`), buttons(close, choices)]
+}
+
+const PAY_LABEL: Record<PayChoice, string> = {
+  pix: 'Pix',
+  card: 'Cartão',
+  counter: 'Pagar na retirada',
+}
+
+/** How to pay: the store's online methods (and the counter, when it takes it). */
+export function payChoice(methods: PayChoice[], version: number): Reply {
+  const online = methods.some((method) => method !== 'counter')
+  return buttons(
+    `💳 *Como prefere pagar?*${online ? '\nPix e cartão são pagos pelo link seguro do pedido.' : ''}`,
+    methods.map((method) => ({ id: buttonId.pay(method, version), title: PAY_LABEL[method] }))
+  )
+}
+
+export function orderPlaced(order: OrderFacts, method: PayChoice): Reply {
+  const head = `✅ *Pedido #${order.number} feito!*\nTotal: ${brl(order.total)}`
+  if (order.awaitingPayment) {
+    const how = method === 'pix' ? 'o Pix' : 'o cartão'
+    return linkButton(
+      `${head}\n\nToque no botão para pagar com ${how}. Assim que o pagamento for confirmado, o pedido vai para a cozinha. 👨‍🍳`,
+      'Pagar pedido',
+      order.url
+    )
+  }
+  const when = order.waitPhrase ? `\nPrevisão: ${order.waitPhrase}.` : ''
+  return linkButton(
+    `${head}${when}\n\nO pagamento é na retirada, no balcão. Te aviso por aqui quando estiver pronto. 🙌`,
+    'Acompanhar pedido',
+    order.url
+  )
+}
+
+export const replies = {
+  emptyCart: () =>
+    text('Seu pedido ainda está vazio. Me diga o que vai querer que eu monto para você. 😉'),
+  cartCleared: () =>
+    text('Pronto, cancelei esse pedido. Quando quiser começar de novo, é só me chamar. 😉'),
+  editCart: (ai: boolean, menuUrl: string) =>
+    ai
+      ? text('Claro! O que você quer mudar? Pode tirar, trocar ou acrescentar itens.')
+      : linkButton('Para mudar o pedido, use o cardápio:', 'Abrir cardápio', menuUrl),
+  staleButton: () =>
+    text(
+      'Esse botão é de uma versão anterior do pedido. Confira o resumo mais recente, logo acima. 👆'
+    ),
+  handoff: (storeName: string) =>
+    text(
+      `Certo! Já chamei alguém da equipe da *${storeName}* para continuar com você por aqui. Pode deixar sua mensagem que já te respondem. 🙂`
+    ),
+  audioUnavailable: () =>
+    text('Ainda não consigo ouvir áudios por aqui. 🙏 Pode me escrever o que precisa?'),
+  audioTooLong: () =>
+    text('Esse áudio ficou um pouco longo para mim. 🙏 Pode resumir ou escrever?'),
+  audioNotUnderstood: () =>
+    text('Não consegui entender o áudio. 🙏 Pode mandar de novo ou escrever?'),
+  unsupported: () => text('Por aqui eu entendo textos e áudios. 🙂 Me conta o que você precisa?'),
+  busy: (menuUrl: string) =>
+    linkButton(
+      'Estou com muitas conversas agora. 🙏 Você pode pedir direto pelo cardápio, ou escrever "atendente" para falar com a equipe.',
+      'Abrir cardápio',
+      menuUrl
+    ),
+  failed: (menuUrl: string) =>
+    linkButton(
+      'Tive um probleminha aqui. 🙏 Você pode pedir direto pelo cardápio, ou escrever "atendente" para falar com a equipe.',
+      'Abrir cardápio',
+      menuUrl
+    ),
+  closed: (store: StoreFacts) =>
+    linkButton(
+      `A *${store.name}* não está recebendo pedidos por aqui agora.${store.opensAt ? ` Abrimos ${store.opensAt}.` : ''}`,
+      'Abrir cardápio',
+      store.menuUrl
+    ),
+}

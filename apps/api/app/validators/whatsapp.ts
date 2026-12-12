@@ -27,6 +27,10 @@ export const whatsappSettingsValidator = vine.create(
   vine.object({
     notifyOrders: vine.boolean().optional(),
     customerLogin: vine.boolean().optional(),
+    /** The attendant (ADR 0030): on, with the AI, and which of the store's models (null: its default). */
+    attendantEnabled: vine.boolean().optional(),
+    attendantAi: vine.boolean().optional(),
+    attendantModel: vine.string().trim().maxLength(200).nullable().optional(),
     /** Per order notice: on or off (received, preparing, ready, completed, cancelled). */
     notices: vine
       .object({
@@ -37,5 +41,48 @@ export const whatsappSettingsValidator = vine.create(
         cancelled: vine.boolean().optional(),
       })
       .optional(),
+  })
+)
+
+/** GET /stores/:id/conversations: `?human=1` lists only those a person has now. */
+export const conversationListValidator = vine.create(
+  vine.object({
+    /** Legacy `?human=1`: the same as `filter=human`. */
+    human: vine.boolean().optional(),
+    filter: vine.enum(['all', 'human', 'unread'] as const).optional(),
+    search: vine.string().trim().maxLength(80).optional(),
+  })
+)
+
+/** A person answers in a conversation: a text, or the menu's card. */
+export const conversationReplyValidator = vine.create(
+  vine.object({
+    text: vine.string().trim().minLength(1).maxLength(4000).optional().requiredIfMissing('menu'),
+    menu: vine.boolean().optional(),
+  })
+)
+
+/** POST /conversations/:id/copilot: `refresh` reads it again even with nothing new. */
+export const conversationCopilotValidator = vine.create(
+  vine.object({ refresh: vine.boolean().optional() })
+)
+
+/** GET /conversations/:id/media/:messageId */
+export const conversationMediaValidator = vine.create(
+  vine.object({ messageId: vine.number().withoutDecimals().positive() })
+)
+
+/**
+ * POST /conversations/:id/attachments: a photo (JPEG/PNG, 5 MB) or a
+ * document (10 MB) with an optional caption; the service checks the size
+ * by kind and takes the type from the extension.
+ */
+export const conversationAttachmentValidator = vine.create(
+  vine.object({
+    file: vine.file({
+      size: '10mb',
+      extnames: ['jpg', 'jpeg', 'png', 'pdf', 'txt', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'],
+    }),
+    caption: vine.string().trim().maxLength(1024).optional(),
   })
 )

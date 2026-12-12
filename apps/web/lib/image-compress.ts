@@ -19,6 +19,8 @@ export async function compressImage(
     maxSide?: number;
     /** Center crop to a square first (profile photos). */
     square?: boolean;
+    /** JPEG only (WhatsApp sends WebP as a sticker, not a photo). */
+    jpeg?: boolean;
   } = {}
 ): Promise<Blob> {
   if (!file.type.startsWith("image/")) throw new ImageCompressError("Escolha um arquivo de imagem (JPG, PNG ou WebP).");
@@ -59,7 +61,7 @@ export async function compressImage(
   const encode = (type: string) =>
     new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, QUALITY));
   // Browsers that can't encode WebP silently return PNG: fall back to JPEG then.
-  const webp = await encode("image/webp");
+  const webp = options.jpeg ? null : await encode("image/webp");
   const blob = webp?.type === "image/webp" ? webp : await encode("image/jpeg");
   if (!blob) throw new ImageCompressError("Seu navegador não conseguiu processar a imagem.");
   return blob;
