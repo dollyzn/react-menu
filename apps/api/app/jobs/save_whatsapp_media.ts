@@ -37,11 +37,12 @@ export default class SaveWhatsAppMedia extends AppJob<Payload> {
     if (!row) return
     try {
       await this.media.bytesOf(row)
+      if (row.type === 'audio' && row.text === null) await this.attendant.hearForTeam(row)
     } catch (error) {
-      if (error instanceof MediaTooLargeError) return
-      throw error
+      if (!(error instanceof MediaTooLargeError)) throw error
     }
-    if (row.type === 'audio' && !row.text) await this.attendant.hearForTeam(row)
+    // Persisted: the panels read it again (rule 4).
+    await this.attendant.mediaChanged(row)
   }
 
   /** A customer's media is nice to have, not worth an e-mail to the admins. */
@@ -52,6 +53,8 @@ export default class SaveWhatsAppMedia extends AppJob<Payload> {
       .where('id', this.payload.inboundId)
       .whereNull('mediaProblem')
       .update({ mediaProblem: 'failed' })
+    const row = await WhatsAppInboundMessage.find(this.payload.inboundId)
+    if (row) await this.attendant.mediaChanged(row)
     await super.failed(error)
   }
 }

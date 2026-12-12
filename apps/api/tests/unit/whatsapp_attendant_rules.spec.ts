@@ -1,4 +1,5 @@
-import { cleanCopilot, copilotPrompt, copilotTranscript } from '#attendant/copilot'
+import { cleanCopilot, copilotKey, copilotPrompt, copilotTranscript } from '#attendant/copilot'
+import { mediaState } from '#attendant/media_state'
 import { test } from '@japa/runner'
 import { addLine, CartError, orderLines, removeLine, unitsIn } from '#attendant/cart'
 import { asksForPerson, buttonId, parseButton, ruleIntent } from '#attendant/intents'
@@ -288,5 +289,90 @@ test.group('WhatsApp copilot (pure)', () => {
       replies: ['Claro!', 'Outra', 'Mais uma'],
     })
     assert.deepEqual(cleanCopilot({}), { summary: '', nextStep: null, replies: [] })
+  })
+
+  test('photos and audios without words are named for the model; the key follows the transcript', ({
+    assert,
+  }) => {
+    const base = {
+      author: null,
+      text: '',
+      audio: false,
+      tapped: false,
+      buttons: [],
+      link: null,
+      menuImage: false,
+      status: null,
+      at: '2026-12-11T12:00:00.000Z',
+    }
+    const audio = (transcript: 'pending' | 'none') => ({
+      ...base,
+      id: 'in-2',
+      from: 'customer' as const,
+      audio: true,
+      media: { kind: 'audio' as const, path: null, problem: null, transcript },
+    })
+    const photo = {
+      ...base,
+      id: 'in-1',
+      from: 'customer' as const,
+      media: { kind: 'image' as const, path: null, problem: null, transcript: null },
+    }
+    assert.equal(
+      copilotTranscript([photo, audio('pending')]),
+      'Cliente: [enviou uma foto]\nCliente: [enviou um áudio, ainda sendo transcrito]'
+    )
+    assert.equal(copilotTranscript([audio('none')]), 'Cliente: [enviou um áudio sem transcrição]')
+    // The same last message with its transcript now: another reading.
+    assert.notEqual(
+      copilotKey(copilotTranscript([audio('pending')])),
+      copilotKey(copilotTranscript([{ ...audio('pending'), text: 'já saiu?' }]))
+    )
+  })
+})
+
+test.group('WhatsApp media states (pure)', () => {
+  const input = {
+    kind: 'audio' as const,
+    kept: false,
+    problem: null,
+    text: null,
+    ageMinutes: 1,
+    retentionDays: 30,
+    canHear: true,
+  }
+
+  test('a file on its way, kept, refused or given up', ({ assert }) => {
+    assert.deepEqual(mediaState(input), { problem: null, transcript: 'pending' })
+    assert.deepEqual(mediaState({ ...input, kept: true, text: 'oi' }), {
+      problem: null,
+      transcript: 'done',
+    })
+    assert.deepEqual(mediaState({ ...input, problem: 'too_large' }), {
+      problem: 'too_large',
+      transcript: 'none',
+    })
+    // Never fetched (no turn read it, Meta failed): not a spinner forever.
+    assert.deepEqual(mediaState({ ...input, ageMinutes: 20 }), {
+      problem: 'failed',
+      transcript: 'none',
+    })
+    // Pruned after the retention.
+    assert.deepEqual(mediaState({ ...input, kind: 'image', ageMinutes: 31 * 24 * 60 }), {
+      problem: 'expired',
+      transcript: null,
+    })
+  })
+
+  test('a transcript that will never come says so', ({ assert }) => {
+    // No key, nothing understood, or the job gave up after keeping the file.
+    assert.equal(mediaState({ ...input, kept: true, canHear: false }).transcript, 'none')
+    assert.equal(mediaState({ ...input, kept: true, text: '' }).transcript, 'none')
+    assert.deepEqual(mediaState({ ...input, kept: true, problem: 'failed' }), {
+      problem: null,
+      transcript: 'none',
+    })
+    assert.equal(mediaState({ ...input, kept: true, ageMinutes: 16 }).transcript, 'none')
+    assert.equal(mediaState({ ...input, kept: true }).transcript, 'pending')
   })
 })

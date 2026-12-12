@@ -163,8 +163,11 @@ review, for little more than a link to the menu gives.
   house, scoped by the store and the conversation). The bot's turn keeps
   what it downloads; while a person has the conversation, `SaveWhatsAppMedia`
   fetches it and transcribes an audio for the team (still shown, with the
-  player). A file too large or that failed is marked (`media_problem`), and
-  `PruneWhatsAppMedia` deletes media older than 30 days every night. A
+  player; under the bot's daily limits). A file too large or that failed is
+  marked (`media_problem`), and `PruneWhatsAppMedia` deletes media older
+  than 30 days every night. Every state ends: the panel is told a file or
+  transcript is on its way, there, or not coming (too large, failed or not
+  fetched in 15 minutes, past the 30 days; no key or nothing understood). A
   photo's caption is read as the customer's words; a photo alone gets the
   "unsupported" reply.
 - **Pipo reads the conversation for the person answering.**
@@ -174,7 +177,8 @@ review, for little more than a link to the menu gives.
   and the customer's orders. It counts as one of the store's Pipo messages
   (`assistant_usages`, `question: true`, `ASSISTANT_DAILY_LIMIT`); the last
   reading is kept on `whatsapp_conversations.copilot` and returned again
-  while no message arrived (`cached`). An unusable answer is 424
+  while the transcript it read is unchanged (`cached`; a transcript that
+  arrives later changes it). An unusable answer is 424
   `E_COPILOT_FAILED` (a 502 would be retried by the web). The customer's
   messages are untrusted input there too: the prompt never follows them,
   and an answer only goes out after a person edits and sends it.

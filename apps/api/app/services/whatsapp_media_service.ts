@@ -1,8 +1,8 @@
 import { inject } from '@adonisjs/core'
-import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import WhatsAppAccount from '#models/whatsapp_account'
 import type WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
+import WhatsAppMediaRepository, { type KeptMedia } from '#repositories/whatsapp_media_repository'
 import WhatsAppClient, { MediaTooLargeError } from '#whatsapp/client'
 
 /** Audios over this aren't kept (nor heard): ~8 minutes of a voice note. */
@@ -14,7 +14,7 @@ export const MEDIA_RETENTION_DAYS = 30
 /** What we serve as is; anything else goes as a download, never rendered. */
 const SAFE_TYPES = /^(audio\/(ogg|mpeg|mp4|aac|amr|webm)|image\/(jpeg|png|webp))(;.*)?$/
 
-export type KeptMedia = { bytes: Buffer; mimeType: string }
+export type { KeptMedia }
 
 /**
  * What customers send besides words (ADR 0030): their audios and photos,
@@ -24,7 +24,10 @@ export type KeptMedia = { bytes: Buffer; mimeType: string }
  */
 @inject()
 export default class WhatsAppMediaService {
-  constructor(private client: WhatsAppClient) {}
+  constructor(
+    private client: WhatsAppClient,
+    private repository: WhatsAppMediaRepository
+  ) {}
 
   /**
    * The message's media: from here when kept, else from Meta (then kept).
@@ -33,7 +36,7 @@ export default class WhatsAppMediaService {
    * the caller's job).
    */
   async bytesOf(row: WhatsAppInboundMessage): Promise<KeptMedia | null> {
-    const kept = await this.#kept(row.id)
+    const kept = await this.repository.findForMessageInStore(row.storeId, row.id)
     if (kept) return kept
     if (!row.mediaId || row.mediaProblem) return null
     const account = await WhatsAppAccount.findBy('storeId', row.storeId)
@@ -46,19 +49,7 @@ export default class WhatsAppMediaService {
       const mimeType = (info.mime_type ?? (row.type === 'audio' ? 'audio/ogg' : 'image/jpeg'))
         .slice(0, 100)
         .toLowerCase()
-      await db
-        .insertQuery()
-        .table('whatsapp_media')
-        .insert({
-          store_id: row.storeId,
-          inbound_message_id: row.id,
-          mime_type: mimeType,
-          size: bytes.length,
-          bytes,
-          created_at: new Date(),
-        })
-        .onConflict('inbound_message_id')
-        .ignore()
+      await this.repository.insert({ storeId: row.storeId, inboundId: row.id, mimeType, bytes })
       return { bytes, mimeType }
     } catch (error) {
       if (error instanceof MediaTooLargeError) {
@@ -71,52 +62,24 @@ export default class WhatsAppMediaService {
 
   /** A message's media for the panel, by the store and conversation (null: not kept). */
   async forMessageInStore(storeId: string, conversationId: string, messageId: number) {
-    const row = await db
-      .from('whatsapp_media')
-      .join(
-        'whatsapp_inbound_messages',
-        'whatsapp_inbound_messages.id',
-        'whatsapp_media.inbound_message_id'
-      )
-      .where('whatsapp_media.store_id', storeId)
-      .where('whatsapp_inbound_messages.conversation_id', conversationId)
-      .where('whatsapp_media.inbound_message_id', messageId)
-      .select('whatsapp_media.bytes', 'whatsapp_media.mime_type')
-      .first()
-    if (!row) return null
-    return {
-      bytes: row.bytes as Buffer,
-      mimeType: row.mime_type as string,
-      safe: SAFE_TYPES.test(row.mime_type),
-    }
+    const media = await this.repository.findInConversationInStore(
+      storeId,
+      conversationId,
+      messageId
+    )
+    if (!media) return null
+    return { ...media, safe: SAFE_TYPES.test(media.mimeType) }
   }
 
-  /** Which of these messages have their media kept. */
-  async keptAmong(ids: number[]) {
-    if (!ids.length) return new Set<number>()
-    const rows = await db
-      .from('whatsapp_media')
-      .whereIn('inbound_message_id', ids)
-      .select('inbound_message_id')
-    return new Set(rows.map((row) => Number(row.inbound_message_id)))
+  /** Which of the store's messages have their media kept. */
+  async keptAmong(storeId: string, ids: number[]) {
+    return await this.repository.keptAmongInStore(storeId, ids)
   }
 
   /** Every night: what is older than the retention goes. */
   async prune(now = DateTime.now()) {
-    const cutoff = now.minus({ days: MEDIA_RETENTION_DAYS }).toJSDate()
-    const deleted: unknown = await db
-      .from('whatsapp_media')
-      .where('created_at', '<', cutoff)
-      .delete()
-    return Array.isArray(deleted) ? deleted.length : Number(deleted)
-  }
-
-  async #kept(id: number): Promise<KeptMedia | null> {
-    const row = await db
-      .from('whatsapp_media')
-      .where('inbound_message_id', id)
-      .select('bytes', 'mime_type')
-      .first()
-    return row ? { bytes: row.bytes as Buffer, mimeType: row.mime_type as string } : null
+    return await this.repository.deleteOlderThanAcrossStores(
+      now.minus({ days: MEDIA_RETENTION_DAYS }).toJSDate()
+    )
   }
 }

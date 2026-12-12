@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type {
   WhatsAppConversationCopilot,
   WhatsAppConversationMessage,
@@ -13,8 +14,19 @@ import type {
 /** Marks the request for the development model (`#assistant/fake_model`). */
 export const COPILOT_MARKER = '[copiloto do WhatsApp]'
 
-/** Kept on the conversation: the reading and the last message it saw. */
-export type CopilotCache = { upTo: string; result: Omit<WhatsAppConversationCopilot, 'cached'> }
+/**
+ * Kept on the conversation: the reading, the last message it saw and the
+ * key of the transcript it read (`copilotKey`; older rows have none).
+ */
+export type CopilotCache = {
+  upTo: string
+  key?: string
+  result: Omit<WhatsAppConversationCopilot, 'cached'>
+}
+
+/** The same transcript, the same reading: a transcript that came later changes it. */
+export const copilotKey = (transcript: string) =>
+  createHash('sha256').update(transcript).digest('base64url').slice(0, 22)
 
 export type CopilotFacts = {
   storeName: string
@@ -43,6 +55,14 @@ Contexto agora:
 
 const WHO = { customer: 'Cliente', bot: 'Atendimento automático', staff: 'Equipe' } as const
 
+/** An audio as the model reads it: its words, or why there are none. */
+function audioNote(message: WhatsAppConversationMessage) {
+  if (message.text) return '(áudio transcrito)'
+  return message.media?.transcript === 'pending'
+    ? '[enviou um áudio, ainda sendo transcrito]'
+    : '[enviou um áudio sem transcrição]'
+}
+
 /** The last messages as the model reads them, oldest first. */
 export function copilotTranscript(messages: WhatsAppConversationMessage[], limit = 30) {
   return messages
@@ -53,8 +73,9 @@ export function copilotTranscript(messages: WhatsAppConversationMessage[], limit
           ? `Equipe (${message.author})`
           : WHO[message.from]
       const what = [
-        message.audio ? '(áudio transcrito)' : '',
+        message.audio ? audioNote(message) : '',
         message.tapped ? '(tocou no botão)' : '',
+        message.media?.kind === 'image' ? '[enviou uma foto]' : '',
         message.text ?? '',
         message.menuImage ? '[enviou a imagem do cardápio]' : '',
         message.buttons.length ? `[botões: ${message.buttons.join(' | ')}]` : '',

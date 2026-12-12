@@ -235,9 +235,20 @@ export default class WhatsAppAttendantService {
     if (row) changedConversation(conversation)
     if (conversation.humanNow()) {
       // No turn will read it: its audio or photo is kept (and heard) for the team.
-      if (row && inbound.mediaId) {
-        const { default: SaveWhatsAppMedia } = await import('#jobs/save_whatsapp_media')
-        await SaveWhatsAppMedia.forMessage(Number(row.id ?? row))
+      // Also when Meta delivers it again (the first dispatch may have failed; deduplicated).
+      if (inbound.mediaId) {
+        const again = row
+          ? null
+          : await db
+              .from('whatsapp_inbound_messages')
+              .where('wamid', message.id)
+              .select('id')
+              .first()
+        const id = row ? Number(row.id ?? row) : again?.id
+        if (id) {
+          const { default: SaveWhatsAppMedia } = await import('#jobs/save_whatsapp_media')
+          await SaveWhatsAppMedia.forMessage(Number(id))
+        }
       }
       return null
     }
@@ -351,6 +362,7 @@ export default class WhatsAppAttendantService {
       !conversation.windowOpen()
     ) {
       await markAll(InboundStatus.IGNORED)
+      await this.#keepLater(pending)
       return
     }
     const store = await Store.findOrFail(conversation.storeId)
@@ -493,6 +505,8 @@ export default class WhatsAppAttendantService {
     } catch (error) {
       if (error instanceof MediaTooLargeError) return replies.audioTooLong()
       logger.warn({ err: error, storeId: store.id }, 'WhatsApp attendant: audio not transcribed')
+      // The job tries again for the team (keeps it, hears it, retries Meta).
+      await this.#keepLater([row])
       return replies.audioNotUnderstood()
     }
   }
@@ -503,7 +517,7 @@ export default class WhatsAppAttendantService {
    * or no audio; '' when nothing was understood.
    */
   async #hear(store: Store, conversationId: string, row: WhatsAppInboundMessage) {
-    if (row.text) return row.text
+    if (row.text !== null) return row.text
     const audio = await this.media.bytesOf(row)
     if (!audio || !this.transcriber.providerFor(store)) return null
     const heard = await this.transcriber.transcribe(
@@ -523,7 +537,7 @@ export default class WhatsAppAttendantService {
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
     })
-    if (!heard.text) return ''
+    // '' records that nothing was understood: the panel stops waiting for it.
     row.text = heard.text.slice(0, 2000)
     await row.save()
     return row.text
@@ -536,16 +550,49 @@ export default class WhatsAppAttendantService {
   async hearForTeam(row: WhatsAppInboundMessage) {
     const store = await Store.find(row.storeId)
     if (!store) return
+    // Paid per audio: the same daily limits as the bot's turns.
+    const used = await this.transcriptionsToday(store.id, row.conversationId)
+    if (used.store >= this.dailyLimit() || used.phone >= PHONE_DAILY_LIMIT) {
+      row.text = ''
+      await row.save()
+      return
+    }
     const heard = await this.#hear(store, row.conversationId, row)
     if (!heard) return
+    // The preview reads it, unless something newer came since (one conditional update).
+    await WhatsAppConversation.query()
+      .where('id', row.conversationId)
+      .where('lastFrom', 'customer')
+      .where('lastText', '🎤 Áudio')
+      .update({ lastText: `🎤 ${heard}`.slice(0, 300) })
+  }
+
+  /** A customer's media changed (kept, heard or given up): the panels read the conversation again. */
+  async mediaChanged(row: WhatsAppInboundMessage) {
     const conversation = await WhatsAppConversation.find(row.conversationId)
-    if (!conversation) return
-    // The preview reads it, unless something newer came since.
-    if (conversation.lastFrom === 'customer' && conversation.lastText === '🎤 Áudio') {
-      conversation.lastText = `🎤 ${heard}`.slice(0, 300)
-      await conversation.save()
+    if (conversation) changedConversation(conversation)
+  }
+
+  /** Audios heard today: the store's and the phone's. */
+  async transcriptionsToday(storeId: string, conversationId: string) {
+    const since = DateTime.now().setZone(BUSINESS_TIMEZONE).startOf('day').toJSDate()
+    const [row] = await db
+      .from('whatsapp_bot_usages')
+      .where({ store_id: storeId, kind: 'transcription' })
+      .where('created_at', '>=', since)
+      .select(
+        db.raw('count(*)::int as store'),
+        db.raw('count(*) filter (where conversation_id = ?)::int as phone', [conversationId])
+      )
+    return { store: Number(row?.store ?? 0), phone: Number(row?.phone ?? 0) }
+  }
+
+  /** Media that no turn reads (a person took over, or it failed in the turn): the job keeps it. */
+  async #keepLater(rows: WhatsAppInboundMessage[]) {
+    const { default: SaveWhatsAppMedia } = await import('#jobs/save_whatsapp_media')
+    for (const row of rows) {
+      if (row.mediaId && !row.mediaProblem) await SaveWhatsAppMedia.forMessage(row.id)
     }
-    changedConversation(conversation)
   }
 
   /** Best effort: a customer's photo or audio kept for the team. */
@@ -555,6 +602,7 @@ export default class WhatsAppAttendantService {
     } catch (error) {
       if (!(error instanceof MediaTooLargeError)) {
         logger.warn({ err: error, storeId: row.storeId }, 'WhatsApp: media not kept')
+        await this.#keepLater([row])
       }
     }
   }

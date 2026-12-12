@@ -28,8 +28,18 @@ function Ticks({ status }: { status: WhatsAppConversationMessage["status"] }) {
 const WHO = { customer: "Cliente", bot: "Atendimento automático", staff: "Equipe" } as const;
 
 const MISSING = {
-  audio: { too_large: "Áudio longo demais para guardar", failed: "Não consegui baixar o áudio", waiting: "Baixando o áudio…" },
-  image: { too_large: "Foto grande demais para guardar", failed: "Não consegui baixar a foto", waiting: "Baixando a foto…" },
+  audio: {
+    too_large: "Áudio longo demais para guardar",
+    failed: "Não consegui baixar o áudio",
+    expired: "Áudio de mais de 30 dias: não fica mais guardado",
+    waiting: "Baixando o áudio…",
+  },
+  image: {
+    too_large: "Foto grande demais para guardar",
+    failed: "Não consegui baixar a foto",
+    expired: "Foto de mais de 30 dias: não fica mais guardada",
+    waiting: "Baixando a foto…",
+  },
 } as const;
 
 /** A photo that opens whole on a click. */
@@ -136,7 +146,7 @@ export function MessageBubble({
           {message.audio && (
             <span className="flex items-center gap-1 text-xs font-medium text-black/50 dark:text-white/60">
               <Mic className="size-3.5" aria-hidden />
-              {message.text ? "Transcrição" : media?.problem ? "Sem transcrição" : "Transcrevendo…"}
+              {message.text ? "Transcrição" : media?.transcript === "pending" ? "Transcrevendo…" : "Sem transcrição"}
             </span>
           )}
           {message.tapped && (

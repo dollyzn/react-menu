@@ -245,10 +245,18 @@ export type WhatsAppConversationMessage = {
   /**
    * The customer's audio or photo, kept 30 days for the team (ADR 0030):
    * `path` under the API (`stores/:storeId/conversations/:id/media/:n`, the
-   * session's cookie), null while it is fetched or when it couldn't be kept
-   * (`problem`) or was pruned.
+   * session's cookie), null while it is fetched (`problem` null) or when it
+   * isn't there for good (`problem`: too large, failed or not fetched in 15
+   * minutes, `expired` after the 30 days). An audio's `transcript` is `done`
+   * (in `text`), `pending` or `none` (no key, nothing understood, or gave
+   * up); null for photos.
    */
-  media: { kind: 'audio' | 'image'; path: string | null; problem: 'too_large' | 'failed' | null } | null;
+  media: {
+    kind: 'audio' | 'image';
+    path: string | null;
+    problem: 'too_large' | 'failed' | 'expired' | null;
+    transcript: 'done' | 'pending' | 'none' | null;
+  } | null;
   /** Ours: WhatsApp's ticks; null for the customer's. */
   status: 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'skipped' | null;
   at: string;

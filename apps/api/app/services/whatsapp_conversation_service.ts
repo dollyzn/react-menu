@@ -38,10 +38,17 @@ import { usageCost } from '#assistant/pricing'
 import { CartError, unitsIn } from '#attendant/cart'
 import { menuCard, type Reply } from '#attendant/replies'
 import Transcriber from '#attendant/transcriber'
-import { cleanCopilot, copilotPrompt, copilotTranscript } from '#attendant/copilot'
+import {
+  cleanCopilot,
+  type CopilotCache,
+  copilotKey,
+  copilotPrompt,
+  copilotTranscript,
+} from '#attendant/copilot'
+import { mediaState } from '#attendant/media_state'
 import { tokensOf } from '#assistant/messages'
 import AssistantUsage from '#models/assistant_usage'
-import WhatsAppMediaService from '#services/whatsapp_media_service'
+import WhatsAppMediaService, { MEDIA_RETENTION_DAYS } from '#services/whatsapp_media_service'
 
 /** What one of our replies showed: its text, buttons, link and the menu's picture. */
 export function replyParts(content: MessageContent | null) {
@@ -74,18 +81,29 @@ export function replyParts(content: MessageContent | null) {
 
 function inboundMessage(
   row: WhatsAppInboundMessage,
-  kept: Set<number>
+  kept: Set<number>,
+  canHear: boolean,
+  now: DateTime
 ): WhatsAppConversationMessage {
-  const media =
-    row.type === 'audio' || row.type === 'image'
-      ? {
-          kind: row.type,
-          path: kept.has(row.id)
-            ? `stores/${row.storeId}/conversations/${row.conversationId}/media/${row.id}`
-            : null,
-          problem: row.mediaProblem,
-        }
-      : null
+  let media: WhatsAppConversationMessage['media'] = null
+  if (row.type === 'audio' || row.type === 'image') {
+    const has = kept.has(row.id)
+    media = {
+      kind: row.type,
+      path: has
+        ? `stores/${row.storeId}/conversations/${row.conversationId}/media/${row.id}`
+        : null,
+      ...mediaState({
+        kind: row.type,
+        kept: has,
+        problem: row.mediaProblem,
+        text: row.text,
+        ageMinutes: now.diff(row.createdAt, 'minutes').minutes,
+        retentionDays: MEDIA_RETENTION_DAYS,
+        canHear,
+      }),
+    }
+  }
   return {
     id: `in-${row.id}`,
     from: 'customer',
@@ -166,10 +184,13 @@ export default class WhatsAppConversationService {
     const conversation = await this.conversations.findInStore(store.id, id)
     const { inbound, outbound } = await this.conversations.messagesInStore(store.id, conversation)
     const kept = await this.media.keptAmong(
+      store.id,
       inbound.filter((row) => row.mediaId).map((row) => row.id)
     )
+    const canHear = Boolean(this.transcriber.providerFor(store))
+    const now = DateTime.now()
     const messages = [
-      ...inbound.map((row) => inboundMessage(row, kept)),
+      ...inbound.map((row) => inboundMessage(row, kept, canHear, now)),
       ...outbound.map(outboundMessage),
     ]
       .sort((a, b) => a.at.localeCompare(b.at))
@@ -239,7 +260,10 @@ export default class WhatsAppConversationService {
     if (!upTo) {
       throw new AppException('Ainda não há mensagens para ler.', 422, 'E_COPILOT_EMPTY')
     }
-    if (!input.refresh && conversation.copilot?.upTo === upTo) {
+    // The same messages read the same (a transcript that came later reads anew).
+    const transcript = copilotTranscript(detail.messages)
+    const key = copilotKey(transcript)
+    if (!input.refresh && conversation.copilot?.key === key) {
       return { ...conversation.copilot.result, cached: true }
     }
     const resolved = this.models.resolve(store)
@@ -285,7 +309,7 @@ export default class WhatsAppConversationService {
       result = await generateText({
         model: resolved.model,
         system,
-        prompt: copilotTranscript(detail.messages),
+        prompt: transcript,
         output: Output.object({
           // No length limits in the schema (not every provider takes them): trimmed after.
           schema: z.object({
@@ -343,7 +367,7 @@ export default class WhatsAppConversationService {
     // Only this column: the turn may be saving the conversation meanwhile.
     await WhatsAppConversation.query()
       .where('id', conversation.id)
-      .update({ copilot: JSON.stringify({ upTo, result: out }) })
+      .update({ copilot: JSON.stringify({ upTo, key, result: out } satisfies CopilotCache) })
     return { ...out, cached: false }
   }
 

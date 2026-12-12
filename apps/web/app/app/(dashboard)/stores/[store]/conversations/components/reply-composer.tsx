@@ -39,9 +39,12 @@ export function ReplyComposer({
   const author = useAppSelector((state) => state.auth.user?.name ?? "Você");
   const field = useRef<HTMLTextAreaElement>(null);
 
+  // Only a change while it is on screen: a signal from another conversation doesn't grab the focus.
+  const seenSignal = useRef(focusSignal);
   useEffect(() => {
     const element = field.current;
-    if (!focusSignal || !element) return;
+    if (focusSignal === seenSignal.current || !element) return;
+    seenSignal.current = focusSignal;
     element.focus();
     element.setSelectionRange(element.value.length, element.value.length);
   }, [focusSignal]);

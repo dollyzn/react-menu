@@ -21,7 +21,7 @@ import { MenuImageSource } from '#services/whatsapp_menu_image_service'
 import { say } from '#assistant/scripted_model'
 import { createMenuStore, createStaff, linkUser } from '#tests/helpers/fixtures'
 import { emptyDatabase } from '#tests/helpers/database'
-import { fakeQueue, runJob } from '#tests/helpers/queue'
+import { failJob, fakeQueue, runJob } from '#tests/helpers/queue'
 import { connectStore, useFakeGraph, webhookBody } from '#tests/helpers/fake_whatsapp'
 import { testModel } from '#tests/helpers/assistant'
 
@@ -534,6 +534,8 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(image.text, 'que horas vocês abrem?')
     const voice = messages.find((message) => message.media?.kind === 'audio')
     assert.equal(voice.text, 'é o pedido 12, já saiu?')
+    assert.deepInclude(voice.media, { problem: null, transcript: 'done' })
+    assert.deepInclude(image.media, { problem: null, transcript: null })
     assert.equal(detail.body().data.lastText, '🎤 é o pedido 12, já saiu?')
     // No sales yet: the contact panel's numbers start at zero.
     assert.deepInclude(detail.body().data.customer, { orders: 0, spent: 0, averageTicket: null })
@@ -563,6 +565,43 @@ test.group('WhatsApp attendant', (group) => {
     // Kept 30 days.
     const media = await app.container.make(WhatsAppMediaService)
     assert.equal(await media.prune(DateTime.now().plus({ days: 31 })), 2)
+  })
+
+  test('media: a photo whose turn a person took over is still kept, and a job that gives up says so', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const attendant = await createStaff()
+    await linkUser(store, attendant, StoreRole.ATTENDANT)
+    meta.graph.media.set('img-2', Buffer.from('fake-jpeg'))
+    await customerSays(client, account, { type: 'image', image: { id: 'img-2' } }, { run: false })
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    const paused = await client
+      .post(`/api/v1/stores/${store.id}/conversations/${conversation.id}/pause`)
+      .loginAs(attendant)
+    paused.assertStatus(200)
+
+    // The turn finds a person there: no answer, and the photo goes to the job.
+    const queue = fakeQueue()
+    await runJob(RunAttendantTurn, { conversationId: conversation.id })
+    const photo = await WhatsAppInboundMessage.findByOrFail('mediaId', 'img-2')
+    queue.assertPushed('SaveWhatsAppMedia', { payload: { inboundId: photo.id } })
+
+    // Meta never hands it over: the panel stops waiting.
+    await failJob(SaveWhatsAppMedia, { inboundId: photo.id }, new Error('Meta is down'))
+    const detail = await client
+      .get(`/api/v1/stores/${store.id}/conversations/${conversation.id}`)
+      .loginAs(attendant)
+    const image = (detail.body().data.messages as any[]).find(
+      (message) => message.media?.kind === 'image'
+    )
+    assert.deepEqual(image.media, {
+      kind: 'image',
+      path: null,
+      problem: 'failed',
+      transcript: null,
+    })
   })
 
   test('Pipo reads the conversation for the team: summary, next step and replies, kept until someone writes', async ({
