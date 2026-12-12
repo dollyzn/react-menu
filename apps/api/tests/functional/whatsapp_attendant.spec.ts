@@ -1177,21 +1177,20 @@ test.group('WhatsApp attendant', (group) => {
 
     // Later, the greeting again beats a message Meta delivers late: the pause it
     // took is given back when the message arrives.
-    conversation.lastInboundAt = DateTime.fromSeconds(now - 3600)
-    await conversation.save()
+    const later = now + 3600
     await phoneSends(client, account, [
       {
         id: 'wamid.GREET2',
         type: 'text',
         text: { body: 'Olá! Já te respondemos.' },
-        timestamp: String(now),
+        timestamp: String(later),
       },
     ])
     await conversation.refresh()
     assert.equal(conversation.state, 'human')
     const answer = await customerSays(client, account, {
       ...says('tem pastel?'),
-      timestamp: String(now),
+      timestamp: String(later),
     })
     await conversation.refresh()
     assert.equal(conversation.state, 'bot')
@@ -1204,16 +1203,16 @@ test.group('WhatsApp attendant', (group) => {
         id: 'wamid.PERSON',
         type: 'text',
         text: { body: 'Já separo!' },
-        timestamp: String(now + 100),
+        timestamp: String(later + 100),
       },
     ])
     await phoneSends(client, account, [
-      { id: 'wamid.GREET3', type: 'text', text: { body: 'Olá!' }, timestamp: String(now + 200) },
+      { id: 'wamid.GREET3', type: 'text', text: { body: 'Olá!' }, timestamp: String(later + 200) },
     ])
-    await customerSays(client, account, { ...says('obrigado'), timestamp: String(now + 199) })
+    await customerSays(client, account, { ...says('obrigado'), timestamp: String(later + 199) })
     await conversation.refresh()
     assert.equal(conversation.state, 'human')
-    assert.equal(conversation.humanUntil?.toSeconds(), now + 100 + 12 * 3600)
+    assert.equal(conversation.humanUntil?.toSeconds(), later + 100 + 12 * 3600)
 
     // Editing a message the store sent to someone who never wrote: nothing to do, no retry.
     await phoneSends(client, account, [
@@ -1237,6 +1236,60 @@ test.group('WhatsApp attendant', (group) => {
     assert.isNull(await WhatsAppMessage.findBy('wamid', 'wamid.OFF'))
     const status = await metaTells(client, account, 'wamid.OFF', 'delivered')
     status.assertStatus(200)
+  })
+
+  test('from the phone: a greeting between two messages and a broadcast list take nothing over', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const now = Math.floor(Date.now() / 1000)
+    await customerSays(client, account, { ...says('oi'), timestamp: String(now) }, { run: false })
+    await customerSays(
+      client,
+      account,
+      { ...says('quero pedir'), timestamp: String(now + 2) },
+      { run: false }
+    )
+    // The app's greeting answered the first; it reaches us after the second.
+    await phoneSends(client, account, [
+      { id: 'wamid.HI', type: 'text', text: { body: 'Olá!' }, timestamp: String(now + 1) },
+    ])
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    assert.equal(conversation.state, 'bot')
+
+    // The same promotion to three customers: a broadcast list.
+    const others = ['5511911111111', '5511922222222']
+    for (const from of others) {
+      const { payload, signature } = webhookBody(account.phoneNumberId, {
+        contacts: [{ wa_id: from, profile: { name: 'Cliente' } }],
+        messages: [
+          {
+            from,
+            id: `wamid.IN-${from}`,
+            timestamp: String(now - 600),
+            type: 'text',
+            text: { body: 'oi' },
+          },
+        ],
+      })
+      const response = await client
+        .post('/api/v1/webhooks/whatsapp')
+        .header('x-hub-signature-256', signature)
+        .json(payload)
+      response.assertStatus(200)
+    }
+    const promo = { type: 'text', text: { body: 'Hoje tem promoção de pastel!' } }
+    await phoneSends(
+      client,
+      account,
+      [FROM, ...others].map((to, index) => ({ ...promo, id: `wamid.PROMO${index}`, to }))
+    )
+    const third = await WhatsAppConversation.query()
+      .where({ storeId: store.id, phone: '5511922222222' })
+      .firstOrFail()
+    assert.equal(third.state, 'bot')
+    assert.equal(third.lastText, 'Hoje tem promoção de pastel!')
   })
 
   test('audio: heard with the store’s key and answered like text; without a key, the customer is told', async ({

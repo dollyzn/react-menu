@@ -493,12 +493,16 @@ export default class WhatsAppMessageService {
     await redis.set(phoneMessageKey(storeId, wamid), how, 'EX', 600)
   }
 
-  /** The statuses of a parked message of the phone, once it is saved. */
+  /**
+   * The statuses of a parked message of the phone, once it is saved: taken
+   * one at a time (a status pushed meanwhile is taken too, by this or by
+   * `applyStatus` itself, which looks for the row again after pushing).
+   */
   async applyParkedStatuses(account: WhatsAppAccount, wamid: string) {
     const key = parkedStatusKey(account.storeId, wamid)
-    const items = await redis.lrange(key, 0, -1)
-    for (const item of items) await this.applyStatus(account, JSON.parse(item) as StatusUpdate)
-    if (items.length) await redis.del(key)
+    for (let item = await redis.lpop(key); item; item = await redis.lpop(key)) {
+      await this.applyStatus(account, JSON.parse(item) as StatusUpdate)
+    }
   }
 
   /** A status webhook: moves the row forward (never back) and notes payment problems. */
@@ -516,6 +520,11 @@ export default class WhatsAppMessageService {
       if (phone === 'parked') {
         const key = parkedStatusKey(account.storeId, update.id)
         await redis.multi().rpush(key, JSON.stringify(update)).expire(key, 600).exec()
+        // Saved meanwhile: its statuses are applied now.
+        const saved = await WhatsAppMessage.query()
+          .where({ wamid: update.id, storeId: account.storeId })
+          .first()
+        if (saved) await this.applyParkedStatuses(account, update.id)
         return
       }
       const age = Date.now() / 1000 - Number(update.timestamp)

@@ -51,6 +51,10 @@ export default class WhatsAppInboundMessage extends BaseModel {
   @column()
   declare mediaProblem: 'too_large' | 'failed' | null
 
+  /** When the customer wrote it (Meta's time); null for rows from before it was kept. */
+  @column.dateTime()
+  declare sentAt: DateTime | null
+
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
 }

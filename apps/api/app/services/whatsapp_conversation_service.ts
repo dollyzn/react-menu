@@ -45,6 +45,7 @@ import AssistantModels from '#assistant/models'
 import { usageCost } from '#assistant/pricing'
 import { CartError, unitsIn } from '#attendant/cart'
 import {
+  BROADCAST_AT,
   changedContent,
   contentPreview,
   echoAction,
@@ -671,7 +672,10 @@ export default class WhatsAppConversationService {
     const what = echoAction(echo)
     // Not kept: its statuses aren't taken for ours not saved yet.
     const skip = () => this.messages.rememberPhoneMessage(storeId, echo.id, 'skipped')
-    if (!account.attendantEnabled || what.action === 'ignore') return await skip()
+    // Like the customer's messages: kept only while the attendant takes them.
+    if (!account.attendantEnabled || !account.isUsable || what.action === 'ignore') {
+      return await skip()
+    }
     const at = timeOf(echo.timestamp)
     if (what.action !== 'new') {
       await skip()
@@ -692,6 +696,7 @@ export default class WhatsAppConversationService {
     // Those that waited for the customer go first (the thread is in arrival order).
     if (!options.parked) await this.replayParked(account, echo.to!)
     const sentAt = at ?? DateTime.now()
+    const broadcast = await sentToMany(storeId, echo.id, what.text, sentAt)
 
     const conversation = await db.transaction(async (trx) => {
       await this.conversations.lockWamidInStore(trx, storeId, echo.id)
@@ -711,8 +716,13 @@ export default class WhatsAppConversationService {
         locked.lastAuthorId = null
         locked.lastMessageAt = DateTime.now()
       }
+      // The app's greeting follows the customer's message it answers (maybe not the last).
+      const wrote =
+        (await this.conversations.customerWroteByInStore(trx, storeId, locked.id, sentAt)) ??
+        locked.lastInboundAt
       const automatic =
-        looksAutomatic(sentAt, locked.lastInboundAt) ||
+        broadcast ||
+        looksAutomatic(sentAt, wrote) ||
         (options.customerAt ? looksAutomatic(sentAt, options.customerAt) : false)
       if (!automatic) {
         const pauseBefore: PauseState = {
@@ -766,6 +776,8 @@ export default class WhatsAppConversationService {
   async replayParked(account: WhatsAppAccount, from: string, timestamp?: string) {
     const phone = phoneFromWaId(from)
     if (!phone) return
+    // Without the conversation (the message wasn't kept) they keep waiting.
+    if (!(await this.conversations.findByPhoneInStore(account.storeId, phone))) return
     const key = parkedKey(account.storeId, phone)
     const customerAt = timestamp ? timeOf(timestamp) : null
     for (let raw = await redis.lindex(key, 0); raw; raw = await redis.lindex(key, 0)) {
@@ -932,6 +944,17 @@ async function pendingChange(storeId: string, wamid: string) {
 /** After the message is saved with it (a failure keeps it for Meta's new delivery). */
 async function dropPendingChange(storeId: string, wamid: string) {
   await redis.del(changeKey(storeId, wamid))
+}
+
+/**
+ * Whether this text went from the phone to `BROADCAST_AT` customers or more
+ * in the last 2 minutes (a broadcast list): each wamid counted once.
+ */
+async function sentToMany(storeId: string, wamid: string, text: string, at: DateTime) {
+  if (DateTime.now().diff(at, 'minutes').minutes > 2) return false
+  const key = `whatsapp:phone-broadcast:${storeId}:${createHash('sha256').update(text).digest('hex')}`
+  const result = await redis.multi().sadd(key, wamid).scard(key).expire(key, 120).exec()
+  return Number(result?.[1]?.[1] ?? 0) >= BROADCAST_AT
 }
 
 /** After the commit: the conversation's screens read it again (a hint). */

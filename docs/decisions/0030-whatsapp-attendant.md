@@ -314,22 +314,28 @@ review, for little more than a link to the menu gives.
   the bot for 12 hours from when it was written, like a reply from the
   panel, and marks the conversation seen, except for:
   - the app's own greeting or away message, which echoes like a person's:
-    one within 3 seconds of the customer's message (`looksAutomatic`) is
-    shown but takes nothing over (Meta doesn't flag them);
+    one within 3 seconds after a customer's message (`looksAutomatic`,
+    against the last one written by then: inbound rows keep Meta's
+    `sent_at`) is shown but takes nothing over (Meta doesn't flag them);
+  - a broadcast list: the same text to 3 or more customers within 2
+    minutes (`BROADCAST_AT`, counted in Redis) takes nothing over from the
+    third on;
   - an echo older than the customer's last message (a late delivery),
     which keeps the customer's message as the inbox's news and unread.
 
   When the greeting's echo beats the customer's message (Meta retrying
   that delivery), it first reads as a person; the message, when it
   arrives, puts the pause back as it was before them (each echo that
-  changed the pause keeps the state it found, `pauseBefore`) if only such
-  echoes, sent since it was written, followed it. An echo for a phone without a conversation waits 10
+  changed the pause keeps the state it found, `pauseBefore`, even once
+  deleted) if only such echoes, sent since it was written, followed it and
+  nobody changed the pause since. An echo for a phone without a conversation waits 10
   minutes in Redis for the customer's message and joins it then
   (`replayParked`, judged against that message; each leaves the queue only
   once saved, one parked as the conversation appeared is replayed at once,
   parked ones go before a newer echo, and their statuses wait with them). The phone's
   messages don't count as the bot's first contact (the welcome still
-  goes), and with the attendant off they aren't kept, like the customer's.
+  goes), and with the attendant off (or the number unusable) they aren't
+  kept, like the customer's.
 
   An `edit` changes the words (or a file's caption) of the message it names,
   ours too (the app shows them); a `revoke` turns it into "Mensagem

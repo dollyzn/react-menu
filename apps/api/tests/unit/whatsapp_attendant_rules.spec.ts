@@ -844,6 +844,12 @@ test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
     assert.isNull(
       changedContent({ type: 'text', body: 'a' }, { action: 'edit', message: {} } as any, 100)
     )
+    // Deleted, it keeps the pause it found (to put back).
+    const pauseBefore = { state: 'bot' as const, humanUntil: null, handoffReason: null }
+    assert.deepEqual(
+      changedContent({ type: 'text', body: 'Olá', pauseBefore }, { action: 'revoke' }, 5),
+      { type: 'text', body: DELETED_TEXT, deleted: true, changedAt: 5, pauseBefore }
+    )
     // Buttons and carousels deleted on the phone read as deleted too.
     assert.equal(
       changedContent({ type: 'interactive', interactive: {} }, { action: 'revoke' }, 100)?.type,

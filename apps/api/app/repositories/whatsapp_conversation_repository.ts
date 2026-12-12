@@ -189,6 +189,21 @@ export default class WhatsAppConversationRepository {
       .orderBy('sentAt', 'asc')
   }
 
+  /** When the customer wrote their last message up to `at` (Meta's time), or null. */
+  async customerWroteByInStore(
+    trx: TransactionClientContract,
+    storeId: string,
+    conversationId: string,
+    at: DateTime
+  ) {
+    const row = await WhatsAppInboundMessage.query({ client: trx })
+      .where({ storeId, conversationId })
+      .where('sentAt', '<=', at.toJSDate())
+      .orderBy('sentAt', 'desc')
+      .first()
+    return row?.sentAt ?? null
+  }
+
   /**
    * One wamid at a time for the transaction: a message of the phone and its
    * edit or deletion, handled at once, never miss each other.
@@ -271,6 +286,7 @@ export default class WhatsAppConversationRepository {
       mediaId: string | null
       replyToWamid: string | null
       status: InboundStatus
+      sentAt: DateTime
     }
   ): Promise<number | null> {
     const [row] = await db
@@ -286,6 +302,7 @@ export default class WhatsAppConversationRepository {
         media_id: input.mediaId,
         reply_to_wamid: input.replyToWamid,
         status: input.status,
+        sent_at: input.sentAt.toJSDate(),
         created_at: new Date(),
       })
       .onConflict('wamid')

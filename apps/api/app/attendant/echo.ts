@@ -98,7 +98,15 @@ export function changedContent(
   if (done || (since !== undefined && at < since)) return null
   // Deleted, any message (buttons and carousels too) reads so.
   if (change.action === 'revoke') {
-    return { type: 'text', body: DELETED_TEXT, deleted: true, changedAt: at }
+    // The pause it found stays: it may still have to be put back.
+    const pauseBefore = 'pauseBefore' in content ? content.pauseBefore : undefined
+    return {
+      type: 'text',
+      body: DELETED_TEXT,
+      deleted: true,
+      changedAt: at,
+      ...(pauseBefore ? { pauseBefore } : {}),
+    }
   }
   if (content.type !== 'text' && content.type !== 'media') return null
   const message = editedMessage(change.message)
@@ -152,3 +160,10 @@ export function looksAutomatic(sentAt: DateTime, customerAt: DateTime) {
   const seconds = sentAt.diff(customerAt, 'seconds').seconds
   return seconds >= 0 && seconds <= AUTOMATIC_WITHIN_SECONDS
 }
+
+/**
+ * The same text sent from the phone to this many customers within a couple
+ * of minutes is a broadcast list (or a promotion pasted around): shown, but
+ * nobody taking the conversations over.
+ */
+export const BROADCAST_AT = 3

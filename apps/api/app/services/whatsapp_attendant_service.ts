@@ -156,6 +156,7 @@ export default class WhatsAppAttendantService {
       mediaId: inbound.mediaId,
       replyToWamid: message.context?.id?.slice(0, 255) ?? null,
       status: conversation.humanNow() ? InboundStatus.IGNORED : InboundStatus.PENDING,
+      sentAt: at,
     })
     if (id) {
       // A new message (not Meta delivering one again): unread from now, our clock.
@@ -234,8 +235,15 @@ export default class WhatsAppAttendantService {
         )
         const before = answers.find((row) => row.content.type === 'text' && row.content.pauseBefore)
           ?.content as TextContent | undefined
+        // Only while the pause is still the one those echoes set (nobody paused it since).
+        const setBy = answers.filter(
+          (row) => row.content.type === 'text' && row.content.pauseBefore
+        )
+        const theirs = setBy.at(-1)?.sentAt?.plus({ hours: HUMAN_HOURS })
         if (
           before?.pauseBefore &&
+          theirs &&
+          conversation.humanUntil?.toMillis() === theirs.toMillis() &&
           answers.every((row) => row.sentAt && looksAutomatic(row.sentAt, input.at))
         ) {
           const pause = before.pauseBefore
