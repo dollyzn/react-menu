@@ -830,6 +830,11 @@ test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
     )
     assert.equal(recaptioned?.type === 'media' && recaptioned.caption, 'depois')
     assert.isNull(changedContent({ type: 'interactive', interactive: {} }, edit('b'), 100))
+    // Buttons and carousels deleted on the phone read as deleted too.
+    assert.equal(
+      changedContent({ type: 'interactive', interactive: {} }, { action: 'revoke' }, 100)?.type,
+      'text'
+    )
 
     // The inbox's preview of each, as the panel sets it.
     assert.equal(contentPreview(photo), 'antes')

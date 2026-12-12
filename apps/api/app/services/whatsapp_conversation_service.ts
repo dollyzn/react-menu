@@ -24,7 +24,11 @@ import type Store from '#models/store'
 import type User from '#models/user'
 import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conversation'
-import WhatsAppMessage, { MessageKind, MessageStatus } from '#models/whatsapp_message'
+import WhatsAppMessage, {
+  MessageKind,
+  MessageStatus,
+  type MessageContent,
+} from '#models/whatsapp_message'
 import { sendFailure } from '#whatsapp/errors'
 import type { EchoMessage } from '#whatsapp/webhook'
 import CustomerRepository from '#repositories/customer_repository'
@@ -648,18 +652,23 @@ export default class WhatsAppConversationService {
    * changes in the same transaction (a failure leaves nothing, and Meta's
    * new delivery does it all). A person writing on the phone pauses the bot
    * as a reply from the panel does and has read the conversation; the
-   * app's own greeting or away message (`looksAutomatic`) and an echo older
-   * than the customer's last message don't. Only where the customer wrote
-   * before (a conversation exists) and the attendant keeps their messages:
-   * the inbox lists who talks to the store. One whose customer's message
-   * hasn't arrived yet (a delivery Meta retries) waits for it (`replayParked`).
-   * An edit or a deletion changes the message it names.
+   * app's own greeting or away message (`looksAutomatic`, against the
+   * customer's last message or, replayed, the one it waited for) and an
+   * echo older than the customer's last message don't. Only where the
+   * customer wrote before (a conversation exists) and the attendant keeps
+   * their messages. One whose customer's message hasn't arrived yet (a
+   * delivery Meta retries) waits for it (`replayParked`). An edit or a
+   * deletion of one already sent changes it at once; of one not here yet,
+   * when it comes.
    */
-  async echo(account: WhatsAppAccount, echo: EchoMessage, options: { parked?: boolean } = {}) {
+  async echo(
+    account: WhatsAppAccount,
+    echo: EchoMessage,
+    options: { customerAt?: DateTime | null; parked?: boolean } = {}
+  ) {
     const storeId = account.storeId
     const what = echoAction(echo)
-    const phone = echo.to ? phoneFromWaId(echo.to) : null
-    // Not kept: its statuses (and changes) aren't taken for ours not saved yet.
+    // Not kept: its statuses aren't taken for ours not saved yet.
     const skip = () => this.messages.rememberPhoneMessage(storeId, echo.id)
     if (!account.attendantEnabled || what.action === 'ignore') return await skip()
     const at = timeOf(echo.timestamp)
@@ -667,14 +676,23 @@ export default class WhatsAppConversationService {
       await skip()
       return await this.#echoChange(storeId, what, at)
     }
+    const phone = echo.to ? phoneFromWaId(echo.to) : null
     if (!phone) return await skip()
-    const found = await this.conversations.findByPhoneInStore(storeId, phone)
-    if (!found) {
+    if (!(await this.conversations.findByPhoneInStore(storeId, phone))) {
       await skip()
-      if (!options.parked && recent(at)) await park(storeId, phone, echo)
+      if (options.parked || !recent(at)) return
+      await park(storeId, phone, echo)
+      // The customer's message may have made the conversation meanwhile.
+      if (await this.conversations.findByPhoneInStore(storeId, phone)) {
+        await this.replayParked(account, echo.to!)
+      }
       return
     }
     const sentAt = at ?? DateTime.now()
+    // An edit or deletion that came before it.
+    const pending = await takePendingChange(storeId, echo.id)
+    const text: MessageContent = { type: 'text', body: what.text }
+    const content = (pending && changedContent(text, pending.change, pending.at)) || text
 
     const conversation = await db.transaction(async (trx) => {
       const locked = await this.conversations.lockByPhoneInStore(trx, storeId, phone)
@@ -682,19 +700,22 @@ export default class WhatsAppConversationService {
         conversationId: locked.id,
         wamid: echo.id,
         to: echo.to!,
-        text: what.text,
+        content,
         at: sentAt,
       })
       if (!created) return null
       // The customer wrote after it (a late delivery): their message stays the news.
       const latest = sentAt >= locked.lastInboundAt
       if (latest) {
-        locked.lastText = what.text.slice(0, 300) || locked.lastText
+        locked.lastText = contentPreview(content).slice(0, 300) || locked.lastText
         locked.lastFrom = 'staff'
         locked.lastAuthorId = null
         locked.lastMessageAt = DateTime.now()
       }
-      if (!looksAutomatic(sentAt, locked.lastInboundAt)) {
+      const automatic =
+        looksAutomatic(sentAt, locked.lastInboundAt) ||
+        (options.customerAt ? looksAutomatic(sentAt, options.customerAt) : false)
+      if (!automatic) {
         // 12 hours from when it was written (a late delivery pauses less), never shortened.
         const until = sentAt.plus({ hours: HUMAN_HOURS })
         if (!locked.humanNow()) {
@@ -716,47 +737,41 @@ export default class WhatsAppConversationService {
   }
 
   /**
-   * The customer's message reached the webhook: the phone's echoes that
-   * came before it (no conversation yet) join it now, in order, so the app's
-   * greeting reads as such.
+   * The customer's message reached the webhook (Meta's `timestamp`): the
+   * phone's echoes that came before it, with no conversation yet, join it
+   * now, in order, judged against it (the app's greeting reads as such).
+   * Each leaves the queue once saved: one that fails stays for Meta's new
+   * delivery of the message.
    */
-  async replayParked(account: WhatsAppAccount, from: string) {
+  async replayParked(account: WhatsAppAccount, from: string, timestamp?: string) {
     const phone = phoneFromWaId(from)
     if (!phone) return
-    for (const echo of await takeParked(account.storeId, phone)) {
-      await this.echo(account, echo, { parked: true })
+    const key = parkedKey(account.storeId, phone)
+    const customerAt = timestamp ? timeOf(timestamp) : null
+    for (let raw = await redis.lindex(key, 0); raw; raw = await redis.lindex(key, 0)) {
+      await this.echo(account, JSON.parse(raw) as EchoMessage, { customerAt, parked: true })
+      await redis.lrem(key, 1, raw)
     }
   }
 
   /**
    * The phone edited or deleted a message of the conversation (ours too: the
-   * app shows them). One not saved yet throws while it is recent, so Meta
-   * delivers the change again after the message itself; one we don't keep
-   * (remembered, or not a conversation's) is left alone.
+   * app shows them). One not here yet (its echo is late or waits for the
+   * customer) is changed when it comes; one we never keep is left alone.
    */
   async #echoChange(
     storeId: string,
     change: Exclude<EchoAction, { action: 'new' } | { action: 'ignore' }>,
     at: DateTime | null
   ) {
+    const when = Math.floor((at ?? DateTime.now()).toSeconds())
     const conversationId = await db.transaction(async (trx) => {
       const row = await this.conversations.messageByWamidInStore(trx, storeId, change.original)
       if (!row?.conversationId) {
-        if (
-          !row &&
-          recent(at) &&
-          !(await this.messages.isPhoneMessage(storeId, change.original)) &&
-          !(await this.conversations.hasWamidInStore(storeId, change.original))
-        ) {
-          throw new Error('A change from the phone before its message; Meta will deliver again')
-        }
+        if (!row) await keepPendingChange(storeId, change, when)
         return null
       }
-      const content = changedContent(
-        row.content,
-        change,
-        Math.floor((at ?? DateTime.now()).toSeconds())
-      )
+      const content = changedContent(row.content, change, when)
       if (!content) return null
       const locked = await this.conversations.lockInStore(trx, storeId, row.conversationId)
       // The inbox's preview, when it still shows the message changed.
@@ -858,19 +873,36 @@ function timeOf(timestamp: string) {
 const recent = (at: DateTime | null) =>
   at !== null && DateTime.now().diff(at, 'seconds').seconds < RECENT_SECONDS
 
-/** Echoes waiting for the customer's message, per store and phone (10 minutes). */
+/** How long the phone's echoes and changes wait in Redis for what they need. */
+const WAIT_SECONDS = 600
+
+/** Echoes waiting for the customer's message, per store and phone. */
 const parkedKey = (storeId: string, phone: string) => `whatsapp:parked-echoes:${storeId}:${phone}`
 
 async function park(storeId: string, phone: string, echo: EchoMessage) {
   const key = parkedKey(storeId, phone)
-  await redis.multi().rpush(key, JSON.stringify(echo)).expire(key, 600).exec()
+  await redis.multi().rpush(key, JSON.stringify(echo)).expire(key, WAIT_SECONDS).exec()
 }
 
-async function takeParked(storeId: string, phone: string): Promise<EchoMessage[]> {
-  const key = parkedKey(storeId, phone)
-  const result = await redis.multi().lrange(key, 0, -1).del(key).exec()
-  const items = (result?.[0]?.[1] as string[] | undefined) ?? []
-  return items.map((item) => JSON.parse(item) as EchoMessage)
+type PendingChange = {
+  change: Exclude<EchoAction, { action: 'new' } | { action: 'ignore' }>
+  at: number
+}
+
+const changeKey = (storeId: string, wamid: string) => `whatsapp:phone-change:${storeId}:${wamid}`
+
+/** An edit or deletion of a message not here yet: the latest one waits for it (a deletion wins). */
+async function keepPendingChange(storeId: string, change: PendingChange['change'], at: number) {
+  const key = changeKey(storeId, change.original)
+  const raw = await redis.get(key)
+  const kept = raw ? (JSON.parse(raw) as PendingChange) : null
+  if (kept && (kept.change.action === 'revoke' || kept.at > at)) return
+  await redis.set(key, JSON.stringify({ change, at }), 'EX', WAIT_SECONDS)
+}
+
+async function takePendingChange(storeId: string, wamid: string) {
+  const raw = await redis.getdel(changeKey(storeId, wamid))
+  return raw ? (JSON.parse(raw) as PendingChange) : null
 }
 
 /** After the commit: the conversation's screens read it again (a hint). */

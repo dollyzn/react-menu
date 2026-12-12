@@ -229,11 +229,12 @@ export default class WhatsAppAttendantService {
         conversation.handoffReason === PHONE_HANDOFF &&
         input.at > conversation.lastInboundAt
       ) {
+        // The phone's messages since this one was written: answers to it.
         const since = await this.conversations.phoneRepliesSinceInStore(
           trx,
           storeId,
           conversation.id,
-          conversation.lastInboundAt
+          input.at.minus({ milliseconds: 1 })
         )
         const latest = since.reduce<DateTime | null>(
           (last, at) => (!last || at > last ? at : last),

@@ -85,19 +85,22 @@ function captionOf(content: EchoContent) {
  * app shows ours too, so any of them) at `at` (Meta's Unix seconds):
  * deleted, it reads "Mensagem apagada" for good; edited, a text takes the
  * new words and a file the new caption. Null when there's nothing to change:
- * deleted already, a change older than the last one (a late delivery), or a
- * message without words (a carousel, buttons).
+ * deleted already, a change older than the last one (a late delivery), or an
+ * edit of a message without words of its own (a carousel, buttons).
  */
 export function changedContent(
   content: MessageContent,
   change: { action: 'edit'; message: EchoContent } | { action: 'revoke' },
   at: number
 ): MessageContent | null {
-  if (content.type !== 'text' && content.type !== 'media') return null
-  if (content.deleted || (content.changedAt !== undefined && at < content.changedAt)) return null
+  const done = 'deleted' in content && content.deleted
+  const since = 'changedAt' in content ? content.changedAt : undefined
+  if (done || (since !== undefined && at < since)) return null
+  // Deleted, any message (buttons and carousels too) reads so.
   if (change.action === 'revoke') {
     return { type: 'text', body: DELETED_TEXT, deleted: true, changedAt: at }
   }
+  if (content.type !== 'text' && content.type !== 'media') return null
   if (content.type === 'text') return { ...content, body: echoText(change.message), changedAt: at }
   return { ...content, caption: captionOf(change.message), changedAt: at }
 }

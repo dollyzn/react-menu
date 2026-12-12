@@ -88,10 +88,12 @@ export default class WhatsAppWebhookService {
             contacts.find((contact) => contact.wa_id === message.from)?.profile?.name ?? onlyContact
           await this.safely('inbound message', account, async () => {
             // A history sign-in code is answered by the sign-in alone.
-            if (text && (await this.login.receiveMessage(account, message.from, text))) return
-            await this.attendant.receive(account, message, name)
+            const login = text && (await this.login.receiveMessage(account, message.from, text))
+            if (!login) await this.attendant.receive(account, message, name)
             // What the store wrote on its phone before this message reached us.
-            if (message.from) await this.conversations.replayParked(account, message.from)
+            if (message.from) {
+              await this.conversations.replayParked(account, message.from, message.timestamp)
+            }
           })
         }
       }

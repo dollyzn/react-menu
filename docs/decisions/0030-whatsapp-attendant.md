@@ -321,9 +321,12 @@ review, for little more than a link to the menu gives.
 
   When the greeting's echo beats the customer's message (Meta retrying
   that delivery), it first reads as a person; the message, when it
-  arrives, gives the pause back if only such echoes made it. An echo for
-  a phone without a conversation waits 10 minutes in Redis for the
-  customer's message and joins it then (`replayParked`). The phone's
+  arrives, gives the pause back if only such echoes, sent since it was
+  written, made it. An echo for a phone without a conversation waits 10
+  minutes in Redis for the customer's message and joins it then
+  (`replayParked`, judged against that message; each leaves the queue only
+  once saved, and one parked as the conversation appeared is replayed at
+  once). The phone's
   messages don't count as the bot's first contact (the welcome still
   goes), and with the attendant off they aren't kept, like the customer's.
 
@@ -331,9 +334,10 @@ review, for little more than a link to the menu gives.
   ours too (the app shows them); a `revoke` turns it into "Mensagem
   apagada" for good. Each change keeps Meta's time (`changedAt`), so an
   older one delivered late is left out. The inbox's preview follows when it
-  showed that message. A change
-  that arrives before its message answers 500 while recent, so Meta
-  delivers it again. Reactions are left out. Files go as their kind and caption ("📷 Olha o pastel"):
+showed that message. An edit or
+  deletion that arrives before its message waits 10 minutes in Redis and
+  is applied when it comes (a deletion wins); a deletion reads so on any
+  message, buttons and carousels included. Reactions are left out. Files go as their kind and caption ("📷 Olha o pastel"):
   the bytes aren't downloaded (a later step, if the team asks). Only
   conversations that exist get them (the customer wrote first): the inbox
   lists who talks to the store, not every contact of the phone; such a

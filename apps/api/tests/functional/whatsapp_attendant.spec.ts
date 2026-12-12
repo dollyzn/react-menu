@@ -1058,13 +1058,16 @@ test.group('WhatsApp attendant', (group) => {
     summary = await inbox()
     assert.equal(summary.lastText, 'Sai em 15 min')
 
-    // A change that arrives before its message: Meta is asked to deliver it again.
-    await phoneSends(
-      client,
-      account,
-      [{ id: 'wamid.PHONE7', type: 'revoke', revoke: { original_message_id: 'wamid.LATER' } }],
-      500
-    )
+    // A change that arrives before its message waits for it.
+    await phoneSends(client, account, [
+      { id: 'wamid.PHONE7', type: 'revoke', revoke: { original_message_id: 'wamid.LATER' } },
+    ])
+    await phoneSends(client, account, [echo('wamid.LATER', 'Esqueci de avisar...')])
+    detail = await client.get(url).loginAs(cashier)
+    assert.deepInclude(detail.body().data.messages.at(-1), {
+      text: '🚫 Mensagem apagada',
+      fromPhone: true,
+    })
 
     // It isn't sent again from the panel.
     const row = await WhatsAppMessage.findByOrFail('wamid', 'wamid.PHONE2')
@@ -1145,10 +1148,26 @@ test.group('WhatsApp attendant', (group) => {
       },
     ])
     assert.equal(await count(WhatsAppConversation.query().where('storeId', store.id)), 0)
+    // Fixed on the phone while it waits: it joins with the fix.
+    await phoneSends(client, account, [
+      {
+        id: 'wamid.GREETFIX',
+        type: 'edit',
+        timestamp: String(now + 1),
+        edit: {
+          original_message_id: 'wamid.GREET',
+          message: { type: 'text', text: { body: 'Olá! Já te respondemos 😊' } },
+        },
+      },
+    ])
     const welcome = await customerSays(client, account, { ...says('oi'), timestamp: String(now) })
     let conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     // Kept once the conversation exists, and the bot still welcomes them.
-    assert.isNotNull(await WhatsAppMessage.findBy('wamid', 'wamid.GREET'))
+    const greeting = await WhatsAppMessage.findByOrFail('wamid', 'wamid.GREET')
+    assert.equal(
+      greeting.content.type === 'text' && greeting.content.body,
+      'Olá! Já te respondemos 😊'
+    )
     assert.equal(conversation.state, 'bot')
     assert.isAbove(welcome.length, 0)
 

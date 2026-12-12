@@ -11,6 +11,7 @@ import WhatsAppMessage, {
   CONVERSATION_KINDS,
   MessageKind,
   MessageStatus,
+  type MessageContent,
 } from '#models/whatsapp_message'
 
 /** Whether an update or delete touched a row (pg answers a count, or the rows). */
@@ -131,7 +132,13 @@ export default class WhatsAppConversationRepository {
   async insertEchoInStore(
     trx: TransactionClientContract,
     storeId: string,
-    input: { conversationId: string; wamid: string; to: string; text: string; at: DateTime }
+    input: {
+      conversationId: string
+      wamid: string
+      to: string
+      content: MessageContent
+      at: DateTime
+    }
   ) {
     const ours = await WhatsAppMessage.query({ client: trx })
       .where({ storeId, wamid: input.wamid })
@@ -146,7 +153,7 @@ export default class WhatsAppConversationRepository {
         kind: MessageKind.PHONE_REPLY,
         dedup_key: `echo:${input.wamid}`,
         to: input.to,
-        content: JSON.stringify({ type: 'text', body: input.text }),
+        content: JSON.stringify(input.content),
         wamid: input.wamid,
         status: MessageStatus.SENT,
         sent_at: input.at.toJSDate(),
@@ -167,12 +174,6 @@ export default class WhatsAppConversationRepository {
       .whereIn('kind', CONVERSATION_KINDS)
       .forUpdate()
       .first()
-  }
-
-  /** Whether a message of ours (any kind: an order notice, the login) has this wamid. */
-  async hasWamidInStore(storeId: string, wamid: string) {
-    const row = await WhatsAppMessage.query().where({ storeId, wamid }).select('id').first()
-    return row !== null
   }
 
   /** When the store wrote on its phone in this conversation after `since` (Meta's time). */
