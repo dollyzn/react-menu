@@ -166,7 +166,7 @@ export function ReplyComposer({
 
   // Sending goes to the end and holds it, like WhatsApp: the bubble and the answers follow.
   const { scrollToEnd } = useMessageScroller();
-  const follow = () => scrollToEnd({ behavior: "smooth" });
+  const follow = () => scrollToEnd({ behavior: reduceMotion ? "auto" : "smooth" });
 
   const send = async (input: { text: string } | { menu: true }) => {
     const key = randomId();

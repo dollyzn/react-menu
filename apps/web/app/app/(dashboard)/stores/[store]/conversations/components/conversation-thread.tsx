@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 import { ArrowDown, ArrowLeft, Bot, UserRound } from "lucide-react";
@@ -84,6 +84,8 @@ function albums(messages: WhatsAppConversationMessage[]) {
 const FOLLOW_EDGE = 24;
 
 const DOWN_KEYS = new Set(["ArrowDown", "PageDown", "End", " "]);
+/** A gesture is over after this long without another event (a flick's momentum included). */
+const SETTLE_MS = 150;
 
 /**
  * The thread's viewport. The scroller lets go of the end on any wheel, touch
@@ -93,23 +95,35 @@ const DOWN_KEYS = new Set(["ArrowDown", "PageDown", "End", " "]);
  */
 function FollowingViewport({ children }: { children: ReactNode }) {
   const { scrollToEnd } = useMessageScroller();
-  const holdIfAtEnd = (viewport: HTMLElement) => {
-    // After the scroller's own handler (which let go) and the scroll itself.
-    requestAnimationFrame(() => {
-      if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= FOLLOW_EDGE) {
-        scrollToEnd({ behavior: "auto" });
-      }
-    });
+  // One check per gesture, once it settles: where it started, and a timer.
+  const gesture = useRef<{ top: number; timer: number } | null>(null);
+  useEffect(() => () => window.clearTimeout(gesture.current?.timer), []);
+
+  const start = (viewport: HTMLElement) => {
+    if (!gesture.current) gesture.current = { top: viewport.scrollTop, timer: 0 };
   };
+  /** Once the gesture stops: held again only if it didn't go up and ended at the end. */
+  const settle = (viewport: HTMLElement) => {
+    start(viewport);
+    const current = gesture.current!;
+    window.clearTimeout(current.timer);
+    current.timer = window.setTimeout(() => {
+      gesture.current = null;
+      const atEnd = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= FOLLOW_EDGE;
+      if (atEnd && viewport.scrollTop >= current.top - 1) scrollToEnd({ behavior: "auto" });
+    }, SETTLE_MS);
+  };
+
   return (
     <MessageScrollerViewport
       aria-label="Mensagens da conversa"
       onWheel={(event) => {
-        if (event.deltaY > 0) holdIfAtEnd(event.currentTarget);
+        if (event.deltaY > 0) settle(event.currentTarget);
       }}
-      onTouchEnd={(event) => holdIfAtEnd(event.currentTarget)}
+      onTouchStart={(event) => start(event.currentTarget)}
+      onTouchEnd={(event) => settle(event.currentTarget)}
       onKeyDown={(event) => {
-        if (DOWN_KEYS.has(event.key)) holdIfAtEnd(event.currentTarget);
+        if (DOWN_KEYS.has(event.key) && !(event.key === " " && event.shiftKey)) settle(event.currentTarget);
       }}
     >
       {children}
