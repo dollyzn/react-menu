@@ -1,60 +1,126 @@
 "use client";
 
-import { Bot, Clock3, Phone, ShoppingBag, UserRound } from "lucide-react";
+import type { ReactNode } from "react";
 import Link from "next/link";
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  Clock3,
+  Copy,
+  Heart,
+  Phone,
+  ReceiptText,
+  ShoppingBag,
+  UserRound,
+} from "lucide-react";
 import type { WhatsAppConversationDetail } from "@react-menu/contracts";
 import { Icons } from "@/components/app/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
-import { Separator } from "@/components/ui/separator";
+import { useCopied } from "@/hooks/use-copied";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { useNow } from "@/hooks/use-now";
 import { callHref, phoneDigits } from "@/lib/phone-links";
 import { cn } from "@/lib/utils";
 import { useSetConversationBotMutation } from "@/redux/features/conversations/conversationsApi";
 import { formatCurrencyBRL } from "@/utils/string";
+import { GROW } from "../../components/whatsapp-notices";
 import { STATUS } from "../../orders/order-labels";
 import { ConversationAvatar } from "./conversation-avatar";
-import { listTime, timeLeft, timeOf } from "./chat-time";
+import { listTime, monthYearOf, timeLeft, timeOf } from "./chat-time";
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 
-function Section({ title, icon: Icon, children }: { title: string; icon: typeof Bot; children: React.ReactNode }) {
+const earliest = (a: string | null, b: string) => (a && new Date(a) < new Date(b) ? a : b);
+
+/** A panel section that folds, like a help desk's contact sidebar. */
+function Section({
+  title,
+  icon: Icon,
+  children,
+  aside,
+}: {
+  title: string;
+  icon: typeof Bot;
+  children: ReactNode;
+  aside?: ReactNode;
+}) {
   return (
-    <section className="flex flex-col gap-2.5" aria-label={title}>
-      <h3 className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-        <Icon className="size-3.5" aria-hidden /> {title}
-      </h3>
-      {children}
-    </section>
+    <Collapsible defaultOpen className="border-b last:border-b-0">
+      <CollapsibleTrigger className="group/section flex w-full items-center gap-2 px-4 py-3 text-left text-xs font-semibold tracking-wide text-muted-foreground uppercase transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset">
+        <Icon className="size-3.5" aria-hidden />
+        <span className="flex-1">{title}</span>
+        {aside}
+        <ChevronDown
+          className="size-4 transition-transform duration-200 group-data-panel-open/section:rotate-180 motion-reduce:transition-none"
+          aria-hidden
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent className={GROW}>
+        <div className="flex flex-col gap-2.5 px-4 pb-4">{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
+  return (
+    <div className="flex flex-col gap-0.5 rounded-xl border bg-muted/30 px-3 py-2">
+      <dt className="text-[0.7rem] font-medium tracking-wide text-muted-foreground uppercase">{label}</dt>
+      <dd className="text-base font-semibold tabular-nums">{value}</dd>
+      {hint && <dd className="text-xs text-muted-foreground">{hint}</dd>}
+    </div>
   );
 }
 
 /**
  * The customer beside the conversation (like a help desk's contact panel):
- * who they are, who is answering, the 24-hour window, the order being built
- * in the chat and their latest orders at the store.
+ * who they are and how to reach them, their numbers at the store, who is
+ * answering, the 24-hour window, the order being built in the chat and
+ * their latest orders.
  */
 export function ConversationDetails({ storeId, conversation }: { storeId: string; conversation: WhatsAppConversationDetail }) {
   const hydrated = useHydrated();
   const now = useNow(30_000);
   const [setBot, { isLoading }] = useSetConversationBotMutation();
+  const { copied, copy } = useCopied();
   const human = conversation.state === "human";
   const ends = new Date(conversation.windowEndsAt).getTime();
   const open = hydrated && ends > now;
   const left = Math.max(0, Math.min(100, ((ends - now) / WINDOW_MS) * 100));
   const digits = phoneDigits(conversation.fullPhone);
+  const { customer } = conversation;
 
   return (
-    <div className="flex flex-col gap-5 p-4">
-      <div className="flex flex-col items-center gap-2 text-center">
-        <ConversationAvatar name={conversation.name} size="lg" />
-        <div className="flex flex-col">
+    <div className="flex flex-col">
+      <div className="relative flex flex-col items-center gap-3 overflow-hidden px-4 pt-6 pb-4 text-center">
+        {/* A soft wash of the WhatsApp green behind the contact. */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-linear-to-b from-whatsapp/15 to-transparent"
+        />
+        <ConversationAvatar name={conversation.name} size="lg" className="relative ring-4 ring-background" />
+        <div className="relative flex flex-col gap-0.5">
           <span className="text-base font-semibold">{conversation.name ?? "Cliente"}</span>
-          <span className="text-sm text-muted-foreground tabular-nums">{conversation.fullPhone}</span>
+          <span className="flex items-center justify-center gap-1 text-sm text-muted-foreground tabular-nums">
+            {conversation.fullPhone}
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              onClick={() => void copy(conversation.fullPhone)}
+              aria-label={copied ? "Telefone copiado" : "Copiar telefone"}
+            >
+              {copied ? <Check /> : <Copy />}
+            </Button>
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {hydrated ? `Cliente desde ${monthYearOf(earliest(customer.firstOrderAt, customer.firstContactAt))}` : null}
+          </span>
         </div>
-        <div className="flex gap-2">
+        <div className="relative flex gap-2">
           <a
             href={conversation.chatLink}
             target="_blank"
@@ -71,7 +137,36 @@ export function ConversationDetails({ storeId, conversation }: { storeId: string
         </div>
       </div>
 
-      <Separator />
+      <Section title="Na loja" icon={ReceiptText}>
+        <dl className="grid grid-cols-2 gap-2">
+          <Stat label="Pedidos" value={customer.orders} />
+          <Stat label="Gastou" value={formatCurrencyBRL(customer.spent)} />
+          <Stat
+            label="Ticket médio"
+            value={customer.averageTicket === null ? "—" : formatCurrencyBRL(customer.averageTicket)}
+          />
+          <Stat
+            label="Último pedido"
+            value={hydrated && customer.lastOrderAt ? listTime(customer.lastOrderAt, now) : "—"}
+          />
+        </dl>
+        {customer.favorites.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Heart className="size-3.5" aria-hidden /> O que mais pede
+            </span>
+            <ul className="flex flex-wrap gap-1.5">
+              {customer.favorites.map((favorite) => (
+                <li key={favorite.name}>
+                  <Badge variant="secondary">
+                    {favorite.name} <span className="text-muted-foreground tabular-nums">×{favorite.quantity}</span>
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Section>
 
       <Section title="Atendimento" icon={human ? UserRound : Bot}>
         <div
@@ -117,7 +212,11 @@ export function ConversationDetails({ storeId, conversation }: { storeId: string
         ) : null}
       </Section>
 
-      <Section title="Pedido montando no chat" icon={ShoppingBag}>
+      <Section
+        title="Pedido no chat"
+        icon={ShoppingBag}
+        aside={conversation.cartUnits > 0 ? <Badge variant="secondary">{conversation.cartUnits}</Badge> : undefined}
+      >
         {!conversation.cart ? (
           <p className="text-sm text-muted-foreground">Nada no carrinho agora.</p>
         ) : conversation.cart.problem ? (
@@ -143,7 +242,7 @@ export function ConversationDetails({ storeId, conversation }: { storeId: string
         )}
       </Section>
 
-      <Section title="Últimos pedidos" icon={ShoppingBag}>
+      <Section title="Últimos pedidos" icon={ReceiptText}>
         {conversation.orders.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nenhum pedido deste número ainda.</p>
         ) : (
@@ -161,7 +260,10 @@ export function ConversationDetails({ storeId, conversation }: { storeId: string
             ))}
           </ul>
         )}
-        <Link href={`/app/stores/${storeId}/orders`} className={buttonVariants({ variant: "ghost", size: "sm", className: "self-start" })}>
+        <Link
+          href={`/app/stores/${storeId}/orders`}
+          className={buttonVariants({ variant: "ghost", size: "sm", className: "self-start" })}
+        >
           Ver quadro de pedidos
         </Link>
       </Section>

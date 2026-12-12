@@ -38,7 +38,7 @@ export default function OrdersPage() {
   const [resuming, setResuming] = useState<PointCharge | null>(null);
 
   return (
-    <div className="flex flex-col gap-4 p-4 lg:p-6">
+    <div data-workspace className="flex flex-col gap-4 p-4 lg:p-6">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-bold">Pedidos</h1>

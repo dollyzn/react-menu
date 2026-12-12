@@ -1,6 +1,7 @@
 import { baseApi } from "@/redux/api/baseApi";
 import { IDEMPOTENCY_HEADER } from "@/lib/idempotency";
 import type {
+  WhatsAppConversationCopilot,
   WhatsAppConversationDetail,
   WhatsAppConversationMessage,
   WhatsAppConversationReplyInput,
@@ -61,6 +62,7 @@ export const conversationsApi = baseApi.injectEndpoints({
               buttons: [],
               link: "menu" in input ? { label: "Abrir cardápio", url: "#" } : null,
               menuImage: "menu" in input,
+              media: null,
               status: "queued",
               at: new Date().toISOString(),
             });
@@ -89,10 +91,27 @@ export const conversationsApi = baseApi.injectEndpoints({
       query: ({ storeId, id, action }) => ({ url: `stores/${storeId}/conversations/${id}/${action}`, method: "POST" }),
       invalidatesTags: (_res, _err, { storeId, id }) => [conversationsTag(storeId), conversationTag(id)],
     }),
+    /**
+     * Pipo reads the conversation (summary, next step, replies). Free while
+     * nothing new was written (the API keeps the last reading); `refresh`
+     * asks anew. A POST that changes nothing: it never holds navigation.
+     */
+    askConversationCopilot: build.mutation<
+      WhatsAppConversationCopilot,
+      { storeId: string; id: string; refresh?: boolean }
+    >({
+      query: ({ storeId, id, refresh }) => ({
+        url: `stores/${storeId}/conversations/${id}/copilot`,
+        method: "POST",
+        body: refresh ? { refresh: true } : {},
+      }),
+      extraOptions: { background: true, quiet: true },
+    }),
   }),
 });
 
 export const {
+  useAskConversationCopilotMutation,
   useGetConversationsQuery,
   useGetConversationQuery,
   useReplyToConversationMutation,

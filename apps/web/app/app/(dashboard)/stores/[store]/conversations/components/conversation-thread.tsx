@@ -1,26 +1,44 @@
 "use client";
 
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ArrowDown, ArrowLeft, Bot, Info, UserRound } from "lucide-react";
+import { ArrowDown, ArrowLeft, Bot, UserRound } from "lucide-react";
 import type { WhatsAppConversationDetail } from "@react-menu/contracts";
 import { Badge } from "@/components/ui/badge";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from "@/components/ui/message-scroller";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
 import { ConversationAvatar } from "./conversation-avatar";
-import { ConversationDetails } from "./conversation-details";
 import { dayLabel, dayOf } from "./chat-time";
+import { ImageViewer, type ViewedImage } from "./image-viewer";
 import { MessageBubble, TypingBubble } from "./message-bubble";
 import { ReplyComposer } from "./reply-composer";
 
-/** WhatsApp's wallpaper: its beige (dark green at night) with a faint dot pattern. */
-const WALLPAPER =
-  "bg-[#efeae2] bg-[radial-gradient(rgba(0,0,0,0.045)_1px,transparent_1px)] [background-size:18px_18px] dark:bg-[#0b141a] dark:bg-[radial-gradient(rgba(255,255,255,0.035)_1px,transparent_1px)]";
+/**
+ * The chat's wallpaper: WhatsApp's beige (its deep green at night) under a
+ * tile of food and chat doodles in line art (`/conversas/doodles.svg`, a
+ * mask painted in a faint tone), with a soft green light from the top and a
+ * warm one from the bottom. It stays still while the messages scroll.
+ */
+export function ChatWallpaper({ className }: { className?: string }) {
+  return (
+    <div aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-hidden bg-[#efeae2] dark:bg-[#0b141a]", className)}>
+      <div className="absolute inset-0 bg-[radial-gradient(120%_60%_at_15%_0%,rgba(0,168,132,0.10),transparent_60%),radial-gradient(90%_55%_at_100%_100%,rgba(245,158,11,0.08),transparent_65%)] dark:bg-[radial-gradient(120%_60%_at_15%_0%,rgba(0,168,132,0.12),transparent_60%),radial-gradient(90%_55%_at_100%_100%,rgba(0,92,75,0.18),transparent_65%)]" />
+      <div className="absolute inset-0 bg-[#7c6a4f]/[0.13] mask-[url(/conversas/doodles.svg)] mask-size-[360px] mask-repeat dark:bg-white/[0.05]" />
+    </div>
+  );
+}
 
 /** The open conversation: who it is, the timeline (newest at the bottom) and the reply box. */
 export function ConversationThread({
@@ -29,6 +47,10 @@ export function ConversationThread({
   failed,
   onRetry,
   onBack,
+  rail,
+  draft,
+  onDraft,
+  focusSignal,
 }: {
   storeId: string;
   /** Undefined while it loads. */
@@ -36,24 +58,20 @@ export function ConversationThread({
   failed: boolean;
   onRetry: () => void;
   onBack: () => void;
+  /** The floating buttons that open the contact and Pipo. */
+  rail?: ReactNode;
+  draft: string;
+  onDraft: (text: string) => void;
+  /** Changes when something (Pipo's suggestion) put text in the reply box: focus it. */
+  focusSignal: number;
 }) {
   const hydrated = useHydrated();
   const now = useNow(60_000);
   const reduceMotion = useReducedMotion();
-  const [details, setDetails] = useState(false);
-  const scroller = useRef<HTMLDivElement>(null);
-  const [pinned, setPinned] = useState(true);
+  const [image, setImage] = useState<ViewedImage | null>(null);
   // Messages already there when the conversation opened don't animate in (one thread per conversation: keyed by id).
   const [known, setKnown] = useState<ReadonlySet<string> | null>(null);
   if (conversation && !known) setKnown(new Set(conversation.messages.map((message) => message.id)));
-
-  const count = conversation?.messages.length ?? 0;
-  const typing = conversation?.typing ?? false;
-  // Follow new messages while the person is at the bottom; otherwise offer to jump.
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (element && pinned) element.scrollTop = element.scrollHeight;
-  }, [count, typing, conversation?.id, pinned]);
 
   if (!conversation) {
     return (
@@ -65,9 +83,10 @@ export function ConversationThread({
           <Skeleton className="size-10 rounded-full" />
           <Skeleton className="h-5 w-40" />
         </div>
-        <div className={cn("flex flex-1 items-center justify-center", WALLPAPER)}>
+        <div className="relative flex flex-1 items-center justify-center">
+          <ChatWallpaper />
           {failed && (
-            <Empty className="max-w-sm bg-background/90">
+            <Empty className="relative max-w-sm bg-background/90">
               <EmptyHeader>
                 <EmptyTitle>Não consegui abrir a conversa</EmptyTitle>
                 <EmptyDescription>Confira a conexão e tente de novo.</EmptyDescription>
@@ -83,6 +102,7 @@ export function ConversationThread({
   }
 
   const human = conversation.state === "human";
+  const typing = conversation.typing;
   const windowOpen = hydrated && new Date(conversation.windowEndsAt).getTime() > now;
 
   return (
@@ -95,11 +115,7 @@ export function ConversationThread({
         <div className="flex min-w-0 flex-1 flex-col">
           <h2 className="truncate font-semibold">{conversation.name ?? conversation.fullPhone}</h2>
           <span className="truncate text-xs text-muted-foreground tabular-nums">
-            {typing ? (
-              <span className="font-medium text-whatsapp">digitando…</span>
-            ) : (
-              conversation.fullPhone
-            )}
+            {typing ? <span className="font-medium text-whatsapp">digitando…</span> : conversation.fullPhone}
           </span>
         </div>
         {human ? (
@@ -111,94 +127,76 @@ export function ConversationThread({
             <Bot /> Automático
           </Badge>
         )}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="xl:hidden"
-          onClick={() => setDetails(true)}
-          aria-label="Dados do cliente"
-        >
-          <Info />
-        </Button>
       </header>
 
       <div className="relative min-h-0 flex-1">
-        <div
-          ref={scroller}
-          onScroll={(event) => {
-            const element = event.currentTarget;
-            setPinned(element.scrollHeight - element.scrollTop - element.clientHeight < 80);
-          }}
-          className={cn("absolute inset-0 overflow-y-auto px-3 py-2 sm:px-6", WALLPAPER)}
-        >
-          <ol aria-label="Mensagens" className="mx-auto flex max-w-3xl flex-col pb-2">
-            {conversation.messages.map((message, index) => {
-              const previous = conversation.messages[index - 1];
-              const newDay = hydrated && (!previous || dayOf(previous.at) !== dayOf(message.at));
-              const first = !previous || newDay || previous.from !== message.from;
-              const fresh = Boolean(known) && !known?.has(message.id);
-              return (
-                <Fragment key={message.id}>
-                  {newDay && (
-                    <li className="sticky top-1 z-10 my-2 flex justify-center">
-                      <span className="rounded-lg bg-white/90 px-3 py-1 text-xs font-medium text-[#54656f] shadow-xs backdrop-blur dark:bg-[#182229]/90 dark:text-[#8696a0]">
-                        {dayLabel(message.at, now)}
-                      </span>
-                    </li>
-                  )}
-                  <motion.li
-                    initial={fresh && !reduceMotion ? { opacity: 0, y: 12, scale: 0.97 } : false}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                    className="flex"
-                  >
-                    <MessageBubble
-                      message={message}
-                      menuImageUrl={conversation.menuImageUrl}
-                      hydrated={hydrated}
-                      first={first}
-                    />
-                  </motion.li>
-                </Fragment>
-              );
-            })}
-            <AnimatePresence>
-              {typing && (
-                <motion.li
-                  key="typing"
-                  initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                >
-                  <TypingBubble />
-                </motion.li>
-              )}
-            </AnimatePresence>
-          </ol>
-        </div>
-        <AnimatePresence>
-          {!pinned && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.8 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.8 }}
-              className="absolute right-4 bottom-4"
-            >
-              <Button
-                variant="secondary"
-                size="icon"
-                className="rounded-full shadow-md"
-                aria-label="Ir para a última mensagem"
-                onClick={() => {
-                  const element = scroller.current;
-                  element?.scrollTo({ top: element.scrollHeight, behavior: reduceMotion ? "auto" : "smooth" });
-                }}
+        <ChatWallpaper />
+        <MessageScrollerProvider autoScroll>
+          <MessageScroller>
+            <MessageScrollerViewport>
+              <MessageScrollerContent
+                role="log"
+                aria-label="Mensagens"
+                className="mx-auto w-full max-w-3xl gap-0 px-3 pt-2 pb-4 sm:px-6 sm:pr-16 xl:pr-6"
               >
-                <ArrowDown />
-              </Button>
-            </motion.div>
-          )}
-        </AnimatePresence>
+                {conversation.messages.map((message, index) => {
+                  const previous = conversation.messages[index - 1];
+                  const newDay = hydrated && (!previous || dayOf(previous.at) !== dayOf(message.at));
+                  const first = !previous || newDay || previous.from !== message.from;
+                  const fresh = Boolean(known) && !known?.has(message.id);
+                  return (
+                    <Fragment key={message.id}>
+                      {newDay && (
+                        <div className="sticky top-1 z-10 my-2 flex justify-center">
+                          <span className="rounded-lg bg-white/90 px-3 py-1 text-xs font-medium text-[#54656f] shadow-xs backdrop-blur dark:bg-[#182229]/90 dark:text-[#8696a0]">
+                            {dayLabel(message.at, now)}
+                          </span>
+                        </div>
+                      )}
+                      <MessageScrollerItem messageId={message.id}>
+                        <motion.div
+                          initial={fresh && !reduceMotion ? { opacity: 0, y: 12, scale: 0.97 } : false}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                          className="flex"
+                        >
+                          <MessageBubble
+                            message={message}
+                            menuImageUrl={conversation.menuImageUrl}
+                            hydrated={hydrated}
+                            first={first}
+                            onOpenImage={setImage}
+                          />
+                        </motion.div>
+                      </MessageScrollerItem>
+                    </Fragment>
+                  );
+                })}
+                <AnimatePresence>
+                  {typing && (
+                    <MessageScrollerItem key="typing" messageId="typing">
+                      <motion.div
+                        initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0 }}
+                      >
+                        <TypingBubble />
+                      </motion.div>
+                    </MessageScrollerItem>
+                  )}
+                </AnimatePresence>
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton
+              size="icon"
+              className="rounded-full shadow-md"
+              aria-label="Ir para a última mensagem"
+            >
+              <ArrowDown />
+            </MessageScrollerButton>
+          </MessageScroller>
+        </MessageScrollerProvider>
+        {rail && <div className="absolute top-3 right-3 z-20">{rail}</div>}
       </div>
 
       <ReplyComposer
@@ -206,16 +204,12 @@ export function ConversationThread({
         conversationId={conversation.id}
         windowOpen={!hydrated || windowOpen}
         botActive={!human}
+        text={draft}
+        onTextChange={onDraft}
+        focusSignal={focusSignal}
       />
 
-      <Sheet open={details} onOpenChange={setDetails}>
-        <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-sm">
-          <SheetHeader>
-            <SheetTitle>Dados do cliente</SheetTitle>
-          </SheetHeader>
-          <ConversationDetails storeId={storeId} conversation={conversation} />
-        </SheetContent>
-      </Sheet>
+      <ImageViewer image={image} onClose={() => setImage(null)} />
     </section>
   );
 }

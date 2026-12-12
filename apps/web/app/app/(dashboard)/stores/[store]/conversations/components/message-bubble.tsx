@@ -1,9 +1,13 @@
-import { Check, CheckCheck, Clock, ExternalLink, Mic, MousePointerClick, TriangleAlert } from "lucide-react";
+import { Check, CheckCheck, Clock, ExternalLink, ImageOff, Mic, MousePointerClick, TriangleAlert } from "lucide-react";
 import type { WhatsAppConversationMessage } from "@react-menu/contracts";
 import Image from "@/components/app/image";
 import { WhatsAppText } from "@/components/app/whatsapp/whatsapp-text";
 import { cn } from "@/lib/utils";
+import { Spinner } from "@/components/ui/spinner";
+import { AudioPlayer } from "./audio-player";
 import { timeOf } from "./chat-time";
+import type { ViewedImage } from "./image-viewer";
+import { mediaUrl } from "./media-url";
 
 /** WhatsApp's ticks on our messages: sending, sent, delivered, read (blue), failed. */
 function Ticks({ status }: { status: WhatsAppConversationMessage["status"] }) {
@@ -23,6 +27,32 @@ function Ticks({ status }: { status: WhatsAppConversationMessage["status"] }) {
 
 const WHO = { customer: "Cliente", bot: "Atendimento automático", staff: "Equipe" } as const;
 
+const MISSING = {
+  audio: { too_large: "Áudio longo demais para guardar", failed: "Não consegui baixar o áudio", waiting: "Baixando o áudio…" },
+  image: { too_large: "Foto grande demais para guardar", failed: "Não consegui baixar a foto", waiting: "Baixando a foto…" },
+} as const;
+
+/** A photo that opens whole on a click. */
+function PhotoButton({ src, alt, onOpen, className }: { src: string; alt: string; onOpen: () => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={`Abrir ${alt.toLowerCase()}`}
+      className="group/photo relative block w-full overflow-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
+    >
+      <Image
+        src={src}
+        alt={alt}
+        width={540}
+        height={720}
+        unoptimized
+        className={cn("w-full bg-black/5 transition-transform duration-300 group-hover/photo:scale-[1.02] motion-reduce:transition-none", className)}
+      />
+    </button>
+  );
+}
+
 /**
  * One message as WhatsApp draws it: the customer's on the left, ours on the
  * right (the bot's and a person's told apart by a label), with the menu's
@@ -33,14 +63,18 @@ export function MessageBubble({
   menuImageUrl,
   hydrated,
   first,
+  onOpenImage,
 }: {
   message: WhatsAppConversationMessage;
   menuImageUrl: string;
   hydrated: boolean;
   /** The first of a run from the same side: it gets the tail. */
   first: boolean;
+  onOpenImage: (image: ViewedImage) => void;
 }) {
   const ours = message.from !== "customer";
+  const media = message.media;
+  const missing = media && !media.path ? MISSING[media.kind][media.problem ?? "waiting"] : null;
   return (
     <div className={cn("flex w-full", ours ? "justify-end" : "justify-start", first ? "mt-2.5" : "mt-0.5")}>
       <div
@@ -55,13 +89,31 @@ export function MessageBubble({
       >
         <span className="sr-only">{message.author ?? WHO[message.from]}:</span>
         {message.menuImage && (
-          <Image
+          <PhotoButton
             src={menuImageUrl}
-            alt="Imagem do cardápio enviada ao cliente"
-            width={540}
-            height={720}
-            unoptimized
-            className="max-h-72 w-full bg-black/5 object-cover object-top"
+            alt="Imagem do cardápio"
+            className="max-h-72 object-cover object-top"
+            onOpen={() =>
+              onOpenImage({
+                src: menuImageUrl,
+                title: "Imagem do cardápio",
+                description: "A que vai para os clientes, com os itens e os preços de agora.",
+              })
+            }
+          />
+        )}
+        {media?.kind === "image" && media.path && (
+          <PhotoButton
+            src={mediaUrl(media.path)}
+            alt="Foto do cliente"
+            className="max-h-80 object-cover"
+            onOpen={() =>
+              onOpenImage({
+                src: mediaUrl(media.path!),
+                title: "Foto do cliente",
+                description: message.text || "Enviada pelo WhatsApp. Fica guardada por 30 dias.",
+              })
+            }
           />
         )}
         <div className="flex flex-col gap-0.5 px-2.5 pt-1.5 pb-1">
@@ -70,9 +122,21 @@ export function MessageBubble({
               {message.from === "staff" ? (message.author ?? "Equipe") : "Atendimento automático"}
             </span>
           )}
+          {media?.kind === "audio" && media.path && <AudioPlayer src={mediaUrl(media.path)} />}
+          {missing && (
+            <span className="flex items-center gap-1.5 py-1 text-xs text-black/55 dark:text-white/60">
+              {media?.problem ? (
+                media.kind === "audio" ? <Mic className="size-3.5" aria-hidden /> : <ImageOff className="size-3.5" aria-hidden />
+              ) : (
+                <Spinner className="size-3.5" />
+              )}
+              {missing}
+            </span>
+          )}
           {message.audio && (
-            <span className="flex items-center gap-1 text-xs text-black/50 dark:text-white/60">
-              <Mic className="size-3.5" aria-hidden /> Áudio transcrito
+            <span className="flex items-center gap-1 text-xs font-medium text-black/50 dark:text-white/60">
+              <Mic className="size-3.5" aria-hidden />
+              {message.text ? "Transcrição" : media?.problem ? "Sem transcrição" : "Transcrevendo…"}
             </span>
           )}
           {message.tapped && (
@@ -80,7 +144,7 @@ export function MessageBubble({
               <MousePointerClick className="size-3.5" aria-hidden /> Tocou no botão
             </span>
           )}
-          <p className="break-words whitespace-pre-line">
+          <p className={cn("break-words whitespace-pre-line", message.audio && "italic opacity-90")}>
             <WhatsAppText text={message.text} />
             {/* Room for the time, like WhatsApp: the text never runs under it. */}
             <span className="inline-block w-16" aria-hidden />

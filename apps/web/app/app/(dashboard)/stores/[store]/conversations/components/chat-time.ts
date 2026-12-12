@@ -40,3 +40,8 @@ export function timeLeft(iso: string, now: number) {
   const hours = Math.floor(minutes / 60);
   return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
 }
+
+const MONTH_YEAR = new Intl.DateTimeFormat("pt-BR", { timeZone: BUSINESS_TIMEZONE, month: "long", year: "numeric" });
+
+/** "dezembro de 2026", for "Cliente desde". */
+export const monthYearOf = (iso: string) => MONTH_YEAR.format(new Date(iso));

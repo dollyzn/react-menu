@@ -59,7 +59,7 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   // The thread shows both sides; opening it reads it.
   const conversation = page.getByRole("region", { name: "Conversa", exact: true });
   await expect(conversation.getByRole("heading", { name: "Cliente Zap" })).toBeVisible();
-  const messages = conversation.getByRole("list", { name: "Mensagens" });
+  const messages = conversation.getByRole("log", { name: "Mensagens" });
   await expect(messages.getByText("quero falar com um atendente")).toBeVisible();
   await expect(messages.getByText(/chamei alguém da equipe/)).toBeVisible();
   await expect(row).not.toContainText("Não lida");
@@ -73,7 +73,7 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
     .toBe(true);
 
   // The customer's panel gives it back to the bot.
-  const details = page.getByRole("complementary", { name: "Dados do cliente" });
+  const details = page.getByRole("complementary", { name: "Dados do contato" });
   await expect(details.getByRole("link", { name: "Abrir no WhatsApp" })).toHaveAttribute(
     "href",
     `https://wa.me/${waId}`
@@ -81,4 +81,20 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   await details.getByRole("button", { name: "Devolver ao automático" }).click();
   await expect(details.getByRole("button", { name: "Assumir a conversa" })).toBeVisible();
   await expect(conversation.getByText("Automático", { exact: true })).toBeVisible();
+
+  // The rail swaps the contact for Pipo, who reads the conversation (the scripted model) and
+  // offers answers: one goes to the reply box, to be edited. Then the panel closes.
+  const rail = conversation.getByRole("toolbar", { name: "Painéis da conversa" });
+  await rail.getByRole("button", { name: "Pipo" }).click();
+  const pipo = page.getByRole("complementary", { name: "Pipo" });
+  await expect(pipo.getByRole("region", { name: "Resumo" })).toContainText("quero falar com um atendente");
+  await pipo.getByRole("button", { name: /Quer que eu te mande o cardápio/ }).click();
+  const reply = conversation.getByRole("textbox", { name: "Resposta ao cliente" });
+  await expect(reply).toHaveValue("Quer que eu te mande o cardápio com os preços de agora?");
+  await expect(reply).toBeFocused();
+  await pipo.getByRole("button", { name: "Fechar painel" }).click();
+  await expect(pipo).toBeHidden();
+  await expect(rail.getByRole("button", { name: "Dados do contato" })).toHaveAttribute("aria-pressed", "false");
+  await rail.getByRole("button", { name: "Dados do contato" }).click();
+  await expect(details.getByText("Na loja")).toBeVisible();
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { BookOpenText, SendHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
@@ -14,23 +14,37 @@ import { getErrorMessage } from "@/utils/get-error-message";
  * A person's answer, sent through the store's number. Enter sends (a new
  * line with Shift+Enter; on touch screens Enter is a new line). The bot
  * steps aside while a person talks; the composer says so. Closed when the
- * 24-hour window is over: only the customer can reopen it.
+ * 24-hour window is over: only the customer can reopen it. The text is the
+ * page's (a draft per conversation, and Pipo's suggestions land in it).
  */
 export function ReplyComposer({
   storeId,
   conversationId,
   windowOpen,
   botActive,
+  text,
+  onTextChange: setText,
+  focusSignal,
 }: {
   storeId: string;
   conversationId: string;
   windowOpen: boolean;
   botActive: boolean;
+  text: string;
+  onTextChange: (text: string) => void;
+  /** Changes when text was put in from outside: focus the field, the cursor at the end. */
+  focusSignal: number;
 }) {
-  const [text, setText] = useState("");
   const [reply, { isLoading }] = useReplyToConversationMutation();
   const author = useAppSelector((state) => state.auth.user?.name ?? "Você");
   const field = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const element = field.current;
+    if (!focusSignal || !element) return;
+    element.focus();
+    element.setSelectionRange(element.value.length, element.value.length);
+  }, [focusSignal]);
 
   const send = async (input: { text: string } | { menu: true }) => {
     if ("text" in input && !input.text.trim()) return;

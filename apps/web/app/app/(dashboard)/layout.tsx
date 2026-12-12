@@ -20,7 +20,9 @@ export default async function AppLayout({ children }: AppLayoutProps) {
         <AppSidebar />
         <SidebarInset className="contain-inline-size">
           <AppHeader />
-          <div className="@container/main container mx-auto">{children}</div>
+          {/* Work screens (POS, kitchen, boards, Conversas) mark themselves
+              `data-workspace` and take the whole width; pages keep the container's. */}
+          <div className="@container/main container mx-auto has-[[data-workspace]]:max-w-none">{children}</div>
         </SidebarInset>
       </SidebarProvider>
       <SessionExpiredModal />
