@@ -21,13 +21,14 @@ export const conversationsApi = baseApi.injectEndpoints({
     /** The inbox (latest message first) and, in `meta`, how many wait for a person / are unread. */
     getConversations: build.query<
       { data: WhatsAppConversationSummary[]; meta: WhatsAppConversationsMeta },
-      { storeId: string; filter?: ConversationFilter; search?: string }
+      { storeId: string; filter?: ConversationFilter; search?: string; perPage?: number }
     >({
-      query: ({ storeId, filter, search }) => ({
+      query: ({ storeId, filter, search, perPage }) => ({
         url: `stores/${storeId}/conversations`,
         params: {
           ...(filter && filter !== "all" && { filter }),
           ...(search && { search }),
+          ...(perPage && { perPage }),
         },
       }),
       providesTags: (_res, _err, { storeId }) => [conversationsTag(storeId)],

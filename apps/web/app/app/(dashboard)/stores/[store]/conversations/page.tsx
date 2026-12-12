@@ -28,6 +28,8 @@ import { CopilotPanel } from "./components/copilot-panel";
 /** Realtime (`conversation.changed`) refreshes both; the poll only covers a dropped stream. */
 const POLL_MS = 60_000;
 const SEARCH_DEBOUNCE_MS = 350;
+/** Conversations per "Carregar mais". */
+const PAGE = 30;
 
 const FILTERS: Record<string, ConversationFilter> = { esperando: "human", "nao-lidas": "unread" };
 const filterParam = (filter: ConversationFilter) =>
@@ -100,8 +102,16 @@ export default function ConversationsPage() {
   // Asked once the typing pauses, not per letter.
   const query = useDebouncedValue(search.trim(), SEARCH_DEBOUNCE_MS);
 
+  // The list grows by a page on "Carregar mais" (one cache entry, refreshed by realtime);
+  // a new filter or search starts from one page again.
+  const [perPage, setPerPage] = useState(PAGE);
+  const [listKey, setListKey] = useState(`${filter}:${query}`);
+  if (listKey !== `${filter}:${query}`) {
+    setListKey(`${filter}:${query}`);
+    setPerPage(PAGE);
+  }
   const list = useGetConversationsQuery(
-    { storeId, filter, search: query || undefined },
+    { storeId, filter, search: query || undefined, perPage },
     { pollingInterval: POLL_MS, skipPollingIfUnfocused: true }
   );
   // The search the list on screen answers: from the first letter until the
@@ -165,6 +175,9 @@ export default function ConversationsPage() {
           refreshing={waiting && !searching}
           failed={list.isError}
           onRetry={() => void list.refetch()}
+          more={(list.data?.data.length ?? 0) < (list.data?.meta.total ?? 0)}
+          loadingMore={waiting && perPage > PAGE}
+          onMore={() => setPerPage((value) => value + PAGE)}
           filter={filter}
           onFilter={(next) => setFilterValue(filterParam(next))}
           search={search}

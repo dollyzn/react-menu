@@ -282,12 +282,30 @@ export default class WhatsAppMessageService {
     await SendWhatsAppMessage.dispatchFor(message)
   }
 
-  /** The job gave up (Meta kept not answering): the row says so instead of staying queued. */
+  /**
+   * The job gave up: the row says why instead of staying queued. Meta's own
+   * refusal (a rate limit kept answering) keeps its code, so the team reads
+   * the reason; no answer at all (or a 5xx) is NO_ANSWER.
+   */
   async giveUp(messageId: string, error: Error) {
     logger.warn({ err: error, messageId }, 'WhatsApp: gave up sending a message')
+    const refused = error instanceof WhatsAppApiError && error.code !== null && error.status > 0
     await WhatsAppMessage.query()
       .where({ id: messageId, status: MessageStatus.QUEUED })
-      .update({ status: MessageStatus.FAILED, errorTitle: NO_ANSWER })
+      .update({
+        status: MessageStatus.FAILED,
+        errorCode: refused ? error.code : null,
+        errorTitle: refused ? (error.details || error.message).slice(0, 300) : NO_ANSWER,
+      })
+    // Conversas shows "Não enviada" and "Tentar de novo" at once (rule 4: after the write).
+    const message = await WhatsAppMessage.find(messageId)
+    if (message?.conversationId) {
+      broadcastStoreEvent({
+        type: 'conversation.changed',
+        storeId: message.storeId,
+        conversationId: message.conversationId,
+      })
+    }
   }
 
   /**

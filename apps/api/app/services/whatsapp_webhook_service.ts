@@ -65,13 +65,21 @@ export default class WhatsAppWebhookService {
           await this.safely('status', account, () => this.messages.applyStatus(account, status))
         }
         const contacts = change.value.contacts ?? []
-        for (const message of change.value.messages ?? []) {
+        const messages = change.value.messages ?? []
+        // The only contact of a batch from one sender, when its wa_id is written
+        // differently (Brazil's ninth digit); never another sender's name.
+        const onlyContact =
+          contacts.length === 1 && new Set(messages.map((message) => message.from)).size === 1
+            ? contacts[0].profile?.name
+            : undefined
+        for (const message of messages) {
           const text = textOf(message)
-          const name = contacts.find((contact) => contact.wa_id === message.from)?.profile?.name
+          const name =
+            contacts.find((contact) => contact.wa_id === message.from)?.profile?.name ?? onlyContact
           await this.safely('inbound message', account, async () => {
             // A history sign-in code is answered by the sign-in alone.
             if (text && (await this.login.receiveMessage(account, message.from, text))) return
-            await this.attendant.receive(account, message, name ?? contacts[0]?.profile?.name)
+            await this.attendant.receive(account, message, name)
           })
         }
       }

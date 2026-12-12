@@ -2,6 +2,8 @@ import type { HttpContext } from '@adonisjs/core/http'
 import { readFile } from 'node:fs/promises'
 import { inject } from '@adonisjs/core'
 import { created, messageOnly, ok, updated } from '#helpers/api_response'
+import { parsePagination } from '#helpers/query_string_parser'
+import { CONVERSATIONS_MAX_PER_PAGE } from '#repositories/whatsapp_conversation_repository'
 import Store from '#models/store'
 import WhatsAppConversationService from '#services/whatsapp_conversation_service'
 import { storeExistValidator, uuidValidator } from '#validators/common'
@@ -34,13 +36,16 @@ function extensionOf(mimeType: string) {
 export default class WhatsAppConversationsController {
   constructor(private conversations: WhatsAppConversationService) {}
 
-  /** The latest 60 by their last message; `filter` human/unread, `search` by name or phone. */
+  /** By their last message, paginated; `filter` human/unread, `search` by name or phone. */
   async index({ params, request }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
     const query = await conversationListValidator.validate(request.qs())
+    const { page, perPage } = parsePagination(request.qs())
     const { data, meta } = await this.conversations.list(storeId, {
       filter: query.filter ?? (query.human ? 'human' : 'all'),
       search: query.search,
+      page,
+      perPage: perPage && Math.min(perPage, CONVERSATIONS_MAX_PER_PAGE),
     })
     return ok(data, meta)
   }

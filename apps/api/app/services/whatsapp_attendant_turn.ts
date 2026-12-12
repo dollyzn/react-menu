@@ -54,6 +54,12 @@ export default class WhatsAppAttendantTurn {
     private firstContact: boolean
   ) {}
 
+  /**
+   * The confirmations of orders this turn placed: sent even when a person
+   * took the conversation meanwhile (the order exists; the customer must know).
+   */
+  readonly placed: Reply[] = []
+
   /** The menu's pages are looked up once per turn at most (and only when asked for). */
   #pages?: Promise<string[] | null>
   private pages() {
@@ -352,7 +358,16 @@ export default class WhatsAppAttendantTurn {
         this.service.remember(conversation, 'O cliente cancelou o pedido pelo botão.')
         return [replies.cartCleared()]
       case 'confirm': {
-        if (button.version !== conversation.cartVersion) return [replies.staleButton()]
+        if (button.version !== conversation.cartVersion) {
+          // Tapped again after it placed the order (one way to pay): that order again.
+          // `place` answers it as it was placed, whichever method is passed.
+          const placedWith =
+            button.version === conversation.cartVersion - 1 && conversation.cart.length === 0
+              ? await this.service.placedMethod(this.store, conversation, button.version)
+              : null
+          if (placedWith) return await this.place(placedWith, button.version)
+          return [replies.staleButton()]
+        }
         if (conversation.cart.length === 0) return [replies.emptyCart()]
         const methods = this.service.payChoices(this.store)
         if (methods.length === 0) return [replies.closed(facts)]
@@ -424,7 +439,9 @@ export default class WhatsAppAttendantTurn {
                 placed.status === OrderStatus.PENDING_PAYMENT && method !== 'counter',
               paid: placed.paymentStatus === PaymentStatus.PAID,
             }
-      return [orderPlaced(facts, method)]
+      const confirmation = orderPlaced(facts, method)
+      this.placed.push(confirmation)
+      return [confirmation]
     } catch (error) {
       if (error instanceof AppException) return [text(error.message)]
       throw error

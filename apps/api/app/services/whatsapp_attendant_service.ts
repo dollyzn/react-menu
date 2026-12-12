@@ -156,7 +156,11 @@ export default class WhatsAppAttendantService {
       replyToWamid: message.context?.id?.slice(0, 255) ?? null,
       status: conversation.humanNow() ? InboundStatus.IGNORED : InboundStatus.PENDING,
     })
-    if (id) changedConversation(conversation)
+    if (id) {
+      // A new message (not Meta delivering one again): unread from now, our clock.
+      await this.conversations.receivedInStore(storeId, conversation.id)
+      changedConversation(conversation)
+    }
     if (conversation.humanNow()) {
       // No turn will read it: its audio or photo is kept (and heard) for the team.
       // Also when Meta delivers it again (the first dispatch may have failed; deduplicated).
@@ -223,6 +227,7 @@ export default class WhatsAppAttendantService {
       if (input.lastText) {
         conversation.lastText = input.lastText
         conversation.lastFrom = 'customer'
+        conversation.lastAuthorId = null
       }
       conversation.lastMessageAt = now
       await conversation.useTransaction(trx).save()
@@ -361,24 +366,30 @@ export default class WhatsAppAttendantService {
     // panel, or paused it): the bot keeps quiet.
     // (Not this turn's own hand-over: its notice still goes.)
     const now = await this.conversations.findInStore(storeId, conversationId)
-    if (now.humanNow() && !conversation.humanNow()) {
-      await markAll(InboundStatus.IGNORED)
-      await conversation.save()
-      return
+    const tookOver = now.humanNow() && !conversation.humanNow()
+    // Only an order placed meanwhile is still confirmed; the person answers the rest.
+    const sending = tookOver ? turn.placed : out
+    if (tookOver) {
+      // The cart and the AI's memory are saved; the inbox's preview stays the person's.
+      conversation.lastText = now.lastText
+      conversation.lastFrom = now.lastFrom
+      conversation.lastAuthorId = now.lastAuthorId
+      conversation.lastMessageAt = now.lastMessageAt
     }
 
     // Handled before sending: a turn run again never answers twice (the
     // replies' dedup keys also come from these messages).
-    await markAll(InboundStatus.HANDLED)
-    if (out.length) this.noteReply(conversation, out.at(-1)!, 'bot')
+    await markAll(sending.length || !tookOver ? InboundStatus.HANDLED : InboundStatus.IGNORED)
+    if (sending.length) this.noteReply(conversation, sending.at(-1)!, 'bot')
     await conversation.save()
     const key = pending.at(-1)!.wamid
-    for (const [index, reply] of out.entries()) {
+    for (const [index, reply] of sending.entries()) {
       await this.messages.sendNow({
         storeId: store.id,
         conversationId: conversation.id,
         kind: MessageKind.CHAT_REPLY,
-        dedupKey: `chat:${key}:${index}`,
+        // A confirmation sent after a take-over keeps its own key: never one of the turn's.
+        dedupKey: tookOver ? `chat:${key}:placed:${index}` : `chat:${key}:${index}`,
         to: conversation.waId,
         content: reply,
       })
@@ -387,9 +398,15 @@ export default class WhatsAppAttendantService {
   }
 
   /** The inbox's preview: the latest message out and who wrote it. */
-  noteReply(conversation: WhatsAppConversation, reply: Reply, from: 'bot' | 'staff') {
+  noteReply(
+    conversation: WhatsAppConversation,
+    reply: Reply,
+    from: 'bot' | 'staff',
+    authorId: string | null = null
+  ) {
     conversation.lastText = replyPreview(reply).slice(0, 300) || conversation.lastText
     conversation.lastFrom = from
+    conversation.lastAuthorId = from === 'staff' ? authorId : null
     conversation.lastMessageAt = DateTime.now()
   }
 
@@ -455,6 +472,15 @@ export default class WhatsAppAttendantService {
       await this.#keep(row)
       return replies.audioUnavailable()
     }
+    // Found too long before (a turn run again): the same answer.
+    if (row.mediaProblem === 'too_large') return replies.audioTooLong()
+    // Paid per audio: past the day's limits it is kept for the team, not heard.
+    if (row.text === null && (await this.#audioLimitReached(store.id, conversation.id))) {
+      await this.#keep(row)
+      row.text = ''
+      await row.save()
+      return replies.audioLimit()
+    }
     try {
       const heard = await this.#hear(store, conversation.id, row)
       if (heard === null) return replies.audioUnavailable()
@@ -503,8 +529,7 @@ export default class WhatsAppAttendantService {
   async hearForTeam(row: WhatsAppInboundMessage) {
     const store = await Store.findOrFail(row.storeId)
     // Paid per audio: the same daily limits as the bot's turns.
-    const used = await this.transcriptionsToday(store.id, row.conversationId)
-    if (used.store >= this.dailyLimit() || used.phone >= PHONE_DAILY_LIMIT) {
+    if (await this.#audioLimitReached(store.id, row.conversationId)) {
       row.text = ''
       await row.save()
       return
@@ -522,6 +547,12 @@ export default class WhatsAppAttendantService {
   /** A customer's media changed (kept, heard or given up): the panels read the conversation again. */
   async mediaChanged(row: WhatsAppInboundMessage) {
     changedConversation(await this.conversations.findInStore(row.storeId, row.conversationId))
+  }
+
+  /** The day's audios are used up, the store's or this phone's (each one is paid). */
+  async #audioLimitReached(storeId: string, conversationId: string) {
+    const used = await this.transcriptionsToday(storeId, conversationId)
+    return used.store >= this.dailyLimit() || used.phone >= PHONE_DAILY_LIMIT
   }
 
   /** Audios heard today: the store's and the phone's. */

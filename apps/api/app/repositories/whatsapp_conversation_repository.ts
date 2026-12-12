@@ -19,12 +19,17 @@ const touched = (result: unknown) =>
 
 export type ConversationFilter = 'all' | 'human' | 'unread'
 
+/** The inbox's first page; the panel asks for more as the list grows ("Carregar mais"). */
+export const CONVERSATIONS_PER_PAGE = 30
+/** The most one page holds (the panel grows its page instead of paging). */
+export const CONVERSATIONS_MAX_PER_PAGE = 300
+
 /** The store's WhatsApp conversations (ADR 0030), always through the store. */
 export default class WhatsAppConversationRepository {
-  /** The latest message first; `human`: those a person has now; `unread`: new since opened. */
+  /** The latest message first, paginated; `human`: those a person has now; `unread`: new since opened. */
   async listInStore(
     storeId: string,
-    options: { filter?: ConversationFilter; search?: string; limit?: number } = {}
+    options: { filter?: ConversationFilter; search?: string; page?: number; perPage?: number } = {}
   ) {
     const search = options.search?.trim()
     const digits = search?.replace(/\D/g, '') ?? ''
@@ -35,7 +40,9 @@ export default class WhatsAppConversationRepository {
       )
       .if(options.filter === 'unread', (query) =>
         query.where((inner) =>
-          inner.whereNull('seen_at').orWhereColumn('last_inbound_at', '>', 'seen_at')
+          inner
+            .whereNull('seen_at')
+            .orWhereRaw('coalesce(last_received_at, last_inbound_at) > seen_at')
         )
       )
       .if(search, (query) =>
@@ -44,8 +51,9 @@ export default class WhatsAppConversationRepository {
           if (digits.length >= 3) inner.orWhereILike('phone', containing(digits))
         })
       )
-      .orderByRaw('coalesce(last_message_at, last_inbound_at) desc')
-      .limit(options.limit ?? 60)
+      // The id breaks ties, so a page never repeats or skips one.
+      .orderByRaw('coalesce(last_message_at, last_inbound_at) desc, id')
+      .paginate(options.page ?? 1, options.perPage ?? CONVERSATIONS_PER_PAGE)
   }
 
   /** The inbox's counters: a person has it now; the customer wrote since opened. */
@@ -56,7 +64,7 @@ export default class WhatsAppConversationRepository {
       .select(
         db.raw("count(*) filter (where state = 'human' and human_until > now())::int as waiting"),
         db.raw(
-          'count(*) filter (where seen_at is null or last_inbound_at > seen_at)::int as unread'
+          'count(*) filter (where seen_at is null or coalesce(last_received_at, last_inbound_at) > seen_at)::int as unread'
         )
       )
     return { waiting: Number(row?.waiting ?? 0), unread: Number(row?.unread ?? 0) }
@@ -103,6 +111,11 @@ export default class WhatsAppConversationRepository {
       })
       .onConflict(['store_id', 'phone'])
       .ignore()
+  }
+
+  /** A new message of the customer arrived now (unread from here on). */
+  async receivedInStore(storeId: string, id: string) {
+    await WhatsAppConversation.query().where({ id, storeId }).update({ lastReceivedAt: new Date() })
   }
 
   /** The store and phone's conversation, locked for the transaction. */

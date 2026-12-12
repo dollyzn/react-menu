@@ -54,6 +54,10 @@ export default class WhatsAppConversation extends BaseModel {
   @column.dateTime()
   declare lastInboundAt: DateTime
 
+  /** When we received the customer's last new message (our clock, like `seenAt`): unread. */
+  @column.dateTime()
+  declare lastReceivedAt: DateTime | null
+
   @column()
   declare lastText: string | null
 
@@ -77,6 +81,10 @@ export default class WhatsAppConversation extends BaseModel {
   /** Who wrote `lastText`. */
   @column()
   declare lastFrom: 'customer' | 'bot' | 'staff' | null
+
+  /** Who of the team wrote the last message (when `lastFrom` is 'staff'). */
+  @column()
+  declare lastAuthorId: string | null
 
   /** Pipo's last reading of the conversation (`#attendant/copilot`), up to `upTo`. */
   @column({ prepare: (value: unknown) => (value ? JSON.stringify(value) : null) })

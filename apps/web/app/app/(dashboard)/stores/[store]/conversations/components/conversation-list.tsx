@@ -13,6 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
+import { useAppSelector } from "@/redux/hooks";
 import type { ConversationFilter } from "@/redux/features/conversations/conversationsApi";
 import { ConversationAvatar } from "./conversation-avatar";
 import { listTime } from "./chat-time";
@@ -38,6 +39,9 @@ export function ConversationList({
   refreshing,
   failed,
   onRetry,
+  more,
+  loadingMore,
+  onMore,
   filter,
   onFilter,
   search,
@@ -52,6 +56,10 @@ export function ConversationList({
   refreshing: boolean;
   failed: boolean;
   onRetry: () => void;
+  /** Older conversations past the ones listed. */
+  more: boolean;
+  loadingMore: boolean;
+  onMore: () => void;
   filter: ConversationFilter;
   onFilter: (filter: ConversationFilter) => void;
   search: string;
@@ -199,13 +207,19 @@ export function ConversationList({
                 </motion.li>
               ))}
             </AnimatePresence>
+            {more && (
+              <li className="flex justify-center p-2">
+                <Button variant="ghost" size="sm" loading={loadingMore} onClick={onMore}>
+                  Carregar mais
+                </Button>
+              </li>
+            )}
           </ul>
         )}
       </div>
     </section>
   );
 }
-
 
 function ConversationRow({
   conversation,
@@ -218,6 +232,10 @@ function ConversationRow({
 }) {
   const hydrated = useHydrated();
   const now = useNow(60_000);
+  const me = useAppSelector((state) => state.auth.user?.id);
+  // "Você:" only to whoever wrote it; another member's reply reads "Equipe:".
+  const author =
+    conversation.lastFrom === "staff" ? (conversation.lastAuthorId === me ? "Você: " : "Equipe: ") : "";
   const waiting = conversation.state === "human";
   const unread = conversation.unread && !active;
   const audio = conversation.lastFrom === "customer" && conversation.lastText?.startsWith("🎤");
@@ -271,7 +289,7 @@ function ConversationRow({
             {audio && <Mic className="size-3.5 shrink-0" aria-hidden />}
             <span className="truncate">
               {conversation.lastText
-                ? `${conversation.lastFrom === "staff" ? "Você: " : ""}${plainWhatsApp(audio ? conversation.lastText.slice(2) : conversation.lastText)}`
+                ? `${author}${plainWhatsApp(audio ? conversation.lastText.slice(2) : conversation.lastText)}`
                 : "…"}
             </span>
           </span>

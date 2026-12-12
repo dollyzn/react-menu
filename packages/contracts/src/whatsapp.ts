@@ -208,6 +208,8 @@ export type WhatsAppConversationSummary = {
   /** The latest message (in or out) and who wrote it. */
   lastText: string | null;
   lastFrom: WhatsAppConversationAuthor | null;
+  /** Who of the team wrote it (`lastFrom` "staff"): "Você:" only for them. */
+  lastAuthorId: string | null;
   lastMessageAt: string;
   lastInboundAt: string;
   /** Replies are allowed until then (24 hours after the customer's last message). */
@@ -220,6 +222,11 @@ export type WhatsAppConversationSummary = {
 
 /** `meta` of GET /stores/:storeId/conversations. */
 export type WhatsAppConversationsMeta = {
+  /** The list's page: the panel grows `perPage` instead of paging. */
+  total: number;
+  perPage: number;
+  currentPage: number;
+  lastPage: number;
   /** Conversations a person has now (the bot keeps quiet). */
   waiting: number;
   unread: number;

@@ -21,6 +21,7 @@ import Transcriber from '#attendant/transcriber'
 import { TURN_TIMING } from '#attendant/turn_timing'
 import WhatsAppMessage from '#models/whatsapp_message'
 import WhatsAppMenuImageService, { MenuImageSource } from '#services/whatsapp_menu_image_service'
+import { PHONE_DAILY_LIMIT } from '#services/whatsapp_attendant_turn'
 import { say } from '#assistant/scripted_model'
 import { createMenuStore, createStaff, linkUser } from '#tests/helpers/fixtures'
 import { emptyDatabase } from '#tests/helpers/database'
@@ -461,11 +462,14 @@ test.group('WhatsApp attendant', (group) => {
 
     conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     assert.lengthOf(conversation.cart, 0)
-    // The same tap again: the version is gone, nothing new is ordered.
-    const stale = await customerSays(client, account, taps(confirm, 'Confirmar'))
-    assert.include(stale[0].text, 'versão anterior')
+    // The same tap again (one way to pay): the same order, nothing new is ordered.
+    const again = await customerSays(client, account, taps(confirm, 'Confirmar'))
+    assert.include(again[0].text, `#${order.number}`)
     // The payment button of that version (a retry): the same order.
     const version = Number(confirm.split(':')[1])
+    // A button older than that (the cart changed after it): refused.
+    const older = await customerSays(client, account, taps(`confirm:${version - 1}`, 'Confirmar'))
+    assert.include(older[0].text, 'versão anterior')
     const repeat = await customerSays(
       client,
       account,
@@ -758,6 +762,34 @@ test.group('WhatsApp attendant', (group) => {
     assert.exists(otherAccount)
   })
 
+  test('the inbox is paginated: the panel grows its page, the counters cover them all', async ({
+    client,
+    assert,
+  }) => {
+    const { store } = await setup()
+    const cashier = await createStaff()
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    for (const [index, minutes] of [30, 20, 10].entries()) {
+      await WhatsAppConversation.create({
+        storeId: store.id,
+        phone: `5511900000${index}0`,
+        waId: `5511900000${index}0`,
+        state: 'bot',
+        lastInboundAt: DateTime.now().minus({ minutes }),
+      })
+    }
+    const url = `/api/v1/stores/${store.id}/conversations`
+    const first = await client.get(`${url}?perPage=2`).loginAs(cashier)
+    first.assertStatus(200)
+    assert.lengthOf(first.body().data, 2)
+    assert.deepInclude(first.body().meta, { total: 3, perPage: 2, unread: 3 })
+    // The newest first; the next page has the one left.
+    assert.equal(first.body().data[0].phone, '(11) •••••-0020')
+    const next = await client.get(`${url}?perPage=2&page=2`).loginAs(cashier)
+    assert.lengthOf(next.body().data, 1)
+    assert.equal(next.body().data[0].phone, '(11) •••••-0000')
+  })
+
   test('a person answers from the panel: the bot steps aside, the reply is sent once, the window is kept', async ({
     client,
     assert,
@@ -781,6 +813,18 @@ test.group('WhatsApp attendant', (group) => {
       .loginAs(cashier)
     assert.lengthOf(list.body().data, 0)
 
+    // Written before it was opened but arriving after (sent offline): unread again.
+    await customerSays(client, account, {
+      ...says('tô sem sinal'),
+      timestamp: String(Math.floor(Date.now() / 1000) - 120),
+    })
+    list = await client
+      .get(`/api/v1/stores/${store.id}/conversations?filter=unread`)
+      .loginAs(cashier)
+    assert.lengthOf(list.body().data, 1)
+    assert.equal(list.body().meta.unread, 1)
+    await client.post(`${url}/seen`).loginAs(cashier)
+
     const before = meta.graph.sent.length
     const replyKey = randomUUID()
     const sent = await client
@@ -791,6 +835,9 @@ test.group('WhatsApp attendant', (group) => {
     sent.assertStatus(200)
     assert.equal(sent.body().data.from, 'staff')
     assert.equal(sent.body().data.author, 'Bia')
+    // The inbox knows who of the team wrote it ("Você:" only for them).
+    const afterReply = await client.get(`/api/v1/stores/${store.id}/conversations`).loginAs(cashier)
+    assert.deepInclude(afterReply.body().data[0], { lastFrom: 'staff', lastAuthorId: cashier.id })
     assert.equal(sent.body().data.status, 'sent')
     // The same request again (a retry): the same message, sent once.
     const repeated = await client
@@ -813,10 +860,10 @@ test.group('WhatsApp attendant', (group) => {
 
     const detail = await client.get(url).loginAs(cashier)
     const data = detail.body().data
-    // The menu's one page went on top of its card.
+    // The menu's one page went on top of its card ("tô sem sinal" was answered by the bot).
     assert.deepEqual(
       data.messages.map((message: any) => message.from),
-      ['customer', 'bot', 'staff', 'customer', 'staff']
+      ['customer', 'bot', 'customer', 'bot', 'staff', 'customer', 'staff']
     )
     assert.isTrue(data.messages.at(-1).menuImage)
     assert.isNull(data.messages.at(-1).menuCards)
@@ -879,6 +926,27 @@ test.group('WhatsApp attendant', (group) => {
       .firstOrFail()
     assert.equal(row.text, 'que horas vocês abrem?')
     assert.equal(await count(WhatsAppBotUsage.query().where('kind', 'transcription')), 1)
+
+    // The phone's audios for the day used up (each one is paid): kept, not heard.
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', account.storeId)
+    await WhatsAppBotUsage.createMany(
+      Array.from({ length: PHONE_DAILY_LIMIT }, () => ({
+        storeId: account.storeId,
+        conversationId: conversation.id,
+        kind: 'transcription' as const,
+        model: 'openai:gpt-4o-mini-transcribe',
+      }))
+    )
+    meta.graph.media.set('media-2', Buffer.from('fake-ogg'))
+    const limited = await customerSays(client, account, {
+      type: 'audio',
+      audio: { id: 'media-2', voice: true },
+    })
+    assert.include(limited[0].text, 'não consigo ouvir mais áudios')
+    assert.equal(
+      await count(WhatsAppBotUsage.query().where('kind', 'transcription')),
+      PHONE_DAILY_LIMIT + 1
+    )
   })
 
   test('media: audios and photos kept for the team, heard while a person has it, served only to the store', async ({

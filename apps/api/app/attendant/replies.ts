@@ -481,6 +481,8 @@ export const replies = {
     ),
   audioUnavailable: () =>
     text('Ainda não consigo ouvir áudios por aqui. 🙏 Pode me escrever o que precisa?'),
+  audioLimit: () =>
+    text('Por hoje não consigo ouvir mais áudios por aqui. Pode me escrever, por favor? 🙏'),
   audioTooLong: () =>
     text('Esse áudio ficou um pouco longo para mim. 🙏 Pode resumir ou escrever?'),
   audioNotUnderstood: () =>

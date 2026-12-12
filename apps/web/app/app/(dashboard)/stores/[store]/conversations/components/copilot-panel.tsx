@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ArrowRight, CornerDownLeft, Lightbulb, RefreshCw, ScrollText, Sparkles } from "lucide-react";
@@ -40,7 +40,11 @@ export function CopilotPanel({
   const hydrated = useHydrated();
   const reduceMotion = useReducedMotion();
   const role = useStoreRole(storeId);
-  const [ask, { data, error, isLoading }] = useAskConversationCopilotMutation();
+  const [ask, { data: fresh, error, isLoading }] = useAskConversationCopilotMutation();
+  // The last reading that came: a mutation forgets it while the next one runs (and if it
+  // fails), and reading again should dim it and say why, not blank it.
+  const [data, setData] = useState(fresh);
+  if (fresh && fresh !== data) setData(fresh);
   const enabled = conversation.copilot;
   const lastId = conversation.messages.at(-1)?.id ?? null;
   const hasMessages = lastId !== null;

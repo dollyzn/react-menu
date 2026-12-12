@@ -95,18 +95,27 @@ export default class WhatsAppConversationService {
       handoffReason: human ? conversation.handoffReason : null,
       lastText: conversation.lastText,
       lastFrom: conversation.lastFrom ?? 'customer',
+      lastAuthorId: conversation.lastFrom === 'staff' ? conversation.lastAuthorId : null,
       lastMessageAt: (conversation.lastMessageAt ?? conversation.lastInboundAt).toISO()!,
       lastInboundAt: conversation.lastInboundAt.toISO()!,
       windowEndsAt: conversation.lastInboundAt.plus({ hours: 24 }).toISO()!,
       cartUnits: unitsIn(conversation.cart ?? []),
-      unread: !conversation.seenAt || conversation.lastInboundAt > conversation.seenAt,
+      unread:
+        !conversation.seenAt ||
+        (conversation.lastReceivedAt ?? conversation.lastInboundAt) > conversation.seenAt,
     }
   }
 
-  async list(storeId: string, options: { filter?: ConversationFilter; search?: string }) {
-    const rows = await this.conversations.listInStore(storeId, options)
+  async list(
+    storeId: string,
+    options: { filter?: ConversationFilter; search?: string; page?: number; perPage?: number }
+  ) {
+    const page = await this.conversations.listInStore(storeId, options)
     const counts = await this.conversations.countsInStore(storeId)
-    return { data: rows.map((row) => this.summary(row)), meta: counts }
+    return {
+      data: page.all().map((row) => this.summary(row)),
+      meta: { ...page.getMeta(), ...counts },
+    }
   }
 
   /** What "Enviar cardápio" sends now, as the thread draws it: the optimistic bubble. */
@@ -431,7 +440,7 @@ export default class WhatsAppConversationService {
         }
 
     this.#takeOver(conversation, user)
-    this.attendant.noteReply(conversation, content, 'staff')
+    this.attendant.noteReply(conversation, content, 'staff', user.id)
     await conversation.save()
     await this.messages.sendNow({
       storeId: store.id,
@@ -508,6 +517,7 @@ export default class WhatsAppConversationService {
       caption || (type.kind === 'image' ? '📷 Foto' : `📄 ${filename}`)
     ).slice(0, 300)
     conversation.lastFrom = 'staff'
+    conversation.lastAuthorId = user.id
     conversation.lastMessageAt = DateTime.now()
     await conversation.save()
     const sent = await this.messages.sendNow({
