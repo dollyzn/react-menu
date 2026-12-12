@@ -9,8 +9,9 @@ import WhatsAppInboundMessage, {
 } from '#models/whatsapp_inbound_message'
 import WhatsAppMessage, {
   CONVERSATION_KINDS,
+  MessageKind,
   MessageStatus,
-  type MessageKind,
+  type MessageContent,
 } from '#models/whatsapp_message'
 
 /** Whether an update or delete touched a row (pg answers a count, or the rows). */
@@ -118,6 +119,108 @@ export default class WhatsAppConversationRepository {
     await WhatsAppConversation.query().where({ id, storeId }).update({ lastReceivedAt: new Date() })
   }
 
+  /** The store and phone's conversation, if the customer ever wrote. */
+  async findByPhoneInStore(storeId: string, phone: string) {
+    return await WhatsAppConversation.query().where({ storeId, phone }).first()
+  }
+
+  /**
+   * A message the store sent from its phone (coexistence's echo), once per
+   * wamid: false when it was there already (Meta delivering it again) or
+   * the wamid is one of ours.
+   */
+  async insertEchoInStore(
+    trx: TransactionClientContract,
+    storeId: string,
+    input: {
+      conversationId: string
+      wamid: string
+      to: string
+      content: MessageContent
+      at: DateTime
+      createdAt: DateTime
+    }
+  ) {
+    const ours = await WhatsAppMessage.query({ client: trx })
+      .where({ storeId, wamid: input.wamid })
+      .first()
+    if (ours) return false
+    const [row] = await trx
+      .knexQuery()
+      .table('whatsapp_messages')
+      .insert({
+        store_id: storeId,
+        conversation_id: input.conversationId,
+        kind: MessageKind.PHONE_REPLY,
+        dedup_key: `echo:${input.wamid}`,
+        to: input.to,
+        content: JSON.stringify(input.content),
+        wamid: input.wamid,
+        status: MessageStatus.SENT,
+        sent_at: input.at.toJSDate(),
+        // The thread's order: by arrival, like the customer's (Meta's time is in whole seconds).
+        created_at: input.createdAt.toJSDate(),
+        updated_at: new Date(),
+      })
+      .onConflict('dedup_key')
+      .ignore()
+      .returning('id')
+    return Boolean(row)
+  }
+
+  /** A message of a conversation (any of ours), by its wamid, locked: the phone edits or deletes it. */
+  async messageByWamidInStore(trx: TransactionClientContract, storeId: string, wamid: string) {
+    return await WhatsAppMessage.query({ client: trx })
+      .where({ storeId, wamid })
+      .whereIn('kind', CONVERSATION_KINDS)
+      .forUpdate()
+      .first()
+  }
+
+  /** The store's phone messages in this conversation written after `since` (Meta's time). */
+  async phoneRepliesSinceInStore(
+    trx: TransactionClientContract,
+    storeId: string,
+    conversationId: string,
+    since: DateTime
+  ) {
+    return await WhatsAppMessage.query({ client: trx })
+      .where({ storeId, conversationId, kind: MessageKind.PHONE_REPLY })
+      .where('sentAt', '>', since.toJSDate())
+      .orderBy('sentAt', 'asc')
+  }
+
+  /** When the customer wrote their last message up to `at` (Meta's time), or null. */
+  async customerWroteByInStore(
+    trx: TransactionClientContract,
+    storeId: string,
+    conversationId: string,
+    at: DateTime
+  ) {
+    const row = await WhatsAppInboundMessage.query({ client: trx })
+      .where({ storeId, conversationId })
+      .where('sentAt', '<=', at.toJSDate())
+      .orderBy('sentAt', 'desc')
+      .first()
+    return row?.sentAt ?? null
+  }
+
+  /**
+   * One wamid at a time for the transaction: a message of the phone and its
+   * edit or deletion, handled at once, never miss each other.
+   */
+  async lockWamidInStore(trx: TransactionClientContract, storeId: string, wamid: string) {
+    await trx.rawQuery('select pg_advisory_xact_lock(hashtext(?))', [`echo:${storeId}:${wamid}`])
+  }
+
+  /** The store's conversation, locked for the transaction. */
+  async lockInStore(trx: TransactionClientContract, storeId: string, id: string) {
+    return await WhatsAppConversation.query({ client: trx })
+      .where({ storeId, id })
+      .forUpdate()
+      .firstOrFail()
+  }
+
   /** The store and phone's conversation, locked for the transaction. */
   async lockByPhoneInStore(trx: TransactionClientContract, storeId: string, phone: string) {
     return await WhatsAppConversation.query({ client: trx })
@@ -184,6 +287,7 @@ export default class WhatsAppConversationRepository {
       mediaId: string | null
       replyToWamid: string | null
       status: InboundStatus
+      sentAt: DateTime
     }
   ): Promise<number | null> {
     const [row] = await db
@@ -199,6 +303,7 @@ export default class WhatsAppConversationRepository {
         media_id: input.mediaId,
         reply_to_wamid: input.replyToWamid,
         status: input.status,
+        sent_at: input.sentAt.toJSDate(),
         created_at: new Date(),
       })
       .onConflict('wamid')
@@ -247,7 +352,8 @@ export default class WhatsAppConversationRepository {
   async repliedSinceInStore(storeId: string, conversationId: string, since: DateTime) {
     const row = await WhatsAppMessage.query()
       .where({ storeId, conversationId })
-      .whereIn('kind', CONVERSATION_KINDS)
+      // The bot's and the panel's: the phone's may be the app's own greeting.
+      .whereIn('kind', [MessageKind.CHAT_REPLY, MessageKind.STAFF_REPLY])
       .where('createdAt', '>', since.toJSDate())
       .select('id')
       .first()

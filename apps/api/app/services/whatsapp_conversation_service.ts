@@ -16,14 +16,29 @@ import type {
 } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
-import { formatPhone, maskPhone } from '#helpers/phone'
+import db from '@adonisjs/lucid/services/db'
+import redis from '@adonisjs/redis/services/main'
+import { formatPhone, maskPhone, phoneFromWaId } from '#helpers/phone'
 import { broadcastStoreEvent } from '#helpers/realtime'
 import type Store from '#models/store'
 import type User from '#models/user'
 import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conversation'
-import WhatsAppMessage, { MessageKind, MessageStatus } from '#models/whatsapp_message'
+import WhatsAppMessage, {
+  MessageKind,
+  MessageStatus,
+  type PauseState,
+  type TextContent,
+} from '#models/whatsapp_message'
 import { sendFailure } from '#whatsapp/errors'
+import type { EchoMessage } from '#whatsapp/webhook'
+import {
+  applyPhoneChange,
+  dropPendingChange,
+  keepPendingChange,
+  pendingChange,
+  PHONE_WAIT_SECONDS,
+} from '#whatsapp/phone_changes'
 import CustomerRepository from '#repositories/customer_repository'
 import OrderRepository from '#repositories/order_repository'
 import WhatsAppBotUsageRepository from '#repositories/whatsapp_bot_usage_repository'
@@ -36,6 +51,14 @@ import env from '#start/env'
 import AssistantModels from '#assistant/models'
 import { usageCost } from '#assistant/pricing'
 import { CartError, unitsIn } from '#attendant/cart'
+import {
+  changedContent,
+  contentPreview,
+  echoAction,
+  looksAutomatic,
+  PHONE_HANDOFF,
+  type EchoAction,
+} from '#attendant/echo'
 import { menuMessage, type Reply, type StoreFacts } from '#attendant/replies'
 import Transcriber from '#attendant/transcriber'
 import {
@@ -593,6 +616,13 @@ export default class WhatsAppConversationService {
     const conversation = await this.conversations.findInStore(store.id, id)
     const row = await this.conversations.replyInConversationInStore(store.id, id, messageId)
     if (!row) throw new AppException('Mensagem não encontrada.', 404, 'E_NOT_FOUND')
+    if (row.kind === MessageKind.PHONE_REPLY) {
+      throw new AppException(
+        'Essa mensagem foi enviada pelo celular da loja: reenvie por lá.',
+        409,
+        'E_SENT_FROM_PHONE'
+      )
+    }
     if (row.status === MessageStatus.FAILED || row.status === MessageStatus.SKIPPED) {
       // An old one would arrive out of context (a cart's buttons, a menu Meta no longer keeps).
       if (row.createdAt < DateTime.now().minus({ hours: RETRY_HOURS })) {
@@ -621,6 +651,178 @@ export default class WhatsAppConversationService {
     }
     const now = await this.conversations.replyInConversationInStore(store.id, id, messageId)
     return await this.#present(now!)
+  }
+
+  /**
+   * A message the store sent from the WhatsApp Business app on its phone
+   * (coexistence's `smb_message_echoes`): kept in the customer's
+   * conversation as the team's, once per wamid, with the conversation's
+   * changes in the same transaction (a failure leaves nothing, and Meta's
+   * new delivery does it all). A person writing on the phone pauses the bot
+   * as a reply from the panel does and has read the conversation; the
+   * app's own greeting or away message (`looksAutomatic`, against the
+   * customer's last message or, replayed, the one it waited for) and an
+   * echo older than the customer's last message don't. Only where the
+   * customer wrote before (a conversation exists) and the attendant keeps
+   * their messages. One whose customer's message hasn't arrived yet (a
+   * delivery Meta retries) waits for it (`replayParked`). An edit or a
+   * deletion of one already sent changes it at once; of one not here yet,
+   * when it comes.
+   */
+  async echo(
+    account: WhatsAppAccount,
+    echo: EchoMessage,
+    options: { customerAt?: DateTime | null; parked?: boolean } = {}
+  ) {
+    const storeId = account.storeId
+    const what = echoAction(echo)
+    // Not kept: its statuses aren't taken for ours not saved yet.
+    const skip = () => this.messages.rememberPhoneMessage(storeId, echo.id, 'skipped')
+    // Like the customer's messages: kept only while the attendant takes them.
+    if (!account.attendantEnabled || !account.isUsable || what.action === 'ignore') {
+      return await skip()
+    }
+    const at = timeOf(echo.timestamp)
+    if (what.action !== 'new') {
+      await skip()
+      return await this.#echoChange(storeId, what, at)
+    }
+    const phone = echo.to ? phoneFromWaId(echo.to) : null
+    if (!phone) return await skip()
+    if (!(await this.conversations.findByPhoneInStore(storeId, phone))) {
+      if (options.parked || !recent(at)) return await skip()
+      await this.messages.rememberPhoneMessage(storeId, echo.id, 'parked')
+      await park(storeId, phone, echo)
+      // The customer's message may have made the conversation meanwhile.
+      if (await this.conversations.findByPhoneInStore(storeId, phone)) {
+        await this.replayParked(account, echo.to!)
+      }
+      return
+    }
+    // Those that waited for the customer go first (the thread is in arrival order).
+    if (!options.parked) await this.replayParked(account, echo.to!)
+    const sentAt = at ?? DateTime.now()
+
+    const conversation = await db.transaction(async (trx) => {
+      await this.conversations.lockWamidInStore(trx, storeId, echo.id)
+      const locked = await this.conversations.lockByPhoneInStore(trx, storeId, phone)
+      // An edit or deletion that came before it.
+      const pending = await pendingChange(storeId, echo.id)
+      const text: TextContent = { type: 'text', body: what.text }
+      const content: TextContent =
+        ((pending && changedContent(text, pending.change, pending.at)) as TextContent | null) ??
+        text
+
+      // The customer wrote after it (a late delivery): their message stays the news.
+      const latest = sentAt >= locked.lastInboundAt
+      if (latest) {
+        locked.lastText = contentPreview(content).slice(0, 300) || locked.lastText
+        locked.lastFrom = 'staff'
+        locked.lastAuthorId = null
+        locked.lastMessageAt = DateTime.now()
+      }
+      // The app's greeting follows the customer's message it answers (maybe not the last).
+      const wrote =
+        (await this.conversations.customerWroteByInStore(trx, storeId, locked.id, sentAt)) ??
+        locked.lastInboundAt
+      const automatic =
+        looksAutomatic(sentAt, wrote) ||
+        (options.customerAt ? looksAutomatic(sentAt, options.customerAt) : false)
+      if (!automatic) {
+        // A pause that ran out is the bot's already.
+        const pauseBefore: PauseState = locked.humanNow()
+          ? {
+              state: locked.state,
+              humanUntil: locked.humanUntil?.toISO() ?? null,
+              handoffReason: locked.handoffReason,
+            }
+          : { state: ConversationState.BOT, humanUntil: null, handoffReason: null }
+        // 12 hours from when it was written (a late delivery pauses less), never shortened.
+        const until = sentAt.plus({ hours: HUMAN_HOURS })
+        if (!locked.humanNow()) {
+          if (until > DateTime.now()) {
+            locked.state = ConversationState.HUMAN
+            locked.handoffReason = PHONE_HANDOFF
+            locked.humanUntil = until
+          }
+        } else if (locked.humanUntil && locked.humanUntil < until) {
+          locked.humanUntil = until
+        }
+        // Kept to be put back if the customer's message, arriving later, shows it was the app's.
+        const paused =
+          locked.state !== pauseBefore.state ||
+          (locked.humanUntil?.toISO() ?? null) !== pauseBefore.humanUntil
+        if (paused) content.pauseBefore = pauseBefore
+        // Whoever answered on the phone read what came before it.
+        if (latest) locked.seenAt = DateTime.now()
+      }
+      const created = await this.conversations.insertEchoInStore(trx, storeId, {
+        conversationId: locked.id,
+        wamid: echo.id,
+        to: echo.to!,
+        content,
+        at: sentAt,
+        // Written before the customer's message it waited for: shown before it.
+        createdAt:
+          options.customerAt && sentAt < options.customerAt && sentAt < DateTime.now()
+            ? sentAt
+            : DateTime.now(),
+      })
+      if (!created) return null
+      await locked.useTransaction(trx).save()
+      return locked
+    })
+    await dropPendingChange(storeId, echo.id)
+    if (!conversation) return
+    await this.messages.applyParkedStatuses(account, echo.id)
+    changed(conversation)
+  }
+
+  /**
+   * The customer's message reached the webhook (Meta's `timestamp`): the
+   * phone's echoes that came before it, with no conversation yet, join it
+   * now, in order, judged against it (the app's greeting reads as such).
+   * Each leaves the queue once saved; one that fails is logged and dropped,
+   * so the rest (and the phone's next messages) still go.
+   */
+  async replayParked(account: WhatsAppAccount, from: string, timestamp?: string) {
+    const phone = phoneFromWaId(from)
+    if (!phone) return
+    // Without the conversation (the message wasn't kept) they keep waiting.
+    if (!(await this.conversations.findByPhoneInStore(account.storeId, phone))) return
+    const key = parkedKey(account.storeId, phone)
+    const customerAt = timestamp ? timeOf(timestamp) : null
+    for (let raw = await redis.lindex(key, 0); raw; raw = await redis.lindex(key, 0)) {
+      try {
+        await this.echo(account, JSON.parse(raw) as EchoMessage, { customerAt, parked: true })
+      } catch (error) {
+        logger.error(
+          { err: error, storeId: account.storeId },
+          'could not keep a parked phone message'
+        )
+      }
+      await redis.lrem(key, 1, raw)
+    }
+  }
+
+  /**
+   * The phone edited or deleted a message of the conversation (ours too: the
+   * app shows them). One not here yet (its echo is late or waits for the
+   * customer) is changed when it comes; one we never keep is left alone.
+   */
+  async #echoChange(
+    storeId: string,
+    change: Exclude<EchoAction, { action: 'new' } | { action: 'ignore' }>,
+    at: DateTime | null
+  ) {
+    const pending = { change, at: Math.floor((at ?? DateTime.now()).toSeconds()) }
+    const conversationId = await db.transaction(async (trx) => {
+      const result = await applyPhoneChange(trx, this.conversations, storeId, pending)
+      if (result !== 'missing') return result
+      await keepPendingChange(storeId, change, pending.at)
+      return null
+    })
+    if (conversationId) changed({ storeId, id: conversationId })
   }
 
   /** A person takes it: the bot keeps quiet for a while. Repeating it is harmless. */
@@ -695,8 +897,29 @@ function staffKey(conversationId: string, key: string | null) {
   return `staff:${conversationId}:${tag}`
 }
 
+/** A webhook item this recent is delivered again by Meta when it fails. */
+const RECENT_SECONDS = 120
+
+/** Meta's time (Unix seconds), or null when it doesn't say. */
+function timeOf(timestamp: string) {
+  const seconds = Number(timestamp)
+  return Number.isFinite(seconds) && seconds > 0 ? DateTime.fromSeconds(seconds) : null
+}
+
+/** Within the time Meta delivers a failed item again (an unknown time isn't). */
+const recent = (at: DateTime | null) =>
+  at !== null && DateTime.now().diff(at, 'seconds').seconds < RECENT_SECONDS
+
+/** Echoes waiting for the customer's message, per store and phone. */
+const parkedKey = (storeId: string, phone: string) => `whatsapp:parked-echoes:${storeId}:${phone}`
+
+async function park(storeId: string, phone: string, echo: EchoMessage) {
+  const key = parkedKey(storeId, phone)
+  await redis.multi().rpush(key, JSON.stringify(echo)).expire(key, PHONE_WAIT_SECONDS).exec()
+}
+
 /** After the commit: the conversation's screens read it again (a hint). */
-function changed(conversation: WhatsAppConversation) {
+function changed(conversation: Pick<WhatsAppConversation, 'storeId' | 'id'>) {
   broadcastStoreEvent({
     type: 'conversation.changed',
     storeId: conversation.storeId,

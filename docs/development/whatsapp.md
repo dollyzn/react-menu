@@ -74,8 +74,11 @@ in 1:1 chats; groups aren't synced.
 Meta's webhook topics for it (`history`, `smb_app_state_sync`,
 `smb_message_echoes`, `account_update`) are subscribed **per app** in
 App Dashboard > WhatsApp > Configuration: turning them on also sends them
-to the app's default callback, which belongs to another product. The API
-only logs the ones that reach our override; nothing depends on them. Not
+to the app's default callback, which belongs to another product (check
+that it ignores fields it doesn't know). `smb_message_echoes` is what the
+store writes in the app on its phone: Conversas shows it in the customer's
+conversation and the bot steps aside (ADR 0030 addendum); `history` and
+`smb_app_state_sync` are only logged (`"WhatsApp coexistence webhook"`). Not
 confirmed by Meta's pages: whether a v4 configuration still offers a new
 number in the same window (check it in WhatsApp > Embedded Signup Builder >
 "Check a launch config").

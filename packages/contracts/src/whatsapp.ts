@@ -138,7 +138,8 @@ export type WhatsAppMessageKind =
   | 'login_code'
   | 'login_reply'
   | 'chat_reply'
-  | 'staff_reply';
+  | 'staff_reply'
+  | 'phone_reply';
 
 /** GET /stores/:storeId/whatsapp/messages: the last 30 sent through the number. */
 export type WhatsAppMessageLog = {
@@ -235,8 +236,14 @@ export type WhatsAppConversationsMeta = {
 export type WhatsAppConversationMessage = {
   id: string;
   from: WhatsAppConversationAuthor;
-  /** A person of the store: their name. */
+  /** A person of the store: their name ("Celular da loja" for `fromPhone`). */
   author: string | null;
+  /**
+   * The store wrote it in the WhatsApp Business app on its phone
+   * (coexistence): shown, never sent again from the panel; a file goes as
+   * its kind and caption only.
+   */
+  fromPhone: boolean;
   /** What it says (an audio: its transcript; a button: its title). */
   text: string;
   /** The customer sent an audio (its transcript is the text). */

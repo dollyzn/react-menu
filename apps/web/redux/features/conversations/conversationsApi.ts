@@ -70,6 +70,7 @@ export const conversationsApi = baseApi.injectEndpoints({
             const base = {
               from: "staff" as const,
               author,
+              fromPhone: false,
               audio: false,
               tapped: false,
               buttons: [],
@@ -144,6 +145,7 @@ export const conversationsApi = baseApi.injectEndpoints({
               id: `local-${key}`,
               from: "staff",
               author,
+              fromPhone: false,
               text: caption.trim(),
               audio: false,
               tapped: false,

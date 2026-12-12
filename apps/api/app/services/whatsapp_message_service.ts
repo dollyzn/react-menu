@@ -2,6 +2,14 @@ import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
 import { NO_ANSWER } from '#whatsapp/errors'
 import db from '@adonisjs/lucid/services/db'
+import redis from '@adonisjs/redis/services/main'
+import {
+  applyPhoneChange,
+  dropPendingChange,
+  pendingChange,
+  PHONE_WAIT_SECONDS,
+} from '#whatsapp/phone_changes'
+import WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import OrderChannel from '#enums/order_channel'
@@ -418,6 +426,34 @@ export default class WhatsAppMessageService {
       if (error instanceof WhatsAppApiError && error.transient) throw error
       await this.fail(message, account, error)
     }
+    await this.#phoneChangeOf(message)
+  }
+
+  /**
+   * The store edited or deleted on its phone a message of a conversation
+   * before we saved its wamid (coexistence's echoes): applied now, like one
+   * that comes after (`applyPhoneChange`), and the screens told.
+   */
+  async #phoneChangeOf(message: WhatsAppMessage) {
+    const wamid = message.wamid
+    if (!wamid || !message.conversationId) return
+    try {
+      const pending = await pendingChange(message.storeId, wamid)
+      if (!pending) return
+      const conversationId = await db.transaction((trx) =>
+        applyPhoneChange(trx, new WhatsAppConversationRepository(), message.storeId, pending)
+      )
+      await dropPendingChange(message.storeId, wamid)
+      if (conversationId && conversationId !== 'missing') {
+        broadcastStoreEvent({
+          type: 'conversation.changed',
+          storeId: message.storeId,
+          conversationId,
+        })
+      }
+    } catch (error) {
+      logger.error({ err: error, messageId: message.id }, 'could not apply a change from the phone')
+    }
   }
 
   /**
@@ -480,6 +516,37 @@ export default class WhatsAppMessageService {
     }
   }
 
+  /**
+   * A message the store sent from its phone that Conversas doesn't keep
+   * (`skipped`: to someone who never wrote, a reaction, the attendant off)
+   * or keeps later (`parked`: it waits for the customer's message). Their
+   * statuses aren't ours waiting to be saved: a skipped one's are dropped, a
+   * parked one's wait with it (`applyParkedStatuses`). Kept 10 minutes,
+   * past the 2 in which statuses are delivered again.
+   */
+  async rememberPhoneMessage(storeId: string, wamid: string, how: 'skipped' | 'parked') {
+    await redis.set(
+      phoneMessageKey(storeId, wamid),
+      how,
+      'EX',
+      how === 'parked' ? PHONE_WAIT_SECONDS : 600
+    )
+  }
+
+  /**
+   * The statuses of a parked message of the phone, once it is saved: one at
+   * a time (a status pushed meanwhile is taken too, by this or by
+   * `applyStatus` itself, which looks for the row again after pushing).
+   */
+  async applyParkedStatuses(account: WhatsAppAccount, wamid: string) {
+    const key = parkedStatusKey(account.storeId, wamid)
+    // Each leaves the list once applied: one that fails stays for the next status.
+    for (let item = await redis.lindex(key, 0); item; item = await redis.lindex(key, 0)) {
+      await this.applyStatus(account, JSON.parse(item) as StatusUpdate)
+      await redis.lrem(key, 1, item)
+    }
+  }
+
   /** A status webhook: moves the row forward (never back) and notes payment problems. */
   async applyStatus(account: WhatsAppAccount, update: StatusUpdate) {
     const message = await WhatsAppMessage.query()
@@ -488,9 +555,26 @@ export default class WhatsAppMessageService {
     if (!message) {
       // Meta can tell a status before our send has saved its wamid: a recent
       // one throws, so the webhook answers 500 and Meta delivers it again.
-      // Older unknown ids are messages that aren't ours (the store's app).
+      // Older unknown ids are messages that aren't ours (the store's app),
+      // and so are the phone's messages not kept (`rememberPhoneMessage`);
+      // a parked one's wait for it.
+      const phone = await redis.get(phoneMessageKey(account.storeId, update.id))
+      if (phone === 'parked') {
+        const key = parkedStatusKey(account.storeId, update.id)
+        await redis
+          .multi()
+          .rpush(key, JSON.stringify(update))
+          .expire(key, PHONE_WAIT_SECONDS)
+          .exec()
+        // Saved meanwhile: its statuses are applied now.
+        const saved = await WhatsAppMessage.query()
+          .where({ wamid: update.id, storeId: account.storeId })
+          .first()
+        if (saved) await this.applyParkedStatuses(account, update.id)
+        return
+      }
       const age = Date.now() / 1000 - Number(update.timestamp)
-      if (Number.isFinite(age) && age < 120) {
+      if (Number.isFinite(age) && age < 120 && !phone) {
         throw new Error(`Status for a message not saved yet (${update.status})`)
       }
       return
@@ -553,3 +637,9 @@ export default class WhatsAppMessageService {
     await message.save()
   }
 }
+
+const phoneMessageKey = (storeId: string, wamid: string) =>
+  `whatsapp:phone-message:${storeId}:${wamid}`
+
+const parkedStatusKey = (storeId: string, wamid: string) =>
+  `whatsapp:phone-message-statuses:${storeId}:${wamid}`

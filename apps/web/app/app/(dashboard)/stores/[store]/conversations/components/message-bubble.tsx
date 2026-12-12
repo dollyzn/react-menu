@@ -1,4 +1,4 @@
-import { Check, CheckCheck, CircleAlert, Clock, Download, ExternalLink, FileText, ImageOff, List, Mic, Reply, MousePointerClick, RotateCw, TriangleAlert } from "lucide-react";
+import { Check, CheckCheck, CircleAlert, Clock, Download, ExternalLink, FileText, ImageOff, List, Mic, Reply, MousePointerClick, RotateCw, Smartphone, TriangleAlert } from "lucide-react";
 import type { WhatsAppConversationMessage } from "@react-menu/contracts";
 import { plainWhatsApp, WhatsAppText } from "@/components/app/whatsapp/whatsapp-text";
 import { Button } from "@/components/ui/button";
@@ -388,7 +388,14 @@ export function MessageBubble({
         )}
         <div className="flex flex-col gap-0.5 px-2.5 pt-1.5 pb-1">
           {first && ours && (
-            <span className={cn("text-xs font-semibold", message.from === "staff" ? "text-[#1f7aec]" : "text-[#008069] dark:text-[#25d366]")}>
+            <span
+              className={cn(
+                "flex items-center gap-1 text-xs font-semibold",
+                message.from === "staff" ? "text-[#1f7aec]" : "text-[#008069] dark:text-[#25d366]"
+              )}
+            >
+              {/* Written in the WhatsApp Business app on the store's phone (coexistence). */}
+              {message.fromPhone && <Smartphone className="size-3" aria-hidden />}
               {message.from === "staff" ? (message.author ?? "Equipe") : "Atendimento automático"}
             </span>
           )}

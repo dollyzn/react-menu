@@ -22,7 +22,25 @@ export type TemplateContent = {
 export type ReplyTo = { wamid: string; id: string }
 
 /** Free text: only inside the customer service window (the customer wrote to us). */
-export type TextContent = { type: 'text'; body: string; replyTo?: ReplyTo }
+export type TextContent = { type: 'text'; body: string; replyTo?: ReplyTo } & PhoneChange
+
+/**
+ * Changed on the store's phone (coexistence's echoes): when, in Meta's
+ * Unix seconds (an older change arriving late is left out; Meta tells no
+ * finer time, so two in the same second keep the one applied last), and
+ * whether it was deleted (nothing changes it after that).
+ */
+export type PhoneChange = { changedAt?: number; deleted?: boolean; pauseBefore?: PauseState }
+
+/**
+ * The bot's pause before a message from the store's phone changed it: put
+ * back when that message turns out to be the app's own greeting.
+ */
+export type PauseState = {
+  state: 'bot' | 'human'
+  humanUntil: string | null
+  handoffReason: string | null
+}
 
 /** A login code (authentication template), sent in the request; the code itself is never kept. */
 export type CodeContent = { type: 'code'; name: string }
@@ -53,7 +71,7 @@ export type MediaContent = {
   /** A page of the menu (1-based) the attendant sent, not a file of the store's. */
   menuPage?: number
   replyTo?: ReplyTo
-}
+} & PhoneChange
 
 export type MessageContent =
   TemplateContent | TextContent | CodeContent | InteractiveContent | MediaContent
@@ -70,11 +88,20 @@ export const MessageKind = {
   CHAT_REPLY: 'chat_reply',
   /** A person of the store answering from the panel's Conversas. */
   STAFF_REPLY: 'staff_reply',
+  /**
+   * The store wrote from the WhatsApp Business app on its phone
+   * (coexistence's echoes): recorded, never sent by us.
+   */
+  PHONE_REPLY: 'phone_reply',
 } as const
 export type MessageKind = (typeof MessageKind)[keyof typeof MessageKind]
 
 /** Messages of a conversation (ADR 0030): Conversas shows them, the tab's log doesn't. */
-export const CONVERSATION_KINDS: MessageKind[] = [MessageKind.CHAT_REPLY, MessageKind.STAFF_REPLY]
+export const CONVERSATION_KINDS: MessageKind[] = [
+  MessageKind.CHAT_REPLY,
+  MessageKind.STAFF_REPLY,
+  MessageKind.PHONE_REPLY,
+]
 
 /**
  * queued → sent → delivered → read, or failed; skipped: never sent (the

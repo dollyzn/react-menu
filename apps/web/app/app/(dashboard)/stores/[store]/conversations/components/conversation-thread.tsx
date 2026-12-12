@@ -266,7 +266,9 @@ export function ConversationThread({
               >
                 {albums(conversation.messages).map(({ message, pages, joined, previous }) => {
                   const newDay = hydrated && (!previous || dayOf(previous.at) !== dayOf(message.at));
-                  const first = !previous || newDay || previous.from !== message.from;
+                  // A new author (another person, or the store's phone) names itself again.
+                  const first =
+                    !previous || newDay || previous.from !== message.from || previous.author !== message.author;
                   // New ones spring in, once: a reply from this panel did as its optimistic
                   // bubble, so the API's copy (another id, with the ticks) takes its place quietly.
                   const fresh =
@@ -308,6 +310,7 @@ export function ConversationThread({
                             }
                             onRetry={
                               message.error &&
+                              !message.fromPhone &&
                               (!hydrated || (windowOpen && now - new Date(message.at).getTime() < RETRY_MS))
                                 ? () =>
                                     void retry({ storeId, id: conversation.id, messageId: message.id })

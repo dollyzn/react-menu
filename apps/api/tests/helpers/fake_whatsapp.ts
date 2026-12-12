@@ -220,7 +220,11 @@ export async function connectStore(
  * A webhook body as Meta sends it, signed with the app secret. The test
  * client sends `.json(payload)`, serialized by JSON.stringify like here.
  */
-export function webhookBody(phoneNumberId: string, value: Record<string, unknown>) {
+export function webhookBody(
+  phoneNumberId: string,
+  value: Record<string, unknown>,
+  field = 'messages'
+) {
   const payload = {
     object: 'whatsapp_business_account',
     entry: [
@@ -228,7 +232,7 @@ export function webhookBody(phoneNumberId: string, value: Record<string, unknown
         id: WABA_ID,
         changes: [
           {
-            field: 'messages',
+            field,
             value: {
               messaging_product: 'whatsapp',
               metadata: { display_phone_number: '551133334444', phone_number_id: phoneNumberId },

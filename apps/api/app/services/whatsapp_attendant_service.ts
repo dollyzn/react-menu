@@ -9,11 +9,12 @@ import PaymentStatus from '#enums/payment_status'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { phoneFromWaId } from '#helpers/phone'
+import { looksAutomatic } from '#attendant/echo'
 import Store from '#models/store'
 import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conversation'
 import WhatsAppInboundMessage, { InboundStatus } from '#models/whatsapp_inbound_message'
-import { MessageKind, MessageStatus } from '#models/whatsapp_message'
+import { MessageKind, MessageStatus, type TextContent } from '#models/whatsapp_message'
 import CustomerRepository from '#repositories/customer_repository'
 import OrderRepository from '#repositories/order_repository'
 import WhatsAppBotUsageRepository from '#repositories/whatsapp_bot_usage_repository'
@@ -155,6 +156,7 @@ export default class WhatsAppAttendantService {
       mediaId: inbound.mediaId,
       replyToWamid: message.context?.id?.slice(0, 255) ?? null,
       status: conversation.humanNow() ? InboundStatus.IGNORED : InboundStatus.PENDING,
+      sentAt: at,
     })
     if (id) {
       // A new message (not Meta delivering one again): unread from now, our clock.
@@ -220,6 +222,35 @@ export default class WhatsAppAttendantService {
         conversation.state = ConversationState.BOT
         conversation.humanUntil = null
         conversation.handoffReason = null
+      }
+      // The phone's echo got here before this message (a delivery Meta
+      // retried), so the app's greeting to it read as a person taking over:
+      // the pause goes back to what it was before those echoes.
+      if (conversation.humanNow(now) && input.at > conversation.lastInboundAt) {
+        const answers = await this.conversations.phoneRepliesSinceInStore(
+          trx,
+          storeId,
+          conversation.id,
+          input.at.minus({ milliseconds: 1 })
+        )
+        const before = answers.find((row) => row.content.type === 'text' && row.content.pauseBefore)
+          ?.content as TextContent | undefined
+        // Only while the pause is still the one those echoes set (nobody paused it since).
+        const setBy = answers.filter(
+          (row) => row.content.type === 'text' && row.content.pauseBefore
+        )
+        const theirs = setBy.at(-1)?.sentAt?.plus({ hours: HUMAN_HOURS })
+        if (
+          before?.pauseBefore &&
+          theirs &&
+          conversation.humanUntil?.toMillis() === theirs.toMillis() &&
+          answers.every((row) => row.sentAt && looksAutomatic(row.sentAt, input.at))
+        ) {
+          const pause = before.pauseBefore
+          conversation.state = pause.state
+          conversation.humanUntil = pause.humanUntil ? DateTime.fromISO(pause.humanUntil) : null
+          conversation.handoffReason = pause.handoffReason
+        }
       }
       if (input.at > conversation.lastInboundAt) conversation.lastInboundAt = input.at
       conversation.waId = waId

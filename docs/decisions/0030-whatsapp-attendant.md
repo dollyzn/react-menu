@@ -298,3 +298,68 @@ review, for little more than a link to the menu gives.
   message on top of the reply ("Mensagem anterior" when it is older than
   the 80 listed) and goes to it on a click; Pipo reads `(respondendo a
   "…")`. The bot itself never quotes.
+
+
+## Addendum (2026-12-12): messages from the store's phone
+
+- **Echoes reach us after all.** With the app subscribed to
+  `smb_message_echoes` (App Dashboard > WhatsApp > Configuration), Meta
+  sends a coexistence number's echoes to the WABA's override too. What the
+  store writes in the WhatsApp Business app on its phone now joins the
+  customer's conversation in Conversas: a `whatsapp_messages` row of kind
+  `phone_reply` (never sent by us, status `sent` and then Meta's ticks),
+  once per wamid (`echo:<wamid>`), shown as the team's ("Celular da loja",
+  `fromPhone`). Saved with the conversation's changes in one transaction
+  (a failure leaves nothing; Meta's new delivery does it all). It pauses
+  the bot for 12 hours from when it was written, like a reply from the
+  panel, and marks the conversation seen, except for:
+  - the app's own greeting or away message, which echoes like a person's:
+    one within 3 seconds after a customer's message (`looksAutomatic`,
+    against the last one written by then: inbound rows keep Meta's
+    `sent_at`) is shown but takes nothing over (Meta doesn't flag them);
+  - an echo older than the customer's last message (a late delivery),
+    which keeps the customer's message as the inbox's news and unread.
+
+  When the greeting's echo beats the customer's message (Meta retrying
+  that delivery), it first reads as a person; the message, when it
+  arrives, puts the pause back as it was before them (each echo that
+  changed the pause keeps the state it found, `pauseBefore`, even once
+  deleted) if only such echoes, sent since it was written, followed it and
+  nobody changed the pause since. An echo for a phone without a conversation waits 10
+  hours in Redis for the customer's message and joins it then, before
+  it in the thread when written earlier (the store writing first to a new
+  contact)
+  (`replayParked`, judged against that message; each leaves the queue
+  once saved or, failing, logged and dropped, one parked as the conversation appeared is replayed at once,
+  parked ones go before a newer echo, and their statuses wait with them). The phone's
+  messages don't count as the bot's first contact (the welcome still
+  goes), and with the attendant off (or the number unusable) they aren't
+  kept, like the customer's.
+
+  An `edit` changes the words (or a file's caption) of the message it names,
+  ours too (the app shows them); a `revoke` turns it into "Mensagem
+  apagada" for good. Each change keeps Meta's time (`changedAt`), so an
+  older one delivered late is left out; a change that comes before its
+  message waits for it, ours too (applied when our send saves the wamid) (Meta's time is in whole seconds:
+  two changes in the same second keep the one applied last). A message and
+  its change handled at once are serialized by an advisory lock on the
+  wamid. The inbox's preview follows when it
+showed that message. An edit or
+  deletion that arrives before its message waits 24 hours in Redis
+  (`#whatsapp/phone_changes`) and is applied when it comes (a deletion
+  wins); a deletion reads so on any
+  message, buttons and carousels included. Reactions are left out. Files go as their kind and caption ("📷 Olha o pastel"):
+  the bytes aren't downloaded (a later step, if the team asks). Only
+  conversations that exist get them (the customer wrote first): the inbox
+  lists who talks to the store, not every contact of the phone; such a
+  wamid is remembered 10 minutes in Redis, so its statuses aren't taken for
+  ours not saved yet (those answer 500 for 2 minutes). The panel
+  never sends such a message again (409 `E_SENT_FROM_PHONE`).
+- Known limit: a broadcast list sent from the app echoes once per
+  recipient, with nothing that tells it apart from a person writing, so it
+  pauses the bot in the conversations of those who wrote before (12 hours;
+  "Retomar" in Conversas gives it back). Guessing it by repeated texts
+  paused or freed the wrong conversations, so it isn't guessed.
+- The "Hand-over without echoes" point above still holds for numbers
+  whose app isn't subscribed: the bot then can't see the phone's answers.
+
