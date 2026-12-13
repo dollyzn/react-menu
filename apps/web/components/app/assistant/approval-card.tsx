@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import { ArrowRight, Check, ChevronRight, ShieldQuestion, TriangleAlert, X } from "lucide-react";
 import type { AssistantApprovalPreview, AssistantStockEntry } from "@react-menu/contracts";
 import { STOCK_TYPE, stockKinds, stockRows } from "./stock-entries";
@@ -34,6 +35,8 @@ function titleOf(preview: AssistantApprovalPreview) {
       const items = preview.categories.reduce((sum, category) => sum + category.items.length, 0);
       return `Criar ${items} ${items === 1 ? "item" : "itens"} no cardápio`;
     }
+    case "recipes":
+      return preview.rows.length === 1 ? `Ajustar a receita de ${preview.rows[0].name}` : `Ajustar ${preview.rows.length} receitas`;
     case "create_addons":
       return preview.addons.length === 1
         ? `Cadastrar o adicional "${preview.addons[0].name}"`
@@ -84,6 +87,8 @@ function descriptionOf(preview: AssistantApprovalPreview) {
     }
     case "create_menu_items":
       return "Os itens entram pausados e sem foto: revise e ative em Itens.";
+    case "recipes":
+      return "Por unidade vendida, na unidade de cada insumo. Vale para os próximos pedidos e para o que o cardápio mostra como disponível.";
     case "create_addons":
       return preview.addons.some((addon) => addon.existed)
         ? "Os que já existem com o mesmo nome e preço são reaproveitados. Entram sem receita: não baixam estoque até você cadastrar uma."
@@ -377,6 +382,39 @@ function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
       );
     case "create_menu_items":
       return <NewItemsPreview categories={preview.categories} />;
+    case "recipes":
+      return (
+        <ul className="flex flex-col divide-y text-xs">
+          {preview.rows.map((row) => (
+            <li key={`${row.kind}:${row.name}`} className="flex flex-col gap-1.5 py-2 first:pt-0 last:pb-0">
+              <span className="font-medium">
+                {row.name}
+                {row.kind === "addon" && <span className="font-normal text-muted-foreground"> · adicional</span>}
+              </span>
+              <span className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1">
+                {row.lines.map((line) => (
+                  <Fragment key={line.ingredient}>
+                    <span className={cn("truncate", line.after === null ? "text-muted-foreground line-through" : "text-muted-foreground")}>
+                      {line.ingredient}
+                    </span>
+                    <span className="flex items-center justify-end gap-1 tabular-nums">
+                      {line.before === line.after ? (
+                        formatQuantity(line.after!, line.unit)
+                      ) : (
+                        <>
+                          <span className="text-muted-foreground">{line.before === null ? "novo" : formatQuantity(line.before, line.unit)}</span>
+                          <ArrowRight className="size-3 text-muted-foreground" />
+                          <span className="font-medium">{line.after === null ? "sai" : formatQuantity(line.after, line.unit)}</span>
+                        </>
+                      )}
+                    </span>
+                  </Fragment>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      );
     case "create_addons":
       return (
         <ul className="flex flex-col divide-y text-xs">

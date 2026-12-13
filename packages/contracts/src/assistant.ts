@@ -273,6 +273,18 @@ export type AssistantTools = {
     input: { number: number; date?: string; approve: boolean; note?: string };
     output: { number: number; approved: boolean };
   };
+  recipes: { input: { ingredient?: string; search?: string }; output: AssistantRecipes };
+  set_recipe: {
+    input: {
+      changes: {
+        itemId?: string;
+        addonId?: string;
+        set?: { ingredientId: number; quantity: number }[];
+        remove?: number[];
+      }[];
+    };
+    output: { recipes: number };
+  };
   create_addons: {
     input: { addons: { name: string; price: number; description?: string }[] };
     output: { addons: { id: string; name: string; price: number; existed: boolean }[] };
@@ -539,9 +551,28 @@ export interface AssistantMenuItems {
     soldOut?: {
       reasons: AssistantSoldOutReason[];
       /** The ingredients below what one unit takes, the one blocking the most first. */
-      missingIngredients: { name: string; unit: string; stock: number; perUnit: number; usedBy: string[] }[];
+      missingIngredients: { name: string; unit: IngredientUnit; stock: number; perUnit: number; usedBy: string[] }[];
     };
   }[];
+}
+
+/** One item's or add-on's recipe as Pipo reads it: per unit, in each ingredient's unit. */
+export interface AssistantRecipe {
+  kind: 'item' | 'addon';
+  id: string;
+  name: string;
+  /** The item's category; null for add-ons. */
+  category: string | null;
+  lines: { ingredientId: number; ingredient: string; unit: IngredientUnit; quantity: number; stock: number }[];
+}
+
+export interface AssistantRecipes {
+  inventory: boolean;
+  /** How many matched (`recipes` lists the first 60). */
+  total: number;
+  recipes: AssistantRecipe[];
+  /** The store's ingredients matching the `ingredient` asked, with ids. */
+  ingredients: { id: number; name: string; unit: IngredientUnit; stock: number }[];
 }
 
 /** Why an item is "Esgotado" on the menu (`#menu/availability`). */
@@ -725,6 +756,16 @@ export type AssistantApprovalPreview =
       toolCallId: string;
       before: { name: string; description: string | null };
       after: { name: string; description: string | null };
+    }
+  | {
+      kind: 'recipes';
+      toolCallId: string;
+      /** Each recipe changed: every ingredient, before → after per unit (null = not in it). */
+      rows: {
+        kind: 'item' | 'addon';
+        name: string;
+        lines: { ingredient: string; unit: IngredientUnit; before: number | null; after: number | null }[];
+      }[];
     }
   | {
       kind: 'create_addons';

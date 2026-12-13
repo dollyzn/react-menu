@@ -19,7 +19,7 @@ import { requestsTag, salesTag } from "@/redux/features/partner/partnersApi";
 import { storeApi } from "@/redux/features/store/storeApi";
 import { catalogTags } from "@/redux/features/catalog/catalogTags";
 import { attendantTag, whatsappTag } from "@/redux/features/whatsapp/whatsappTags";
-import { ingredientsTag } from "@/redux/features/inventory/inventoryTags";
+import { ingredientsTag, recipesTag } from "@/redux/features/inventory/inventoryTags";
 
 const statusTag = (storeId: string) => ({ type: "Assistant" as const, id: `status-${storeId}` });
 const listTag = (storeId: string) => ({ type: "Assistant" as const, id: `list-${storeId}` });
@@ -129,6 +129,8 @@ export const panelTagsAfterWrite = (storeId: string) => [
   // Prices, items, add-ons and choice groups, the menu included.
   ...catalogTags(storeId),
   ingredientsTag(storeId),
+  // Recipes (Pipo's set_recipe): every item's and add-on's.
+  recipesTag(storeId),
   ordersTag(storeId),
   // Partners (ADR 0024): a settlement, a cancellation answered.
   salesTag(storeId),

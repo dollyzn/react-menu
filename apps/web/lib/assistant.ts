@@ -67,6 +67,8 @@ export const TOOL_LABELS: Record<AssistantToolName, { running: string; done: str
   update_option_group: { running: "Alterando o grupo", done: "Alterou o grupo", icon: ListChecks },
   create_option_group: { running: "Criando o grupo", done: "Criou o grupo", icon: ListChecks },
   create_addons: { running: "Cadastrando adicionais", done: "Cadastrou adicionais", icon: ListPlus },
+  recipes: { running: "Lendo as receitas", done: "Leu as receitas", icon: Boxes },
+  set_recipe: { running: "Ajustando receitas", done: "Ajustou receitas", icon: Pencil },
   update_item_extras: { running: "Mudando os extras dos itens", done: "Mudou os extras dos itens", icon: ListChecks },
   set_store_status: { running: "Mudando o status da loja", done: "Mudou o status da loja", icon: Power },
   set_pickup_time: { running: "Mudando o tempo de retirada", done: "Mudou o tempo de retirada", icon: Timer },

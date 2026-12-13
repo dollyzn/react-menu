@@ -53,9 +53,9 @@ test.group('Menu availability', () => {
 
   test('an ingredient every option uses comes once, naming them all', ({ assert }) => {
     const ingredients = new Map([
-      [1, { name: 'Massa de mini pastel', unit: 'unit', stockQuantity: 2 }],
-      [2, { name: 'Carne moída', unit: 'g', stockQuantity: 5000 }],
-      [3, { name: 'Escarola', unit: 'g', stockQuantity: 10 }],
+      [1, { name: 'Massa de mini pastel', unit: 'un' as const, stockQuantity: 2 }],
+      [2, { name: 'Carne moída', unit: 'g' as const, stockQuantity: 5000 }],
+      [3, { name: 'Escarola', unit: 'g' as const, stockQuantity: 10 }],
     ])
     const missing = missingIngredients(
       [
@@ -79,7 +79,7 @@ test.group('Menu availability', () => {
     assert.deepEqual(missing, [
       {
         name: 'Massa de mini pastel',
-        unit: 'unit',
+        unit: 'un',
         stock: 2,
         perUnit: 4,
         usedBy: ['Carne', 'Escarola'],

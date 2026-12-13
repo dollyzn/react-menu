@@ -20,6 +20,7 @@ import type {
   AssistantStockStatus,
   AssistantToolName,
   AssistantWhatsAppStatus,
+  AssistantRecipes,
 } from "@react-menu/contracts";
 import { Delta } from "@/components/app/stat-tile";
 import { DiscountStatusBadge } from "@/components/app/discounts/discount-status-badge";
@@ -449,6 +450,46 @@ export function MenuItemsCard({ data }: { data: AssistantMenuItems }) {
   );
 }
 
+/** Recipes: what one unit of each item or add-on takes, ingredient by ingredient. */
+export function RecipesCard({ data }: { data: AssistantRecipes }) {
+  const [all, setAll] = useState(false);
+  const rows = all ? data.recipes : data.recipes.slice(0, 6);
+  const count = data.total > data.recipes.length ? `${data.recipes.length} de ${data.total}` : `${data.total}`;
+  return (
+    <ResultCard title="Receitas" description={`${count} ${data.total === 1 ? "item ou adicional" : "itens e adicionais"} · por unidade`}>
+      <ItemGroup className="gap-2">
+        {rows.map((recipe) => (
+          <Item key={`${recipe.kind}:${recipe.id}`} variant="outline" size="sm" className="items-start">
+            <ItemContent className="min-w-0">
+              <ItemTitle className="flex flex-wrap items-center gap-x-2">
+                {recipe.name}
+                <Badge variant="outline">{recipe.kind === "item" ? (recipe.category ?? "Item") : "Adicional"}</Badge>
+              </ItemTitle>
+              {recipe.lines.length === 0 ? (
+                <ItemDescription>Sem receita: não baixa estoque.</ItemDescription>
+              ) : (
+                <ul className="flex flex-col gap-0.5 text-xs">
+                  {recipe.lines.map((line) => (
+                    <li key={line.ingredientId} className="flex justify-between gap-3">
+                      <span className="min-w-0 truncate text-muted-foreground">{line.ingredient}</span>
+                      <span className="shrink-0 tabular-nums">{formatQuantity(line.quantity, line.unit)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </ItemContent>
+          </Item>
+        ))}
+      </ItemGroup>
+      {data.recipes.length > 6 && (
+        <Button data-share-skip variant="ghost" size="sm" className="self-start" onClick={() => setAll((value) => !value)}>
+          {all ? "Mostrar menos" : `Ver todos os ${data.recipes.length}`}
+        </Button>
+      )}
+    </ResultCard>
+  );
+}
+
 /** The store's choice groups: rule, options and who uses each. */
 export function OptionGroupsCard({ data }: { data: AssistantOptionGroups }) {
   const [all, setAll] = useState(false);
@@ -802,6 +843,8 @@ export function ToolResult({ name, output }: { name: AssistantToolName; output: 
       return <OrderDetailsCard data={output as AssistantOrderDetails} />;
     case "option_groups":
       return <OptionGroupsCard data={output as AssistantOptionGroups} />;
+    case "recipes":
+      return <RecipesCard data={output as AssistantRecipes} />;
     case "partners":
       return <PartnersCard data={output as AssistantPartners} />;
     case "cancel_requests":

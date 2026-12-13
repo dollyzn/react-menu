@@ -14,6 +14,7 @@ import Ingredient from '#models/ingredient'
 import Addon from '#models/addon'
 import Item from '#models/item'
 import OptionGroupService from '#services/option_group_service'
+import InventoryService from '#services/inventory_service'
 import Store from '#models/store'
 import AssistantModels from '#assistant/models'
 import type { AssistantProvider } from '@react-menu/contracts'
@@ -1278,6 +1279,144 @@ test.group('Store assistant', (group) => {
     turns.push([...say.text('Não.')])
     const denied = await streamOf(client.post(url).json(ask('Cadastra')).loginAs(attendant))
     assert.isUndefined(denied.find((chunk) => chunk.type === 'data-approval'))
+  })
+
+  test('managers read who uses an ingredient and fix recipes through Pipo', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, carne, queijo, turns, calls } = await setup()
+    // Escarola went from grams to units; the recipes still say 80 (grams).
+    const escarola = await Ingredient.create({
+      storeId: store.id,
+      name: 'Escarola',
+      unit: 'un',
+      stockQuantity: 10,
+      minStock: 2,
+    })
+    const massa = await Ingredient.create({
+      storeId: store.id,
+      name: 'Massa',
+      unit: 'un',
+      stockQuantity: 100,
+      minStock: 10,
+    })
+    await carne.related('ingredients').attach({
+      [escarola.id]: { quantity: 80 },
+      [massa.id]: { quantity: 1 },
+    })
+    const mini = await Addon.create({ storeId: store.id, name: 'Mini Escarola', price: 0 })
+    await mini.related('ingredients').attach({ [escarola.id]: { quantity: 320 } })
+    const url = `/api/v1/stores/${store.id}/assistant/chat`
+
+    turns.push([...say.tool('recipes', { ingredient: 'escarola' })])
+    turns.push([...say.text('Ok.')])
+    await streamOf(client.post(url).json(ask('Quem usa escarola?')).loginAs(manager))
+    const read = toolResults(calls.at(-1)!).find((result) => result.toolName === 'recipes')!
+    const found = read.output.value
+    assert.deepEqual(
+      found.recipes.map((recipe: any) => [recipe.kind, recipe.name]),
+      [
+        ['item', 'Pastel de Carne'],
+        ['addon', 'Mini Escarola'],
+      ]
+    )
+    assert.deepEqual(found.recipes[0].lines, [
+      { ingredientId: escarola.id, ingredient: 'Escarola', unit: 'un', quantity: 80, stock: 10 },
+      { ingredientId: massa.id, ingredient: 'Massa', unit: 'un', quantity: 1, stock: 100 },
+    ])
+    assert.deepEqual(found.ingredients, [
+      { id: escarola.id, name: 'Escarola', unit: 'un', stock: 10 },
+    ])
+
+    // One card for both: the item's escarola goes to 0.5, the add-on's out, cheese gets dough.
+    turns.push([
+      ...say.tool('set_recipe', {
+        changes: [
+          { itemId: carne.id, set: [{ ingredientId: escarola.id, quantity: 0.5 }] },
+          {
+            addonId: mini.id,
+            remove: [escarola.id],
+            set: [{ ingredientId: massa.id, quantity: 4 }],
+          },
+          { itemId: queijo.id, set: [{ ingredientId: massa.id, quantity: 1 }] },
+        ],
+      }),
+    ])
+    turns.push([...say.text('Pronto.')])
+    const body = ask('Corrige as receitas da escarola')
+    const first = await streamOf(client.post(url).json(body).loginAs(manager))
+    const card = first.find((chunk) => chunk.type === 'data-approval')!.data
+    assert.equal(card.kind, 'recipes')
+    assert.deepEqual(card.rows[0], {
+      kind: 'item',
+      name: 'Pastel de Carne',
+      lines: [
+        { ingredient: 'Escarola', unit: 'un', before: 80, after: 0.5 },
+        { ingredient: 'Massa', unit: 'un', before: 1, after: 1 },
+      ],
+    })
+    assert.deepEqual(card.rows[1].lines, [
+      { ingredient: 'Escarola', unit: 'un', before: 320, after: null },
+      { ingredient: 'Massa', unit: 'un', before: null, after: 4 },
+    ])
+    await client
+      .post(url)
+      .json(answer(body.id, first, true))
+      .loginAs(manager)
+    const quantities = async (table: string, key: string, id: string) => {
+      const rows = await db.from(table).where(key, id).orderBy('ingredient_id')
+      return rows.map((row) => [Number(row.ingredient_id), Number(row.quantity)])
+    }
+    assert.deepEqual(await quantities('item_ingredients', 'item_id', carne.id), [
+      [escarola.id, 0.5],
+      [massa.id, 1],
+    ])
+    assert.deepEqual(await quantities('addon_ingredients', 'addon_id', mini.id), [[massa.id, 4]])
+    assert.deepEqual(await quantities('item_ingredients', 'item_id', queijo.id), [[massa.id, 1]])
+
+    // Changed in the panel after the card: approving changes nothing.
+    turns.push([
+      ...say.tool('set_recipe', {
+        changes: [{ itemId: carne.id, set: [{ ingredientId: escarola.id, quantity: 1 }] }],
+      }),
+    ])
+    const later = ask('Põe 1')
+    const card2 = await streamOf(client.post(url).json(later).loginAs(manager))
+    const inventory = await app.container.make(InventoryService)
+    await inventory.setRecipe(store.id, carne, [{ ingredientId: escarola.id, quantity: 2 }])
+    const applied = await streamOf(
+      client
+        .post(url)
+        .json(answer(later.id, card2, true))
+        .loginAs(manager)
+    )
+    assert.include(
+      applied.find((chunk) => chunk.type === 'tool-output-error')!.errorText,
+      'mudou depois do cartão'
+    )
+    assert.deepEqual(await quantities('item_ingredients', 'item_id', carne.id), [[escarola.id, 2]])
+
+    // Another store's ingredient is refused before any card.
+    const other = await createMenuStore()
+    const theirs = await Ingredient.create({
+      storeId: other.store.id,
+      name: 'Deles',
+      unit: 'g',
+      stockQuantity: 1,
+      minStock: 0,
+    })
+    turns.push([
+      ...say.tool('set_recipe', {
+        changes: [{ itemId: carne.id, set: [{ ingredientId: theirs.id, quantity: 1 }] }],
+      }),
+    ])
+    const refused = await streamOf(client.post(url).json(ask('Usa o deles')).loginAs(manager))
+    assert.isUndefined(refused.find((chunk) => chunk.type === 'data-approval'))
+    assert.include(
+      refused.find((chunk) => chunk.type === 'tool-output-error')!.errorText,
+      'não existe nesta loja'
+    )
   })
 
   test('attendants cannot read or change choice groups', async ({ client, assert }) => {

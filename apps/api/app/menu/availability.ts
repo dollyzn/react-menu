@@ -1,3 +1,5 @@
+import type { IngredientUnit } from '@react-menu/contracts'
+
 /**
  * Whether an item can be ordered, and why not (pure): the menu marks it
  * "Esgotado" by these rules (`#menu/present`), and Pipo explains them
@@ -83,7 +85,7 @@ export function soldOutReasons(item: ItemStock): SoldOutReason[] {
 /** An ingredient the stock lacks for one unit of something on the menu. */
 export type MissingIngredient = {
   name: string
-  unit: string
+  unit: IngredientUnit
   stock: number
   /** What one unit takes (the most among `usedBy`). */
   perUnit: number
@@ -98,7 +100,7 @@ export type MissingIngredient = {
  */
 export function missingIngredients(
   owners: { name: string; recipe: { ingredientId: number; quantity: number }[] }[],
-  ingredients: Map<number, { name: string; unit: string; stockQuantity: number }>
+  ingredients: Map<number, { name: string; unit: IngredientUnit; stockQuantity: number }>
 ): MissingIngredient[] {
   const missing = new Map<number, MissingIngredient>()
   for (const owner of owners) {
