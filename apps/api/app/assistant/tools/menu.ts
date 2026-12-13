@@ -63,6 +63,7 @@ export const menuItems: ToolDefinition = {
       isAvailable: item.isAvailable,
       stockLeft: capacity.items.get(item.id) ?? null,
       groups: item.optionGroups.map((group) => ({
+        id: group.id,
         name: group.name,
         minChoices: group.minChoices,
         allowRepeat: group.allowRepeat,
@@ -112,10 +113,10 @@ async function missingFor(
   if (rows.length === 0) return result
   const blockedOptions = (item: Item, reasons: ReturnType<typeof soldOutReasons>) => {
     const groups = new Set(
-      reasons.flatMap((reason) => (reason.kind === 'group' ? [reason.group] : []))
+      reasons.flatMap((reason) => (reason.kind === 'group' ? [reason.groupId] : []))
     )
     return item.optionGroups
-      .filter((group) => groups.has(group.name))
+      .filter((group) => groups.has(group.id))
       .flatMap((group) => group.options)
       .filter(
         (option) =>

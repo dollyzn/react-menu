@@ -1198,6 +1198,7 @@ test.group('Store assistant', (group) => {
     assert.deepEqual(meat.soldOut.reasons, [
       {
         kind: 'group',
+        groupId: minis.id,
         group: 'Escolha 2 sabores',
         minChoices: 2,
         onSale: 0,
@@ -1350,6 +1351,7 @@ test.group('Store assistant', (group) => {
     assert.equal(card.kind, 'recipes')
     assert.deepEqual(card.rows[0], {
       kind: 'item',
+      id: carne.id,
       name: 'Pastel de Carne',
       lines: [
         { ingredient: 'Escarola', unit: 'un', before: 80, after: 0.5 },

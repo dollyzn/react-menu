@@ -386,7 +386,7 @@ function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
       return (
         <ul className="flex flex-col divide-y text-xs">
           {preview.rows.map((row) => (
-            <li key={`${row.kind}:${row.name}`} className="flex flex-col gap-1.5 py-2 first:pt-0 last:pb-0">
+            <li key={`${row.kind}:${row.id ?? row.name}`} className="flex flex-col gap-1.5 py-2 first:pt-0 last:pb-0">
               <span className="font-medium">
                 {row.name}
                 {row.kind === "addon" && <span className="font-normal text-muted-foreground"> · adicional</span>}

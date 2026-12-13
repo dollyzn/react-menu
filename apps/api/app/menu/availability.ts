@@ -11,6 +11,7 @@ import type { IngredientUnit } from '@react-menu/contracts'
 export type OptionStock = { name: string; isAvailable: boolean; stockLeft: number | null }
 
 export type GroupStock = {
+  id: string
   name: string
   minChoices: number
   allowRepeat: boolean
@@ -34,6 +35,7 @@ export type SoldOutReason =
   /** A required group can't be filled: too few of its options on sale. */
   | {
       kind: 'group'
+      groupId: string
       group: string
       minChoices: number
       /** Options still on sale. */
@@ -51,9 +53,11 @@ export function optionBlock(option: Pick<OptionStock, 'isAvailable' | 'stockLeft
 /**
  * Whether the customer can still make the group's minimum of picks. With
  * repeats one option fills several picks as far as its stock goes ("Queijo"
- * twice); without, each pick is another option.
+ * twice); without, each pick is another option. Each option's stock is
+ * counted apart, so an ingredient they share (the minis' dough) may allow
+ * fewer picks than this says: the order's stock check stays the judge.
  */
-export function groupFillable(group: Omit<GroupStock, 'name'>) {
+export function groupFillable(group: Omit<GroupStock, 'id' | 'name'>) {
   const onSale = group.options.filter((option) => optionBlock(option) === null)
   if (!group.allowRepeat) return onSale.length >= group.minChoices
   const picks = onSale.reduce((sum, option) => sum + (option.stockLeft ?? Infinity), 0)
@@ -73,6 +77,7 @@ export function soldOutReasons(item: ItemStock): SoldOutReason[] {
     })
     reasons.push({
       kind: 'group',
+      groupId: group.id,
       group: group.name,
       minChoices: group.minChoices,
       onSale: group.options.length - blocked.length,

@@ -31,6 +31,7 @@ test.group('Menu availability', () => {
       { kind: 'stock' },
     ])
     const minis = {
+      id: 'minis2',
       name: 'Escolha 2 sabores',
       minChoices: 2,
       allowRepeat: false,
@@ -39,6 +40,7 @@ test.group('Menu availability', () => {
     assert.deepEqual(soldOutReasons({ isAvailable: true, stockLeft: null, groups: [minis] }), [
       {
         kind: 'group',
+        groupId: 'minis2',
         group: 'Escolha 2 sabores',
         minChoices: 2,
         onSale: 0,

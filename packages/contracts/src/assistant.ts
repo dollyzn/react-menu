@@ -581,6 +581,7 @@ export type AssistantSoldOutReason =
   | { kind: 'stock' }
   | {
       kind: 'group';
+      groupId: string;
       group: string;
       minChoices: number;
       onSale: number;
@@ -763,6 +764,8 @@ export type AssistantApprovalPreview =
       /** Each recipe changed: every ingredient, before → after per unit (null = not in it). */
       rows: {
         kind: 'item' | 'addon';
+        /** Absent on cards saved before it. */
+        id?: string;
         name: string;
         lines: { ingredient: string; unit: IngredientUnit; before: number | null; after: number | null }[];
       }[];

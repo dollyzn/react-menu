@@ -144,6 +144,8 @@ async function ownersOf(storeId: string, changes: Change[], trx?: TransactionCli
   const items = itemIds.length
     ? await Item.query({ client: trx })
         .whereIn('id', itemIds)
+        // Locked while a card is applied: two approvals of one recipe can't both pass the check.
+        .if(trx, (query) => query.forUpdate())
         .whereHas('category', (category) => category.where('store_id', storeId))
         .preload('category')
         .preload('ingredients')
@@ -152,6 +154,7 @@ async function ownersOf(storeId: string, changes: Change[], trx?: TransactionCli
     ? await Addon.query({ client: trx })
         .where('storeId', storeId)
         .whereIn('id', addonIds)
+        .if(trx, (query) => query.forUpdate())
         .preload('ingredients')
     : []
   const owners = new Map<string, Owner>([
@@ -256,6 +259,7 @@ export const setRecipe: ToolDefinition = {
         const all = [...new Set([...before.keys(), ...after.keys()])]
         return {
           kind: kindOf(owner),
+          id: owner.id,
           name: owner.name,
           lines: all
             .map((id) => ({
