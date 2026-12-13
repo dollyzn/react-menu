@@ -450,8 +450,9 @@ test.group('Store assistant', (group) => {
       client.post(`/api/v1/stores/${store.id}/assistant/chat`).json(body).loginAs(manager)
     )
     const preview = first.find((chunk) => chunk.type === 'data-approval')!.data
-    assert.deepEqual(preview.rows[0].before, { price: 15, isAvailable: true })
-    assert.deepEqual(preview.rows[0].after, { price: 15, isAvailable: false })
+    const texts = { name: 'Pastel de Carne', description: null }
+    assert.deepEqual(preview.rows[0].before, { price: 15, isAvailable: true, ...texts })
+    assert.deepEqual(preview.rows[0].after, { price: 15, isAvailable: false, ...texts })
     assert.exists(first.find((chunk) => chunk.type === 'tool-approval-request'))
     assert.isTrue(await field(Item.findOrFail(carne.id), 'isAvailable'))
     assert.lengthOf(calls, 1)
@@ -1418,6 +1419,206 @@ test.group('Store assistant', (group) => {
     assert.include(
       refused.find((chunk) => chunk.type === 'tool-output-error')!.errorText,
       'não existe nesta loja'
+    )
+  })
+
+  test('managers rename and describe several items in one card through Pipo', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, attendant, carne, queijo, turns } = await setup()
+    queijo.description = 'Escolha 2 sabores (4 de cada)'
+    await queijo.save()
+    const url = `/api/v1/stores/${store.id}/assistant/chat`
+    const changes = [
+      { itemId: carne.id, name: 'Pastel de Carne Moída', description: 'Carne moída temperada' },
+      { itemId: queijo.id, description: null, price: 16 },
+    ]
+
+    turns.push([...say.tool('update_items', { changes, summary: 'Textos dos pastéis' })])
+    turns.push([...say.text('Pronto.')])
+    const body = ask('Ajusta os textos')
+    const first = await streamOf(client.post(url).json(body).loginAs(manager))
+    const card = first.find((chunk) => chunk.type === 'data-approval')!.data
+    assert.equal(card.kind, 'update_items')
+    assert.deepEqual(card.rows[0].before, {
+      price: 15,
+      isAvailable: true,
+      name: 'Pastel de Carne',
+      description: null,
+    })
+    assert.deepEqual(card.rows[0].after, {
+      price: 15,
+      isAvailable: true,
+      name: 'Pastel de Carne Moída',
+      description: 'Carne moída temperada',
+    })
+    assert.deepEqual(card.rows[1].after.description, null)
+    await client
+      .post(url)
+      .json(answer(body.id, first, true))
+      .loginAs(manager)
+    const savedCarne = await Item.findOrFail(carne.id)
+    assert.equal(savedCarne.name, 'Pastel de Carne Moída')
+    assert.equal(savedCarne.description, 'Carne moída temperada')
+    const savedQueijo = await Item.findOrFail(queijo.id)
+    assert.isNull(savedQueijo.description)
+    assert.equal(savedQueijo.price, 16)
+
+    // Edited in the panel after the card: approving changes nothing.
+    turns.push([
+      ...say.tool('update_items', {
+        changes: [{ itemId: carne.id, name: 'Pastel de Carne Especial' }],
+        summary: 'Nome',
+      }),
+    ])
+    const later = ask('Renomeia')
+    const card2 = await streamOf(client.post(url).json(later).loginAs(manager))
+    await client
+      .put(`/api/v1/stores/${store.id}/items/${carne.id}`)
+      .json({ name: 'Pastel de Carne do Painel' })
+      .loginAs(manager)
+    const applied = await streamOf(
+      client
+        .post(url)
+        .json(answer(later.id, card2, true))
+        .loginAs(manager)
+    )
+    assert.include(
+      applied.find((chunk) => chunk.type === 'tool-output-error')!.errorText,
+      'mudou depois do cartão'
+    )
+    assert.equal(await field(Item.findOrFail(carne.id), 'name'), 'Pastel de Carne do Painel')
+
+    // Another store's item: refused before any card, nothing of it shown.
+    const other = await createMenuStore()
+    turns.push([
+      ...say.tool('update_items', {
+        changes: [{ itemId: other.carne.id, name: 'Meu' }],
+        summary: 'Outro',
+      }),
+    ])
+    const foreign = await streamOf(client.post(url).json(ask('Muda o deles')).loginAs(manager))
+    assert.isUndefined(foreign.find((chunk) => chunk.type === 'data-approval'))
+    const refusal = foreign.find((chunk) => chunk.type === 'tool-output-error')!.errorText
+    assert.include(refusal, 'não encontrados nesta loja')
+    assert.notInclude(refusal, other.carne.name)
+    assert.equal(await field(Item.findOrFail(other.carne.id), 'name'), other.carne.name)
+
+    // Attendants can't.
+    turns.push([...say.tool('update_items', { changes, summary: 'Textos' })])
+    turns.push([...say.text('Não.')])
+    const denied = await streamOf(client.post(url).json(ask('Muda')).loginAs(attendant))
+    assert.isUndefined(denied.find((chunk) => chunk.type === 'data-approval'))
+    assert.include(
+      denied.find((chunk) => chunk.type === 'tool-output-error')!.errorText,
+      'Sem permissão'
+    )
+  })
+
+  test('managers edit existing add-ons through Pipo; the group keeps its own price', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, attendant, catupiry, turns } = await setup()
+    const carneMini = await Addon.create({
+      storeId: store.id,
+      name: 'Carne mini',
+      description: '4 mini pastéis deste sabor',
+      price: 0,
+    })
+    const groups = await app.container.make(OptionGroupService)
+    const flavors = await groups.create(store.id, {
+      name: 'Sabores',
+      minChoices: 1,
+      maxChoices: 1,
+      options: [{ addonId: carneMini.id, price: 2 }],
+    })
+    const url = `/api/v1/stores/${store.id}/assistant/chat`
+    const changes = [
+      { addonId: carneMini.id, description: '1 mini pastel', price: 1 },
+      { addonId: catupiry.id, name: 'Catupiry Original', isAvailable: false },
+    ]
+
+    turns.push([...say.tool('update_addons', { changes, summary: 'Sabores mini' })])
+    turns.push([...say.text('Pronto.')])
+    const body = ask('Ajusta os adicionais')
+    const first = await streamOf(client.post(url).json(body).loginAs(manager))
+    const card = first.find((chunk) => chunk.type === 'data-approval')!.data
+    assert.equal(card.kind, 'update_addons')
+    assert.deepEqual(card.rows[0], {
+      addonId: carneMini.id,
+      name: 'Carne mini',
+      before: {
+        name: 'Carne mini',
+        description: '4 mini pastéis deste sabor',
+        price: 0,
+        isAvailable: true,
+      },
+      after: { name: 'Carne mini', description: '1 mini pastel', price: 1, isAvailable: true },
+    })
+    await client
+      .post(url)
+      .json(answer(body.id, first, true))
+      .loginAs(manager)
+    const mini = await Addon.findOrFail(carneMini.id)
+    assert.equal(mini.description, '1 mini pastel')
+    assert.equal(mini.price, 1)
+    const cheese = await Addon.findOrFail(catupiry.id)
+    assert.equal(cheese.name, 'Catupiry Original')
+    assert.isFalse(cheese.isAvailable)
+    // The group's own price for it stays.
+    const savedGroup = await groups.find(store.id, flavors.id)
+    assert.equal(Number(savedGroup.options[0].$extras.pivot_price), 2)
+
+    // Edited in the panel after the card: approving changes nothing.
+    turns.push([
+      ...say.tool('update_addons', {
+        changes: [{ addonId: carneMini.id, description: 'Outro texto' }],
+        summary: 'Texto',
+      }),
+    ])
+    const later = ask('Muda o texto')
+    const card2 = await streamOf(client.post(url).json(later).loginAs(manager))
+    await client
+      .put(`/api/v1/stores/${store.id}/addons/${carneMini.id}`)
+      .json({ description: 'Do painel' })
+      .loginAs(manager)
+    const applied = await streamOf(
+      client
+        .post(url)
+        .json(answer(later.id, card2, true))
+        .loginAs(manager)
+    )
+    assert.include(
+      applied.find((chunk) => chunk.type === 'tool-output-error')!.errorText,
+      'mudou depois do cartão'
+    )
+    assert.equal(await field(Addon.findOrFail(carneMini.id), 'description'), 'Do painel')
+
+    // Another store's add-on: refused before any card, nothing of it shown.
+    const other = await createMenuStore()
+    turns.push([
+      ...say.tool('update_addons', {
+        changes: [{ addonId: other.catupiry.id, price: 0 }],
+        summary: 'Outro',
+      }),
+    ])
+    const foreign = await streamOf(client.post(url).json(ask('Muda o deles')).loginAs(manager))
+    assert.isUndefined(foreign.find((chunk) => chunk.type === 'data-approval'))
+    const refusal = foreign.find((chunk) => chunk.type === 'tool-output-error')!.errorText
+    assert.include(refusal, 'não existe nesta loja')
+    assert.notInclude(refusal, other.catupiry.name)
+    assert.equal(await field(Addon.findOrFail(other.catupiry.id), 'price'), other.catupiry.price)
+
+    // Attendants can't.
+    turns.push([...say.tool('update_addons', { changes, summary: 'Sabores' })])
+    turns.push([...say.text('Não.')])
+    const denied = await streamOf(client.post(url).json(ask('Muda')).loginAs(attendant))
+    assert.isUndefined(denied.find((chunk) => chunk.type === 'data-approval'))
+    assert.include(
+      denied.find((chunk) => chunk.type === 'tool-output-error')!.errorText,
+      'Sem permissão'
     )
   })
 

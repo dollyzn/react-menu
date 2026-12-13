@@ -20,6 +20,7 @@ import { recipes, setRecipe } from '#assistant/tools/recipes'
 import {
   createOptionGroup,
   createAddons,
+  updateAddons,
   optionGroups,
   updateItemExtras,
   updateOptionGroup,
@@ -62,6 +63,7 @@ export const TOOLS: ToolDefinition[] = [
   updateOptionGroup,
   createOptionGroup,
   createAddons,
+  updateAddons,
   updateItemExtras,
   recordStock,
   recipes,

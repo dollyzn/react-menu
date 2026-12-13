@@ -58,6 +58,7 @@ const PARAM_LABELS: Record<string, string> = {
   addons: "Adicionais",
   ingredient: "Insumo",
   addonId: "Adicional",
+  addonIds: "Adicionais",
   set: "Entram ou mudam",
   remove: "Saem",
   replacesInName: "Palavra trocada no nome",

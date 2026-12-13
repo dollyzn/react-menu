@@ -198,7 +198,17 @@ export type AssistantTools = {
   pay_later_open: { input: Record<string, never>; output: AssistantPayLater };
   menu_items: { input: { search?: string; category?: string }; output: AssistantMenuItems };
   update_items: {
-    input: { changes: { itemId: string; price?: number; isAvailable?: boolean }[]; summary: string };
+    input: {
+      changes: { itemId: string; price?: number; isAvailable?: boolean; name?: string; description?: string | null }[];
+      summary: string;
+    };
+    output: { updated: number };
+  };
+  update_addons: {
+    input: {
+      changes: { addonId: string; name?: string; description?: string | null; price?: number; isAvailable?: boolean }[];
+      summary: string;
+    };
     output: { updated: number };
   };
   record_stock: {
@@ -556,6 +566,14 @@ export interface AssistantMenuItems {
   }[];
 }
 
+/** What update_addons changes on an add-on. */
+export interface AssistantAddonFields {
+  name: string;
+  description: string | null;
+  price: number;
+  isAvailable: boolean;
+}
+
 /** One item's or add-on's recipe as Pipo reads it: per unit, in each ingredient's unit. */
 export interface AssistantRecipe {
   kind: 'item' | 'addon';
@@ -680,8 +698,20 @@ export type AssistantApprovalPreview =
       rows: {
         itemId: string;
         name: string;
-        before: { price: number; isAvailable: boolean };
-        after: { price: number; isAvailable: boolean };
+        /** Name and description are absent on cards saved before they could change. */
+        before: { price: number; isAvailable: boolean; name?: string; description?: string | null };
+        after: { price: number; isAvailable: boolean; name?: string; description?: string | null };
+      }[];
+    }
+  | {
+      kind: 'update_addons';
+      toolCallId: string;
+      summary: string;
+      rows: {
+        addonId: string;
+        name: string;
+        before: AssistantAddonFields;
+        after: AssistantAddonFields;
       }[];
     }
   | { kind: 'record_stock'; toolCallId: string; rows: AssistantStockEntry[] }

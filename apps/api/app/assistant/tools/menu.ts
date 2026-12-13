@@ -18,6 +18,7 @@ import {
   managers,
   money,
   object,
+  staleAsChanged,
 } from '#assistant/tools/shared'
 import { containing } from '#helpers/like'
 
@@ -165,6 +166,9 @@ const updateItemsInput = vine.create(
           itemId: vine.string().uuid(),
           price: vine.number().min(0.01).max(99999.99).optional(),
           isAvailable: vine.boolean().optional(),
+          // The same limits as update_item_details.
+          name: vine.string().trim().minLength(2).maxLength(120).optional(),
+          description: vine.string().trim().maxLength(500).nullable().optional(),
         })
       )
       .minLength(1)
@@ -177,7 +181,7 @@ const updateItemsInput = vine.create(
 export const updateItems: ToolDefinition = {
   name: 'update_items',
   description:
-    'Altera o preço e/ou pausa (isAvailable false) ou volta a vender (true) itens do cardápio. Pede aprovação: a pessoa vê o antes e o depois e confirma. Pegue os ids com menu_items. Preços finais em reais (ex.: 17.5), já calculados.',
+    'Altera itens do cardápio, vários num cartão só: preço, pausa (isAvailable false) ou volta a vender (true), nome e descrição (description null apaga). Pede aprovação: a pessoa vê o antes e o depois e confirma. Pegue os ids com menu_items. Preços finais em reais (ex.: 17.5), já calculados; textos finais, já escritos.',
   inputSchema: object(
     {
       changes: {
@@ -189,6 +193,11 @@ export const updateItems: ToolDefinition = {
             isAvailable: {
               type: 'boolean',
               description: 'Opcional: false pausa, true volta a vender.',
+            },
+            name: { type: 'string', description: 'Opcional: novo nome.' },
+            description: {
+              type: ['string', 'null'],
+              description: 'Opcional: nova descrição (até 500 caracteres); null apaga.',
             },
           },
           ['itemId']
@@ -222,10 +231,20 @@ export const updateItems: ToolDefinition = {
         return {
           itemId: item.id,
           name: item.name,
-          before: { price: item.price, isAvailable: item.isAvailable },
+          before: {
+            price: item.price,
+            isAvailable: item.isAvailable,
+            name: item.name,
+            description: item.description ?? null,
+          },
           after: {
             price: change.price === undefined ? item.price : money(change.price),
             isAvailable: change.isAvailable ?? item.isAvailable,
+            name: change.name ?? item.name,
+            description:
+              change.description === undefined
+                ? (item.description ?? null)
+                : change.description || null,
           },
         }
       })
@@ -242,14 +261,18 @@ export const updateItems: ToolDefinition = {
       const seen = new Map(state.map((row) => [row.id, row.updatedAt]))
       const service = await app.container.make(ItemService)
       // All or nothing; rows already at these values count as done (a repeat).
-      await service.bulkUpdateForStore(
-        ctx.store.id,
-        input.changes.map((change) => ({
-          id: change.itemId,
-          updatedAt: seen.get(change.itemId)!,
-          price: change.price === undefined ? undefined : money(change.price),
-          isAvailable: change.isAvailable,
-        }))
+      await staleAsChanged(() =>
+        service.bulkUpdateForStore(
+          ctx.store.id,
+          input.changes.map((change) => ({
+            id: change.itemId,
+            updatedAt: seen.get(change.itemId)!,
+            price: change.price === undefined ? undefined : money(change.price),
+            isAvailable: change.isAvailable,
+            name: change.name,
+            description: change.description === undefined ? undefined : change.description || null,
+          }))
+        )
       )
       return { updated: input.changes.length }
     },

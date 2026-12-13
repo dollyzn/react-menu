@@ -57,6 +57,7 @@ export const TOOL_LABELS: Record<AssistantToolName, { running: string; done: str
   pay_later_open: { running: "Consultando o fiado", done: "Consultou o fiado", icon: HandCoins },
   menu_items: { running: "Lendo o cardápio", done: "Leu o cardápio", icon: Package },
   update_items: { running: "Alterando itens", done: "Alterou itens", icon: Pencil },
+  update_addons: { running: "Alterando adicionais", done: "Alterou adicionais", icon: Pencil },
   record_stock: { running: "Lançando no estoque", done: "Lançou no estoque", icon: PackagePlus },
   create_menu_items: { running: "Criando itens", done: "Criou itens", icon: ListPlus },
   store_status: { running: "Vendo se a loja está aberta", done: "Viu a situação da loja", icon: Store },

@@ -11,6 +11,7 @@ import Item from '#models/item'
 import OptionGroup, { optionPrice } from '#models/option_group'
 import OptionGroupService from '#services/option_group_service'
 import ItemService from '#services/item_service'
+import AddonService from '#services/addon_service'
 import {
   CHANGED_SINCE,
   type ToolDefinition,
@@ -18,6 +19,7 @@ import {
   managers,
   money,
   object,
+  staleAsChanged,
 } from '#assistant/tools/shared'
 import { containing } from '#helpers/like'
 
@@ -281,6 +283,132 @@ export const createAddons: ToolDefinition = {
       })
       // Not on any menu yet (an item or a group offers it): nothing to broadcast.
       return { addons: created }
+    },
+  },
+}
+
+const updateAddonsInput = vine.create(
+  vine.object({
+    changes: vine
+      .array(
+        vine.object({
+          addonId: vine.string().uuid(),
+          name: vine.string().trim().minLength(1).maxLength(120).optional(),
+          description: vine.string().trim().maxLength(300).nullable().optional(),
+          price: vine.number().min(0).max(99999.99).optional(),
+          isAvailable: vine.boolean().optional(),
+        })
+      )
+      .minLength(1)
+      .maxLength(50)
+      .distinct('addonId'),
+    summary: vine.string().trim().minLength(1).maxLength(160),
+  })
+)
+
+export const updateAddons: ToolDefinition = {
+  name: 'update_addons',
+  description:
+    'Altera adicionais que já existem, vários num cartão só: nome, descrição (null apaga), preço (0 = sem custo) e se está à venda (isAvailable). Um adicional é compartilhado: a mudança vale em todos os grupos de escolha e itens que o usam. O preço do adicional não muda o preço que um grupo definiu para ele (o preço no grupo, que se muda com update_option_group). Pegue os ids com option_groups, menu_items ou recipes. Pede aprovação.',
+  inputSchema: object(
+    {
+      changes: {
+        type: 'array',
+        items: object(
+          {
+            addonId: { type: 'string', format: 'uuid' },
+            name: { type: 'string', description: 'Opcional: novo nome.' },
+            description: {
+              type: ['string', 'null'],
+              description: 'Opcional: nova descrição (até 300 caracteres); null apaga.',
+            },
+            price: { type: 'number', description: 'Opcional: novo preço em reais; 0 = sem custo.' },
+            isAvailable: {
+              type: 'boolean',
+              description: 'Opcional: false tira de venda, true volta a vender.',
+            },
+          },
+          ['addonId']
+        ),
+      },
+      summary: {
+        type: 'string',
+        description: 'Uma linha dizendo o que muda ("Sabores mini: 1 mini pastel cada").',
+      },
+    },
+    ['changes', 'summary']
+  ),
+  validate: async (input) => {
+    const data = await updateAddonsInput.validate(input)
+    const empty = data.changes.find(
+      (change) =>
+        change.name === undefined &&
+        change.description === undefined &&
+        change.price === undefined &&
+        change.isAvailable === undefined
+    )
+    if (empty) throw new ToolError('Diga o que muda em cada adicional.')
+    return data
+  },
+  roles: managers,
+  approval: {
+    async preview(input: Infer<typeof updateAddonsInput>, ctx, toolCallId) {
+      const addons = await addonsInStore(
+        ctx.store.id,
+        input.changes.map((change) => change.addonId)
+      )
+      const byId = new Map(addons.map((addon) => [addon.id, addon]))
+      const rows = input.changes.map((change) => {
+        const addon = byId.get(change.addonId)!
+        return {
+          addonId: addon.id,
+          name: addon.name,
+          before: {
+            name: addon.name,
+            description: addon.description ?? null,
+            price: addon.price,
+            isAvailable: addon.isAvailable,
+          },
+          after: {
+            name: change.name ?? addon.name,
+            description:
+              change.description === undefined
+                ? (addon.description ?? null)
+                : change.description || null,
+            price: change.price === undefined ? addon.price : money(change.price),
+            isAvailable: change.isAvailable ?? addon.isAvailable,
+          },
+        }
+      })
+      return {
+        preview: { kind: 'update_addons', toolCallId, summary: input.summary, rows },
+        // What the card read: refused if an add-on changed since.
+        state: addons.map((addon) => ({ id: addon.id, updatedAt: addon.updatedAt.toISO() })),
+      }
+    },
+    async apply(
+      input: Infer<typeof updateAddonsInput>,
+      ctx,
+      state: { id: string; updatedAt: string }[] | null
+    ) {
+      if (!state) throw new ToolError(CHANGED_SINCE)
+      const seen = new Map(state.map((row) => [row.id, row.updatedAt]))
+      const service = await app.container.make(AddonService)
+      // All or nothing, rows locked; menu.changed after the commit (the service).
+      await staleAsChanged(() =>
+        service.bulkUpdateForStore(
+          ctx.store.id,
+          input.changes.map((change) => ({
+            id: change.addonId,
+            updatedAt: seen.get(change.addonId) ?? '',
+            name: change.name,
+            description: change.description === undefined ? undefined : change.description || null,
+            price: change.price === undefined ? undefined : money(change.price),
+            isAvailable: change.isAvailable,
+          }))
+        )
+      )
+      return { updated: input.changes.length }
     },
   },
 }

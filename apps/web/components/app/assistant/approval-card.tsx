@@ -35,6 +35,8 @@ function titleOf(preview: AssistantApprovalPreview) {
       const items = preview.categories.reduce((sum, category) => sum + category.items.length, 0);
       return `Criar ${items} ${items === 1 ? "item" : "itens"} no cardápio`;
     }
+    case "update_addons":
+      return preview.rows.length === 1 ? `Alterar o adicional ${preview.rows[0].name}` : `Alterar ${preview.rows.length} adicionais`;
     case "recipes":
       return preview.rows.length === 1 ? `Ajustar a receita de ${preview.rows[0].name}` : `Ajustar ${preview.rows.length} receitas`;
     case "create_addons":
@@ -87,6 +89,8 @@ function descriptionOf(preview: AssistantApprovalPreview) {
     }
     case "create_menu_items":
       return "Os itens entram pausados e sem foto: revise e ative em Itens.";
+    case "update_addons":
+      return `${preview.summary}. Vale em todos os grupos e itens que usam ${preview.rows.length === 1 ? "o adicional" : "esses adicionais"}; o preço definido num grupo continua o do grupo.`;
     case "recipes":
       return "Por unidade vendida, na unidade de cada insumo. Vale para os próximos pedidos e para o que o cardápio mostra como disponível.";
     case "create_addons":
@@ -219,6 +223,52 @@ function SwitchChange({ before, after }: { before: boolean; after: boolean }) {
 }
 
 /** A list before → after: what stays, what comes in (+) and what leaves (struck through). */
+type Fields = { price: number; isAvailable: boolean; name?: string; description?: string | null };
+type FieldRow = { id: string; name: string; before: Fields; after: Fields };
+
+const textChanged = (row: Omit<FieldRow, "id">) =>
+  (row.after.name !== undefined && row.after.name !== row.before.name) ||
+  (row.after.description !== undefined && row.after.description !== row.before.description);
+
+/** Items or add-ons whose texts change: name and description before → after, with price and sale when they change too. */
+function FieldChanges({ rows }: { rows: FieldRow[] }) {
+  return (
+    <ul className="flex flex-col divide-y text-xs">
+      {rows.map((row) => {
+        const renamed = row.after.name !== undefined && row.after.name !== row.before.name;
+        const described = row.after.description !== undefined && row.after.description !== row.before.description;
+        const priced = row.before.price !== row.after.price;
+        const sale = row.before.isAvailable !== row.after.isAvailable;
+        return (
+          <li key={row.id} className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
+            {renamed ? (
+              <span className="flex flex-wrap items-center gap-1">
+                <span className="text-muted-foreground line-through">{row.before.name}</span>
+                <ArrowRight className="size-3 text-muted-foreground" />
+                <span className="font-medium">{row.after.name}</span>
+              </span>
+            ) : (
+              <span className="font-medium">{row.name}</span>
+            )}
+            {described && (
+              <span className="flex flex-col gap-0.5">
+                {row.before.description && <span className="text-muted-foreground line-through">{row.before.description}</span>}
+                <span>{row.after.description ?? "(sem descrição)"}</span>
+              </span>
+            )}
+            {(priced || sale) && (
+              <span className="flex flex-wrap items-center gap-3">
+                {priced && <PriceChange before={row.before.price} after={row.after.price} />}
+                {sale && <SaleChange before={row.before.isAvailable} after={row.after.isAvailable} />}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function ListChange({ before, after, empty }: { before: string[]; after: string[]; empty: string }) {
   const removed = before.filter((name) => !after.includes(name));
   if (after.length === 0 && removed.length === 0) return <span className="text-muted-foreground">{empty}</span>;
@@ -297,6 +347,7 @@ function NewItemsPreview({ categories }: { categories: NewCategory[] }) {
 function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
   switch (preview.kind) {
     case "update_items":
+      if (preview.rows.some(textChanged)) return <FieldChanges rows={preview.rows.map((row) => ({ ...row, id: row.itemId }))} />;
       return (
         <Table className="text-xs">
           <TableHeader>
@@ -321,6 +372,8 @@ function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
           </TableBody>
         </Table>
       );
+    case "update_addons":
+      return <FieldChanges rows={preview.rows.map((row) => ({ ...row, id: row.addonId }))} />;
     case "record_stock": {
       const rows = stockRows(preview);
       if (rows.length === 1) return <StockChange row={rows[0]} />;
