@@ -18,6 +18,7 @@ import { createMenuItems, menuItems, updateItemDetails, updateItems } from '#ass
 import { setPickupTime, setStoreStatus, storeStatus } from '#assistant/tools/store'
 import {
   createOptionGroup,
+  createAddons,
   optionGroups,
   updateItemExtras,
   updateOptionGroup,
@@ -59,6 +60,7 @@ export const TOOLS: ToolDefinition[] = [
   optionGroups,
   updateOptionGroup,
   createOptionGroup,
+  createAddons,
   updateItemExtras,
   recordStock,
   createMenuItems,

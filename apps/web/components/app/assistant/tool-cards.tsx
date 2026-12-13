@@ -384,12 +384,26 @@ export function PayLaterCard({ data }: { data: AssistantPayLater }) {
   );
 }
 
+type MenuRow = AssistantMenuItems["items"][number];
+
+/** Why a sold-out item can't be ordered, in a few words: the ingredient that blocks the most, else the group. */
+function soldOutHint(item: MenuRow) {
+  const missing = item.soldOut?.missingIngredients[0];
+  if (missing) return `Falta ${missing.name.toLowerCase()}`;
+  const group = item.soldOut?.reasons.find((reason) => reason.kind === "group");
+  if (group?.kind === "group") return `${group.group}: ${group.onSale} à venda, precisa de ${group.minChoices}`;
+  return null;
+}
+
 export function MenuItemsCard({ data }: { data: AssistantMenuItems }) {
   const [all, setAll] = useState(false);
   const rows = all ? data.items : data.items.slice(0, 8);
   const paused = data.items.filter((item) => !item.isAvailable).length;
+  // Cards saved before `onSale` existed read only the switch.
+  const soldOut = data.items.filter((item) => item.isAvailable && item.onSale === false).length;
+  const counts = [`${data.items.length} itens`, `${paused} pausados`, soldOut > 0 && `${soldOut} esgotados`].filter(Boolean).join(" · ");
   return (
-    <ResultCard title="Cardápio" description={`${data.items.length} itens · ${paused} pausados`}>
+    <ResultCard title="Cardápio" description={counts}>
       <Table className="text-xs">
         <TableHeader>
           <TableRow>
@@ -404,15 +418,22 @@ export function MenuItemsCard({ data }: { data: AssistantMenuItems }) {
               <TableCell className="max-w-40">
                 <span className="block truncate font-medium">{item.name}</span>
                 <span className="block truncate text-muted-foreground">{item.category}</span>
+                {item.isAvailable && item.onSale === false && soldOutHint(item) && (
+                  <span className="block truncate text-destructive">{soldOutHint(item)}</span>
+                )}
               </TableCell>
               <TableCell className="text-right tabular-nums">{formatCurrencyBRL(item.price)}</TableCell>
               <TableCell>
-                {item.isAvailable ? (
+                {!item.isAvailable ? (
+                  <Badge variant="secondary">Pausado</Badge>
+                ) : item.onSale === false ? (
+                  <Badge variant="outline" className="text-destructive">
+                    Esgotado
+                  </Badge>
+                ) : (
                   <Badge variant="outline" className="text-success">
                     {item.stockLeft !== null ? `Restam ${item.stockLeft}` : "À venda"}
                   </Badge>
-                ) : (
-                  <Badge variant="secondary">Pausado</Badge>
                 )}
               </TableCell>
             </TableRow>

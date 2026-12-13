@@ -7,6 +7,9 @@ import { broadcastMenuChanged } from '#helpers/realtime'
 import Category from '#models/category'
 import Item from '#models/item'
 import InventoryService from '#services/inventory_service'
+import RecipeRepository from '#repositories/recipe_repository'
+import IngredientRepository from '#repositories/ingredient_repository'
+import { missingIngredients, optionBlock, soldOutReasons, type ItemStock } from '#menu/availability'
 import ItemService from '#services/item_service'
 import {
   type ToolDefinition,
@@ -30,7 +33,7 @@ const menuItemsInput = vine.create(
 export const menuItems: ToolDefinition = {
   name: 'menu_items',
   description:
-    'Itens do cardápio (até 80): id, nome, categoria, preço, se está à venda, os grupos de escolha (ex.: "Escolha o queijo") e os adicionais que oferece e, quando a loja controla estoque, quantas unidades ainda dá para fazer. Use antes de alterar preços, pausar itens ou mexer nos grupos de um item, para ter os ids.',
+    'Itens do cardápio (até 80): id, nome, categoria, preço, isAvailable (o interruptor do item: false = pausado à mão), onSale (se o cliente consegue pedir agora; false = aparece "Esgotado" no cardápio), os grupos de escolha (ex.: "Escolha o queijo") e os adicionais que oferece e, quando a loja controla estoque, quantas unidades ainda dá para fazer. Para cada item que não está à venda, soldOut diz por quê (pausado, falta insumo da receita do item, ou um grupo obrigatório sem opções suficientes à venda, com as opções bloqueadas) e os insumos em falta (estoque, quanto uma unidade gasta e o que cada um bloqueia). Use para explicar um "Esgotado" e antes de alterar preços, pausar itens ou mexer nos grupos de um item, para ter os ids.',
   inputSchema: object({
     search: { type: 'string', description: 'Opcional: trecho do nome do item.' },
     category: { type: 'string', description: 'Opcional: trecho do nome da categoria.' },
@@ -45,27 +48,112 @@ export const menuItems: ToolDefinition = {
       })
       .if(input.search, (query) => query.whereILike('name', containing(input.search ?? '')))
       .preload('category')
-      .preload('optionGroups', (groups) => groups.orderBy('item_option_groups.order', 'asc'))
+      .preload('optionGroups', (groups) =>
+        groups
+          .orderBy('item_option_groups.order', 'asc')
+          .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
+      )
       .preload('addons')
       .orderBy('category_id')
       .orderBy('order')
       .limit(80)
     const inventory = await app.container.make(InventoryService)
-    const { items: capacity } = await inventory.capacities(ctx.store)
+    const capacity = await inventory.capacities(ctx.store)
+    const stockOf = (item: Item): ItemStock => ({
+      isAvailable: item.isAvailable,
+      stockLeft: capacity.items.get(item.id) ?? null,
+      groups: item.optionGroups.map((group) => ({
+        name: group.name,
+        minChoices: group.minChoices,
+        allowRepeat: group.allowRepeat,
+        options: group.options.map((option) => ({
+          name: option.name,
+          isAvailable: option.isAvailable,
+          stockLeft: capacity.addons.get(option.id) ?? null,
+        })),
+      })),
+    })
+    const rows = items.map((item) => ({ item, reasons: soldOutReasons(stockOf(item)) }))
+    const missing = await missingFor(
+      ctx.store.id,
+      rows.filter((row) => row.reasons.length),
+      capacity.addons
+    )
     return {
       inventory: ctx.store.inventoryEnabled,
-      items: items.map((item) => ({
+      items: rows.map(({ item, reasons }) => ({
         id: item.id,
         name: item.name,
         category: item.category.name,
         price: item.price,
         isAvailable: item.isAvailable,
-        stockLeft: capacity.get(item.id) ?? null,
+        onSale: reasons.length === 0,
+        stockLeft: capacity.items.get(item.id) ?? null,
         groups: item.optionGroups.map((group) => group.name),
         addons: item.addons.map((addon) => addon.name),
+        ...(reasons.length && {
+          soldOut: { reasons, missingIngredients: missing.get(item.id) ?? [] },
+        }),
       })),
     }
   },
+}
+
+/**
+ * The ingredients missing for each sold-out item: its own recipe's, and
+ * those of the options out of stock in the groups that block it.
+ */
+async function missingFor(
+  storeId: string,
+  rows: { item: Item; reasons: ReturnType<typeof soldOutReasons> }[],
+  addonCapacity: Map<string, number>
+) {
+  const result = new Map<string, ReturnType<typeof missingIngredients>>()
+  if (rows.length === 0) return result
+  const blockedOptions = (item: Item, reasons: ReturnType<typeof soldOutReasons>) => {
+    const groups = new Set(
+      reasons.flatMap((reason) => (reason.kind === 'group' ? [reason.group] : []))
+    )
+    return item.optionGroups
+      .filter((group) => groups.has(group.name))
+      .flatMap((group) => group.options)
+      .filter(
+        (option) =>
+          optionBlock({
+            isAvailable: option.isAvailable,
+            stockLeft: addonCapacity.get(option.id) ?? null,
+          }) === 'stock'
+      )
+  }
+  const recipes = await app.container.make(RecipeRepository)
+  const itemIds = rows
+    .filter((row) => row.reasons.some((r) => r.kind === 'stock'))
+    .map((row) => row.item.id)
+  const addonIds = [
+    ...new Set(rows.flatMap((row) => blockedOptions(row.item, row.reasons).map((o) => o.id))),
+  ]
+  // One after the other (inside a transaction they share one connection).
+  const itemRecipes = await recipes.rowsInStore(storeId, 'item', itemIds)
+  const addonRecipes = await recipes.rowsInStore(storeId, 'addon', addonIds)
+  const ingredientIds = [
+    ...new Set([...itemRecipes, ...addonRecipes].map((row) => row.ingredientId)),
+  ]
+  const ingredientRepo = await app.container.make(IngredientRepository)
+  const found = await ingredientRepo.findManyInStore(storeId, ingredientIds)
+  const ingredients = new Map(found.map((row) => [row.id, row]))
+  for (const { item, reasons } of rows) {
+    const owners = [
+      ...(reasons.some((reason) => reason.kind === 'stock')
+        ? [{ name: item.name, recipe: itemRecipes.filter((row) => row.ownerId === item.id) }]
+        : []),
+      ...blockedOptions(item, reasons).map((option) => ({
+        name: option.name,
+        recipe: addonRecipes.filter((row) => row.ownerId === option.id),
+      })),
+    ]
+    result.set(item.id, missingIngredients(owners, ingredients))
+  }
+  return result
 }
 
 const updateItemsInput = vine.create(

@@ -1141,6 +1141,145 @@ test.group('Store assistant', (group) => {
     assert.isTrue(saved.appendsToName)
   })
 
+  test('Pipo says why an item is sold out: a required group whose flavors lack a shared ingredient', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, carne, queijo, turns, calls } = await setup()
+    store.inventoryEnabled = true
+    await store.save()
+    // Every mini flavor takes 4 minis' dough; there are only 2.
+    const massa = await Ingredient.create({
+      storeId: store.id,
+      name: 'Massa de mini pastel',
+      unit: 'un',
+      stockQuantity: 2,
+      minStock: 60,
+    })
+    const flavors = await Promise.all(
+      ['Escarola', 'Carne'].map((name) => Addon.create({ storeId: store.id, name, price: 0 }))
+    )
+    for (const flavor of flavors) {
+      await flavor.related('ingredients').attach({ [massa.id]: { quantity: 4 } })
+    }
+    const groups = await app.container.make(OptionGroupService)
+    const minis = await groups.create(store.id, {
+      name: 'Escolha 2 sabores',
+      minChoices: 2,
+      maxChoices: 2,
+      allowRepeat: true,
+      options: flavors.map((flavor) => ({ addonId: flavor.id, price: null })),
+    })
+    await db
+      .table('item_option_groups')
+      .insert({ item_id: carne.id, option_group_id: minis.id, order: 0 })
+    queijo.isAvailable = false
+    await queijo.save()
+
+    // The menu marks it sold out too.
+    const menu = await client.get(`/api/v1/public/menu/${store.slug}`)
+    const items = menu.body().data.categories.flatMap((category: any) => category.items)
+    assert.isFalse(items.find((item: any) => item.id === carne.id).isAvailable)
+
+    turns.push([...say.tool('menu_items', {})])
+    turns.push([...say.text('Ok.')])
+    await streamOf(
+      client
+        .post(`/api/v1/stores/${store.id}/assistant/chat`)
+        .json(ask('Por que esgotou?'))
+        .loginAs(manager)
+    )
+    const read = toolResults(calls.at(-1)!).find((result) => result.toolName === 'menu_items')!
+    const rows = read.output.value.items
+    const meat = rows.find((row: any) => row.id === carne.id)
+    assert.isTrue(meat.isAvailable)
+    assert.isFalse(meat.onSale)
+    assert.deepEqual(meat.soldOut.reasons, [
+      {
+        kind: 'group',
+        group: 'Escolha 2 sabores',
+        minChoices: 2,
+        onSale: 0,
+        blocked: [
+          { name: 'Escarola', why: 'stock' },
+          { name: 'Carne', why: 'stock' },
+        ],
+      },
+    ])
+    assert.deepEqual(meat.soldOut.missingIngredients, [
+      {
+        name: 'Massa de mini pastel',
+        unit: 'un',
+        stock: 2,
+        perUnit: 4,
+        usedBy: ['Escarola', 'Carne'],
+      },
+    ])
+    const paused = rows.find((row: any) => row.id === queijo.id)
+    assert.deepEqual(paused.soldOut.reasons, [{ kind: 'paused' }])
+    const coca = rows.find((row: any) => row.name === 'Coca-Cola')
+    assert.isTrue(coca.onSale)
+    assert.notProperty(coca, 'soldOut')
+
+    // A count of the dough puts them back on sale.
+    massa.stockQuantity = 100
+    await massa.save()
+    const again = await client.get(`/api/v1/public/menu/${store.slug}`)
+    const now = again.body().data.categories.flatMap((category: any) => category.items)
+    assert.isTrue(now.find((item: any) => item.id === carne.id).isAvailable)
+  })
+
+  test('managers register add-ons through Pipo, reusing those already there', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, attendant, turns } = await setup()
+    const existing = await Addon.create({ storeId: store.id, name: 'Escarola', price: 0 })
+    await Addon.create({ storeId: store.id, name: 'Escarola', price: 8 })
+    const url = `/api/v1/stores/${store.id}/assistant/chat`
+    const addons = [
+      { name: 'Cortado ao meio', price: 0, description: 'O pastel vem cortado em dois' },
+      { name: 'escarola', price: 0 },
+    ]
+
+    turns.push([...say.tool('create_addons', { addons })])
+    turns.push([...say.text('Feito.')])
+    const body = ask('Cadastra cortado ao meio e escarola sem custo')
+    const first = await streamOf(client.post(url).json(body).loginAs(manager))
+    const card = first.find((chunk) => chunk.type === 'data-approval')!.data
+    assert.equal(card.kind, 'create_addons')
+    assert.deepEqual(
+      card.addons.map((addon: any) => [addon.name, addon.existed]),
+      [
+        ['Cortado ao meio', false],
+        ['escarola', true],
+      ]
+    )
+    const applied = await streamOf(
+      client
+        .post(url)
+        .json(answer(body.id, first, true))
+        .loginAs(manager)
+    )
+    const output = applied.find((chunk) => chunk.type === 'tool-output-available')!.output
+    const cut = output.addons.find((addon: any) => addon.name === 'Cortado ao meio')
+    assert.isFalse(cut.existed)
+    assert.equal(output.addons.find((addon: any) => addon.existed).id, existing.id)
+    const saved = await Addon.findOrFail(cut.id)
+    assert.equal(saved.storeId, store.id)
+    assert.equal(saved.price, 0)
+    assert.equal(saved.description, 'O pastel vem cortado em dois')
+    // The same name and price wasn't created again.
+    const escarolas = await Addon.query().where('storeId', store.id).whereILike('name', 'escarola')
+    assert.lengthOf(escarolas, 2)
+
+    // Attendants can't.
+    turns.push([...say.tool('create_addons', { addons })])
+    turns.push([...say.text('Não.')])
+    const denied = await streamOf(client.post(url).json(ask('Cadastra')).loginAs(attendant))
+    assert.isUndefined(denied.find((chunk) => chunk.type === 'data-approval'))
+  })
+
   test('attendants cannot read or change choice groups', async ({ client, assert }) => {
     const { store, attendant, turns } = await setup()
     turns.push([...say.tool('option_groups', {})])

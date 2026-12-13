@@ -273,6 +273,10 @@ export type AssistantTools = {
     input: { number: number; date?: string; approve: boolean; note?: string };
     output: { number: number; approved: boolean };
   };
+  create_addons: {
+    input: { addons: { name: string; price: number; description?: string }[] };
+    output: { addons: { id: string; name: string; price: number; existed: boolean }[] };
+  };
   create_menu_items: {
     input: {
       categories: { name: string; items: { name: string; price: number; description?: string }[] }[];
@@ -523,13 +527,34 @@ export interface AssistantMenuItems {
     name: string;
     category: string;
     price: number;
+    /** The item's own switch (false = paused by hand). */
     isAvailable: boolean;
+    /** Customers can order it now (false = "Esgotado" on the menu; absent on cards saved before it). */
+    onSale?: boolean;
     stockLeft: number | null;
     /** The item's choice groups ("Escolha o queijo") and free add-ons, by name. */
     groups: string[];
     addons: string[];
+    /** Why it isn't on sale, when it isn't. */
+    soldOut?: {
+      reasons: AssistantSoldOutReason[];
+      /** The ingredients below what one unit takes, the one blocking the most first. */
+      missingIngredients: { name: string; unit: string; stock: number; perUnit: number; usedBy: string[] }[];
+    };
   }[];
 }
+
+/** Why an item is "Esgotado" on the menu (`#menu/availability`). */
+export type AssistantSoldOutReason =
+  | { kind: 'paused' }
+  | { kind: 'stock' }
+  | {
+      kind: 'group';
+      group: string;
+      minChoices: number;
+      onSale: number;
+      blocked: { name: string; why: 'paused' | 'stock' }[];
+    };
 
 /**
  * `POST /stores/:id/assistant/conversations/:id/suggestions`: three next
@@ -700,6 +725,12 @@ export type AssistantApprovalPreview =
       toolCallId: string;
       before: { name: string; description: string | null };
       after: { name: string; description: string | null };
+    }
+  | {
+      kind: 'create_addons';
+      toolCallId: string;
+      /** `existed`: the store already has an add-on of that name, which is used instead. */
+      addons: { name: string; price: number; description: string | null; existed: boolean }[];
     }
   | {
       kind: 'create_menu_items';

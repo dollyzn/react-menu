@@ -34,6 +34,10 @@ function titleOf(preview: AssistantApprovalPreview) {
       const items = preview.categories.reduce((sum, category) => sum + category.items.length, 0);
       return `Criar ${items} ${items === 1 ? "item" : "itens"} no cardápio`;
     }
+    case "create_addons":
+      return preview.addons.length === 1
+        ? `Cadastrar o adicional "${preview.addons[0].name}"`
+        : `Cadastrar ${preview.addons.length} adicionais`;
     case "store_status":
       return preview.status === "open" ? "Abrir a loja" : preview.status === "closed" ? "Fechar a loja" : "Colocar a loja em manutenção";
     case "pickup_time":
@@ -80,6 +84,10 @@ function descriptionOf(preview: AssistantApprovalPreview) {
     }
     case "create_menu_items":
       return "Os itens entram pausados e sem foto: revise e ative em Itens.";
+    case "create_addons":
+      return preview.addons.some((addon) => addon.existed)
+        ? "Os que já existem com o mesmo nome e preço são reaproveitados. Entram sem receita: não baixam estoque até você cadastrar uma."
+        : "Ficam prontos para usar em grupos de escolha e itens. Entram sem receita: não baixam estoque até você cadastrar uma.";
     case "store_status":
       if (preview.status === "open") return "Volta a receber pedidos online" + (preview.scheduleEnabled ? ", seguindo o horário de funcionamento." : ".");
       return preview.scheduleEnabled
@@ -369,6 +377,23 @@ function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
       );
     case "create_menu_items":
       return <NewItemsPreview categories={preview.categories} />;
+    case "create_addons":
+      return (
+        <ul className="flex flex-col divide-y text-xs">
+          {preview.addons.map((addon) => (
+            <li key={`${addon.name}:${addon.price}`} className="flex flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
+              <span className="flex items-baseline justify-between gap-3">
+                <span className="flex min-w-0 items-center gap-2 font-medium break-words">
+                  {addon.name}
+                  {addon.existed && <Badge variant="secondary">Já existe</Badge>}
+                </span>
+                <span className="shrink-0 tabular-nums">{addon.price > 0 ? formatCurrencyBRL(addon.price) : "Sem custo"}</span>
+              </span>
+              {addon.description && <span className="text-muted-foreground">{addon.description}</span>}
+            </li>
+          ))}
+        </ul>
+      );
     case "option_group":
       return (
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 text-xs">

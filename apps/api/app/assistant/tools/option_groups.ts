@@ -16,6 +16,7 @@ import {
   type ToolDefinition,
   ToolError,
   managers,
+  money,
   object,
 } from '#assistant/tools/shared'
 import { containing } from '#helpers/like'
@@ -180,6 +181,107 @@ export const optionGroups: ToolDefinition = {
       groups: result,
       addons: addons.map((addon) => ({ id: addon.id, name: addon.name, price: addon.price })),
     }
+  },
+}
+
+const createAddonsInput = vine.create(
+  vine.object({
+    addons: vine
+      .array(
+        vine.object({
+          name: vine.string().trim().minLength(1).maxLength(120),
+          price: vine.number().min(0).max(99999.99),
+          description: vine.string().trim().maxLength(300).optional(),
+        })
+      )
+      .minLength(1)
+      .maxLength(30),
+  })
+)
+
+const sameText = (a: string, b: string) =>
+  a.trim().toLocaleLowerCase('pt-BR') === b.trim().toLocaleLowerCase('pt-BR')
+
+/** The store's add-on of this name and price, if any (the same name may differ in price: "Escarola" filling and mini flavor). */
+const existingAddon = (addons: Addon[], draft: { name: string; price: number }) =>
+  addons.find((addon) => sameText(addon.name, draft.name) && addon.price === money(draft.price))
+
+export const createAddons: ToolDefinition = {
+  name: 'create_addons',
+  description:
+    'Cadastra adicionais da loja (as opções que os grupos de escolha e os itens oferecem: um sabor, um recheio extra, "Cortado ao meio"), com preço (0 = sem custo) e descrição curta opcional. Um adicional com o mesmo nome e preço já cadastrado é reaproveitado, não duplicado. Entram à venda e sem receita (não baixam estoque; a receita se cadastra em Estoque). Devolve os ids para usar em create_option_group, update_option_group ou update_item_extras. Pede aprovação.',
+  inputSchema: object(
+    {
+      addons: {
+        type: 'array',
+        items: object(
+          {
+            name: { type: 'string' },
+            price: { type: 'number', description: 'Preço em reais; 0 = sem custo.' },
+            description: { type: 'string', description: 'Opcional, curta.' },
+          },
+          ['name', 'price']
+        ),
+      },
+    },
+    ['addons']
+  ),
+  validate: async (input) => {
+    const data = await createAddonsInput.validate(input)
+    const names = data.addons.map(
+      (addon) => `${addon.name.toLocaleLowerCase('pt-BR')}:${money(addon.price)}`
+    )
+    if (new Set(names).size !== names.length)
+      throw new ToolError('Há adicionais repetidos na lista.')
+    return data
+  },
+  roles: managers,
+  approval: {
+    async preview(input: Infer<typeof createAddonsInput>, ctx, toolCallId) {
+      const addons = await Addon.query().where('storeId', ctx.store.id)
+      return {
+        preview: {
+          kind: 'create_addons',
+          toolCallId,
+          addons: input.addons.map((draft) => ({
+            name: draft.name,
+            price: money(draft.price),
+            description: draft.description ?? null,
+            existed: Boolean(existingAddon(addons, draft)),
+          })),
+        },
+        state: null,
+      }
+    },
+    async apply(input: Infer<typeof createAddonsInput>, ctx) {
+      // Already there (a repeated approval, or the same name and price): used as is.
+      const created = await db.transaction(async (trx) => {
+        await trx.from('stores').where('id', ctx.store.id).forUpdate().select('id')
+        const addons = await Addon.query({ client: trx }).where('storeId', ctx.store.id)
+        const result: { id: string; name: string; price: number; existed: boolean }[] = []
+        for (const draft of input.addons) {
+          const found = existingAddon(addons, draft)
+          if (found) {
+            result.push({ id: found.id, name: found.name, price: found.price, existed: true })
+            continue
+          }
+          const addon = await Addon.create(
+            {
+              storeId: ctx.store.id,
+              name: draft.name,
+              price: money(draft.price),
+              description: draft.description ?? null,
+            },
+            { client: trx }
+          )
+          addons.push(addon)
+          result.push({ id: addon.id, name: addon.name, price: addon.price, existed: false })
+        }
+        return result
+      })
+      // Not on any menu yet (an item or a group offers it): nothing to broadcast.
+      return { addons: created }
+    },
   },
 }
 

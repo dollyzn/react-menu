@@ -55,6 +55,9 @@ const PARAM_LABELS: Record<string, string> = {
   removeGroupIds: "Grupos que saem",
   addAddonIds: "Adicionais que entram",
   removeAddonIds: "Adicionais que saem",
+  addons: "Adicionais",
+  replacesInName: "Palavra trocada no nome",
+  appendsToName: "Acrescenta ao nome",
 };
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;

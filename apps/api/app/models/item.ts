@@ -31,9 +31,6 @@ export default class Item extends BaseModel {
   declare photoBlur: string | null
 
   @column()
-  declare views: number
-
-  @column()
   declare order: number
 
   @column()
