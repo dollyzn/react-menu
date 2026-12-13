@@ -96,7 +96,6 @@ export type Item = {
   photoUrl: string | null;
   /** Blurred preview of the photo (data URL), shown while it loads. */
   photoBlur: string | null;
-  views: number;
   order: number;
   /** Manual "sold out" switch. */
   isAvailable: boolean;

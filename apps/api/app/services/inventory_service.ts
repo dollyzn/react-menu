@@ -219,21 +219,38 @@ export default class InventoryService {
    * all of them the store's (422 `E_INVALID_INGREDIENT`).
    */
   async setRecipe(storeId: string, owner: Item | Addon, lines: RecipeLine[]) {
-    assertOneEntryPerIngredient(lines)
-    await db.transaction(async (trx) => {
-      const ids = lines.map((line) => line.ingredientId)
+    await this.setRecipes(storeId, [{ owner, lines }])
+  }
+
+  /**
+   * Several recipes at once, all or nothing (Pipo's card). `outer`: the
+   * caller's transaction (it checks the recipes it read first); the caller
+   * then broadcasts after its commit.
+   */
+  async setRecipes(
+    storeId: string,
+    recipes: { owner: Item | Addon; lines: RecipeLine[] }[],
+    outer?: TransactionClientContract
+  ) {
+    for (const recipe of recipes) assertOneEntryPerIngredient(recipe.lines)
+    const run = async (trx: TransactionClientContract) => {
+      const ids = [...new Set(recipes.flatMap((recipe) => recipe.lines.map((l) => l.ingredientId)))]
       // Locked like an update's: a unit change can't pass its recipe check
       // while this recipe is being written.
       const valid = await this.repo.lockInStore(storeId, ids, trx)
       if (valid.length !== ids.length) {
         throw new AppException('Ingrediente não encontrado nesta loja', 422, 'E_INVALID_INGREDIENT')
       }
-      await this.recipes.replace(
-        owner,
-        lines.map((line) => ({ ...line, quantity: roundQuantity(line.quantity) })),
-        trx
-      )
-    })
+      for (const { owner, lines } of recipes) {
+        await this.recipes.replace(
+          owner,
+          lines.map((line) => ({ ...line, quantity: roundQuantity(line.quantity) })),
+          trx
+        )
+      }
+    }
+    if (outer) return await run(outer)
+    await db.transaction(run)
     stockChanged(storeId)
   }
 

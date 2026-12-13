@@ -16,8 +16,11 @@ import {
 } from '#assistant/tools/orders'
 import { createMenuItems, menuItems, updateItemDetails, updateItems } from '#assistant/tools/menu'
 import { setPickupTime, setStoreStatus, storeStatus } from '#assistant/tools/store'
+import { recipes, setRecipe } from '#assistant/tools/recipes'
 import {
   createOptionGroup,
+  createAddons,
+  updateAddons,
   optionGroups,
   updateItemExtras,
   updateOptionGroup,
@@ -59,8 +62,12 @@ export const TOOLS: ToolDefinition[] = [
   optionGroups,
   updateOptionGroup,
   createOptionGroup,
+  createAddons,
+  updateAddons,
   updateItemExtras,
   recordStock,
+  recipes,
+  setRecipe,
   createMenuItems,
   setStoreStatus,
   setPickupTime,

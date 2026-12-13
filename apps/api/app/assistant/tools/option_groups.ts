@@ -11,12 +11,15 @@ import Item from '#models/item'
 import OptionGroup, { optionPrice } from '#models/option_group'
 import OptionGroupService from '#services/option_group_service'
 import ItemService from '#services/item_service'
+import AddonService from '#services/addon_service'
 import {
   CHANGED_SINCE,
   type ToolDefinition,
   ToolError,
   managers,
+  money,
   object,
+  staleAsChanged,
 } from '#assistant/tools/shared'
 import { containing } from '#helpers/like'
 
@@ -180,6 +183,234 @@ export const optionGroups: ToolDefinition = {
       groups: result,
       addons: addons.map((addon) => ({ id: addon.id, name: addon.name, price: addon.price })),
     }
+  },
+}
+
+const createAddonsInput = vine.create(
+  vine.object({
+    addons: vine
+      .array(
+        vine.object({
+          name: vine.string().trim().minLength(1).maxLength(120),
+          price: vine.number().min(0).max(99999.99),
+          description: vine.string().trim().maxLength(300).optional(),
+        })
+      )
+      .minLength(1)
+      .maxLength(30),
+  })
+)
+
+const sameText = (a: string, b: string) =>
+  a.trim().toLocaleLowerCase('pt-BR') === b.trim().toLocaleLowerCase('pt-BR')
+
+/** The store's add-on of this name and price, if any (the same name may differ in price: "Escarola" filling and mini flavor). */
+const existingAddon = (addons: Addon[], draft: { name: string; price: number }) =>
+  addons.find((addon) => sameText(addon.name, draft.name) && addon.price === money(draft.price))
+
+export const createAddons: ToolDefinition = {
+  name: 'create_addons',
+  description:
+    'Cadastra adicionais da loja (as opções que os grupos de escolha e os itens oferecem: um sabor, um recheio extra, "Cortado ao meio"), com preço (0 = sem custo) e descrição curta opcional. Um adicional com o mesmo nome e preço já cadastrado é reaproveitado, não duplicado. Entram à venda e sem receita (não baixam estoque; a receita se cadastra em Estoque). Devolve os ids para usar em create_option_group, update_option_group ou update_item_extras. Pede aprovação.',
+  inputSchema: object(
+    {
+      addons: {
+        type: 'array',
+        items: object(
+          {
+            name: { type: 'string' },
+            price: { type: 'number', description: 'Preço em reais; 0 = sem custo.' },
+            description: { type: 'string', description: 'Opcional, curta.' },
+          },
+          ['name', 'price']
+        ),
+      },
+    },
+    ['addons']
+  ),
+  validate: async (input) => {
+    const data = await createAddonsInput.validate(input)
+    const names = data.addons.map(
+      (addon) => `${addon.name.toLocaleLowerCase('pt-BR')}:${money(addon.price)}`
+    )
+    if (new Set(names).size !== names.length)
+      throw new ToolError('Há adicionais repetidos na lista.')
+    return data
+  },
+  roles: managers,
+  approval: {
+    async preview(input: Infer<typeof createAddonsInput>, ctx, toolCallId) {
+      const addons = await Addon.query().where('storeId', ctx.store.id)
+      return {
+        preview: {
+          kind: 'create_addons',
+          toolCallId,
+          addons: input.addons.map((draft) => ({
+            name: draft.name,
+            price: money(draft.price),
+            description: draft.description ?? null,
+            existed: Boolean(existingAddon(addons, draft)),
+          })),
+        },
+        state: null,
+      }
+    },
+    async apply(input: Infer<typeof createAddonsInput>, ctx) {
+      // Already there (a repeated approval, or the same name and price): used as is.
+      const created = await db.transaction(async (trx) => {
+        await trx.from('stores').where('id', ctx.store.id).forUpdate().select('id')
+        const addons = await Addon.query({ client: trx }).where('storeId', ctx.store.id)
+        const result: { id: string; name: string; price: number; existed: boolean }[] = []
+        for (const draft of input.addons) {
+          const found = existingAddon(addons, draft)
+          if (found) {
+            result.push({ id: found.id, name: found.name, price: found.price, existed: true })
+            continue
+          }
+          const addon = await Addon.create(
+            {
+              storeId: ctx.store.id,
+              name: draft.name,
+              price: money(draft.price),
+              description: draft.description ?? null,
+            },
+            { client: trx }
+          )
+          addons.push(addon)
+          result.push({ id: addon.id, name: addon.name, price: addon.price, existed: false })
+        }
+        return result
+      })
+      // Not on any menu yet (an item or a group offers it): nothing to broadcast.
+      return { addons: created }
+    },
+  },
+}
+
+const updateAddonsInput = vine.create(
+  vine.object({
+    changes: vine
+      .array(
+        vine.object({
+          addonId: vine.string().uuid(),
+          name: vine.string().trim().minLength(1).maxLength(120).optional(),
+          description: vine.string().trim().maxLength(300).nullable().optional(),
+          price: vine.number().min(0).max(99999.99).optional(),
+          isAvailable: vine.boolean().optional(),
+        })
+      )
+      .minLength(1)
+      .maxLength(50)
+      .distinct('addonId'),
+    summary: vine.string().trim().minLength(1).maxLength(160),
+  })
+)
+
+export const updateAddons: ToolDefinition = {
+  name: 'update_addons',
+  description:
+    'Altera adicionais que já existem, vários num cartão só: nome, descrição (null apaga), preço (0 = sem custo) e se está à venda (isAvailable). Um adicional é compartilhado: a mudança vale em todos os grupos de escolha e itens que o usam. O preço do adicional não muda o preço que um grupo definiu para ele (o preço no grupo, que se muda com update_option_group). Pegue os ids com option_groups, menu_items ou recipes. Pede aprovação.',
+  inputSchema: object(
+    {
+      changes: {
+        type: 'array',
+        items: object(
+          {
+            addonId: { type: 'string', format: 'uuid' },
+            name: { type: 'string', description: 'Opcional: novo nome.' },
+            description: {
+              type: ['string', 'null'],
+              description: 'Opcional: nova descrição (até 300 caracteres); null apaga.',
+            },
+            price: { type: 'number', description: 'Opcional: novo preço em reais; 0 = sem custo.' },
+            isAvailable: {
+              type: 'boolean',
+              description: 'Opcional: false tira de venda, true volta a vender.',
+            },
+          },
+          ['addonId']
+        ),
+      },
+      summary: {
+        type: 'string',
+        description: 'Uma linha dizendo o que muda ("Sabores mini: 1 mini pastel cada").',
+      },
+    },
+    ['changes', 'summary']
+  ),
+  validate: async (input) => {
+    const data = await updateAddonsInput.validate(input)
+    const empty = data.changes.find(
+      (change) =>
+        change.name === undefined &&
+        change.description === undefined &&
+        change.price === undefined &&
+        change.isAvailable === undefined
+    )
+    if (empty) throw new ToolError('Diga o que muda em cada adicional.')
+    return data
+  },
+  roles: managers,
+  approval: {
+    async preview(input: Infer<typeof updateAddonsInput>, ctx, toolCallId) {
+      const addons = await addonsInStore(
+        ctx.store.id,
+        input.changes.map((change) => change.addonId)
+      )
+      const byId = new Map(addons.map((addon) => [addon.id, addon]))
+      const rows = input.changes.map((change) => {
+        const addon = byId.get(change.addonId)!
+        return {
+          addonId: addon.id,
+          name: addon.name,
+          before: {
+            name: addon.name,
+            description: addon.description || null,
+            price: addon.price,
+            isAvailable: addon.isAvailable,
+          },
+          after: {
+            name: change.name ?? addon.name,
+            description:
+              change.description === undefined
+                ? addon.description || null
+                : change.description || null,
+            price: change.price === undefined ? addon.price : money(change.price),
+            isAvailable: change.isAvailable ?? addon.isAvailable,
+          },
+        }
+      })
+      return {
+        preview: { kind: 'update_addons', toolCallId, summary: input.summary, rows },
+        // What the card read: refused if an add-on changed since.
+        state: addons.map((addon) => ({ id: addon.id, updatedAt: addon.updatedAt.toISO() })),
+      }
+    },
+    async apply(
+      input: Infer<typeof updateAddonsInput>,
+      ctx,
+      state: { id: string; updatedAt: string }[] | null
+    ) {
+      if (!state) throw new ToolError(CHANGED_SINCE)
+      const seen = new Map(state.map((row) => [row.id, row.updatedAt]))
+      const service = await app.container.make(AddonService)
+      // All or nothing, rows locked; menu.changed after the commit (the service).
+      const updated = await staleAsChanged(() =>
+        service.bulkUpdateForStore(
+          ctx.store.id,
+          input.changes.map((change) => ({
+            id: change.addonId,
+            updatedAt: seen.get(change.addonId) ?? '',
+            name: change.name,
+            description: change.description === undefined ? undefined : change.description || null,
+            price: change.price === undefined ? undefined : money(change.price),
+            isAvailable: change.isAvailable,
+          }))
+        )
+      )
+      // What was saved: rows already at these values aren't counted.
+      return { updated }
+    },
   },
 }
 

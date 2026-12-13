@@ -26,15 +26,4 @@ test.group('Bulk delete', (group) => {
     assert.isNull(await Item.find(ownItem.id))
     assert.isNotNull(await Item.find(foreignItem.id))
   })
-
-  test('viewing an item in the admin does not count as a menu view', async ({ client, assert }) => {
-    const member = await createUser()
-    const store = await createStore([member])
-    const item = await createItem(await createCategory(store))
-
-    await client.get(`/api/v1/stores/${store.id}/items/${item.id}`).loginAs(member)
-
-    await item.refresh()
-    assert.equal(item.views, 0)
-  })
 })

@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import { ArrowRight, Check, ChevronRight, ShieldQuestion, TriangleAlert, X } from "lucide-react";
 import type { AssistantApprovalPreview, AssistantStockEntry } from "@react-menu/contracts";
 import { STOCK_TYPE, stockKinds, stockRows } from "./stock-entries";
@@ -34,6 +35,14 @@ function titleOf(preview: AssistantApprovalPreview) {
       const items = preview.categories.reduce((sum, category) => sum + category.items.length, 0);
       return `Criar ${items} ${items === 1 ? "item" : "itens"} no cardápio`;
     }
+    case "update_addons":
+      return preview.rows.length === 1 ? `Alterar o adicional ${preview.rows[0].name}` : `Alterar ${preview.rows.length} adicionais`;
+    case "recipes":
+      return preview.rows.length === 1 ? `Ajustar a receita de ${preview.rows[0].name}` : `Ajustar ${preview.rows.length} receitas`;
+    case "create_addons":
+      return preview.addons.length === 1
+        ? `Cadastrar o adicional "${preview.addons[0].name}"`
+        : `Cadastrar ${preview.addons.length} adicionais`;
     case "store_status":
       return preview.status === "open" ? "Abrir a loja" : preview.status === "closed" ? "Fechar a loja" : "Colocar a loja em manutenção";
     case "pickup_time":
@@ -80,6 +89,14 @@ function descriptionOf(preview: AssistantApprovalPreview) {
     }
     case "create_menu_items":
       return "Os itens entram pausados e sem foto: revise e ative em Itens.";
+    case "update_addons":
+      return `${preview.summary}. Vale em todos os grupos e itens que usam ${preview.rows.length === 1 ? "o adicional" : "esses adicionais"}; o preço definido num grupo continua o do grupo.`;
+    case "recipes":
+      return "Por unidade vendida, na unidade de cada insumo. Vale para os próximos pedidos e para o que o cardápio mostra como disponível.";
+    case "create_addons":
+      return preview.addons.some((addon) => addon.existed)
+        ? "Os que já existem com o mesmo nome e preço são reaproveitados. Entram sem receita: não baixam estoque até você cadastrar uma."
+        : "Ficam prontos para usar em grupos de escolha e itens. Entram sem receita: não baixam estoque até você cadastrar uma.";
     case "store_status":
       if (preview.status === "open") return "Volta a receber pedidos online" + (preview.scheduleEnabled ? ", seguindo o horário de funcionamento." : ".");
       return preview.scheduleEnabled
@@ -205,6 +222,52 @@ function SwitchChange({ before, after }: { before: boolean; after: boolean }) {
   );
 }
 
+type Fields = { price: number; isAvailable: boolean; name?: string; description?: string | null };
+type FieldRow = { id: string; name: string; before: Fields; after: Fields };
+
+const textChanged = (row: Omit<FieldRow, "id">) =>
+  (row.after.name !== undefined && row.after.name !== row.before.name) ||
+  (row.after.description !== undefined && row.after.description !== row.before.description);
+
+/** Items or add-ons whose texts change: name and description before → after, with price and sale when they change too. */
+function FieldChanges({ rows }: { rows: FieldRow[] }) {
+  return (
+    <ul className="flex flex-col divide-y text-xs">
+      {rows.map((row) => {
+        const renamed = row.after.name !== undefined && row.after.name !== row.before.name;
+        const described = row.after.description !== undefined && row.after.description !== row.before.description;
+        const priced = row.before.price !== row.after.price;
+        const sale = row.before.isAvailable !== row.after.isAvailable;
+        return (
+          <li key={row.id} className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
+            {renamed ? (
+              <span className="flex flex-wrap items-center gap-1">
+                <span className="text-muted-foreground line-through">{row.before.name}</span>
+                <ArrowRight className="size-3 text-muted-foreground" />
+                <span className="font-medium">{row.after.name}</span>
+              </span>
+            ) : (
+              <span className="font-medium">{row.name}</span>
+            )}
+            {described && (
+              <span className="flex flex-col gap-0.5">
+                {row.before.description && <span className="text-muted-foreground line-through">{row.before.description}</span>}
+                <span>{row.after.description ?? "(sem descrição)"}</span>
+              </span>
+            )}
+            {(priced || sale) && (
+              <span className="flex flex-wrap items-center gap-3">
+                {priced && <PriceChange before={row.before.price} after={row.after.price} />}
+                {sale && <SaleChange before={row.before.isAvailable} after={row.after.isAvailable} />}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** A list before → after: what stays, what comes in (+) and what leaves (struck through). */
 function ListChange({ before, after, empty }: { before: string[]; after: string[]; empty: string }) {
   const removed = before.filter((name) => !after.includes(name));
@@ -284,6 +347,7 @@ function NewItemsPreview({ categories }: { categories: NewCategory[] }) {
 function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
   switch (preview.kind) {
     case "update_items":
+      if (preview.rows.some(textChanged)) return <FieldChanges rows={preview.rows.map((row) => ({ ...row, id: row.itemId }))} />;
       return (
         <Table className="text-xs">
           <TableHeader>
@@ -308,6 +372,8 @@ function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
           </TableBody>
         </Table>
       );
+    case "update_addons":
+      return <FieldChanges rows={preview.rows.map((row) => ({ ...row, id: row.addonId }))} />;
     case "record_stock": {
       const rows = stockRows(preview);
       if (rows.length === 1) return <StockChange row={rows[0]} />;
@@ -369,6 +435,56 @@ function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
       );
     case "create_menu_items":
       return <NewItemsPreview categories={preview.categories} />;
+    case "recipes":
+      return (
+        <ul className="flex flex-col divide-y text-xs">
+          {preview.rows.map((row) => (
+            <li key={`${row.kind}:${row.id ?? row.name}`} className="flex flex-col gap-1.5 py-2 first:pt-0 last:pb-0">
+              <span className="font-medium">
+                {row.name}
+                {row.kind === "addon" && <span className="font-normal text-muted-foreground"> · adicional</span>}
+              </span>
+              <span className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1">
+                {row.lines.map((line) => (
+                  <Fragment key={line.ingredient}>
+                    <span className={cn("truncate", line.after === null ? "text-muted-foreground line-through" : "text-muted-foreground")}>
+                      {line.ingredient}
+                    </span>
+                    <span className="flex items-center justify-end gap-1 tabular-nums">
+                      {line.before === line.after ? (
+                        formatQuantity(line.after!, line.unit)
+                      ) : (
+                        <>
+                          <span className="text-muted-foreground">{line.before === null ? "novo" : formatQuantity(line.before, line.unit)}</span>
+                          <ArrowRight className="size-3 text-muted-foreground" />
+                          <span className="font-medium">{line.after === null ? "sai" : formatQuantity(line.after, line.unit)}</span>
+                        </>
+                      )}
+                    </span>
+                  </Fragment>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      );
+    case "create_addons":
+      return (
+        <ul className="flex flex-col divide-y text-xs">
+          {preview.addons.map((addon) => (
+            <li key={`${addon.name}:${addon.price}`} className="flex flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
+              <span className="flex items-baseline justify-between gap-3">
+                <span className="flex min-w-0 items-center gap-2 font-medium break-words">
+                  {addon.name}
+                  {addon.existed && <Badge variant="secondary">Já existe</Badge>}
+                </span>
+                <span className="shrink-0 tabular-nums">{addon.price > 0 ? formatCurrencyBRL(addon.price) : "Sem custo"}</span>
+              </span>
+              {addon.description && <span className="text-muted-foreground">{addon.description}</span>}
+            </li>
+          ))}
+        </ul>
+      );
     case "option_group":
       return (
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 text-xs">

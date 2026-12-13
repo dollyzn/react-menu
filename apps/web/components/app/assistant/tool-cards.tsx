@@ -20,6 +20,7 @@ import type {
   AssistantStockStatus,
   AssistantToolName,
   AssistantWhatsAppStatus,
+  AssistantRecipes,
 } from "@react-menu/contracts";
 import { Delta } from "@/components/app/stat-tile";
 import { DiscountStatusBadge } from "@/components/app/discounts/discount-status-badge";
@@ -384,12 +385,26 @@ export function PayLaterCard({ data }: { data: AssistantPayLater }) {
   );
 }
 
+type MenuRow = AssistantMenuItems["items"][number];
+
+/** Why a sold-out item can't be ordered, in a few words: the ingredient that blocks the most, else the group. */
+function soldOutHint(item: MenuRow) {
+  const missing = item.soldOut?.missingIngredients[0];
+  if (missing) return `Falta ${missing.name.toLowerCase()}`;
+  const group = item.soldOut?.reasons.find((reason) => reason.kind === "group");
+  if (group?.kind === "group") return `${group.group}: ${group.onSale} à venda, precisa de ${group.minChoices}`;
+  return null;
+}
+
 export function MenuItemsCard({ data }: { data: AssistantMenuItems }) {
   const [all, setAll] = useState(false);
   const rows = all ? data.items : data.items.slice(0, 8);
   const paused = data.items.filter((item) => !item.isAvailable).length;
+  // Cards saved before `onSale` existed read only the switch.
+  const soldOut = data.items.filter((item) => item.isAvailable && item.onSale === false).length;
+  const counts = [`${data.items.length} itens`, `${paused} pausados`, soldOut > 0 && `${soldOut} esgotados`].filter(Boolean).join(" · ");
   return (
-    <ResultCard title="Cardápio" description={`${data.items.length} itens · ${paused} pausados`}>
+    <ResultCard title="Cardápio" description={counts}>
       <Table className="text-xs">
         <TableHeader>
           <TableRow>
@@ -404,15 +419,22 @@ export function MenuItemsCard({ data }: { data: AssistantMenuItems }) {
               <TableCell className="max-w-40">
                 <span className="block truncate font-medium">{item.name}</span>
                 <span className="block truncate text-muted-foreground">{item.category}</span>
+                {item.isAvailable && item.onSale === false && soldOutHint(item) && (
+                  <span className="block truncate text-destructive">{soldOutHint(item)}</span>
+                )}
               </TableCell>
               <TableCell className="text-right tabular-nums">{formatCurrencyBRL(item.price)}</TableCell>
               <TableCell>
-                {item.isAvailable ? (
+                {!item.isAvailable ? (
+                  <Badge variant="secondary">Pausado</Badge>
+                ) : item.onSale === false ? (
+                  <Badge variant="outline" className="text-destructive">
+                    Esgotado
+                  </Badge>
+                ) : (
                   <Badge variant="outline" className="text-success">
                     {item.stockLeft !== null ? `Restam ${item.stockLeft}` : "À venda"}
                   </Badge>
-                ) : (
-                  <Badge variant="secondary">Pausado</Badge>
                 )}
               </TableCell>
             </TableRow>
@@ -422,6 +444,46 @@ export function MenuItemsCard({ data }: { data: AssistantMenuItems }) {
       {data.items.length > 8 && (
         <Button data-share-skip variant="ghost" size="sm" className="self-start" onClick={() => setAll((value) => !value)}>
           {all ? "Mostrar menos" : `Ver todos os ${data.items.length}`}
+        </Button>
+      )}
+    </ResultCard>
+  );
+}
+
+/** Recipes: what one unit of each item or add-on takes, ingredient by ingredient. */
+export function RecipesCard({ data }: { data: AssistantRecipes }) {
+  const [all, setAll] = useState(false);
+  const rows = all ? data.recipes : data.recipes.slice(0, 6);
+  const count = data.total > data.recipes.length ? `${data.recipes.length} de ${data.total}` : `${data.total}`;
+  return (
+    <ResultCard title="Receitas" description={`${count} ${data.total === 1 ? "item ou adicional" : "itens e adicionais"} · por unidade`}>
+      <ItemGroup className="gap-2">
+        {rows.map((recipe) => (
+          <Item key={`${recipe.kind}:${recipe.id}`} variant="outline" size="sm" className="items-start">
+            <ItemContent className="min-w-0">
+              <ItemTitle className="flex flex-wrap items-center gap-x-2">
+                {recipe.name}
+                <Badge variant="outline">{recipe.kind === "item" ? (recipe.category ?? "Item") : "Adicional"}</Badge>
+              </ItemTitle>
+              {recipe.lines.length === 0 ? (
+                <ItemDescription>Sem receita: não baixa estoque.</ItemDescription>
+              ) : (
+                <ul className="flex flex-col gap-0.5 text-xs">
+                  {recipe.lines.map((line) => (
+                    <li key={line.ingredientId} className="flex justify-between gap-3">
+                      <span className="min-w-0 truncate text-muted-foreground">{line.ingredient}</span>
+                      <span className="shrink-0 tabular-nums">{formatQuantity(line.quantity, line.unit)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </ItemContent>
+          </Item>
+        ))}
+      </ItemGroup>
+      {data.recipes.length > 6 && (
+        <Button data-share-skip variant="ghost" size="sm" className="self-start" onClick={() => setAll((value) => !value)}>
+          {all ? "Mostrar menos" : `Ver todos os ${data.recipes.length}`}
         </Button>
       )}
     </ResultCard>
@@ -781,6 +843,8 @@ export function ToolResult({ name, output }: { name: AssistantToolName; output: 
       return <OrderDetailsCard data={output as AssistantOrderDetails} />;
     case "option_groups":
       return <OptionGroupsCard data={output as AssistantOptionGroups} />;
+    case "recipes":
+      return <RecipesCard data={output as AssistantRecipes} />;
     case "partners":
       return <PartnersCard data={output as AssistantPartners} />;
     case "cancel_requests":

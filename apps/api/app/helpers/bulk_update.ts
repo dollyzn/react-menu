@@ -13,6 +13,9 @@ export type BulkChange = {
   updatedAt: string
   price?: number
   isAvailable?: boolean
+  /** Texts (Pipo's cards); a null description clears it. */
+  name?: string
+  description?: string | null
 }
 
 type Editable = LucidRow & {
@@ -20,11 +23,15 @@ type Editable = LucidRow & {
   updatedAt: DateTime
   price: number
   isAvailable: boolean
+  name: string
+  description: string | null
 }
 
 const alreadyApplied = (row: Editable, change: BulkChange) =>
   (change.price === undefined || row.price === change.price) &&
-  (change.isAvailable === undefined || row.isAvailable === change.isAvailable)
+  (change.isAvailable === undefined || row.isAvailable === change.isAvailable) &&
+  (change.name === undefined || row.name === change.name) &&
+  (change.description === undefined || (row.description ?? null) === change.description)
 
 /**
  * Applies the changes to rows the caller loaded and locked (FOR UPDATE)
@@ -64,6 +71,8 @@ export async function applyBulkChanges(
     if (alreadyApplied(row, change)) continue
     if (change.price !== undefined) row.price = change.price
     if (change.isAvailable !== undefined) row.isAvailable = change.isAvailable
+    if (change.name !== undefined) row.name = change.name
+    if (change.description !== undefined) row.description = change.description
     await row.useTransaction(trx).save()
     updated++
   }

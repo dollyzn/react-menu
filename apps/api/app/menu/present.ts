@@ -4,6 +4,7 @@ import type Category from '#models/category'
 import type Item from '#models/item'
 import { optionPrice } from '#models/option_group'
 import { isNewItem } from '#menu/badges'
+import { groupFillable } from '#menu/availability'
 import {
   bestPromotion,
   promotionEndsAt,
@@ -79,10 +80,9 @@ export function presentItem(item: Item, context: MenuContext) {
       price: optionPrice(option),
     })),
   }))
-  // A required group without enough options left makes the item unorderable.
-  const groupsOk = optionGroups.every(
-    (group) => group.options.filter((option) => option.isAvailable).length >= group.minChoices
-  )
+  // A required group without enough options left makes the item unorderable
+  // (with repeats, one option's stock may fill several picks).
+  const groupsOk = optionGroups.every(groupFillable)
   const stockLeft = context.left.items.get(item.id) ?? null
   const promoted = promotionOf(item, context)
   return {

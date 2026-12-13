@@ -6,6 +6,7 @@ import OrderStatus from '#enums/order_status'
 import CancelRequestStatus from '#enums/cancel_request_status'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import AppException from '#exceptions/app_exception'
 import Order from '#models/order'
 import type { ToolContext } from '#assistant/types'
 
@@ -114,3 +115,18 @@ export async function orderByNumber(ctx: ToolContext, number: number, date?: str
 
 export const CHANGED_SINCE =
   'Isso mudou depois do cartão de aprovação (alguém editou no painel). Consulte de novo e proponha outra vez.'
+
+/**
+ * A bulk edit refused because a row changed since the card (409
+ * `E_STALE_ROWS`) reads as the cards' usual "changed since".
+ */
+export async function staleAsChanged<T>(write: () => Promise<T>) {
+  try {
+    return await write()
+  } catch (error) {
+    if (error instanceof AppException && error.code === 'E_STALE_ROWS') {
+      throw new ToolError(CHANGED_SINCE)
+    }
+    throw error
+  }
+}

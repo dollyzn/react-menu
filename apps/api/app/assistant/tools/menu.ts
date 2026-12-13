@@ -7,6 +7,9 @@ import { broadcastMenuChanged } from '#helpers/realtime'
 import Category from '#models/category'
 import Item from '#models/item'
 import InventoryService from '#services/inventory_service'
+import RecipeRepository from '#repositories/recipe_repository'
+import IngredientRepository from '#repositories/ingredient_repository'
+import { missingIngredients, optionBlock, soldOutReasons, type ItemStock } from '#menu/availability'
 import ItemService from '#services/item_service'
 import {
   type ToolDefinition,
@@ -15,6 +18,7 @@ import {
   managers,
   money,
   object,
+  staleAsChanged,
 } from '#assistant/tools/shared'
 import { containing } from '#helpers/like'
 
@@ -30,7 +34,7 @@ const menuItemsInput = vine.create(
 export const menuItems: ToolDefinition = {
   name: 'menu_items',
   description:
-    'Itens do cardápio (até 80): id, nome, categoria, preço, se está à venda, os grupos de escolha (ex.: "Escolha o queijo") e os adicionais que oferece e, quando a loja controla estoque, quantas unidades ainda dá para fazer. Use antes de alterar preços, pausar itens ou mexer nos grupos de um item, para ter os ids.',
+    'Itens do cardápio (até 80): id, nome, categoria, preço, isAvailable (o interruptor do item: false = pausado à mão), onSale (se o cliente consegue pedir agora; false = aparece "Esgotado" no cardápio), os grupos de escolha (ex.: "Escolha o queijo") e os adicionais que oferece e, quando a loja controla estoque, quantas unidades ainda dá para fazer. Para cada item que não está à venda, soldOut diz por quê (pausado, falta insumo da receita do item, ou um grupo obrigatório sem opções suficientes à venda, com as opções bloqueadas) e os insumos em falta (estoque, quanto uma unidade gasta e o que cada um bloqueia). Use para explicar um "Esgotado" e antes de alterar preços, pausar itens ou mexer nos grupos de um item, para ter os ids.',
   inputSchema: object({
     search: { type: 'string', description: 'Opcional: trecho do nome do item.' },
     category: { type: 'string', description: 'Opcional: trecho do nome da categoria.' },
@@ -45,27 +49,113 @@ export const menuItems: ToolDefinition = {
       })
       .if(input.search, (query) => query.whereILike('name', containing(input.search ?? '')))
       .preload('category')
-      .preload('optionGroups', (groups) => groups.orderBy('item_option_groups.order', 'asc'))
+      .preload('optionGroups', (groups) =>
+        groups
+          .orderBy('item_option_groups.order', 'asc')
+          .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
+      )
       .preload('addons')
       .orderBy('category_id')
       .orderBy('order')
       .limit(80)
     const inventory = await app.container.make(InventoryService)
-    const { items: capacity } = await inventory.capacities(ctx.store)
+    const capacity = await inventory.capacities(ctx.store)
+    const stockOf = (item: Item): ItemStock => ({
+      isAvailable: item.isAvailable,
+      stockLeft: capacity.items.get(item.id) ?? null,
+      groups: item.optionGroups.map((group) => ({
+        id: group.id,
+        name: group.name,
+        minChoices: group.minChoices,
+        allowRepeat: group.allowRepeat,
+        options: group.options.map((option) => ({
+          name: option.name,
+          isAvailable: option.isAvailable,
+          stockLeft: capacity.addons.get(option.id) ?? null,
+        })),
+      })),
+    })
+    const rows = items.map((item) => ({ item, reasons: soldOutReasons(stockOf(item)) }))
+    const missing = await missingFor(
+      ctx.store.id,
+      rows.filter((row) => row.reasons.length),
+      capacity.addons
+    )
     return {
       inventory: ctx.store.inventoryEnabled,
-      items: items.map((item) => ({
+      items: rows.map(({ item, reasons }) => ({
         id: item.id,
         name: item.name,
         category: item.category.name,
         price: item.price,
         isAvailable: item.isAvailable,
-        stockLeft: capacity.get(item.id) ?? null,
+        onSale: reasons.length === 0,
+        stockLeft: capacity.items.get(item.id) ?? null,
         groups: item.optionGroups.map((group) => group.name),
         addons: item.addons.map((addon) => addon.name),
+        ...(reasons.length && {
+          soldOut: { reasons, missingIngredients: missing.get(item.id) ?? [] },
+        }),
       })),
     }
   },
+}
+
+/**
+ * The ingredients missing for each sold-out item: its own recipe's, and
+ * those of the options out of stock in the groups that block it.
+ */
+async function missingFor(
+  storeId: string,
+  rows: { item: Item; reasons: ReturnType<typeof soldOutReasons> }[],
+  addonCapacity: Map<string, number>
+) {
+  const result = new Map<string, ReturnType<typeof missingIngredients>>()
+  if (rows.length === 0) return result
+  const blockedOptions = (item: Item, reasons: ReturnType<typeof soldOutReasons>) => {
+    const groups = new Set(
+      reasons.flatMap((reason) => (reason.kind === 'group' ? [reason.groupId] : []))
+    )
+    return item.optionGroups
+      .filter((group) => groups.has(group.id))
+      .flatMap((group) => group.options)
+      .filter(
+        (option) =>
+          optionBlock({
+            isAvailable: option.isAvailable,
+            stockLeft: addonCapacity.get(option.id) ?? null,
+          }) === 'stock'
+      )
+  }
+  const recipes = await app.container.make(RecipeRepository)
+  const itemIds = rows
+    .filter((row) => row.reasons.some((r) => r.kind === 'stock'))
+    .map((row) => row.item.id)
+  const addonIds = [
+    ...new Set(rows.flatMap((row) => blockedOptions(row.item, row.reasons).map((o) => o.id))),
+  ]
+  // One after the other (inside a transaction they share one connection).
+  const itemRecipes = await recipes.rowsInStore(storeId, 'item', itemIds)
+  const addonRecipes = await recipes.rowsInStore(storeId, 'addon', addonIds)
+  const ingredientIds = [
+    ...new Set([...itemRecipes, ...addonRecipes].map((row) => row.ingredientId)),
+  ]
+  const ingredientRepo = await app.container.make(IngredientRepository)
+  const found = await ingredientRepo.findManyInStore(storeId, ingredientIds)
+  const ingredients = new Map(found.map((row) => [row.id, row]))
+  for (const { item, reasons } of rows) {
+    const owners = [
+      ...(reasons.some((reason) => reason.kind === 'stock')
+        ? [{ name: item.name, recipe: itemRecipes.filter((row) => row.ownerId === item.id) }]
+        : []),
+      ...blockedOptions(item, reasons).map((option) => ({
+        name: option.name,
+        recipe: addonRecipes.filter((row) => row.ownerId === option.id),
+      })),
+    ]
+    result.set(item.id, missingIngredients(owners, ingredients))
+  }
+  return result
 }
 
 const updateItemsInput = vine.create(
@@ -76,6 +166,9 @@ const updateItemsInput = vine.create(
           itemId: vine.string().uuid(),
           price: vine.number().min(0.01).max(99999.99).optional(),
           isAvailable: vine.boolean().optional(),
+          // The same limits as update_item_details.
+          name: vine.string().trim().minLength(2).maxLength(120).optional(),
+          description: vine.string().trim().maxLength(500).nullable().optional(),
         })
       )
       .minLength(1)
@@ -88,7 +181,7 @@ const updateItemsInput = vine.create(
 export const updateItems: ToolDefinition = {
   name: 'update_items',
   description:
-    'Altera o preço e/ou pausa (isAvailable false) ou volta a vender (true) itens do cardápio. Pede aprovação: a pessoa vê o antes e o depois e confirma. Pegue os ids com menu_items. Preços finais em reais (ex.: 17.5), já calculados.',
+    'Altera itens do cardápio, vários num cartão só: preço, pausa (isAvailable false) ou volta a vender (true), nome e descrição (description null apaga). Pede aprovação: a pessoa vê o antes e o depois e confirma. Pegue os ids com menu_items. Preços finais em reais (ex.: 17.5), já calculados; textos finais, já escritos.',
   inputSchema: object(
     {
       changes: {
@@ -101,6 +194,11 @@ export const updateItems: ToolDefinition = {
               type: 'boolean',
               description: 'Opcional: false pausa, true volta a vender.',
             },
+            name: { type: 'string', description: 'Opcional: novo nome.' },
+            description: {
+              type: ['string', 'null'],
+              description: 'Opcional: nova descrição (até 500 caracteres); null apaga.',
+            },
           },
           ['itemId']
         ),
@@ -112,7 +210,18 @@ export const updateItems: ToolDefinition = {
     },
     ['changes', 'summary']
   ),
-  validate: (input) => updateItemsInput.validate(input),
+  validate: async (input) => {
+    const data = await updateItemsInput.validate(input)
+    const empty = data.changes.find(
+      (change) =>
+        change.price === undefined &&
+        change.isAvailable === undefined &&
+        change.name === undefined &&
+        change.description === undefined
+    )
+    if (empty) throw new ToolError('Diga o que muda em cada item.')
+    return data
+  },
   roles: managers,
   approval: {
     async preview(input: Infer<typeof updateItemsInput>, ctx, toolCallId) {
@@ -133,10 +242,20 @@ export const updateItems: ToolDefinition = {
         return {
           itemId: item.id,
           name: item.name,
-          before: { price: item.price, isAvailable: item.isAvailable },
+          before: {
+            price: item.price,
+            isAvailable: item.isAvailable,
+            name: item.name,
+            description: item.description || null,
+          },
           after: {
             price: change.price === undefined ? item.price : money(change.price),
             isAvailable: change.isAvailable ?? item.isAvailable,
+            name: change.name ?? item.name,
+            description:
+              change.description === undefined
+                ? item.description || null
+                : change.description || null,
           },
         }
       })
@@ -153,16 +272,21 @@ export const updateItems: ToolDefinition = {
       const seen = new Map(state.map((row) => [row.id, row.updatedAt]))
       const service = await app.container.make(ItemService)
       // All or nothing; rows already at these values count as done (a repeat).
-      await service.bulkUpdateForStore(
-        ctx.store.id,
-        input.changes.map((change) => ({
-          id: change.itemId,
-          updatedAt: seen.get(change.itemId)!,
-          price: change.price === undefined ? undefined : money(change.price),
-          isAvailable: change.isAvailable,
-        }))
+      const updated = await staleAsChanged(() =>
+        service.bulkUpdateForStore(
+          ctx.store.id,
+          input.changes.map((change) => ({
+            id: change.itemId,
+            updatedAt: seen.get(change.itemId)!,
+            price: change.price === undefined ? undefined : money(change.price),
+            isAvailable: change.isAvailable,
+            name: change.name,
+            description: change.description === undefined ? undefined : change.description || null,
+          }))
+        )
       )
-      return { updated: input.changes.length }
+      // What was saved: rows already at these values aren't counted.
+      return { updated }
     },
   },
 }

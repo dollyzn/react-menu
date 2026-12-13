@@ -198,7 +198,17 @@ export type AssistantTools = {
   pay_later_open: { input: Record<string, never>; output: AssistantPayLater };
   menu_items: { input: { search?: string; category?: string }; output: AssistantMenuItems };
   update_items: {
-    input: { changes: { itemId: string; price?: number; isAvailable?: boolean }[]; summary: string };
+    input: {
+      changes: { itemId: string; price?: number; isAvailable?: boolean; name?: string; description?: string | null }[];
+      summary: string;
+    };
+    output: { updated: number };
+  };
+  update_addons: {
+    input: {
+      changes: { addonId: string; name?: string; description?: string | null; price?: number; isAvailable?: boolean }[];
+      summary: string;
+    };
     output: { updated: number };
   };
   record_stock: {
@@ -272,6 +282,22 @@ export type AssistantTools = {
   answer_cancel_request: {
     input: { number: number; date?: string; approve: boolean; note?: string };
     output: { number: number; approved: boolean };
+  };
+  recipes: { input: { ingredient?: string; search?: string }; output: AssistantRecipes };
+  set_recipe: {
+    input: {
+      changes: {
+        itemId?: string;
+        addonId?: string;
+        set?: { ingredientId: number; quantity: number }[];
+        remove?: number[];
+      }[];
+    };
+    output: { recipes: number };
+  };
+  create_addons: {
+    input: { addons: { name: string; price: number; description?: string }[] };
+    output: { addons: { id: string; name: string; price: number; existed: boolean }[] };
   };
   create_menu_items: {
     input: {
@@ -523,13 +549,62 @@ export interface AssistantMenuItems {
     name: string;
     category: string;
     price: number;
+    /** The item's own switch (false = paused by hand). */
     isAvailable: boolean;
+    /** Customers can order it now (false = "Esgotado" on the menu; absent on cards saved before it). */
+    onSale?: boolean;
     stockLeft: number | null;
     /** The item's choice groups ("Escolha o queijo") and free add-ons, by name. */
     groups: string[];
     addons: string[];
+    /** Why it isn't on sale, when it isn't. */
+    soldOut?: {
+      reasons: AssistantSoldOutReason[];
+      /** The ingredients below what one unit takes, the one blocking the most first. */
+      missingIngredients: { name: string; unit: IngredientUnit; stock: number; perUnit: number; usedBy: string[] }[];
+    };
   }[];
 }
+
+/** What update_addons changes on an add-on. */
+export interface AssistantAddonFields {
+  name: string;
+  description: string | null;
+  price: number;
+  isAvailable: boolean;
+}
+
+/** One item's or add-on's recipe as Pipo reads it: per unit, in each ingredient's unit. */
+export interface AssistantRecipe {
+  kind: 'item' | 'addon';
+  id: string;
+  name: string;
+  /** The item's category; null for add-ons. */
+  category: string | null;
+  lines: { ingredientId: number; ingredient: string; unit: IngredientUnit; quantity: number; stock: number }[];
+}
+
+export interface AssistantRecipes {
+  inventory: boolean;
+  /** How many matched (`recipes` lists the first 60). */
+  total: number;
+  recipes: AssistantRecipe[];
+  /** The store's ingredients matching the `ingredient` asked, with ids. */
+  ingredients: { id: number; name: string; unit: IngredientUnit; stock: number }[];
+}
+
+/** Why an item is "Esgotado" on the menu (`#menu/availability`). */
+export type AssistantSoldOutReason =
+  | { kind: 'paused' }
+  | { kind: 'stock' }
+  | {
+      kind: 'group';
+      groupId: string;
+      group: string;
+      minChoices: number;
+      onSale: number;
+      blocked: { name: string; why: 'paused' | 'stock' }[];
+    };
 
 /**
  * `POST /stores/:id/assistant/conversations/:id/suggestions`: three next
@@ -623,8 +698,20 @@ export type AssistantApprovalPreview =
       rows: {
         itemId: string;
         name: string;
-        before: { price: number; isAvailable: boolean };
-        after: { price: number; isAvailable: boolean };
+        /** Name and description are absent on cards saved before they could change. */
+        before: { price: number; isAvailable: boolean; name?: string; description?: string | null };
+        after: { price: number; isAvailable: boolean; name?: string; description?: string | null };
+      }[];
+    }
+  | {
+      kind: 'update_addons';
+      toolCallId: string;
+      summary: string;
+      rows: {
+        addonId: string;
+        name: string;
+        before: AssistantAddonFields;
+        after: AssistantAddonFields;
       }[];
     }
   | { kind: 'record_stock'; toolCallId: string; rows: AssistantStockEntry[] }
@@ -700,6 +787,24 @@ export type AssistantApprovalPreview =
       toolCallId: string;
       before: { name: string; description: string | null };
       after: { name: string; description: string | null };
+    }
+  | {
+      kind: 'recipes';
+      toolCallId: string;
+      /** Each recipe changed: every ingredient, before → after per unit (null = not in it). */
+      rows: {
+        kind: 'item' | 'addon';
+        /** Absent on cards saved before it. */
+        id?: string;
+        name: string;
+        lines: { ingredient: string; unit: IngredientUnit; before: number | null; after: number | null }[];
+      }[];
+    }
+  | {
+      kind: 'create_addons';
+      toolCallId: string;
+      /** `existed`: the store already has an add-on of that name, which is used instead. */
+      addons: { name: string; price: number; description: string | null; existed: boolean }[];
     }
   | {
       kind: 'create_menu_items';
