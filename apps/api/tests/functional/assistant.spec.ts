@@ -1490,6 +1490,13 @@ test.group('Store assistant', (group) => {
     )
     assert.equal(await field(Item.findOrFail(carne.id), 'name'), 'Pastel de Carne do Painel')
 
+    // A change that says nothing is refused before any card.
+    turns.push([...say.tool('update_items', { changes: [{ itemId: carne.id }], summary: 'Nada' })])
+    const empty = await streamOf(client.post(url).json(ask('Muda nada')).loginAs(manager))
+    assert.isUndefined(empty.find((chunk) => chunk.type === 'data-approval'))
+    assert.exists(empty.find((chunk) => chunk.type === 'tool-input-error'))
+    assert.equal(await field(Item.findOrFail(carne.id), 'name'), 'Pastel de Carne do Painel')
+
     // Another store's item: refused before any card, nothing of it shown.
     const other = await createMenuStore()
     turns.push([

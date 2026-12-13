@@ -210,7 +210,18 @@ export const updateItems: ToolDefinition = {
     },
     ['changes', 'summary']
   ),
-  validate: (input) => updateItemsInput.validate(input),
+  validate: async (input) => {
+    const data = await updateItemsInput.validate(input)
+    const empty = data.changes.find(
+      (change) =>
+        change.price === undefined &&
+        change.isAvailable === undefined &&
+        change.name === undefined &&
+        change.description === undefined
+    )
+    if (empty) throw new ToolError('Diga o que muda em cada item.')
+    return data
+  },
   roles: managers,
   approval: {
     async preview(input: Infer<typeof updateItemsInput>, ctx, toolCallId) {
@@ -235,7 +246,7 @@ export const updateItems: ToolDefinition = {
             price: item.price,
             isAvailable: item.isAvailable,
             name: item.name,
-            description: item.description ?? null,
+            description: item.description || null,
           },
           after: {
             price: change.price === undefined ? item.price : money(change.price),
@@ -243,7 +254,7 @@ export const updateItems: ToolDefinition = {
             name: change.name ?? item.name,
             description:
               change.description === undefined
-                ? (item.description ?? null)
+                ? item.description || null
                 : change.description || null,
           },
         }
@@ -261,7 +272,7 @@ export const updateItems: ToolDefinition = {
       const seen = new Map(state.map((row) => [row.id, row.updatedAt]))
       const service = await app.container.make(ItemService)
       // All or nothing; rows already at these values count as done (a repeat).
-      await staleAsChanged(() =>
+      const updated = await staleAsChanged(() =>
         service.bulkUpdateForStore(
           ctx.store.id,
           input.changes.map((change) => ({
@@ -274,7 +285,8 @@ export const updateItems: ToolDefinition = {
           }))
         )
       )
-      return { updated: input.changes.length }
+      // What was saved: rows already at these values aren't counted.
+      return { updated }
     },
   },
 }

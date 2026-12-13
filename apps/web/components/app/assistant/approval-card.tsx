@@ -222,7 +222,6 @@ function SwitchChange({ before, after }: { before: boolean; after: boolean }) {
   );
 }
 
-/** A list before → after: what stays, what comes in (+) and what leaves (struck through). */
 type Fields = { price: number; isAvailable: boolean; name?: string; description?: string | null };
 type FieldRow = { id: string; name: string; before: Fields; after: Fields };
 
@@ -269,6 +268,7 @@ function FieldChanges({ rows }: { rows: FieldRow[] }) {
   );
 }
 
+/** A list before → after: what stays, what comes in (+) and what leaves (struck through). */
 function ListChange({ before, after, empty }: { before: string[]; after: string[]; empty: string }) {
   const removed = before.filter((name) => !after.includes(name));
   if (after.length === 0 && removed.length === 0) return <span className="text-muted-foreground">{empty}</span>;

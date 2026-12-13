@@ -365,7 +365,7 @@ export const updateAddons: ToolDefinition = {
           name: addon.name,
           before: {
             name: addon.name,
-            description: addon.description ?? null,
+            description: addon.description || null,
             price: addon.price,
             isAvailable: addon.isAvailable,
           },
@@ -373,7 +373,7 @@ export const updateAddons: ToolDefinition = {
             name: change.name ?? addon.name,
             description:
               change.description === undefined
-                ? (addon.description ?? null)
+                ? addon.description || null
                 : change.description || null,
             price: change.price === undefined ? addon.price : money(change.price),
             isAvailable: change.isAvailable ?? addon.isAvailable,
@@ -395,7 +395,7 @@ export const updateAddons: ToolDefinition = {
       const seen = new Map(state.map((row) => [row.id, row.updatedAt]))
       const service = await app.container.make(AddonService)
       // All or nothing, rows locked; menu.changed after the commit (the service).
-      await staleAsChanged(() =>
+      const updated = await staleAsChanged(() =>
         service.bulkUpdateForStore(
           ctx.store.id,
           input.changes.map((change) => ({
@@ -408,7 +408,8 @@ export const updateAddons: ToolDefinition = {
           }))
         )
       )
-      return { updated: input.changes.length }
+      // What was saved: rows already at these values aren't counted.
+      return { updated }
     },
   },
 }
