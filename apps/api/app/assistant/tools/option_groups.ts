@@ -2,6 +2,7 @@ import app from '@adonisjs/core/services/app'
 import db from '@adonisjs/lucid/services/db'
 import vine from '@vinejs/vine'
 import type { Infer } from '@vinejs/vine/types'
+import type { JSONSchema7 } from 'ai'
 import type { AssistantGroupRule, AssistantOptionGroups } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
 import { broadcastMenuChanged } from '#helpers/realtime'
@@ -27,8 +28,45 @@ function ruleOf(group: OptionGroup): AssistantGroupRule {
     name: group.name,
     minChoices: group.minChoices,
     maxChoices: group.maxChoices,
+    replacesInName: group.replacesInName,
+    appendsToName: group.appendsToName,
     options: group.options.map((option) => ({ name: option.name, price: optionPrice(option) })),
   }
+}
+
+/**
+ * How the group renames items, with the model's changes: turning one way on
+ * turns the other off (a pick goes in one place of the name), and an empty
+ * word clears it.
+ */
+function nameRule(
+  current: { replacesInName: string | null; appendsToName: boolean },
+  input: { replacesInName?: string | null; appendsToName?: boolean }
+) {
+  const word = input.replacesInName === undefined ? undefined : input.replacesInName?.trim() || null
+  if (input.appendsToName === true && word === undefined) {
+    return { replacesInName: null, appendsToName: true }
+  }
+  if (word && input.appendsToName === undefined) {
+    return { replacesInName: word, appendsToName: false }
+  }
+  return {
+    replacesInName: word === undefined ? current.replacesInName : word,
+    appendsToName: input.appendsToName ?? current.appendsToName,
+  }
+}
+
+const NAME_RULE_FIELDS: Record<string, JSONSchema7> = {
+  replacesInName: {
+    type: ['string', 'null'],
+    description:
+      'Opcional: palavra do nome do item que a escolha troca na cozinha e nos pedidos (ex.: "Queijo": "Pastel de Frango com Queijo" + Catupiry = "Pastel de Frango com Catupiry"). "" ou null tira.',
+  },
+  appendsToName: {
+    type: 'boolean',
+    description:
+      'Opcional: a escolha entra no fim do nome do item na cozinha e nos pedidos, entre parênteses (ex.: "Pastel de Carne (Cortado ao meio)"). Ligar tira a palavra trocada; os dois não andam juntos.',
+  },
 }
 
 async function groupsInStore(storeId: string, ids: string[]) {
@@ -70,6 +108,8 @@ const groupSnapshot = (group: OptionGroup) =>
     name: group.name,
     min: group.minChoices,
     max: group.maxChoices,
+    replaces: group.replacesInName,
+    appends: group.appendsToName,
     options: group.options.map((option) => [option.id, option.$extras.pivot_price ?? null]),
   })
 
@@ -125,6 +165,8 @@ export const optionGroups: ToolDefinition = {
         maxChoices: group.maxChoices,
         allowRepeat: group.allowRepeat,
         pickPrices: group.pickPrices,
+        replacesInName: group.replacesInName,
+        appendsToName: group.appendsToName,
         options: group.options.map((option) => ({
           addonId: option.id,
           name: option.name,
@@ -152,6 +194,8 @@ const updateOptionGroupInput = vine.create(
     name: vine.string().trim().minLength(1).maxLength(120).optional(),
     minChoices: vine.number().withoutDecimals().min(0).max(20).optional(),
     maxChoices: vine.number().withoutDecimals().min(1).max(20).optional(),
+    replacesInName: vine.string().trim().maxLength(40).nullable().optional(),
+    appendsToName: vine.boolean().optional(),
     addOptions: vine.array(optionInput).maxLength(40).optional(),
     removeOptions: vine.array(vine.string().uuid()).maxLength(40).optional(),
   })
@@ -178,7 +222,7 @@ function changedGroup(group: OptionGroup, input: Infer<typeof updateOptionGroupI
     maxChoices: input.maxChoices ?? group.maxChoices,
     allowRepeat: group.allowRepeat,
     pickPrices: group.pickPrices,
-    replacesInName: group.replacesInName,
+    ...nameRule(group, input),
     options: [...kept, ...added],
   }
 }
@@ -186,13 +230,14 @@ function changedGroup(group: OptionGroup, input: Infer<typeof updateOptionGroupI
 export const updateOptionGroup: ToolDefinition = {
   name: 'update_option_group',
   description:
-    'Edita um grupo de escolha: nome, mínimo (0 = opcional, 1+ = obrigatório), máximo, opções que entram (addOptions: adicionais da loja, com preço no grupo opcional; sem preço = o do adicional) ou saem (removeOptions). Vale para TODOS os itens que usam o grupo: se a pessoa quer mudar só para alguns itens, use create_option_group com copyFrom. Pegue os ids com option_groups. Pede aprovação.',
+    'Edita um grupo de escolha: nome, mínimo (0 = opcional, 1+ = obrigatório), máximo, como a escolha muda o nome do item na cozinha (replacesInName ou appendsToName), opções que entram (addOptions: adicionais da loja, com preço no grupo opcional; sem preço = o do adicional) ou saem (removeOptions). Vale para TODOS os itens que usam o grupo: se a pessoa quer mudar só para alguns itens, use create_option_group com copyFrom. Pegue os ids com option_groups. Pede aprovação.',
   inputSchema: object(
     {
       groupId: { type: 'string', format: 'uuid' },
       name: { type: 'string', description: 'Opcional: novo nome.' },
       minChoices: { type: 'integer', description: 'Opcional: mínimo de escolhas (0 = opcional).' },
       maxChoices: { type: 'integer', description: 'Opcional: máximo de escolhas.' },
+      ...NAME_RULE_FIELDS,
       addOptions: {
         type: 'array',
         items: object(
@@ -232,6 +277,8 @@ export const updateOptionGroup: ToolDefinition = {
             name: next.name,
             minChoices: next.minChoices,
             maxChoices: next.maxChoices,
+            replacesInName: next.replacesInName,
+            appendsToName: next.appendsToName,
             options: next.options.map((option) => {
               const addon = addons.find((row) => row.id === option.addonId)!
               return { name: addon.name, price: option.price ?? addon.price }
@@ -272,6 +319,8 @@ const createOptionGroupInput = vine.create(
     minChoices: vine.number().withoutDecimals().min(0).max(20),
     maxChoices: vine.number().withoutDecimals().min(1).max(20),
     copyFrom: vine.string().uuid().optional(),
+    replacesInName: vine.string().trim().maxLength(40).nullable().optional(),
+    appendsToName: vine.boolean().optional(),
     options: vine.array(optionInput).maxLength(40).optional(),
     itemIds: vine.array(vine.string().uuid()).maxLength(80).distinct().optional(),
     replaceGroupId: vine.string().uuid().optional(),
@@ -300,7 +349,13 @@ async function newGroup(storeId: string, input: Infer<typeof createOptionGroupIn
     allowRepeat: source?.allowRepeat ?? false,
     // More prices by pick than picks allowed: only the first ones count.
     pickPrices: source?.pickPrices?.slice(0, input.maxChoices) ?? null,
-    replacesInName: source?.replacesInName ?? null,
+    ...nameRule(
+      {
+        replacesInName: source?.replacesInName ?? null,
+        appendsToName: source?.appendsToName ?? false,
+      },
+      input
+    ),
     options,
   }
   await validGroup(storeId, data)
@@ -310,13 +365,14 @@ async function newGroup(storeId: string, input: Infer<typeof createOptionGroupIn
 export const createOptionGroup: ToolDefinition = {
   name: 'create_option_group',
   description:
-    'Cria um grupo de escolha e, opcionalmente, já o coloca em itens. copyFrom copia as opções, os preços e o resto de um grupo existente (ex.: uma versão opcional de "Escolha o queijo" só para os pastéis Premium: copyFrom = o grupo, minChoices 0, itemIds = os Premium, replaceGroupId = o grupo original, que sai desses itens e continua nos outros). Sem copyFrom, informe options (adicionais da loja). Pede aprovação.',
+    'Cria um grupo de escolha e, opcionalmente, já o coloca em itens. copyFrom copia as opções, os preços e o resto de um grupo existente (ex.: uma versão opcional de "Escolha o queijo" só para os pastéis Premium: copyFrom = o grupo, minChoices 0, itemIds = os Premium, replaceGroupId = o grupo original, que sai desses itens e continua nos outros). Sem copyFrom, informe options (adicionais da loja; se a opção ainda não existe como adicional, peça para cadastrar em Cardápio › Adicionais antes). Para a escolha aparecer no nome do item na cozinha (ex.: "Cortar ao meio?" com a opção "Cortado ao meio" vira "Pastel de Carne (Cortado ao meio)"), use appendsToName; para trocar uma palavra, replacesInName. Pede aprovação.',
   inputSchema: object(
     {
       name: { type: 'string' },
       minChoices: { type: 'integer', description: '0 = opcional.' },
       maxChoices: { type: 'integer' },
       copyFrom: { type: 'string', format: 'uuid', description: 'Opcional: grupo a copiar.' },
+      ...NAME_RULE_FIELDS,
       options: {
         type: 'array',
         description: 'Opcional se copyFrom: as opções (adicionais da loja).',
@@ -362,6 +418,8 @@ export const createOptionGroup: ToolDefinition = {
             name: data.name,
             minChoices: data.minChoices,
             maxChoices: data.maxChoices,
+            replacesInName: data.replacesInName,
+            appendsToName: data.appendsToName,
             options: data.options.map((option) => {
               const addon = addons.find((row) => row.id === option.addonId)!
               return { name: addon.name, price: option.price ?? addon.price }

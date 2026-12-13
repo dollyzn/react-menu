@@ -136,6 +136,7 @@ export default class CatalogImportService {
             pickPrices: definition.pickPrices ?? null,
             allowRepeat: definition.allowRepeat ?? false,
             replacesInName: definition.replacesInName ?? null,
+            appendsToName: definition.appendsToName ?? false,
           },
           { client: trx }
         )

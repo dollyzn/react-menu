@@ -32,4 +32,20 @@ test.group('displayName', () => {
       'Pastel com Catupiry e Cheddar'
     )
   })
+
+  test('a group that appends puts its pick at the end, in parentheses', ({ assert }) => {
+    const cut = (name: string) => ({ name, replaces: null, appends: true })
+    assert.equal(
+      displayName('Pastel de Carne', [cut('Cortado ao meio')]),
+      'Pastel de Carne (Cortado ao meio)'
+    )
+    assert.equal(
+      displayName('Pastel de Frango com Queijo', [cheese('Catupiry'), cut('Cortado ao meio')]),
+      'Pastel de Frango com Catupiry (Cortado ao meio)'
+    )
+    assert.equal(
+      displayName('Pastel', [cut('Cortado ao meio'), cut('Bem passado'), cut('Cortado ao meio')]),
+      'Pastel (Cortado ao meio e Bem passado)'
+    )
+  })
 })

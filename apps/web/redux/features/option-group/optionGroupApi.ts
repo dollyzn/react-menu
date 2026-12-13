@@ -14,6 +14,8 @@ export type OptionGroupInput = {
   pickPrices: number[] | null;
   /** A word of the item's name the pick replaces in the kitchen and the orders ("Queijo"); null = none. */
   replacesInName: string | null;
+  /** The pick goes at the end of the item's name in the kitchen and the orders. */
+  appendsToName: boolean;
   /** The options (store add-ons), in display order; price null = the add-on's own. */
   options: { addonId: string; price: number | null }[];
 };

@@ -33,7 +33,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { CHANNEL, PAYMENT, STATUS } from "@/app/app/(dashboard)/stores/[store]/orders/order-labels";
 import { TemplateStatus } from "@/app/app/(dashboard)/stores/[store]/components/whatsapp-notices";
 import { KIND as WHATSAPP_KIND } from "@/app/app/(dashboard)/stores/[store]/components/whatsapp-message-log";
-import { groupRule } from "@/lib/group-rule";
+import { groupRule, nameRuleLabel } from "@/lib/group-rule";
 import { formatDay, formatWeekday } from "@/lib/report-period";
 import { cn } from "@/lib/utils";
 import { formatCurrencyBRL } from "@/utils/string";
@@ -445,6 +445,7 @@ export function OptionGroupsCard({ data }: { data: AssistantOptionGroups }) {
               <ItemDescription className="line-clamp-none">
                 {group.options.map((option) => option.name).join(", ")}
               </ItemDescription>
+              {nameRuleLabel(group) && <span className="text-xs text-muted-foreground">{nameRuleLabel(group)}</span>}
               <span className="text-xs text-muted-foreground">
                 {group.items.count === 0
                   ? "Nenhum item usa"

@@ -217,6 +217,8 @@ export type AssistantTools = {
       name?: string;
       minChoices?: number;
       maxChoices?: number;
+      replacesInName?: string | null;
+      appendsToName?: boolean;
       addOptions?: { addonId: string; price?: number | null }[];
       removeOptions?: string[];
     };
@@ -228,6 +230,8 @@ export type AssistantTools = {
       minChoices: number;
       maxChoices: number;
       copyFrom?: string;
+      replacesInName?: string | null;
+      appendsToName?: boolean;
       options?: { addonId: string; price?: number | null }[];
       itemIds?: string[];
       replaceGroupId?: string;
@@ -547,6 +551,10 @@ export interface AssistantOptionGroup {
   allowRepeat: boolean;
   /** Price by pick order, or null (each option's price). */
   pickPrices: number[] | null;
+  /** The word of the item's name the pick replaces on the staff screens, or null. */
+  replacesInName: string | null;
+  /** The pick goes at the end of the item's name on the staff screens. */
+  appendsToName: boolean;
   options: { addonId: string; name: string; price: number }[];
   /** Items that offer it (names: the first 12). */
   items: { count: number; names: string[] };
@@ -597,6 +605,9 @@ export interface AssistantGroupRule {
   name: string;
   minChoices: number;
   maxChoices: number;
+  /** How the pick renames the item on the staff screens (absent on cards saved before it). */
+  replacesInName?: string | null;
+  appendsToName?: boolean;
   options: { name: string; price: number }[];
 }
 

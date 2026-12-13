@@ -13,6 +13,8 @@ export const optionGroupValidator = vine.create(
     allowRepeat: vine.boolean().optional(),
     /** A word of the item's name the pick replaces on the staff screens ("Queijo"). */
     replacesInName: vine.string().trim().maxLength(40).nullable().optional(),
+    /** The pick goes at the end of the item's name on the staff screens. */
+    appendsToName: vine.boolean().optional(),
     /** Price by pick order (the last value repeats); null = each option's price. */
     pickPrices: vine
       .array(vine.number().min(0).max(99999.99).decimal([0, 2]))

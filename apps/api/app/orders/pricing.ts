@@ -20,7 +20,14 @@ export const MAX_QUANTITY_PER_LINE = 50
 export type PricingAddon = Pick<Addon, 'id' | 'name' | 'price' | 'isAvailable' | '$extras'>
 export type PricingGroup = Pick<
   OptionGroup,
-  'id' | 'name' | 'minChoices' | 'maxChoices' | 'allowRepeat' | 'pickPrices' | 'replacesInName'
+  | 'id'
+  | 'name'
+  | 'minChoices'
+  | 'maxChoices'
+  | 'allowRepeat'
+  | 'pickPrices'
+  | 'replacesInName'
+  | 'appendsToName'
 > & { options: PricingAddon[] }
 export type PricingItem = Pick<Item, 'id' | 'name' | 'price' | 'isAvailable' | 'categoryId'> & {
   addons: PricingAddon[]
@@ -175,13 +182,15 @@ export function priceLine<I extends PricingItem>(
     listUnitPrice: promoted ? item.price : null,
     promotion: promoted?.promotion ?? null,
     addons,
-    // "Pastel de Frango com Catupiry" on the staff screens (see OptionGroup.replacesInName).
+    // "Pastel de Frango com Catupiry", "Pastel de Carne (Cortado ao meio)" on the
+    // staff screens (see OptionGroup.replacesInName and appendsToName).
     displayName: displayName(
       item.name,
       // In the saved order, so the same picks always read the same.
       ranked.map(({ addon, group }) => ({
         name: addon.name,
         replaces: group?.replacesInName ?? null,
+        appends: group?.appendsToName ?? false,
       }))
     ),
     quantity: line.quantity,

@@ -20,6 +20,8 @@ export type OptionGroupInput = {
   pickPrices?: number[] | null
   /** A word of the item's name the pick replaces on the staff screens (see OptionGroup). */
   replacesInName?: string | null
+  /** The pick goes at the end of the item's name on the staff screens (see OptionGroup). */
+  appendsToName?: boolean
   /** The options, in display order (the store's add-ons), with their price here. */
   options: { addonId: string; price: number | null }[]
 }
@@ -53,6 +55,7 @@ export default class OptionGroupService {
           allowRepeat: input.allowRepeat ?? false,
           pickPrices: input.pickPrices ?? null,
           replacesInName: input.replacesInName || null,
+          appendsToName: input.appendsToName ?? false,
         },
         { client: trx }
       )
@@ -81,6 +84,7 @@ export default class OptionGroupService {
         allowRepeat: input.allowRepeat ?? false,
         pickPrices: input.pickPrices ?? null,
         replacesInName: input.replacesInName || null,
+        appendsToName: input.appendsToName ?? false,
       })
       await group.useTransaction(trx).save()
       await this.syncOptions(group, input.options, trx)

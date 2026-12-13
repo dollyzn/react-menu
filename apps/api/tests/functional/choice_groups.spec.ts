@@ -622,4 +622,68 @@ test.group('Choice groups | renaming the item', (group) => {
       .firstOrFail()
     assert.isNull(order.items[0].displayName)
   })
+
+  test('a group that appends to the name adds the pick at its end on the staff screens', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, carne } = await storeWithCheeseChoice()
+    const cortado = await Addon.create({ storeId: store.id, name: 'Cortado ao meio', price: 0 })
+    const url = `/api/v1/stores/${store.id}/option-groups`
+    const cut = {
+      name: 'Cortar ao meio?',
+      minChoices: 0,
+      maxChoices: 1,
+      options: options([cortado]),
+    }
+
+    // One place in the name: a word or the end, never both.
+    const both = await client
+      .post(url)
+      .json({ ...cut, appendsToName: true, replacesInName: 'Queijo' })
+      .loginAs(manager)
+    both.assertStatus(422)
+    both.assertBodyContains({ code: 'E_INVALID_GROUP' })
+
+    const created = await client
+      .post(url)
+      .json({ ...cut, appendsToName: true })
+      .loginAs(manager)
+    created.assertStatus(200)
+    created.assertBodyContains({ data: { appendsToName: true, replacesInName: null } })
+    const groupId = created.body().data.id
+    await client
+      .put(`/api/v1/stores/${store.id}/items/${carne.id}`)
+      .json({ optionGroupIds: [groupId] })
+      .loginAs(manager)
+
+    const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer,
+      paymentMethod: 'counter',
+      lines: [
+        { itemId: carne.id, quantity: 1, choices: [{ groupId, addonId: cortado.id }] },
+        { itemId: carne.id, quantity: 1 },
+      ],
+    })
+    placed.assertStatus(200)
+
+    // The kitchen keeps the cut pastry apart from the whole one.
+    const kitchen = await client.get(`/api/v1/stores/${store.id}/kitchen/queue`).loginAs(manager)
+    const names = kitchen.body().data.map((batch: { name: string }) => batch.name)
+    assert.sameMembers(names, [`${carne.name} (Cortado ao meio)`, carne.name])
+
+    const board = await client.get(`/api/v1/stores/${store.id}/orders`).loginAs(manager)
+    const lines = board.body().data[0].items
+    assert.sameMembers(
+      lines.map((line: { displayName: string | null }) => line.displayName),
+      [`${carne.name} (Cortado ao meio)`, null]
+    )
+
+    // Turned off: later orders keep the item's name.
+    const off = await client
+      .put(`${url}/${groupId}`)
+      .json({ ...cut, options: options([cortado]) })
+      .loginAs(manager)
+    off.assertBodyContains({ data: { appendsToName: false } })
+  })
 })
