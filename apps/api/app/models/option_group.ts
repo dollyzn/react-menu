@@ -60,6 +60,13 @@ export default class OptionGroup extends BaseModel {
   declare replacesInName: string | null
 
   /**
+   * The pick goes at the end of the item's name on the staff screens
+   * ("Pastel de Carne (Cortado ao meio)"). Never with `replacesInName`.
+   */
+  @column()
+  declare appendsToName: boolean
+
+  /**
    * Price by pick order ([3, 5]: the 1st pick R$ 3, every later one R$ 5),
    * overriding the options' prices; null = each option's price.
    */

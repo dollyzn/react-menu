@@ -11,6 +11,8 @@ export type GroupRule = {
   maxChoices: number
   allowRepeat?: boolean
   pickPrices?: number[] | null
+  replacesInName?: string | null
+  appendsToName?: boolean
 }
 
 const invalid = (message: string) => new AppException(message, 422, 'E_INVALID_GROUP')
@@ -22,6 +24,12 @@ export function assertGroupRule(rule: GroupRule, options: number) {
   }
   if (rule.pickPrices && rule.pickPrices.length > rule.maxChoices) {
     throw invalid('Há mais preços por escolha do que escolhas permitidas.')
+  }
+  // The pick goes in one place of the name: a word's, or the end.
+  if (rule.appendsToName && rule.replacesInName?.trim()) {
+    throw invalid(
+      'Escolha um jeito de mudar o nome do item: trocar uma palavra ou acrescentar no fim.'
+    )
   }
   // With repeats one option can fill every pick.
   if (!rule.allowRepeat && rule.maxChoices > options) {

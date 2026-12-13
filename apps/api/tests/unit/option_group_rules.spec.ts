@@ -46,4 +46,16 @@ test.group('Choice group rules', () => {
       refusalOf(() => assertGroupRule({ minChoices: 1, maxChoices: 3, allowRepeat: true }, 1))
     )
   })
+
+  test('the pick goes in one place of the name: a word or the end', ({ assert }) => {
+    const rule = { minChoices: 0, maxChoices: 1 }
+    assert.isUndefined(refusalOf(() => assertGroupRule({ ...rule, appendsToName: true }, 1)))
+    assert.isUndefined(
+      refusalOf(() => assertGroupRule({ ...rule, appendsToName: true, replacesInName: ' ' }, 1))
+    )
+    assert.match(
+      messageOf({ ...rule, appendsToName: true, replacesInName: 'Queijo' }, 1)!,
+      /trocar uma palavra ou acrescentar no fim/
+    )
+  })
 })

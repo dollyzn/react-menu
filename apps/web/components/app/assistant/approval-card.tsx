@@ -16,7 +16,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { groupRule } from "@/lib/group-rule";
+import { groupRule, nameRuleLabel } from "@/lib/group-rule";
 import { cn } from "@/lib/utils";
 import { formatCurrencyBRL } from "@/utils/string";
 import { formatDay } from "@/lib/report-period";
@@ -392,6 +392,22 @@ function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
               </span>
             )}
           </dd>
+          {(nameRuleLabel(preview.before) || nameRuleLabel(preview.after)) && (
+            <>
+              <dt className="text-muted-foreground">Nome do item</dt>
+              <dd>
+                {nameRuleLabel(preview.before) === nameRuleLabel(preview.after) ? (
+                  nameRuleLabel(preview.after)
+                ) : (
+                  <span className="flex flex-wrap items-center gap-1">
+                    <span className="text-muted-foreground line-through">{nameRuleLabel(preview.before) ?? "Não muda"}</span>
+                    <ArrowRight className="size-3 text-muted-foreground" />
+                    <span className="font-medium">{nameRuleLabel(preview.after) ?? "Não muda"}</span>
+                  </span>
+                )}
+              </dd>
+            </>
+          )}
           <dt className="text-muted-foreground">Opções</dt>
           <dd>
             <ListChange before={preview.before.options.map(optionLabel)} after={preview.after.options.map(optionLabel)} empty="Nenhuma" />
@@ -403,6 +419,12 @@ function PreviewBody({ preview }: { preview: AssistantApprovalPreview }) {
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 text-xs">
           <dt className="text-muted-foreground">Regra</dt>
           <dd className="font-medium">{groupRule(preview.group)}</dd>
+          {nameRuleLabel(preview.group) && (
+            <>
+              <dt className="text-muted-foreground">Nome do item</dt>
+              <dd>{nameRuleLabel(preview.group)}</dd>
+            </>
+          )}
           <dt className="text-muted-foreground">Opções</dt>
           <dd>
             <ListChange before={preview.group.options.map(optionLabel)} after={preview.group.options.map(optionLabel)} empty="Nenhuma" />

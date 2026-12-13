@@ -1069,6 +1069,78 @@ test.group('Store assistant', (group) => {
     assert.equal(saved.minChoices, 1)
   })
 
+  test('managers set how a choice group renames the item through Pipo', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, carne, catupiry, turns, calls } = await setup()
+    const cortado = await Addon.create({ storeId: store.id, name: 'Cortado ao meio', price: 0 })
+    const groups = await app.container.make(OptionGroupService)
+    const cheese = await groups.create(store.id, {
+      name: 'Escolha o queijo',
+      minChoices: 1,
+      maxChoices: 1,
+      replacesInName: 'Queijo',
+      options: [{ addonId: catupiry.id, price: 0 }],
+    })
+    const url = `/api/v1/stores/${store.id}/assistant/chat`
+
+    // A new group that adds the pick to the end of the name, on the meat pastry.
+    turns.push([
+      ...say.tool('create_option_group', {
+        name: 'Cortar ao meio?',
+        minChoices: 0,
+        maxChoices: 1,
+        appendsToName: true,
+        options: [{ addonId: cortado.id }],
+        itemIds: [carne.id],
+      }),
+    ])
+    turns.push([...say.text('Feito.')])
+    const body = ask('Cria a opção de cortar o pastel de carne ao meio')
+    const first = await streamOf(client.post(url).json(body).loginAs(manager))
+    const card = first.find((chunk) => chunk.type === 'data-approval')!.data
+    assert.equal(card.kind, 'new_option_group')
+    assert.isTrue(card.group.appendsToName)
+    await client
+      .post(url)
+      .json(answer(body.id, first, true))
+      .loginAs(manager)
+    const created = await db
+      .from('option_groups')
+      .where('store_id', store.id)
+      .where('name', 'Cortar ao meio?')
+      .firstOrFail()
+    assert.isTrue(created.appends_to_name)
+    assert.isNull(created.replaces_in_name)
+
+    // The list says how each group renames.
+    turns.push([...say.tool('option_groups', {})])
+    turns.push([...say.text('Ok.')])
+    await streamOf(client.post(url).json(ask('Quais grupos?')).loginAs(manager))
+    const read = toolResults(calls.at(-1)!).find((result) => result.toolName === 'option_groups')!
+    const listed = read.output.value.groups.find((row: any) => row.name === 'Escolha o queijo')
+    assert.equal(listed.replacesInName, 'Queijo')
+    assert.isFalse(listed.appendsToName)
+
+    // Turning appending on takes the word off: one place in the name.
+    turns.push([...say.tool('update_option_group', { groupId: cheese.id, appendsToName: true })])
+    turns.push([...say.text('Pronto.')])
+    const edit = ask('No queijo, acrescenta no fim em vez de trocar')
+    const editCard = await streamOf(client.post(url).json(edit).loginAs(manager))
+    const preview = editCard.find((chunk) => chunk.type === 'data-approval')!.data
+    assert.equal(preview.before.replacesInName, 'Queijo')
+    assert.isNull(preview.after.replacesInName)
+    assert.isTrue(preview.after.appendsToName)
+    await client
+      .post(url)
+      .json(answer(edit.id, editCard, true))
+      .loginAs(manager)
+    const saved = await groups.find(store.id, cheese.id)
+    assert.isNull(saved.replacesInName)
+    assert.isTrue(saved.appendsToName)
+  })
+
   test('attendants cannot read or change choice groups', async ({ client, assert }) => {
     const { store, attendant, turns } = await setup()
     turns.push([...say.tool('option_groups', {})])

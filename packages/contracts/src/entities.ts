@@ -240,6 +240,11 @@ export type OptionGroup = {
    */
   replacesInName: string | null;
   /**
+   * The pick goes at the end of the item's name on the staff screens
+   * ("Pastel de Carne (Cortado ao meio)"). Never with `replacesInName`.
+   */
+  appendsToName: boolean;
+  /**
    * Price by pick order ([3, 5]: the 1st pick R$ 3, every later one R$ 5; the
    * last value repeats), overriding the options' prices. Null: per option.
    */

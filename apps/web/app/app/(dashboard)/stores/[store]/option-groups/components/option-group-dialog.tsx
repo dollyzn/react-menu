@@ -19,7 +19,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+  FieldTitle,
+} from "@/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import MoneyInput from "@/components/ui/money-input";
@@ -44,7 +55,12 @@ const Schema = z
     allowRepeat: z.boolean(),
     /** Price by pick order (one per pick up to the maximum); null = each option's price. */
     pickPrices: z.array(z.number().min(0)).nullable(),
-    /** A word of the item's name the pick replaces in the kitchen and the orders ("Queijo"); empty = none. */
+    /**
+     * How the pick renames the item in the kitchen and the orders: not at all,
+     * in the place of a word ("Queijo"), or at the end ("(Cortado ao meio)").
+     */
+    nameMode: z.enum(["keep", "replace", "append"]),
+    /** The word, when `nameMode` is "replace". */
     replacesInName: z.string().trim().max(40, "Use até 40 caracteres."),
     /** In display order; price null = the add-on's own price. */
     options: z
@@ -52,6 +68,9 @@ const Schema = z
       .min(1, "Escolha as opções do grupo."),
   })
   .superRefine((values, ctx) => {
+    if (values.nameMode === "replace" && !values.replacesInName) {
+      ctx.addIssue({ code: "custom", path: ["replacesInName"], message: "Diga a palavra do item, ex.: Queijo." });
+    }
     if (values.minChoices > values.maxChoices) {
       ctx.addIssue({ code: "custom", path: ["minChoices"], message: "O mínimo não pode passar do máximo." });
     }
@@ -102,6 +121,7 @@ export function OptionGroupDialog({
       maxChoices: group?.maxChoices ?? 1,
       allowRepeat: group?.allowRepeat ?? false,
       pickPrices: group?.pickPrices ?? null,
+      nameMode: group?.appendsToName ? "append" : group?.replacesInName ? "replace" : "keep",
       replacesInName: group?.replacesInName ?? "",
       options: group?.options?.map((option) => ({ addonId: option.id, price: option.groupPrice })) ?? [],
     },
@@ -118,10 +138,12 @@ export function OptionGroupDialog({
 
   const submit = async (values: Values) => {
     // One price per pick up to the maximum (the API repeats the last one).
+    const { nameMode, ...rest } = values;
     const data = {
-      ...values,
+      ...rest,
       pickPrices: values.pickPrices ? tiers(values.pickPrices, values.maxChoices) : null,
-      replacesInName: values.replacesInName || null,
+      replacesInName: nameMode === "replace" ? values.replacesInName : null,
+      appendsToName: nameMode === "append",
     };
     try {
       if (group) await update({ storeId, id: group.id, data }).unwrap();
@@ -390,38 +412,73 @@ export function OptionGroupDialog({
                 />
               )}
               <Controller
-                name="replacesInName"
+                name="nameMode"
                 control={form.control}
-                render={({ field, fieldState }) => {
-                  const word = field.value.trim();
+                render={({ field }) => {
                   const first = values.options?.[0] && addonById.get(values.options[0].addonId)?.name;
+                  const modes = [
+                    { value: "keep", title: "Não muda", description: "A escolha aparece só na lista de adicionais." },
+                    {
+                      value: "replace",
+                      title: "Troca uma palavra pela escolha",
+                      description: '"Pastel de Frango com Queijo" vira "Pastel de Frango com Catupiry".',
+                    },
+                    {
+                      value: "append",
+                      title: "Acrescenta a escolha no fim",
+                      description: `"Pastel de Carne" vira "Pastel de Carne (${first ?? "Cortado ao meio"})".`,
+                    },
+                  ] as const;
                   return (
-                    <Field data-invalid={fieldState.invalid}>
-                      <FieldLabel htmlFor="group-replaces">Palavra do item trocada pela escolha (opcional)</FieldLabel>
-                      <Input
-                        {...field}
-                        id="group-replaces"
-                        placeholder="Ex.: Queijo"
-                        maxLength={40}
-                        aria-invalid={fieldState.invalid}
-                        disabled={busy}
-                      />
-                      <FieldDescription>
-                        Na cozinha e nos pedidos, a opção escolhida entra no lugar desta palavra
-                        {word && first ? (
-                          <>
-                            : &quot;Pastel com {word}&quot; vira &quot;Pastel com {first}&quot;.
-                          </>
-                        ) : (
-                          <>: &quot;Pastel de Frango com Queijo&quot; vira &quot;Pastel de Frango com Catupiry&quot;.</>
-                        )}{" "}
-                        O cardápio não muda.
-                      </FieldDescription>
-                      {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-                    </Field>
+                    <FieldSet>
+                      <FieldLegend variant="label">Nome do item na cozinha e nos pedidos</FieldLegend>
+                      <FieldDescription>O cardápio do cliente não muda.</FieldDescription>
+                      <RadioGroup value={field.value} onValueChange={field.onChange} disabled={busy}>
+                        {modes.map((mode) => (
+                          <FieldLabel key={mode.value} htmlFor={`group-name-${mode.value}`}>
+                            <Field orientation="horizontal">
+                              <FieldContent>
+                                <FieldTitle>{mode.title}</FieldTitle>
+                                <FieldDescription>{mode.description}</FieldDescription>
+                              </FieldContent>
+                              <RadioGroupItem value={mode.value} id={`group-name-${mode.value}`} />
+                            </Field>
+                          </FieldLabel>
+                        ))}
+                      </RadioGroup>
+                    </FieldSet>
                   );
                 }}
               />
+              {values.nameMode === "replace" && (
+                <Controller
+                  name="replacesInName"
+                  control={form.control}
+                  render={({ field, fieldState }) => {
+                    const word = field.value.trim();
+                    const first = values.options?.[0] && addonById.get(values.options[0].addonId)?.name;
+                    return (
+                      <Field data-invalid={fieldState.invalid}>
+                        <FieldLabel htmlFor="group-replaces">Palavra do item trocada pela escolha</FieldLabel>
+                        <Input
+                          {...field}
+                          id="group-replaces"
+                          placeholder="Ex.: Queijo"
+                          maxLength={40}
+                          aria-invalid={fieldState.invalid}
+                          disabled={busy}
+                        />
+                        {word && first && (
+                          <FieldDescription>
+                            &quot;Pastel com {word}&quot; vira &quot;Pastel com {first}&quot;.
+                          </FieldDescription>
+                        )}
+                        {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                      </Field>
+                    );
+                  }}
+                />
+              )}
               {Number.isFinite(values.minChoices) && Number.isFinite(values.maxChoices) && values.maxChoices >= 1 && (
                 <p className="text-sm text-muted-foreground">
                   O cliente vê: <strong className="text-foreground">{groupRule(values)}</strong>

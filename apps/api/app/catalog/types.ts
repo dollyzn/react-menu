@@ -56,6 +56,8 @@ export type Catalog = {
     allowRepeat?: boolean
     /** A word of the item's name the pick replaces on the staff screens (see OptionGroup). */
     replacesInName?: string
+    /** The pick goes at the end of the item's name on the staff screens (see OptionGroup). */
+    appendsToName?: boolean
     options: string[]
   }[]
   categories: {

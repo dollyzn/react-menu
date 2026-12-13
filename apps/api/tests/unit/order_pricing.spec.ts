@@ -35,6 +35,7 @@ const group = (id: string, options: PricingAddon[], extra: Partial<PricingGroup>
     allowRepeat: false,
     pickPrices: null,
     replacesInName: null,
+    appendsToName: false,
     options,
     ...extra,
   }) as PricingGroup
