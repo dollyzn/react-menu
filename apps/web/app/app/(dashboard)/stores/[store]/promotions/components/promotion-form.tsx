@@ -260,6 +260,7 @@ export function PromotionFields({
                 <NumberStepper
                   id="promotion-buy"
                   label="Quantos o cliente leva"
+                  className="w-36"
                   value={field.value}
                   onChange={(next) => {
                     field.onChange(next);
@@ -279,6 +280,7 @@ export function PromotionFields({
                 <NumberStepper
                   id="promotion-pay"
                   label="Quantos o cliente paga"
+                  className="w-36"
                   value={field.value}
                   onChange={field.onChange}
                   min={1}
