@@ -9,7 +9,7 @@ import {
   assertCouponRule,
   assertCouponUsable,
   couponDiscount,
-  eligibleSubtotal,
+  couponBase,
   needsPhone,
   normalizeCode,
 } from '#discounts/coupons'
@@ -153,16 +153,16 @@ export default class CouponService {
         : { customerOrders: 0, customerUses: 0 }
     const usage = coupon.usageLimit === null ? null : await this.repo.usageOf(coupon.id, trx)
     const rule = coupon.toRule()
-    const eligible = eligibleSubtotal(rule, order.lines)
+    const base = couponBase(rule, order.lines)
     assertCouponUsable(rule, {
       now: order.now,
       subtotal: order.subtotal,
-      eligible,
+      ...base,
       uses: usage?.uses ?? 0,
       phone: order.phone,
       ...customer,
     })
-    return { coupon, discount: couponDiscount(rule, eligible) }
+    return { coupon, discount: couponDiscount(rule, base.eligible) }
   }
 
   private fields(input: CouponInput) {
@@ -178,6 +178,7 @@ export default class CouponService {
       usageLimit: input.usageLimit ?? null,
       perCustomerLimit: input.perCustomerLimit ?? null,
       firstOrderOnly: input.firstOrderOnly,
+      scoped: Boolean(input.itemIds?.length || input.categoryIds?.length),
     }
     assertCouponRule(fields)
     return fields
@@ -229,7 +230,8 @@ export default class CouponService {
       usageLimit: coupon.usageLimit,
       perCustomerLimit: coupon.perCustomerLimit,
       firstOrderOnly: coupon.firstOrderOnly,
-      /** Only these (both empty: the whole order). */
+      /** Only these when `scoped` (none left: it covers nothing). */
+      scoped: coupon.scoped,
       items: coupon.items.map((item) => ({ id: item.id, name: item.name })),
       categories: coupon.categories.map((category) => ({ id: category.id, name: category.name })),
       paused: Boolean(coupon.pausedAt),

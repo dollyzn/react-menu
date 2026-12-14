@@ -224,15 +224,18 @@ export function usePosTicket({
    */
   const discounted = !addingToId && (discount || coupon);
   const couponMissing = coupon?.minSubtotal && total < coupon.minSubtotal ? coupon.minSubtotal - total : 0;
-  // A coupon for some items counts only their lines.
-  const couponBase = coupon
+  // A coupon for some items counts only their lines; with none of them it waits on the ticket.
+  const couponScope = coupon
     ? couponEligible(
         coupon,
         pricedLines.map((line) => ({ itemId: line.itemId, categoryId: categoryOf.get(line.itemId), total: lineNet(line) })),
         total
       )
-    : 0;
-  const couponOff = discounted && coupon && !couponMissing ? couponDiscount(coupon, couponBase) : 0;
+    : null;
+  const couponBase = couponScope?.eligible ?? 0;
+  const couponUncovered = Boolean(couponScope && !couponScope.covers);
+  const couponOff =
+    discounted && coupon && !couponMissing && !couponUncovered ? couponDiscount(coupon, couponBase) : 0;
   const manualOff = discounted && discount ? manualDiscountAmount(discount, total - couponOff) : 0;
   const surchargeOn = !addingToId && surcharge ? surchargeAmount(surcharge, total) : 0;
   const totals = orderTotals(total, couponOff, manualOff, surchargeOn);
@@ -257,6 +260,8 @@ export function usePosTicket({
     /** A new order's money with its coupon and discount. */
     totals,
     couponMissing,
+    /** A coupon for some items with none of them on the ticket: it stays shown but doesn't go. */
+    couponUncovered,
     discount: addingToId ? null : discount,
     setDiscount,
     coupon: addingToId ? null : coupon,

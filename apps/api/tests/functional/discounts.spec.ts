@@ -1040,5 +1040,14 @@ test.group('Leve N, pague M and coupons for some items', (group) => {
         .then((r) => Number(r[0].$extras.total)),
       0
     )
+
+    // Its category deleted, the coupon covers nothing: never the whole order.
+    await drinks.delete()
+    const gone = await client.post(`/api/v1/public/menu/${store.slug}/quote`).json({
+      lines: [{ itemId: carne.id, quantity: 2 }],
+      couponCode: 'BEBIDA50',
+    })
+    gone.assertStatus(422)
+    assert.equal(gone.body().code, 'E_COUPON_NOT_ELIGIBLE')
   })
 })

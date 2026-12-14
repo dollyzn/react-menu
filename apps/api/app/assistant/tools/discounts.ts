@@ -86,12 +86,15 @@ export function couponRules(rule: {
   firstOrderOnly: boolean
   startsOn: string | null
   endsOn: string | null
+  scoped?: boolean
   items?: { name: string }[]
   categories?: { name: string }[]
 }) {
   const scope = [...(rule.categories ?? []), ...(rule.items ?? [])].map((target) => target.name)
   return [
     scope.length > 0 && `só em ${scope.join(', ')}`,
+    // Its items and categories were all deleted: it covers nothing.
+    rule.scoped && scope.length === 0 && 'sem itens válidos (os itens dele foram apagados)',
     rule.minSubtotal !== null && `pedido mínimo de ${brl(rule.minSubtotal)}`,
     rule.usageLimit !== null &&
       `${rule.usageLimit} ${rule.usageLimit === 1 ? 'uso' : 'usos'} no total`,

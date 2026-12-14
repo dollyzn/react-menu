@@ -1151,7 +1151,8 @@ export function quoteOf(pricing: {
           value: coupon.value,
           maxDiscount: coupon.maxDiscount,
           minSubtotal: coupon.minSubtotal,
-          /** Only these (both empty: the whole order); the POS works out the discount with them. */
+          /** Only these when `scoped`; the POS works out the discount with them. */
+          scoped: coupon.scoped,
           itemIds: coupon.items.map((item) => item.id),
           categoryIds: coupon.categories.map((category) => category.id),
         }

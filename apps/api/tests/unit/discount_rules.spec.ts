@@ -7,7 +7,7 @@ import {
   assertCouponRule,
   assertCouponUsable,
   couponDiscount,
-  eligibleSubtotal,
+  couponBase,
   normalizeCode,
   type CouponRule,
   type CouponUse,
@@ -284,6 +284,7 @@ const coupon = (extra: Partial<CouponRule> = {}): CouponRule => ({
   perCustomerLimit: null,
   firstOrderOnly: false,
   pausedAt: null,
+  scoped: false,
   itemIds: [],
   categoryIds: [],
   ...extra,
@@ -293,6 +294,7 @@ const use = (extra: Partial<CouponUse> = {}): CouponUse => ({
   now: tuesday,
   subtotal: 50,
   eligible: 50,
+  covers: true,
   uses: 0,
   phone: null,
   customerUses: 0,
@@ -505,15 +507,15 @@ test.group('leve N, pague M', () => {
     // 4 pastéis: one group of 3, one unit free (the R$ 8 one); the drink isn't covered.
     assert.deepEqual(
       results.map((result) => result?.discount ?? null),
-      [0, 8, null]
+      [null, 8, null]
     )
-    assert.equal(results[0]?.promotion.name, 'Leve 3, pague 2')
+    assert.equal(results[1]?.promotion.name, 'Leve 3, pague 2')
     // 6 units: two free, the two cheapest.
     assert.deepEqual(
       applyBundles([line('carne', 10, 3), line('queijo', 8, 3)], [bundle()]).map(
-        (r) => r?.discount
+        (r) => r?.discount ?? null
       ),
-      [0, 16]
+      [null, 16]
     )
     // Short of a group: nothing.
     assert.deepEqual(applyBundles([line('carne', 10, 2)], [bundle()]), [null])
@@ -524,6 +526,31 @@ test.group('leve N, pague M', () => {
     assert.equal(applyBundles([line('carne', 10, 3, 8)], [bundle(), promotion()])[0]?.discount, 10)
     // 50% off = R$ 15 beats R$ 10 free: the price promotion stays.
     assert.deepEqual(applyBundles([line('carne', 10, 3, 5)], [bundle()]), [null])
+  })
+
+  test('a line with a price promotion and no free unit keeps it, unless it completes a group', ({
+    assert,
+  }) => {
+    // 3 queijos at R$ 18 and a carne at 50% (R$ 20 → R$ 10): the bundle frees a queijo and
+    // leaves the carne at R$ 10, not R$ 20.
+    assert.deepEqual(
+      applyBundles([line('queijo', 18, 3), line('carne', 20, 1, 10)], [bundle()]).map(
+        (r) => r?.discount ?? null
+      ),
+      [18, null]
+    )
+    // 2 queijos and the carne: the carne completes the group; R$ 18 free beats its R$ 10 off.
+    const results = applyBundles([line('queijo', 18, 2), line('carne', 20, 1, 10)], [bundle()])
+    assert.deepEqual(
+      results.map((r) => r?.discount ?? null),
+      [18, 0]
+    )
+    assert.equal(results[1]?.promotion.id, 'leve3')
+  })
+
+  test('two bundles that give the same: the smaller id, as the web does', ({ assert }) => {
+    const results = applyBundles([line('carne', 10, 3)], [bundle({ id: 'b' }), bundle({ id: 'a' })])
+    assert.equal(results[0]?.promotion.id, 'a')
   })
 
   test('a line belongs to one bundle: the one that gives more goes first', ({ assert }) => {
@@ -597,22 +624,42 @@ test.group('coupons for some items', () => {
   ]
 
   test('count only the lines they cover; the whole order when they cover all', ({ assert }) => {
-    assert.equal(eligibleSubtotal(coupon(), lines), 32)
-    assert.equal(eligibleSubtotal(coupon({ categoryIds: [2] }), lines), 12)
-    assert.equal(eligibleSubtotal(coupon({ itemIds: ['carne'], categoryIds: [2] }), lines), 32)
-    assert.equal(couponDiscount(coupon({ categoryIds: [2] }), 12), 1.2)
+    const scoped = (extra: Partial<CouponRule>) => coupon({ scoped: true, ...extra })
+    assert.deepEqual(couponBase(coupon(), lines), { eligible: 32, covers: true })
+    assert.deepEqual(couponBase(scoped({ categoryIds: [2] }), lines), {
+      eligible: 12,
+      covers: true,
+    })
+    assert.deepEqual(couponBase(scoped({ itemIds: ['carne'], categoryIds: [2] }), lines), {
+      eligible: 32,
+      covers: true,
+    })
+    assert.equal(couponDiscount(scoped({ categoryIds: [2] }), 12), 1.2)
+    // Its items and categories were all deleted: it covers nothing, never the whole order.
+    assert.deepEqual(couponBase(scoped({}), lines), { eligible: 0, covers: false })
+    // A covered line that came out free is still covered.
+    const free = [{ item: { id: 'coca', categoryId: 2 }, total: 0 }]
+    assert.deepEqual(couponBase(scoped({ categoryIds: [2] }), free), { eligible: 0, covers: true })
   })
 
   test('none of their items in the order: a clear refusal; the minimum counts the whole order', ({
     assert,
   }) => {
     assert.equal(
-      refusalOf(() => assertCouponUsable(coupon({ itemIds: ['x'] }), use({ eligible: 0 }))),
+      refusalOf(() =>
+        assertCouponUsable(
+          coupon({ scoped: true, itemIds: ['x'] }),
+          use({ eligible: 0, covers: false })
+        )
+      ),
       'E_COUPON_NOT_ELIGIBLE'
     )
     assert.doesNotThrow(() =>
+      assertCouponUsable(coupon({ scoped: true, itemIds: ['x'] }), use({ eligible: 0 }))
+    )
+    assert.doesNotThrow(() =>
       assertCouponUsable(
-        coupon({ categoryIds: [2], minSubtotal: 30 }),
+        coupon({ scoped: true, categoryIds: [2], minSubtotal: 30 }),
         use({ subtotal: 32, eligible: 12 })
       )
     )

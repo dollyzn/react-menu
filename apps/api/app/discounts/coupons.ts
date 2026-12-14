@@ -25,7 +25,8 @@ export type CouponRule = {
   perCustomerLimit: number | null
   firstOrderOnly: boolean
   pausedAt: DateTime | null
-  /** Only these items and categories (both empty: the whole order). */
+  /** Only these items and categories (`scoped`; a scoped coupon whose targets are gone covers nothing). */
+  scoped: boolean
   itemIds: string[]
   categoryIds: number[]
 }
@@ -37,6 +38,8 @@ export type CouponUse = {
   subtotal: number
   /** What the coupon counts on: the lines it covers (the subtotal when it covers all). */
   eligible: number
+  /** The order has a line the coupon covers (even one that came out free). */
+  covers: boolean
   /** Orders not cancelled that used it, in the whole store. */
   uses: number
   /** The customer's phone (normalized), when the order has one. */
@@ -47,26 +50,28 @@ export type CouponUse = {
   customerOrders: number
 }
 
-/** Covers only some items or categories (the discount counts their lines). */
-export const isScoped = (coupon: Pick<CouponRule, 'itemIds' | 'categoryIds'>) =>
-  coupon.itemIds.length > 0 || coupon.categoryIds.length > 0
+type CouponScope = Pick<CouponRule, 'scoped' | 'itemIds' | 'categoryIds'>
+type CouponLine = { item: { id: string; categoryId: number }; total: number }
 
-/**
- * What the coupon counts on: the lines of the items or categories it
- * covers, after their promotions and discounts; the whole subtotal when it
- * covers the whole order.
- */
-export function eligibleSubtotal(
-  coupon: Pick<CouponRule, 'itemIds' | 'categoryIds'>,
-  lines: { item: { id: string; categoryId: number }; total: number }[]
-) {
-  const covered = isScoped(coupon)
+const coveredLines = (coupon: CouponScope, lines: CouponLine[]) =>
+  coupon.scoped
     ? lines.filter(
         (line) =>
           coupon.itemIds.includes(line.item.id) || coupon.categoryIds.includes(line.item.categoryId)
       )
     : lines
-  return money(covered.reduce((sum, line) => sum + line.total, 0))
+
+/**
+ * What the coupon counts on (`eligible`: the lines of the items or
+ * categories it covers, after their promotions and discounts; the whole
+ * subtotal when it covers the whole order) and whether any line is covered.
+ */
+export function couponBase(coupon: CouponScope, lines: CouponLine[]) {
+  const covered = coveredLines(coupon, lines)
+  return {
+    eligible: money(covered.reduce((sum, line) => sum + line.total, 0)),
+    covers: covered.length > 0,
+  }
 }
 
 /** Codes are kept and compared in capitals, without spaces around. */
@@ -97,7 +102,7 @@ export function assertCouponUsable(coupon: CouponRule, use: CouponUse) {
   if (coupon.usageLimit !== null && use.uses >= coupon.usageLimit) {
     throw refuse('Este cupom já foi usado o máximo de vezes.', 'E_COUPON_EXHAUSTED')
   }
-  if (isScoped(coupon) && use.eligible <= 0) {
+  if (coupon.scoped && !use.covers) {
     throw refuse(
       'Este cupom vale só para alguns itens, e nenhum deles está no pedido.',
       'E_COUPON_NOT_ELIGIBLE'

@@ -91,6 +91,7 @@ export default function PosPage() {
     total,
     totals,
     couponMissing,
+    couponUncovered,
     discount,
     setDiscount,
     coupon,
@@ -167,7 +168,9 @@ export default function PosPage() {
     !addingTo && (discount || coupon || surcharge)
       ? {
           subtotal: total,
-          coupon: coupon ? { code: coupon.code, off: totals.couponDiscount, missing: couponMissing } : null,
+          coupon: coupon
+            ? { code: coupon.code, off: totals.couponDiscount, missing: couponMissing, uncovered: couponUncovered }
+            : null,
           manual: discount
             ? {
                 off: totals.manualDiscount,
@@ -292,8 +295,8 @@ export default function PosPage() {
       count,
       emptyTicket,
       clearLines: () => setLines([]),
-      // A coupon short of its minimum stays on the ticket but doesn't go.
-      couponCode: coupon && !couponMissing ? coupon.code : null,
+      // A coupon short of its minimum, or without its items, stays on the ticket but doesn't go.
+      couponCode: coupon && !couponMissing && !couponUncovered ? coupon.code : null,
       discount,
       surcharge,
     },

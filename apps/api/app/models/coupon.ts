@@ -56,6 +56,10 @@ export default class Coupon extends BaseModel {
   @column()
   declare firstOrderOnly: boolean
 
+  /** Only the items and categories linked (none left: it covers nothing). */
+  @column()
+  declare scoped: boolean
+
   @column.dateTime()
   declare pausedAt: DateTime | null
 
@@ -102,6 +106,7 @@ export default class Coupon extends BaseModel {
       perCustomerLimit: this.perCustomerLimit,
       firstOrderOnly: this.firstOrderOnly,
       pausedAt: this.pausedAt,
+      scoped: this.scoped,
       itemIds: this.items.map((item) => item.id),
       categoryIds: this.categories.map((category) => category.id),
     }

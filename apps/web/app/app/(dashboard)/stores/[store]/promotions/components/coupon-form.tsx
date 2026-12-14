@@ -97,7 +97,7 @@ export function couponValues(coupon: Coupon): CouponFormValues {
     usageLimit: coupon.usageLimit,
     perCustomerLimit: coupon.perCustomerLimit,
     firstOrderOnly: coupon.firstOrderOnly,
-    scoped: coupon.items.length > 0 || coupon.categories.length > 0,
+    scoped: coupon.scoped,
     itemIds: coupon.items.map((item) => item.id),
     categoryIds: coupon.categories.map((category) => category.id),
   };
@@ -184,7 +184,12 @@ function CouponPreview({ values }: { values: CouponFormValues }) {
         <p className="truncate font-mono text-lg font-bold tracking-widest text-primary">{values.code || "CÓDIGO"}</p>
         <p className="text-sm font-medium">
           {valid
-            ? couponSummary({ ...values, maxDiscount: values.discountType === "percent" ? values.maxDiscount : null }).split(" · ")[0]
+            ? couponSummary({
+                ...values,
+                maxDiscount: values.discountType === "percent" ? values.maxDiscount : null,
+                // The scope is told in the rules under it.
+                scoped: false,
+              }).split(" · ")[0]
             : "Informe o desconto"}
         </p>
         <p className="text-xs text-muted-foreground">{rules.length ? rules.join(" · ") : "Sem regras: vale para qualquer pedido"}</p>

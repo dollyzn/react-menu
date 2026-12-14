@@ -320,53 +320,85 @@ function bundleOff(rule: PromotionRule, lines: BundleLine[], indexes: number[]) 
   return off
 }
 
+/** What a price promotion took off a line (in cents): the bundle replaces it. */
+const promotedOff = (line: BundleLine) =>
+  (toCents(line.item.price) - toCents(line.unitPrice)) * line.quantity
+
+/** A bundle on these lines: what it frees and what it gains over their price promotions. */
+function bundleOn(rule: PromotionRule, lines: BundleLine[], indexes: number[]) {
+  const off = bundleOff(rule, lines, indexes)
+  const total = [...off.values()].reduce((sum, value) => sum + value, 0)
+  const replaced = indexes.reduce((sum, index) => sum + promotedOff(lines[index]), 0)
+  return { indexes, off, total, gain: total - replaced }
+}
+
+/**
+ * The lines a bundle takes: those it covers, less the ones with a price
+ * promotion that get no free unit, when leaving them out (keeping their own
+ * promotion) gives the customer at least as much. Such a line stays only
+ * when its units complete a group.
+ */
+function bundleLines(rule: PromotionRule, lines: BundleLine[], covered: number[]) {
+  let best = bundleOn(rule, lines, covered)
+  let improved = true
+  while (improved) {
+    improved = false
+    for (const index of best.indexes) {
+      if (promotedOff(lines[index]) === 0 || best.off.has(index)) continue
+      const without = bundleOn(
+        rule,
+        lines,
+        best.indexes.filter((other) => other !== index)
+      )
+      if (without.gain >= best.gain) {
+        best = without
+        improved = true
+        break
+      }
+    }
+  }
+  return best
+}
+
 /**
  * "Leve N, pague M" on an order's lines (ADR 0029): each running bundle
  * counts the units of the items it covers, in any line, and of every N the
  * N − M cheapest go free (the item's list price; add-ons are still paid).
  * Promotions don't add up: a bundle takes its lines only when it gives
- * more than the price promotions on them, and the lines it takes are sold
- * at the list price; bundles are tried from the one that gives the most,
- * and a line belongs to one. `results[i]` for `lines[i]` (null: none).
+ * more than the price promotions on them (a line with one that gets no
+ * free unit keeps it, unless it completes a group), and the lines it takes
+ * with a promotion go at the list price; bundles are tried from the one
+ * that gives the most (a tie: the smaller id, as the web does), and a line
+ * belongs to one. `results[i]` for `lines[i]` (null: none, or a line the
+ * bundle counted that is sold as it was).
  */
 export function applyBundles(lines: BundleLine[], running: PromotionRule[]): BundleResult[] {
   const results: BundleResult[] = lines.map(() => null)
   const bundles = running.filter((rule) => rule.kind === PromotionKind.BUNDLE)
   const taken = new Set<number>()
   while (true) {
-    let best: {
-      rule: PromotionRule
-      indexes: number[]
-      off: Map<number, number>
-      gain: number
-    } | null = null
+    let best: (ReturnType<typeof bundleOn> & { rule: PromotionRule }) | null = null
     for (const rule of bundles) {
-      const indexes = lines
+      const covered = lines
         .map((line, index) => (!taken.has(index) && coversItem(rule, line.item) ? index : -1))
         .filter((index) => index >= 0)
-      if (indexes.length === 0) continue
-      const off = bundleOff(rule, lines, indexes)
-      const total = [...off.values()].reduce((sum, value) => sum + value, 0)
-      // What the price promotions already took off those lines: the bundle replaces them.
-      const replaced = indexes.reduce(
-        (sum, index) =>
-          sum +
-          (toCents(lines[index].item.price) - toCents(lines[index].unitPrice)) *
-            lines[index].quantity,
-        0
-      )
-      const gain = total - replaced
-      if (total > 0 && gain > 0 && (!best || gain > best.gain)) {
-        best = { rule, indexes, off, gain }
+      if (covered.length === 0) continue
+      const option = bundleLines(rule, lines, covered)
+      if (option.total <= 0 || option.gain <= 0) continue
+      if (
+        !best ||
+        option.gain > best.gain ||
+        (option.gain === best.gain && rule.id < best.rule.id)
+      ) {
+        best = { ...option, rule }
       }
     }
     if (!best) return results
     for (const index of best.indexes) {
       taken.add(index)
-      results[index] = {
-        promotion: { id: best.rule.id, name: best.rule.name },
-        discount: (best.off.get(index) ?? 0) / 100,
-      }
+      const discount = (best.off.get(index) ?? 0) / 100
+      if (discount === 0 && promotedOff(lines[index]) === 0) continue
+      results[index] = { promotion: { id: best.rule.id, name: best.rule.name }, discount }
     }
   }
 }

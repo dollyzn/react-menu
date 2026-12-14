@@ -96,9 +96,11 @@ Card fees, receipts, `amountDue` and every report follow `total` as before.
   categories with the same days and hours as a price promotion. Of every N
   units it covers in the order, the N − M cheapest by list price go free;
   add-ons are still paid. The pure `applyBundles` (`#discounts/promotions`)
-  takes the bundle that gives the most, claims its lines and repeats, so a
-  line is never in two bundles; a bundle only wins over a price promotion
-  when it gives more (no stacking). A claimed line is sold at its list
+  takes the bundle that gives the most (a tie: the smaller id, on both
+  sides), claims its lines and repeats, so a line is never in two bundles;
+  a bundle only wins over a price promotion when it gives more (no
+  stacking), and a line with a price promotion that gets no free unit
+  keeps it unless its units complete a group. A claimed line is sold at its list
   price and keeps what went free in `order_items.promotion_discount`
   (snapshotted with the promotion's name); its `total` is net, so the
   subtotal and the coupon see it already. Items added to an order count
@@ -107,8 +109,12 @@ Card fees, receipts, `amountDue` and every report follow `total` as before.
   web mirrors the rule (`lib/bundles.ts`) for the bag and the POS ticket,
   which the API's quote and `amount` check confirm.
 - **Coupons for some items**: a coupon may name items and categories
-  (`coupon_items`, `coupon_categories`; another store's id is 422
-  `E_INVALID_COUPON_TARGET`). Its discount is taken from the eligible
+  (`coupons.scoped`, `coupon_items`, `coupon_categories`; another store's
+  id is 422 `E_INVALID_COUPON_TARGET`). The flag is the coupon's own:
+  when its items and categories are all deleted it covers nothing, never
+  the whole order. Its discount is taken from the eligible
   lines only (`eligibleSubtotal`, after their promotions); the minimum
-  still counts the whole order. With no eligible line it is refused with
-  422 `E_COUPON_NOT_ELIGIBLE`.
+  still counts the whole order. With no line it covers it is refused with
+  422 `E_COUPON_NOT_ELIGIBLE` (a covered line that came out free still
+  counts); the POS keeps it on the ticket as "sem os itens do cupom" and
+  doesn't send it.

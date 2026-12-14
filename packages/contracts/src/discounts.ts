@@ -86,7 +86,8 @@ export type Coupon = {
   perCustomerLimit: number | null;
   /** Only for a phone with no order at the store yet. */
   firstOrderOnly: boolean;
-  /** Only these items and categories, counted on their lines (both empty: the whole order). */
+  /** Only some items and categories, counted on their lines (none left: it covers nothing). */
+  scoped: boolean;
   items: { id: string; name: string }[];
   categories: { id: number; name: string }[];
   paused: boolean;
@@ -131,7 +132,8 @@ export type CouponTerms = Pick<
   Coupon,
   'code' | 'description' | 'discountType' | 'value' | 'maxDiscount' | 'minSubtotal'
 > & {
-  /** Only these items and categories (both empty: the whole order); the minimum counts the whole order. */
+  /** Only these items and categories when `scoped`; the minimum counts the whole order. */
+  scoped: boolean;
   itemIds: string[];
   categoryIds: number[];
 };

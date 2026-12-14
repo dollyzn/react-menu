@@ -7,9 +7,10 @@ import { BaseSchema } from '@adonisjs/lucid/schema'
  *   promotion covers in an order, N − M go free, the cheapest ones. The
  *   line keeps what it took off in `order_items.promotion_discount` (its
  *   `total` is net of it), with the promotion's name and id as before.
- * - Coupons for some items or categories (`coupon_items`,
- *   `coupon_categories`; none: the whole order): the discount counts only
- *   the lines they cover.
+ * - Coupons for some items or categories (`coupons.scoped`, with
+ *   `coupon_items` and `coupon_categories`): the discount counts only the
+ *   lines they cover. The flag is the coupon's own: a scoped coupon whose
+ *   targets were all deleted covers nothing, never the whole order.
  */
 export default class extends BaseSchema {
   async up() {
@@ -32,6 +33,9 @@ export default class extends BaseSchema {
       'ALTER TABLE order_items ADD CONSTRAINT order_items_promotion_discount_check CHECK (promotion_discount >= 0)'
     )
 
+    this.schema.alterTable('coupons', (table) => {
+      table.boolean('scoped').notNullable().defaultTo(false)
+    })
     this.schema.createTable('coupon_items', (table) => {
       table.uuid('coupon_id').notNullable().references('id').inTable('coupons').onDelete('CASCADE')
       table.uuid('item_id').notNullable().references('id').inTable('items').onDelete('CASCADE')
@@ -53,6 +57,9 @@ export default class extends BaseSchema {
   async down() {
     this.schema.dropTable('coupon_categories')
     this.schema.dropTable('coupon_items')
+    this.schema.alterTable('coupons', (table) => {
+      table.dropColumn('scoped')
+    })
     this.schema.raw(
       'ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_promotion_discount_check'
     )

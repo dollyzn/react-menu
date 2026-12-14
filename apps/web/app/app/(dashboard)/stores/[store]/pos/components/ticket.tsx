@@ -15,7 +15,14 @@ import { lineDiscount, lineNet, lineTotal, unitTotal, type TicketLine } from "@/
 export type TicketDiscounts = {
   /** Items, promotions and the lines' discounts applied. */
   subtotal: number;
-  coupon: { code: string; off: number; /** R$ still missing for its minimum. */ missing: number } | null;
+  coupon: {
+    code: string;
+    off: number;
+    /** R$ still missing for its minimum. */
+    missing: number;
+    /** For some items, none of them on the ticket. */
+    uncovered: boolean;
+  } | null;
   manual: { off: number; label: string; reason: string | null } | null;
   surcharge: { amount: number; label: string; reason: string | null } | null;
 };
@@ -49,8 +56,14 @@ function DiscountRows({
               <X />
             </Button>
           </dt>
-          <dd className={cn("tabular-nums", coupon.missing ? "text-xs text-warning" : "text-success")}>
-            {coupon.missing ? `faltam ${formatCurrencyBRL(coupon.missing)}` : `−${formatCurrencyBRL(coupon.off)}`}
+          <dd
+            className={cn("tabular-nums", coupon.missing || coupon.uncovered ? "text-xs text-warning" : "text-success")}
+          >
+            {coupon.uncovered
+              ? "sem os itens do cupom"
+              : coupon.missing
+                ? `faltam ${formatCurrencyBRL(coupon.missing)}`
+                : `−${formatCurrencyBRL(coupon.off)}`}
           </dd>
         </div>
       )}
