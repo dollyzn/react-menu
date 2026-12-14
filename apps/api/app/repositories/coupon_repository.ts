@@ -1,5 +1,6 @@
 import db from '@adonisjs/lucid/services/db'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
+import type { ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 import AppException from '#exceptions/app_exception'
 import OrderStatus from '#enums/order_status'
 import { containing } from '#helpers/like'
@@ -12,11 +13,17 @@ import type { DiscountListOptions } from '#types/discount_query'
 /** Orders that count as a use: any not cancelled (an unpaid online order holds it until it expires). */
 const USES = `from orders o where o.coupon_id = coupons.id and o.status <> '${OrderStatus.CANCELLED}'`
 
+/** The items and categories a coupon covers (as the panel lists them, and the rules read them). */
+const withScope = (query: ModelQueryBuilderContract<typeof Coupon>) =>
+  query
+    .preload('items', (items) => items.select('id', 'name', 'category_id', 'price'))
+    .preload('categories', (categories) => categories.select('id', 'name'))
+
 /** A store's coupons (ADR 0029): always through the store. */
 export default class CouponRepository {
   /** A page of the store's coupons with their uses and what they took off (`$extras`). */
   async paginateInStore(storeId: string, options: DiscountListOptions = {}) {
-    const query = this.filtered(storeId, options)
+    const query = withScope(this.filtered(storeId, options))
       .select('coupons.*')
       .select(db.raw(`(select count(*) ${USES}) as uses`))
       .select(db.raw(`(select coalesce(sum(o.coupon_discount), 0) ${USES}) as discount_total`))
@@ -38,14 +45,18 @@ export default class CouponRepository {
   }
 
   async findByIdInStore(storeId: string, id: string, trx?: TransactionClientContract) {
-    const coupon = await Coupon.query({ client: trx }).where({ id, storeId }).first()
+    const coupon = await withScope(Coupon.query({ client: trx }))
+      .where({ id, storeId })
+      .first()
     if (!coupon) throw new AppException('Cupom não encontrado', 404)
     return coupon
   }
 
   /** By its code as typed (already normalized), or null. */
   async findByCodeInStore(storeId: string, code: string, trx?: TransactionClientContract) {
-    return await Coupon.query({ client: trx }).where({ storeId, code }).first()
+    return await withScope(Coupon.query({ client: trx }))
+      .where({ storeId, code })
+      .first()
   }
 
   async codeTakenInStore(storeId: string, code: string, exceptId?: string) {

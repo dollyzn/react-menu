@@ -241,7 +241,7 @@ function Chip({ icon, children }: { icon: keyof typeof ICONS; children: string }
 }
 
 function Tag({ item }: { item: PublicMenuItem }) {
-  const promo = item.promotion?.label;
+  const promo = (item.promotion ?? item.bundles?.[0])?.label;
   const text = promo ?? (item.popularToday ? "MAIS PEDIDO" : item.isNew ? "NOVO" : null);
   if (!text) return null;
   return (
@@ -448,12 +448,12 @@ function Foot({ link, page, total }: { link: string; page: number; total: number
 /** Up to three items with a photo: today's best sellers first, then promotions and new ones. */
 function highlightsOf(categories: Category[]) {
   const items = categories.flatMap((category) => category.items).filter((item) => item.photoUrl);
-  const score = (item: PublicMenuItem) => (item.popularToday ? 4 : 0) + (item.promotion ? 2 : 0) + (item.isNew ? 1 : 0);
+  const score = (item: PublicMenuItem) => (item.popularToday ? 4 : 0) + (item.promotion || item.bundles?.length ? 2 : 0) + (item.isNew ? 1 : 0);
   return [...items].sort((a, b) => score(b) - score(a)).slice(0, 3);
 }
 
 function Highlight({ item, photo, width }: { item: PublicMenuItem; photo: string | null; width: number }) {
-  const badge = item.promotion?.label ?? (item.popularToday ? "MAIS PEDIDO" : item.isNew ? "NOVO" : null);
+  const badge = (item.promotion ?? item.bundles?.[0])?.label ?? (item.popularToday ? "MAIS PEDIDO" : item.isNew ? "NOVO" : null);
   const promo = item.listPrice !== null;
   return (
     <div style={{ display: "flex", position: "relative", width, height: HIGHLIGHT_PHOTO, borderRadius: 36, overflow: "hidden", background: SOFT }}>

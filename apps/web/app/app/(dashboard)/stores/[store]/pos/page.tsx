@@ -30,7 +30,7 @@ import { usePosTicket } from "./components/use-pos-ticket";
 import { usePosSend } from "./components/use-pos-send";
 import type { TicketDiscounts } from "./components/ticket";
 import { DiscountDialog, type DiscountChoice } from "@/components/app/discounts/discount-dialog";
-import { lineDiscount, linesInput, lineTotal } from "@/components/app/pos/ticket-lines";
+import { lineDiscount, lineGross, linesInput } from "@/components/app/pos/ticket-lines";
 import { AdjustmentDialog } from "@/components/app/discounts/adjustment-dialog";
 import { useStoreRole } from "@/hooks/use-store-role";
 import { formatPercent } from "@/lib/card-fee";
@@ -78,6 +78,7 @@ export default function PosPage() {
     setPicking({ item, line, session: ++sessions.current });
   const {
     lines,
+    pricedLines,
     setLines,
     customerName,
     setCustomerName,
@@ -98,6 +99,7 @@ export default function PosPage() {
     setSurcharge,
     setLineDiscount,
     lineDiscounts,
+    couponBase,
     count,
     addToTicket,
     saveLine,
@@ -191,7 +193,7 @@ export default function PosPage() {
   const [surcharging, setSurcharging] = useState(false);
   const [discountingLine, setDiscountingLine] = useState<string | null>(null);
   const lineShown = useLastValue(
-    discountingLine ? (lines.find((line) => line.key === discountingLine) ?? null) : null,
+    discountingLine ? (pricedLines.find((line) => line.key === discountingLine) ?? null) : null,
     () => discountingLine !== null
   );
   const lineAllowance = (line: TicketLine | null) => {
@@ -309,7 +311,7 @@ export default function PosPage() {
 
   // The drawer keeps showing the ticket while it slides down after "Limpar"
   // or "Enviar" (both empty it at once).
-  const drawerLines = useLastValue(lines, () => ticketOpen);
+  const drawerLines = useLastValue(pricedLines, () => ticketOpen);
   const drawerCustomerName = useLastValue(customerName, () => ticketOpen);
   const drawerCustomerPhone = useLastValue(customerPhone, () => ticketOpen);
   const drawerTotal = useLastValue(ticketCost, () => ticketOpen);
@@ -320,7 +322,7 @@ export default function PosPage() {
 
   const ticketProps = {
     storeId,
-    lines,
+    lines: pricedLines,
     count,
     total: ticketCost,
     discounts: ticketDiscounts,
@@ -502,6 +504,7 @@ export default function PosPage() {
         allowCoupon
         limitPercent={limitPercent}
         given={lineDiscounts}
+        couponBase={couponBase}
         surcharge={totals.surcharge}
         onApply={applyDiscount}
       />
@@ -528,9 +531,9 @@ export default function PosPage() {
         kind="discount"
         title={lineShown ? `Desconto em ${lineShown.name}` : "Desconto no item"}
         description="Só nesta linha da comanda. Aparece no pedido e no relatório."
-        base={lineShown ? lineTotal(lineShown) : 0}
+        base={lineShown ? lineGross(lineShown) : 0}
         baseLabel={lineShown ? `${lineShown.quantity} × ${lineShown.name}` : "Item"}
-        before={lineShown ? lineTotal(lineShown) : 0}
+        before={lineShown ? lineGross(lineShown) : 0}
         initial={lineShown?.discount ?? null}
         allowance={lineAllowance(lineShown)}
         limitPercent={limitPercent}

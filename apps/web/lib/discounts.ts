@@ -15,6 +15,25 @@ import { formatPercent } from "@/lib/card-fee";
 
 const cents = (value: number) => Math.round(value * 100);
 
+/**
+ * What a coupon counts on: the lines of the items or categories it covers
+ * (after their promotions and discounts), or `subtotal` when it covers the
+ * whole order.
+ */
+export function couponEligible(
+  coupon: Pick<CouponTerms, "itemIds" | "categoryIds">,
+  lines: { itemId: string; categoryId: number | undefined; total: number }[],
+  subtotal: number
+) {
+  if (coupon.itemIds.length === 0 && coupon.categoryIds.length === 0) return subtotal;
+  const covered = lines.filter(
+    (line) =>
+      coupon.itemIds.includes(line.itemId) ||
+      (line.categoryId !== undefined && coupon.categoryIds.includes(line.categoryId))
+  );
+  return Math.round(covered.reduce((sum, line) => sum + line.total, 0) * 100) / 100;
+}
+
 /** What a coupon takes off `subtotal`: percent capped by `maxDiscount`, never more than the subtotal. */
 export function couponDiscount(coupon: Pick<CouponTerms, "discountType" | "value" | "maxDiscount">, subtotal: number) {
   let off = coupon.discountType === "percent" ? Math.round((cents(subtotal) * coupon.value) / 100) : cents(coupon.value);
@@ -58,13 +77,24 @@ export function discountValueLabel(type: DiscountType, value: number) {
   return type === "percent" ? formatPercent(value) : formatCurrencyBRL(value);
 }
 
-/** A coupon in one line: "20% (até R$ 15,00) · pedidos a partir de R$ 40,00". */
-export function couponSummary(coupon: Pick<CouponTerms, "discountType" | "value" | "maxDiscount" | "minSubtotal">) {
+/** A coupon in one line: "20% de desconto (até R$ 15,00) em alguns itens · pedidos a partir de R$ 40,00". */
+export function couponSummary(
+  coupon: Pick<CouponTerms, "discountType" | "value" | "maxDiscount" | "minSubtotal"> & {
+    itemIds?: string[];
+    categoryIds?: number[];
+    items?: unknown[];
+    categories?: unknown[];
+  }
+) {
+  const scoped = Boolean(
+    coupon.itemIds?.length || coupon.categoryIds?.length || coupon.items?.length || coupon.categories?.length
+  );
   const parts = [
     `${discountValueLabel(coupon.discountType, coupon.value)} de desconto` +
       (coupon.maxDiscount !== null && coupon.discountType === "percent"
         ? ` (até ${formatCurrencyBRL(coupon.maxDiscount)})`
-        : ""),
+        : "") +
+      (scoped ? " em alguns itens" : ""),
   ];
   if (coupon.minSubtotal) parts.push(`pedidos a partir de ${formatCurrencyBRL(coupon.minSubtotal)}`);
   return parts.join(" · ");

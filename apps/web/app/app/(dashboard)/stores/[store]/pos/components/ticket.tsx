@@ -263,9 +263,14 @@ export function Ticket({
                   {line.notes && <span className="block text-xs text-warning italic">“{line.notes}”</span>}
                   <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
                     {line.quantity} × {formatCurrencyBRL(unitTotal(line))} ={" "}
-                    {lineDiscount(line) > 0 && <s className="mr-1">{formatCurrencyBRL(lineTotal(line))}</s>}
+                    {lineNet(line) < lineTotal(line) && <s className="mr-1">{formatCurrencyBRL(lineTotal(line))}</s>}
                     <span className="font-semibold text-foreground">{formatCurrencyBRL(lineNet(line))}</span>
                   </span>
+                  {line.bundle && line.bundle.off > 0 && (
+                    <span className="block text-xs text-destructive tabular-nums">
+                      {line.bundle.name} −{formatCurrencyBRL(line.bundle.off)}
+                    </span>
+                  )}
                   {lineDiscount(line) > 0 && (
                     <span className="block text-xs text-success tabular-nums">
                       Desconto −{formatCurrencyBRL(lineDiscount(line))}

@@ -2,6 +2,7 @@ import type { DateTime } from 'luxon'
 import { BaseModel, column, manyToMany } from '@adonisjs/lucid/orm'
 import type { ManyToMany } from '@adonisjs/lucid/types/relations'
 import type DiscountType from '#enums/discount_type'
+import type PromotionKind from '#enums/promotion_kind'
 import { decimal } from '#helpers/columns'
 import Category from '#models/category'
 import Item from '#models/item'
@@ -20,7 +21,8 @@ export const businessDate = {
 
 /**
  * A price off some items or categories that the menu applies by itself
- * (ADR 0029): on some days, hours and dates; the best one per item wins.
+ * (ADR 0029), or "Leve N, pague M" on them: on some days, hours and dates;
+ * promotions never add up on the same unit.
  */
 export default class Promotion extends BaseModel {
   @column({ isPrimary: true })
@@ -32,12 +34,23 @@ export default class Promotion extends BaseModel {
   @column()
   declare name: string
 
+  /** A price off each unit, or "Leve N, pague M" (`bundle`). */
+  @column()
+  declare kind: PromotionKind
+
   @column()
   declare discountType: DiscountType
 
   /** Percent (20 = 20%) or R$ off each unit. */
   @column(decimal)
   declare value: number
+
+  /** Bundles: leve `buyQuantity`, pague `payQuantity` (null on price promotions). */
+  @column()
+  declare buyQuantity: number | null
+
+  @column()
+  declare payQuantity: number | null
 
   /** 0 = Sunday … 6 = Saturday; null: every day. */
   @column({ prepare: (value: number[] | null) => (value ? JSON.stringify(value) : null) })
@@ -87,8 +100,11 @@ export default class Promotion extends BaseModel {
     return {
       id: this.id,
       name: this.name,
+      kind: this.kind,
       discountType: this.discountType,
       value: this.value,
+      buyQuantity: this.buyQuantity,
+      payQuantity: this.payQuantity,
       weekdays: this.weekdays,
       startTime: this.startTime,
       endTime: this.endTime,

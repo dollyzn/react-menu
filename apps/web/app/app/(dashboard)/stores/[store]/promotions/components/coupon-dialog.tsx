@@ -14,6 +14,9 @@ import {
 } from "@/components/ui/dialog";
 import { errorCode, getErrorMessage } from "@/utils/get-error-message";
 import { useCreateCouponMutation, useUpdateCouponMutation } from "@/redux/features/discount/discountApi";
+import { storeListPrefetchArg } from "@/redux/api/listQueryParams";
+import { useGetCategoriesByStoreIdQuery } from "@/redux/features/category/categoryApi";
+import { useGetItemsByStoreIdQuery } from "@/redux/features/item/itemApi";
 import { CouponFields, couponInput, couponValues, useCouponForm, type CouponFormValues } from "./coupon-form";
 
 /** "Novo cupom" and "Editar cupom" (`coupon`). A code already taken comes back on its field. */
@@ -29,6 +32,8 @@ export function CouponDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { data: itemsRes } = useGetItemsByStoreIdQuery(storeListPrefetchArg(storeId), { skip: !open });
+  const { data: categoriesRes } = useGetCategoriesByStoreIdQuery(storeListPrefetchArg(storeId), { skip: !open });
   const [create, creating] = useCreateCouponMutation();
   const [update, updating] = useUpdateCouponMutation();
   const busy = creating.isLoading || updating.isLoading;
@@ -63,7 +68,12 @@ export function CouponDialog({
             </DialogDescription>
           </DialogHeader>
           <DialogBody>
-            <CouponFields form={form} disabled={busy} />
+            <CouponFields
+              form={form}
+              items={itemsRes?.data ?? []}
+              categories={categoriesRes?.data ?? []}
+              disabled={busy}
+            />
           </DialogBody>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={() => close(false)}>

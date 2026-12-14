@@ -53,6 +53,11 @@ export function MenuView({ menu }: { menu: PublicMenu }) {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [router]);
+  /** The bag works out "Leve N, pague M" with the menu's items. */
+  const itemsById = useMemo(
+    () => new Map(menu.categories.flatMap((category) => category.items.map((item) => [item.id, item]))),
+    [menu]
+  );
   const stock = useMemo(
     () =>
       Object.fromEntries(
@@ -202,7 +207,7 @@ export function MenuView({ menu }: { menu: PublicMenu }) {
         storeOpen={menu.store.isOpen}
         onClose={() => setSelected(null)}
       />
-      <Cart store={menu.store} stock={stock} />
+      <Cart store={menu.store} stock={stock} items={itemsById} />
     </div>
   );
 }

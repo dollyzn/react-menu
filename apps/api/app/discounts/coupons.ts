@@ -25,6 +25,9 @@ export type CouponRule = {
   perCustomerLimit: number | null
   firstOrderOnly: boolean
   pausedAt: DateTime | null
+  /** Only these items and categories (both empty: the whole order). */
+  itemIds: string[]
+  categoryIds: number[]
 }
 
 /** What the coupon's checks need to know about this order. */
@@ -32,6 +35,8 @@ export type CouponUse = {
   now: DateTime
   /** The order's items, promotions applied. */
   subtotal: number
+  /** What the coupon counts on: the lines it covers (the subtotal when it covers all). */
+  eligible: number
   /** Orders not cancelled that used it, in the whole store. */
   uses: number
   /** The customer's phone (normalized), when the order has one. */
@@ -40,6 +45,28 @@ export type CouponUse = {
   customerUses: number
   /** With a phone: orders not cancelled of that phone at the store, any coupon. */
   customerOrders: number
+}
+
+/** Covers only some items or categories (the discount counts their lines). */
+export const isScoped = (coupon: Pick<CouponRule, 'itemIds' | 'categoryIds'>) =>
+  coupon.itemIds.length > 0 || coupon.categoryIds.length > 0
+
+/**
+ * What the coupon counts on: the lines of the items or categories it
+ * covers, after their promotions and discounts; the whole subtotal when it
+ * covers the whole order.
+ */
+export function eligibleSubtotal(
+  coupon: Pick<CouponRule, 'itemIds' | 'categoryIds'>,
+  lines: { item: { id: string; categoryId: number }; total: number }[]
+) {
+  const covered = isScoped(coupon)
+    ? lines.filter(
+        (line) =>
+          coupon.itemIds.includes(line.item.id) || coupon.categoryIds.includes(line.item.categoryId)
+      )
+    : lines
+  return money(covered.reduce((sum, line) => sum + line.total, 0))
 }
 
 /** Codes are kept and compared in capitals, without spaces around. */
@@ -70,6 +97,13 @@ export function assertCouponUsable(coupon: CouponRule, use: CouponUse) {
   if (coupon.usageLimit !== null && use.uses >= coupon.usageLimit) {
     throw refuse('Este cupom já foi usado o máximo de vezes.', 'E_COUPON_EXHAUSTED')
   }
+  if (isScoped(coupon) && use.eligible <= 0) {
+    throw refuse(
+      'Este cupom vale só para alguns itens, e nenhum deles está no pedido.',
+      'E_COUPON_NOT_ELIGIBLE'
+    )
+  }
+  // The minimum counts the whole order, not only the items the coupon covers.
   if (coupon.minSubtotal !== null && use.subtotal < coupon.minSubtotal) {
     throw refuse(
       `Este cupom vale para pedidos a partir de ${brl(coupon.minSubtotal)}.`,
@@ -93,7 +127,11 @@ export function assertCouponUsable(coupon: CouponRule, use: CouponUse) {
   }
 }
 
-/** What the coupon takes off a subtotal: a percent up to its maximum, or a fixed amount, never more than the subtotal. */
+/**
+ * What the coupon takes off `subtotal` (what it counts on: the lines it
+ * covers, or the order): a percent up to its maximum, or a fixed amount,
+ * never more than that.
+ */
 export function couponDiscount(
   coupon: Pick<CouponRule, 'discountType' | 'value' | 'maxDiscount'>,
   subtotal: number

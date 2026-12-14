@@ -1,5 +1,6 @@
 import { inject } from '@adonisjs/core'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
+import db from '@adonisjs/lucid/services/db'
 import type { Infer } from '@vinejs/vine/types'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
@@ -8,13 +9,16 @@ import {
   assertCouponRule,
   assertCouponUsable,
   couponDiscount,
+  eligibleSubtotal,
   needsPhone,
   normalizeCode,
 } from '#discounts/coupons'
 import { discountStatus } from '#discounts/promotions'
 import Coupon from '#models/coupon'
 import type User from '#models/user'
+import CategoryRepository from '#repositories/category_repository'
 import CouponRepository from '#repositories/coupon_repository'
+import ItemRepository from '#repositories/item_repository'
 import type { DiscountListOptions } from '#types/discount_query'
 import type { couponValidator } from '#validators/discount'
 
@@ -40,7 +44,11 @@ async function codeTakenOnRace<T>(write: Promise<T>) {
  */
 @inject()
 export default class CouponService {
-  constructor(private repo: CouponRepository) {}
+  constructor(
+    private repo: CouponRepository,
+    private items: ItemRepository,
+    private categories: CategoryRepository
+  ) {}
 
   async list(storeId: string, options: DiscountListOptions, facets: boolean) {
     const page = await this.repo.paginateInStore(storeId, options)
@@ -62,20 +70,34 @@ export default class CouponService {
   async create(storeId: string, input: CouponInput, actor: User) {
     const fields = this.fields(input)
     await this.assertFreeCode(storeId, fields.code)
-    const coupon = await codeTakenOnRace(
-      Coupon.create({ ...fields, storeId, createdById: actor.id })
+    const id = await codeTakenOnRace(
+      db.transaction(async (trx) => {
+        await this.assertTargets(storeId, input, trx)
+        const coupon = await Coupon.create(
+          { ...fields, storeId, createdById: actor.id },
+          { client: trx }
+        )
+        await this.syncTargets(coupon, input, trx)
+        return coupon.id
+      })
     )
-    return this.present(coupon, DateTime.now(), { uses: 0, discountTotal: 0 })
+    return await this.withUsage(await this.repo.findByIdInStore(storeId, id))
   }
 
   /** Orders keep the code they used; a new code only applies from now on. */
   async update(storeId: string, id: string, input: CouponInput) {
-    const coupon = await this.repo.findByIdInStore(storeId, id)
     const fields = this.fields(input)
     await this.assertFreeCode(storeId, fields.code, id)
-    coupon.merge(fields)
-    await codeTakenOnRace(coupon.save())
-    return await this.withUsage(coupon)
+    await codeTakenOnRace(
+      db.transaction(async (trx) => {
+        const coupon = await this.repo.findByIdInStore(storeId, id, trx)
+        await this.assertTargets(storeId, input, trx)
+        coupon.merge(fields)
+        await coupon.useTransaction(trx).save()
+        await this.syncTargets(coupon, input, trx)
+      })
+    )
+    return await this.withUsage(await this.repo.findByIdInStore(storeId, id))
   }
 
   async setPaused(storeId: string, id: string, paused: boolean) {
@@ -108,12 +130,19 @@ export default class CouponService {
    * `checkCustomer: false` (the public quote) leaves out the rules that
    * depend on the phone's past orders: anyone may type any phone there, and
    * the answer would tell whether that number has ordered at the store.
-   * The order itself still checks them.
+   * The order itself still checks them. A coupon for some items counts
+   * only their lines (`lines`, after their promotions and discounts).
    */
   async redeem(
     storeId: string,
     typed: string,
-    order: { subtotal: number; phone: string | null; now: DateTime; checkCustomer?: boolean },
+    order: {
+      subtotal: number
+      lines: { item: { id: string; categoryId: number }; total: number }[]
+      phone: string | null
+      now: DateTime
+      checkCustomer?: boolean
+    },
     trx?: TransactionClientContract
   ) {
     const coupon = await this.repo.findByCodeInStore(storeId, normalizeCode(typed), trx)
@@ -123,14 +152,17 @@ export default class CouponService {
         ? await this.repo.customerUsageInStore(storeId, coupon.id, order.phone, trx)
         : { customerOrders: 0, customerUses: 0 }
     const usage = coupon.usageLimit === null ? null : await this.repo.usageOf(coupon.id, trx)
-    assertCouponUsable(coupon, {
+    const rule = coupon.toRule()
+    const eligible = eligibleSubtotal(rule, order.lines)
+    assertCouponUsable(rule, {
       now: order.now,
       subtotal: order.subtotal,
+      eligible,
       uses: usage?.uses ?? 0,
       phone: order.phone,
       ...customer,
     })
-    return { coupon, discount: couponDiscount(coupon, order.subtotal) }
+    return { coupon, discount: couponDiscount(rule, eligible) }
   }
 
   private fields(input: CouponInput) {
@@ -149,6 +181,28 @@ export default class CouponService {
     }
     assertCouponRule(fields)
     return fields
+  }
+
+  /** Items and categories of another store (or gone) are a 422, never linked. */
+  private async assertTargets(storeId: string, input: CouponInput, trx: TransactionClientContract) {
+    const itemIds = input.itemIds ?? []
+    const categoryIds = input.categoryIds ?? []
+    const [items, categories] = [
+      await this.items.findManyInStore(storeId, itemIds, trx),
+      await this.categories.findManyInStore(storeId, categoryIds, trx),
+    ]
+    if (items.length !== itemIds.length || categories.length !== categoryIds.length) {
+      throw new AppException(
+        'Alguns itens ou categorias não são desta loja.',
+        422,
+        'E_INVALID_COUPON_TARGET'
+      )
+    }
+  }
+
+  private async syncTargets(coupon: Coupon, input: CouponInput, trx: TransactionClientContract) {
+    await coupon.related('items').sync(input.itemIds ?? [], true, trx)
+    await coupon.related('categories').sync(input.categoryIds ?? [], true, trx)
   }
 
   private async assertFreeCode(storeId: string, code: string, exceptId?: string) {
@@ -175,6 +229,9 @@ export default class CouponService {
       usageLimit: coupon.usageLimit,
       perCustomerLimit: coupon.perCustomerLimit,
       firstOrderOnly: coupon.firstOrderOnly,
+      /** Only these (both empty: the whole order). */
+      items: coupon.items.map((item) => ({ id: item.id, name: item.name })),
+      categories: coupon.categories.map((category) => ({ id: category.id, name: category.name })),
       paused: Boolean(coupon.pausedAt),
       status: discountStatus(coupon, now),
       /** Orders not cancelled that used it. */

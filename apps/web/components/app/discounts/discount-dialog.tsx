@@ -50,6 +50,7 @@ export function DiscountDialog({
   fixedCoupon = null,
   given = 0,
   surcharge = 0,
+  couponBase,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -70,6 +71,8 @@ export function DiscountDialog({
   given?: number;
   /** The order's surcharge ("Adicional"), on top of the total. */
   surcharge?: number;
+  /** What the applied coupon counts on (a coupon for some items: their lines); default the subtotal. */
+  couponBase?: number;
 }) {
   const { adjustment, setAdjustment, hasValue, tooMuch, input } = useAdjustment(open, initial.discount);
   const { type, value } = adjustment;
@@ -89,7 +92,11 @@ export function DiscountDialog({
 
   // The preview uses the coupon on screen only while its code is the one applied.
   const previewCoupon = coupon && normalizeCouponCode(code) === coupon.code ? coupon : null;
-  const couponOff = fixedCoupon ? fixedCoupon.off : previewCoupon ? couponDiscount(previewCoupon, subtotal) : 0;
+  const couponOff = fixedCoupon
+    ? fixedCoupon.off
+    : previewCoupon
+      ? couponDiscount(previewCoupon, couponBase ?? subtotal)
+      : 0;
   const couponLabel = fixedCoupon?.code ?? previewCoupon?.code;
   const manualOff = hasValue ? manualDiscountAmount({ type, value }, subtotal - couponOff) : 0;
   const totals = orderTotals(subtotal, couponOff, manualOff, surcharge);

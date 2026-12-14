@@ -69,8 +69,8 @@ Card fees, receipts, `amountDue` and every report follow `total` as before.
   before and during the promotion, or the coupon as customers will see it.
   He never gives a discount by hand: that stays with the person at the
   counter, under the store's limit.
-- Not done: stacking promotions, buy-X-get-Y, coupons limited to some
-  items. Each would need its own rule in `#discounts/*`.
+- Not done: stacking promotions. Buy-X-get-Y and coupons limited to some
+  items came later (addendum below).
 
 ## Addendum (2026-12): surcharges and discounts per line
 
@@ -88,3 +88,27 @@ Card fees, receipts, `amountDue` and every report follow `total` as before.
   lines after their discounts). It coexists with the order's discount: for
   attendants both together stay within the store's limit, counted over
   the order before them. Reports count it with the discounts by hand.
+
+## Addendum (2026-12): "Leve N, pague M" and coupons for some items
+
+- **"Leve N, pague M"** is a promotion kind (`promotions.kind` `bundle`,
+  `buy_quantity`/`pay_quantity`, 2 ≤ N ≤ 20, 1 ≤ M < N), on items or
+  categories with the same days and hours as a price promotion. Of every N
+  units it covers in the order, the N − M cheapest by list price go free;
+  add-ons are still paid. The pure `applyBundles` (`#discounts/promotions`)
+  takes the bundle that gives the most, claims its lines and repeats, so a
+  line is never in two bundles; a bundle only wins over a price promotion
+  when it gives more (no stacking). A claimed line is sold at its list
+  price and keeps what went free in `order_items.promotion_discount`
+  (snapshotted with the promotion's name); its `total` is net, so the
+  subtotal and the coupon see it already. Items added to an order count
+  only among themselves. Reports add it to the promotions' savings. The
+  public menu lists the bundles covering each item (`bundles`), and the
+  web mirrors the rule (`lib/bundles.ts`) for the bag and the POS ticket,
+  which the API's quote and `amount` check confirm.
+- **Coupons for some items**: a coupon may name items and categories
+  (`coupon_items`, `coupon_categories`; another store's id is 422
+  `E_INVALID_COUPON_TARGET`). Its discount is taken from the eligible
+  lines only (`eligibleSubtotal`, after their promotions); the minimum
+  still counts the whole order. With no eligible line it is refused with
+  422 `E_COUPON_NOT_ELIGIBLE`.

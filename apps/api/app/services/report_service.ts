@@ -251,7 +251,7 @@ export default class ReportService {
         .select(db.raw('coalesce(sum(order_items.discount), 0) as discount')),
       promoLines().select(
         db.raw(
-          'coalesce(sum((order_items.list_unit_price - order_items.unit_price) * order_items.quantity), 0) as savings'
+          'coalesce(sum((order_items.list_unit_price - order_items.unit_price) * order_items.quantity + order_items.promotion_discount), 0) as savings'
         )
       ),
       sales
@@ -269,7 +269,7 @@ export default class ReportService {
         .sum('order_items.quantity as units')
         .select(
           db.raw(
-            'sum((order_items.list_unit_price - order_items.unit_price) * order_items.quantity) as discount'
+            'sum((order_items.list_unit_price - order_items.unit_price) * order_items.quantity + order_items.promotion_discount) as discount'
           )
         )
         .groupBy('order_items.promotion_name')

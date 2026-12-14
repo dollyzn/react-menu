@@ -1,20 +1,28 @@
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import DiscountType from '#enums/discount_type'
+import PromotionKind from '#enums/promotion_kind'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 
 /**
  * Promotions (ADR 0029): a price off some items or categories that the
- * menu applies by itself, on some days and hours. Pure: the service loads
- * the store's promotions, these say which one runs and what an item costs.
- * Unit-tested in `tests/unit/discount_rules.spec.ts`.
+ * menu applies by itself, on some days and hours, or "Leve N, pague M"
+ * (`bundle`: of every N units in the order, N − M go free). Pure: the
+ * service loads the store's promotions, these say which one runs and what
+ * an item or an order's lines cost. Unit-tested in
+ * `tests/unit/discount_rules.spec.ts`.
  */
 
 export type PromotionRule = {
   id: string
   name: string
+  kind: PromotionKind
+  /** Price promotions: percent or R$ off each unit. */
   discountType: DiscountType
   value: number
+  /** Bundles: leve `buyQuantity`, pague `payQuantity`. */
+  buyQuantity: number | null
+  payQuantity: number | null
   /** 0 = Sunday … 6 = Saturday, like opening hours; null: every day. */
   weekdays: number[] | null
   /** "HH:mm", end excluded (before the start: past midnight); both null: all day. */
@@ -106,7 +114,7 @@ export function bestPromotion(
 ): PromotedPrice | null {
   let best: PromotedPrice | null = null
   for (const promotion of running) {
-    if (!coversItem(promotion, item)) continue
+    if (promotion.kind !== PromotionKind.PRICE || !coversItem(promotion, item)) continue
     const price = promotedPrice(item.price, promotion)
     if (price >= item.price) continue
     if (!best || price < best.price) {
@@ -159,17 +167,29 @@ export function promotionEndsAt(
   return DateTime.min(...candidates)!
 }
 
-/** "-20%" or "-R$ 2,00": the badge on the menu. */
-export function promotionLabel(rule: Pick<PromotionRule, 'discountType' | 'value'>) {
+/** "-20%", "-R$ 2,00" or "Leve 3, pague 2": the badge on the menu. */
+export function promotionLabel(
+  rule: Pick<PromotionRule, 'discountType' | 'value'> &
+    Partial<Pick<PromotionRule, 'kind' | 'buyQuantity' | 'payQuantity'>>
+) {
+  if (rule.kind === PromotionKind.BUNDLE) {
+    return `Leve ${rule.buyQuantity}, pague ${rule.payQuantity}`
+  }
   return rule.discountType === DiscountType.PERCENT
     ? `-${String(rule.value).replace('.', ',')}%`
     : `-${rule.value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`
 }
 
+/** The most units a "Leve N" counts (N). */
+export const BUNDLE_MAX = 20
+
 /** A promotion as the managers set it: a value that makes sense, hours and dates in order. */
 export function assertPromotionRule(rule: {
+  kind?: PromotionKind
   discountType: DiscountType
   value: number
+  buyQuantity?: number | null
+  payQuantity?: number | null
   startTime: string | null
   endTime: string | null
   startsOn: string | null
@@ -178,7 +198,26 @@ export function assertPromotionRule(rule: {
   itemIds: string[]
   categoryIds: number[]
 }) {
-  assertDiscountValue(rule)
+  if (rule.kind === PromotionKind.BUNDLE) {
+    const buy = rule.buyQuantity ?? 0
+    const pay = rule.payQuantity ?? 0
+    if (!Number.isInteger(buy) || !Number.isInteger(pay) || pay < 1 || buy > BUNDLE_MAX) {
+      throw new AppException(
+        `Informe quantos o cliente leva (até ${BUNDLE_MAX}) e quantos paga (pelo menos 1).`,
+        422,
+        'E_INVALID_PROMOTION'
+      )
+    }
+    if (pay >= buy) {
+      throw new AppException(
+        'O cliente precisa pagar menos unidades do que leva.',
+        422,
+        'E_INVALID_PROMOTION'
+      )
+    }
+  } else {
+    assertDiscountValue(rule)
+  }
   if (Boolean(rule.startTime) !== Boolean(rule.endTime)) {
     throw new AppException('Informe o início e o fim do horário.', 422, 'E_INVALID_PROMOTION')
   }
@@ -248,4 +287,86 @@ export function discountStatus(
   if (rule.endsOn && today > rule.endsOn) return 'ended' as const
   if (rule.startsOn && today < rule.startsOn) return 'scheduled' as const
   return 'active' as const
+}
+
+/** A line as `applyBundles` reads it: the item, its price as sold and the quantity. */
+export type BundleLine = {
+  item: { id: string; categoryId: number; price: number }
+  /** One unit as sold (a price promotion may have lowered it). */
+  unitPrice: number
+  quantity: number
+}
+
+/** What "Leve N, pague M" did to a line: the promotion and what it took off. */
+export type BundleResult = { promotion: { id: string; name: string }; discount: number } | null
+
+const toCents = (value: number) => Math.round(value * 100)
+
+/** What one bundle takes off the lines it covers: the cheapest units of every N go free. */
+function bundleOff(rule: PromotionRule, lines: BundleLine[], indexes: number[]) {
+  const units = indexes.flatMap((index) =>
+    Array.from({ length: lines[index].quantity }, () => ({
+      index,
+      price: toCents(lines[index].item.price),
+    }))
+  )
+  const groups = Math.floor(units.length / rule.buyQuantity!)
+  const free = groups * (rule.buyQuantity! - rule.payQuantity!)
+  // The cheapest first; on a tie, the later line (stable, the same answer each time).
+  const sorted = [...units].sort((a, b) => a.price - b.price || b.index - a.index)
+  const off = new Map<number, number>()
+  for (const unit of sorted.slice(0, free))
+    off.set(unit.index, (off.get(unit.index) ?? 0) + unit.price)
+  return off
+}
+
+/**
+ * "Leve N, pague M" on an order's lines (ADR 0029): each running bundle
+ * counts the units of the items it covers, in any line, and of every N the
+ * N − M cheapest go free (the item's list price; add-ons are still paid).
+ * Promotions don't add up: a bundle takes its lines only when it gives
+ * more than the price promotions on them, and the lines it takes are sold
+ * at the list price; bundles are tried from the one that gives the most,
+ * and a line belongs to one. `results[i]` for `lines[i]` (null: none).
+ */
+export function applyBundles(lines: BundleLine[], running: PromotionRule[]): BundleResult[] {
+  const results: BundleResult[] = lines.map(() => null)
+  const bundles = running.filter((rule) => rule.kind === PromotionKind.BUNDLE)
+  const taken = new Set<number>()
+  while (true) {
+    let best: {
+      rule: PromotionRule
+      indexes: number[]
+      off: Map<number, number>
+      gain: number
+    } | null = null
+    for (const rule of bundles) {
+      const indexes = lines
+        .map((line, index) => (!taken.has(index) && coversItem(rule, line.item) ? index : -1))
+        .filter((index) => index >= 0)
+      if (indexes.length === 0) continue
+      const off = bundleOff(rule, lines, indexes)
+      const total = [...off.values()].reduce((sum, value) => sum + value, 0)
+      // What the price promotions already took off those lines: the bundle replaces them.
+      const replaced = indexes.reduce(
+        (sum, index) =>
+          sum +
+          (toCents(lines[index].item.price) - toCents(lines[index].unitPrice)) *
+            lines[index].quantity,
+        0
+      )
+      const gain = total - replaced
+      if (total > 0 && gain > 0 && (!best || gain > best.gain)) {
+        best = { rule, indexes, off, gain }
+      }
+    }
+    if (!best) return results
+    for (const index of best.indexes) {
+      taken.add(index)
+      results[index] = {
+        promotion: { id: best.rule.id, name: best.rule.name },
+        discount: (best.off.get(index) ?? 0) / 100,
+      }
+    }
+  }
 }

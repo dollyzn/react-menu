@@ -23,7 +23,14 @@ export function promoEndsLabel(endsAt: string | null, now = new Date()) {
   return end.getTime() - now.getTime() < 24 * 60 * 60 * 1000 ? `até ${time}` : `até ${SHORT_DATE.format(end)}`;
 }
 
-/** The promotion's chip: "-20% · até 14:00". */
+/**
+ * The promotion an item shows: its price promotion, else the first "Leve N,
+ * pague M" on it (worked out on the whole bag). Null: none.
+ */
+export const itemPromotion = (item: Pick<PublicMenuItem, "promotion" | "bundles">) =>
+  item.promotion ?? item.bundles?.[0] ?? null;
+
+/** The promotion's chip: "-20% · até 14:00", "Leve 3, pague 2". */
 export function PromoBadge({
   promotion,
   className,

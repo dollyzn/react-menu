@@ -19,8 +19,6 @@ picked from Product below, one PR at a time.
 
 ## Product
 
-- **Discounts, next steps (ADR 0029)**: buy-X-get-Y ("Leve N, pague M")
-  and coupons limited to some items or categories.
 - **Reviews**: the 5-star rating on the menu and store page is an
   intentional placeholder for a future review system (not backed by data).
 - **WhatsApp order notices, asked first (ADR 0025)**: instead of sending
