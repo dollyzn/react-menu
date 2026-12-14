@@ -54,10 +54,7 @@ export default class SyncWhatsAppTemplates extends AppJob<Payload> {
       logger.warn({ err: error, storeId: account.storeId }, 'could not read the WhatsApp templates')
     }
 
-    const waiting = Object.values(account.templates ?? {}).some(
-      (template) => template.status === 'PENDING' || template.status === 'IN_APPEAL'
-    )
-    if ((waiting || !account.templatesCheckedAt) && round + 1 < ROUNDS) {
+    if (account.templatesWaiting && round + 1 < ROUNDS) {
       await SyncWhatsAppTemplates.scheduleFor(account, round + 1)
     }
   }

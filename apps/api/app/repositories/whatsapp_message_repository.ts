@@ -59,7 +59,12 @@ export default class WhatsAppMessageRepository {
     return { message: await WhatsAppMessage.findBy('dedupKey', input.dedupKey), created: false }
   }
 
-  /** A job's message (its payload keeps the id only). */
+  /**
+   * By id alone only where the id can't come from another store: a job's
+   * payload, or a row this store's request already read (`advanceStatus`
+   * after `findByWamidInStore`, `requeueIfNotSent` after the conversation's
+   * `...InStore` lookup).
+   */
   async find(id: string) {
     return await WhatsAppMessage.find(id)
   }

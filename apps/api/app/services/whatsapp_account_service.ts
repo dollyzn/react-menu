@@ -1,7 +1,8 @@
-import { randomInt } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
 import db from '@adonisjs/lucid/services/db'
+import redis from '@adonisjs/redis/services/main'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
@@ -141,6 +142,28 @@ export default class WhatsAppAccountService {
       ? { wabaId: input.wabaId!, phoneNumberId: input.phoneNumberId! }
       : await this.discover(token, input.wabaId)
 
+    // One connect per number at a time: two would each register it with
+    // their own PIN, and the one saved might not be the number's.
+    const release = await claimNumber(phoneNumberId)
+    try {
+      return await this.connectNumber(store, input, actor, {
+        token,
+        wabaId,
+        phoneNumberId,
+        fromWindow,
+      })
+    } finally {
+      await release()
+    }
+  }
+
+  private async connectNumber(
+    store: Store,
+    input: ConnectInput,
+    actor: User | undefined,
+    found: { token: string; wabaId: string; phoneNumberId: string; fromWindow: boolean }
+  ) {
+    const { token, wabaId, phoneNumberId, fromWindow } = found
     if (await this.repo.numberTakenElsewhere(phoneNumberId, store.id)) throw numberInUse()
 
     let info
@@ -317,7 +340,7 @@ export default class WhatsAppAccountService {
     try {
       existing = await this.client.listTemplates(account.accessToken, account.wabaId)
     } catch (error) {
-      await this.noteFailure(account, error)
+      await this.noteFailure(account, error, subscribedAt)
       throw error
     }
 
@@ -367,10 +390,11 @@ export default class WhatsAppAccountService {
     }
 
     const checkedAt = DateTime.now()
-    if (await this.repo.saveTemplatesIfSame(account, subscribedAt, templates, checkedAt)) {
-      account.templates = templates
-      account.templatesCheckedAt = checkedAt
-    }
+    const saved = await this.repo.updateIfSameConnection(account.id, subscribedAt, {
+      templates: JSON.stringify(templates),
+      templatesCheckedAt: checkedAt.toJSDate(),
+    })
+    if (saved) setSaved(account, { templates, templatesCheckedAt: checkedAt })
     return account
   }
 
@@ -390,6 +414,12 @@ export default class WhatsAppAccountService {
     }
     account.webhookSubscribedAt = DateTime.now()
     await account.save()
+    // The review polling follows the subscription (its generation): the old
+    // chain stops, so templates still under review get a new one.
+    if (account.templatesWaiting) {
+      const { default: SyncWhatsAppTemplates } = await import('#jobs/sync_whatsapp_templates')
+      await SyncWhatsAppTemplates.scheduleFor(account, 0)
+    }
   }
 
   /** "Atualizar" in the panel: the number's name, the templates and the override again. */
@@ -482,16 +512,38 @@ export default class WhatsAppAccountService {
   }
 
   /** A refusal that says something about the connection itself. */
-  async noteFailure(account: WhatsAppAccount, error: unknown) {
+  /**
+   * A broken token or a payment refusal, recorded on the account. With
+   * `subscribedAt` (a read that may predate a reconnect), only while the
+   * account is still that connection: the old token failing never marks
+   * the new one broken.
+   */
+  async noteFailure(account: WhatsAppAccount, error: unknown, subscribedAt?: DateTime | null) {
     if (!(error instanceof WhatsAppApiError)) return
+    let fields: Partial<Pick<WhatsAppAccount, 'brokenAt' | 'lastError' | 'paymentIssueAt'>>
     if (error.tokenInvalid) {
-      account.brokenAt = DateTime.now()
-      account.lastError = error.message.slice(0, 300)
-      await account.save()
+      fields = { brokenAt: DateTime.now(), lastError: error.message.slice(0, 300) }
     } else if (error.paymentIssue && !account.paymentIssueAt) {
-      account.paymentIssueAt = DateTime.now()
-      await account.save()
+      fields = { paymentIssueAt: DateTime.now() }
+    } else {
+      return
     }
+    if (subscribedAt === undefined) {
+      account.merge(fields)
+      await account.save()
+      return
+    }
+    const saved = await this.repo.updateIfSameConnection(
+      account.id,
+      subscribedAt,
+      Object.fromEntries(
+        Object.entries(fields).map(([key, value]) => [
+          key,
+          value instanceof DateTime ? value.toJSDate() : value,
+        ])
+      )
+    )
+    if (saved) setSaved(account, fields)
   }
 
   /** What the public menu offers (`#whatsapp/present`). */
@@ -502,6 +554,40 @@ export default class WhatsAppAccountService {
   /** What the panel shows (WhatsAppConnection contract); never the token. */
   present(account: WhatsAppAccount | null) {
     return presentConnection(account, whatsappConfig())
+  }
+}
+
+/**
+ * Fields already written by a conditional update: on the model and in its
+ * `$original`, so a later `save()` ("Atualizar") doesn't write them again
+ * over a reconnect that came in between.
+ */
+function setSaved(account: WhatsAppAccount, fields: Partial<WhatsAppAccount>) {
+  account.merge(fields)
+  for (const [key, value] of Object.entries(fields)) account.$original[key] = value
+}
+
+/** Held while a number connects (Redis, 2 min at most); answers how to let it go. */
+async function claimNumber(phoneNumberId: string) {
+  const key = `whatsapp:connecting:${phoneNumberId}`
+  const owner = randomUUID()
+  const claimed = await redis.set(key, owner, 'EX', 120, 'NX')
+  if (!claimed) {
+    throw new AppException(
+      'Este número já está sendo conectado em outra tela. Aguarde e atualize a página.',
+      409,
+      'E_WHATSAPP_CONNECTING'
+    )
+  }
+  return async () => {
+    await redis
+      .eval(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
+        1,
+        key,
+        owner
+      )
+      .catch((error) => logger.warn({ err: error, key }, 'could not release the connect lock'))
   }
 }
 

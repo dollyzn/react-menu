@@ -1,6 +1,6 @@
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { DateTime } from 'luxon'
-import WhatsAppAccount, { type AppSync, type TemplateState } from '#models/whatsapp_account'
+import WhatsAppAccount, { type AppSync } from '#models/whatsapp_account'
 
 /**
  * The stores' WhatsApp numbers (`whatsapp_accounts`, one per store). Read
@@ -49,23 +49,19 @@ export default class WhatsAppAccountRepository {
   }
 
   /**
-   * The templates as the last poll read them, saved only while the account
-   * is still the connection that poll was for (`webhook_subscribed_at`): a
-   * reconnect meanwhile has its own, and the old WABA's never land on it.
+   * Fields saved only while the account is still the connection a read
+   * started on (`webhook_subscribed_at`): a reconnect meanwhile is never
+   * overwritten with the old one's templates or failures. True when saved.
    */
-  async saveTemplatesIfSame(
-    account: WhatsAppAccount,
+  async updateIfSameConnection(
+    accountId: string,
     subscribedAt: DateTime | null,
-    templates: Record<string, TemplateState>,
-    checkedAt: DateTime
+    fields: Record<string, unknown>
   ) {
-    const query = WhatsAppAccount.query().where('id', account.id)
+    const query = WhatsAppAccount.query().where('id', accountId)
     if (subscribedAt) query.where('webhookSubscribedAt', subscribedAt.toJSDate())
     else query.whereNull('webhookSubscribedAt')
-    const changed = await query.update({
-      templates: JSON.stringify(templates),
-      templatesCheckedAt: checkedAt.toJSDate(),
-    })
+    const changed = await query.update(fields)
     return Number(Array.isArray(changed) ? changed[0] : changed) > 0
   }
 

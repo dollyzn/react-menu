@@ -466,9 +466,13 @@ test.group('WhatsApp connection (store page)', (group) => {
       responses.map((response) => response.status()),
       [200, 409]
     )
+    // Refused before Meta: the number is registered once, with the PIN kept.
     const refused = responses.find((response) => response.status() === 409)!
-    refused.assertBodyContains({ code: 'E_WHATSAPP_NUMBER_IN_USE' })
-    assert.lengthOf(await WhatsAppAccount.query().where('phoneNumberId', PHONE_NUMBER_ID), 1)
+    assert.oneOf(refused.body().code, ['E_WHATSAPP_CONNECTING', 'E_WHATSAPP_NUMBER_IN_USE'])
+    assert.lengthOf(meta.graph.called('registerPhone'), 1)
+    const saved = await WhatsAppAccount.query().where('phoneNumberId', PHONE_NUMBER_ID)
+    assert.lengthOf(saved, 1)
+    assert.equal(saved[0].registerPin, meta.graph.called('registerPhone')[0].args[2])
   })
 
   test("a template read that started before a reconnect doesn't overwrite the new connection's", async ({
@@ -489,6 +493,40 @@ test.group('WhatsApp connection (store page)', (group) => {
     await fresh.refresh()
     assert.deepEqual(fresh.templates, {})
     assert.isNull(fresh.templatesCheckedAt)
+
+    // The old token refused: the new connection isn't marked broken.
+    meta.graph.listTemplates = async () => {
+      throw new WhatsAppApiError('Error validating access token', 401, 190)
+    }
+    await assert.rejects(() => service.syncTemplates(stale, { create: false }))
+    await fresh.refresh()
+    assert.isNull(fresh.brokenAt)
+    // The current connection's own read does record it.
+    await assert.rejects(() => service.syncTemplates(fresh, { create: false }))
+    await fresh.refresh()
+    assert.isNotNull(fresh.brokenAt)
+  })
+
+  test('"Atualizar" while templates are under review keeps their polling going', async ({
+    client,
+  }) => {
+    const queue = fakeQueue()
+    const { store, manager } = await setup()
+    await connectStore(store, { webhookSubscribedAt: DateTime.now() }, 'PENDING')
+    meta.graph.templates = TEMPLATE_DEFINITIONS.map((definition, index) => ({
+      id: `tpl-${index}`,
+      name: definition.name,
+      language: 'pt_BR',
+      status: 'PENDING',
+      category: definition.category,
+      rejected_reason: 'NONE',
+    }))
+    const response = await client
+      .post(`/api/v1/stores/${store.id}/whatsapp/refresh`)
+      .loginAs(manager)
+    response.assertStatus(200)
+    // The subscription is new, so the old chain stops: a new one is scheduled.
+    queue.assertPushed('SyncWhatsAppTemplates')
   })
 
   test('only managers of the store', async ({ client }) => {
