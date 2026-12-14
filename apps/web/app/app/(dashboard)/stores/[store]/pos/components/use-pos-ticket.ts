@@ -5,7 +5,16 @@ import { couponDiscount, manualDiscountAmount, orderTotals, surchargeAmount } fr
 import { rebuildLine, repriceLine, type CustomizedLine } from "@/lib/item-customization";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { readTicket, saveTicket } from "@/lib/pos-ticket-storage";
-import { POS_TOAST, sameLine, ticketLineDiscounts } from "@/components/app/pos/ticket-lines";
+import {
+  lineNet,
+  POS_TOAST,
+  sameLine,
+  ticketLineDiscounts,
+  ticketTotal,
+  type TicketLine,
+} from "@/components/app/pos/ticket-lines";
+import { applyBundles } from "@/lib/bundles";
+import { couponEligible } from "@/lib/discounts";
 import { useTicketLines } from "@/components/app/pos/use-ticket-lines";
 
 /**
@@ -34,7 +43,13 @@ export function usePosTicket({
     () => new Map((menu?.categories ?? []).flatMap((category) => category.items).map((item) => [item.id, item])),
     [menu]
   );
-  const { lines, setLines, inTicket, leftFor, total, count, addToTicket, changeQuantity } = useTicketLines({
+  /** Each item's category, for coupons that cover some categories. */
+  const categoryOf = useMemo(
+    () =>
+      new Map((menu?.categories ?? []).flatMap((category) => category.items.map((item) => [item.id, category.id]))),
+    [menu]
+  );
+  const { lines, setLines, inTicket, leftFor, count, addToTicket, changeQuantity } = useTicketLines({
     stockOf: (itemId) => itemsById.get(itemId)?.stockLeft ?? null,
     onLimit: (line, held) => {
       // The stock may have dropped below what the ticket holds (a sale elsewhere).
@@ -173,21 +188,64 @@ export function usePosTicket({
   }
 
   /**
+   * The lines as the API will price them: "Leve N, pague M" across the
+   * ticket (a line it takes goes at the list price, the free units off;
+   * when adding to an order, among the added lines, as the API counts them).
+   */
+  const pricedLines: TicketLine[] = useMemo(() => {
+    const results = applyBundles(
+      lines.map((line) => {
+        const item = itemsById.get(line.itemId);
+        return {
+          listPrice: item?.listPrice ?? item?.price ?? line.unitPrice,
+          unitPrice: line.unitPrice,
+          quantity: line.quantity,
+          bundles: item?.bundles ?? [],
+        };
+      })
+    );
+    return lines.map((line, index) => {
+      const result = results[index];
+      if (!result) return line;
+      const item = itemsById.get(line.itemId);
+      return {
+        ...line,
+        unitPrice: item?.listPrice ?? item?.price ?? line.unitPrice,
+        bundle: { name: result.bundle.name, off: result.discount },
+      };
+    });
+  }, [lines, itemsById]);
+  const total = ticketTotal(pricedLines);
+
+  /**
    * The ticket's money, as the API will price it: the lines after their
    * discounts are the subtotal; the coupon off it (only from its minimum
    * on), then the discount by hand off the rest, then the surcharge on top.
    */
   const discounted = !addingToId && (discount || coupon);
   const couponMissing = coupon?.minSubtotal && total < coupon.minSubtotal ? coupon.minSubtotal - total : 0;
-  const couponOff = discounted && coupon && !couponMissing ? couponDiscount(coupon, total) : 0;
+  // A coupon for some items counts only their lines; with none of them it waits on the ticket.
+  const couponScope = coupon
+    ? couponEligible(
+        coupon,
+        pricedLines.map((line) => ({ itemId: line.itemId, categoryId: categoryOf.get(line.itemId), total: lineNet(line) })),
+        total
+      )
+    : null;
+  const couponBase = couponScope?.eligible ?? 0;
+  const couponUncovered = Boolean(couponScope && !couponScope.covers);
+  const couponOff =
+    discounted && coupon && !couponMissing && !couponUncovered ? couponDiscount(coupon, couponBase) : 0;
   const manualOff = discounted && discount ? manualDiscountAmount(discount, total - couponOff) : 0;
   const surchargeOn = !addingToId && surcharge ? surchargeAmount(surcharge, total) : 0;
   const totals = orderTotals(total, couponOff, manualOff, surchargeOn);
   /** What the lines' discounts took off, together. */
-  const lineDiscounts = ticketLineDiscounts(lines);
+  const lineDiscounts = ticketLineDiscounts(pricedLines);
 
   return {
     lines,
+    /** The lines with "Leve N, pague M" worked out: what the ticket shows. */
+    pricedLines,
     setLines,
     customerName,
     setCustomerName,
@@ -202,6 +260,8 @@ export function usePosTicket({
     /** A new order's money with its coupon and discount. */
     totals,
     couponMissing,
+    /** A coupon for some items with none of them on the ticket: it stays shown but doesn't go. */
+    couponUncovered,
     discount: addingToId ? null : discount,
     setDiscount,
     coupon: addingToId ? null : coupon,
@@ -210,6 +270,8 @@ export function usePosTicket({
     setSurcharge,
     setLineDiscount,
     lineDiscounts,
+    /** What the applied coupon counts on (its items' lines, or the subtotal). */
+    couponBase,
     count,
     addToTicket,
     saveLine,

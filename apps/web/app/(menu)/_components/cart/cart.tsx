@@ -4,13 +4,14 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, CircleCheck, ShoppingBag } from "lucide-react";
-import type { PublicMenu } from "@react-menu/contracts";
+import type { PublicMenu, PublicMenuItem } from "@react-menu/contracts";
 import { ResponsiveModal } from "@/components/app/responsive-modal";
 import { AnimatedPrice } from "@/components/app/animated-price";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useAppSelector } from "@/redux/hooks";
 import { lineTotal, type CartLine } from "@/redux/slices/cart";
+import { bagBundles } from "@/lib/bundles";
 import { useRehydrated } from "@/hooks/use-rehydrated";
 import { cn } from "@/lib/utils";
 import { BagStep } from "./bag-step";
@@ -22,7 +23,15 @@ export type Store = PublicMenu["store"];
 export type StockMap = Record<string, number | null>;
 
 /** Floating "view bag" bar + the bag/checkout modal. */
-export function Cart({ store, stock }: { store: Store; stock: StockMap }) {
+export function Cart({
+  store,
+  stock,
+  items,
+}: {
+  store: Store;
+  stock: StockMap;
+  items: Map<string, PublicMenuItem>;
+}) {
   const rehydrated = useRehydrated();
   const cart = useAppSelector((state) => state.cart);
   const [open, setOpen] = useState(false);
@@ -39,7 +48,9 @@ export function Cart({ store, stock }: { store: Store; stock: StockMap }) {
 
   const lines = cart.storeSlug === store.slug ? cart.lines : [];
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
-  const total = lines.reduce((sum, line) => sum + lineTotal(line), 0);
+  // "Leve N, pague M" counts the whole bag (the review is priced by the API).
+  const bundles = bagBundles(lines, items);
+  const total = Math.round((lines.reduce((sum, line) => sum + lineTotal(line), 0) - bundles.off) * 100) / 100;
 
   // "Pedir de novo" lands here with ?sacola=1: the bag opens once restored.
   // Read reactively: right after the navigation window.location still has the
@@ -105,7 +116,7 @@ export function Cart({ store, stock }: { store: Store; stock: StockMap }) {
         {placed ? (
           <OrderPlaced number={placed.number} />
         ) : (
-          <CartContent store={store} stock={stock} lines={lines} total={total} onPlaced={setPlaced} />
+          <CartContent store={store} stock={stock} lines={lines} total={total} bundles={bundles} onPlaced={setPlaced} />
         )}
       </ResponsiveModal>
     </>
@@ -124,12 +135,15 @@ function CartContent({
   stock,
   lines,
   total,
+  bundles,
   onPlaced,
 }: {
   store: Store;
   stock: StockMap;
   lines: CartLine[];
   total: number;
+  /** "Leve N, pague M" on the bag: what it takes off the lines as shown. */
+  bundles: { off: number; labels: string[] };
   onPlaced: (order: { number: number }) => void;
 }) {
   const remembered = useAppSelector((state) => Boolean(state.customer.name && state.customer.phone));
@@ -152,7 +166,7 @@ function CartContent({
       <Stepper current={step} onBack={step === "bag" ? undefined : () => setStep(step === "review" && !remembered ? "details" : "bag")} />
       {step === "bag" ? (
         // Returning customers skip straight to the review.
-        <BagStep lines={lines} stock={stock} total={total} onNext={() => setStep(remembered ? "review" : "details")} storeOpen={store.isOpen} />
+        <BagStep lines={lines} stock={stock} total={total} bundles={bundles} onNext={() => setStep(remembered ? "review" : "details")} storeOpen={store.isOpen} />
       ) : (
         <CheckoutFlow
           store={store}

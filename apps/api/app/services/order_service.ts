@@ -39,6 +39,7 @@ import {
   promotionSavings,
   stockLines,
   type PricedLine,
+  withBundles,
 } from '#orders/pricing'
 import type { PromotionRule } from '#discounts/promotions'
 import {
@@ -488,6 +489,7 @@ export default class OrderService {
           listUnitPrice: line.listUnitPrice,
           promotionId: line.promotion?.id ?? null,
           promotionName: line.promotion?.name ?? null,
+          promotionDiscount: line.promotionDiscount,
           quantity: line.quantity,
           preparedQuantity: 0,
           requiresPreparation: line.item.category.requiresPreparation,
@@ -847,7 +849,13 @@ export default class OrderService {
       ? await this.coupons.redeem(
           store.id,
           input.couponCode,
-          { subtotal, phone: input.phone, now, checkCustomer: input.checkCustomer },
+          {
+            subtotal,
+            lines: priced,
+            phone: input.phone,
+            now,
+            checkCustomer: input.checkCustomer,
+          },
           trx
         )
       : null
@@ -1037,13 +1045,17 @@ export default class OrderService {
           .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
       )
     const unavailable = await this.inventory.unavailable(store, trx)
-    return lines.map((line) =>
-      priceLine(
-        items.find((candidate) => candidate.id === line.itemId),
-        line,
-        unavailable,
-        promotions
-      )
+    // "Leve N, pague M" counts the units of these lines together (added items: among themselves).
+    return withBundles(
+      lines.map((line) =>
+        priceLine(
+          items.find((candidate) => candidate.id === line.itemId),
+          line,
+          unavailable,
+          promotions
+        )
+      ),
+      promotions
     )
   }
 
@@ -1139,6 +1151,10 @@ export function quoteOf(pricing: {
           value: coupon.value,
           maxDiscount: coupon.maxDiscount,
           minSubtotal: coupon.minSubtotal,
+          /** Only these when `scoped`; the POS works out the discount with them. */
+          scoped: coupon.scoped,
+          itemIds: coupon.items.map((item) => item.id),
+          categoryIds: coupon.categories.map((category) => category.id),
         }
       : null,
     couponDiscount: pricing.couponDiscount,

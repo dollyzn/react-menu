@@ -54,6 +54,10 @@ export default class OrderItem extends BaseModel {
   @column()
   declare promotionName: string | null
 
+  /** What "Leve N, pague M" took off the line (the free units; `total` is net of it). */
+  @column(decimal)
+  declare promotionDiscount: number
+
   @column()
   declare quantity: number
 

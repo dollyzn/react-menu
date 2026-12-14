@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Image from "@/components/app/image";
 import { AnimatePresence, motion } from "motion/react";
-import { Minus, Plus, Trash2 } from "lucide-react";
+import { BadgePercent, Minus, Plus, Trash2 } from "lucide-react";
 import { AnimatedPrice } from "@/components/app/animated-price";
 import { Button } from "@/components/ui/button";
 import { useAppDispatch } from "@/redux/hooks";
@@ -16,12 +16,15 @@ export function BagStep({
   lines,
   stock,
   total,
+  bundles,
   storeOpen,
   onNext,
 }: {
   lines: CartLine[];
   stock: StockMap;
   total: number;
+  /** "Leve N, pague M": what it takes off the lines as shown (ADR 0029). */
+  bundles: { off: number; labels: string[] };
   storeOpen: boolean;
   onNext: () => void;
 }) {
@@ -107,6 +110,14 @@ export function BagStep({
         </AnimatePresence>
       </ul>
       <div className="sticky bottom-0 flex flex-col gap-3 border-t bg-background/95 p-4 backdrop-blur">
+        {bundles.off > 0 && (
+          <div className="flex items-center justify-between text-sm text-destructive">
+            <span className="flex items-center gap-1">
+              <BadgePercent aria-hidden className="size-3.5" /> {bundles.labels.join(" · ")}
+            </span>
+            <span className="tabular-nums">−{formatCurrencyBRL(bundles.off)}</span>
+          </div>
+        )}
         <div className="flex items-center justify-between font-semibold">
           <span>Total</span>
           <AnimatedPrice value={total} className="text-lg" />

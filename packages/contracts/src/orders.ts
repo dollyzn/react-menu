@@ -53,7 +53,7 @@ export type OrderItem = {
   preparedQuantity: number;
   requiresPreparation: boolean;
   notes: string | null;
-  /** What the line sold for: (unit price + add-ons) × quantity − `discount`. */
+  /** What the line sold for: (unit price + add-ons) × quantity − `promotionDiscount` − `discount`. */
   total: number;
   /** Taken off this line by hand at the POS (0: none), and why. */
   discount: number;
@@ -62,6 +62,8 @@ export type OrderItem = {
   listUnitPrice: number | null;
   /** The promotion's name when it was sold. */
   promotionName: string | null;
+  /** "Leve N, pague M": the free units taken off the line (0: none). */
+  promotionDiscount: number;
   /** Added while the order waited in the queue (null: placed with it). */
   addedAt: string | null;
   addedById: string | null;
@@ -228,6 +230,7 @@ export type PublicOrder = Pick<
     | 'notes'
     | 'total'
     | 'discount'
+    | 'promotionDiscount'
   > & {
     addons: Pick<OrderItemAddon, 'addonId' | 'name' | 'groupName' | 'unitPrice'>[];
   })[];
@@ -631,6 +634,18 @@ export type PublicOptionGroup = {
   options: PublicMenuAddon[];
 };
 
+/** A "Leve N, pague M" on the menu (ADR 0029). */
+export type MenuBundle = {
+  id: string;
+  name: string;
+  buyQuantity: number;
+  payQuantity: number;
+  /** "Leve 3, pague 2". */
+  label: string;
+  /** When it stops next; null: no end. */
+  endsAt: string | null;
+};
+
 export type PublicMenuItem = {
   id: string;
   name: string;
@@ -646,6 +661,8 @@ export type PublicMenuItem = {
     /** When it stops next (today's hours or its last day); null: no end. */
     endsAt: string | null;
   } | null;
+  /** "Leve N, pague M" running on it: worked out on the whole bag (`lib/bundles.ts`). */
+  bundles: MenuBundle[];
   photoUrl: string | null;
   photoBlur: string | null;
   /** False when switched off or (with stock tracking) out of an ingredient. */

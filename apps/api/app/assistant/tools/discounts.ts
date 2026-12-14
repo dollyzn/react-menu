@@ -4,6 +4,7 @@ import type { Infer } from '@vinejs/vine/types'
 import type { AssistantDiscounts } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
 import DiscountType from '#enums/discount_type'
+import PromotionKind from '#enums/promotion_kind'
 import { assertCouponRule, normalizeCode } from '#discounts/coupons'
 import { assertPromotionRule, promotedPrice, promotionLabel } from '#discounts/promotions'
 import CategoryRepository from '#repositories/category_repository'
@@ -85,8 +86,15 @@ export function couponRules(rule: {
   firstOrderOnly: boolean
   startsOn: string | null
   endsOn: string | null
+  scoped?: boolean
+  items?: { name: string }[]
+  categories?: { name: string }[]
 }) {
+  const scope = [...(rule.categories ?? []), ...(rule.items ?? [])].map((target) => target.name)
   return [
+    scope.length > 0 && `só em ${scope.join(', ')}`,
+    // Its items and categories were all deleted: it covers nothing.
+    rule.scoped && scope.length === 0 && 'sem itens válidos (os itens dele foram apagados)',
     rule.minSubtotal !== null && `pedido mínimo de ${brl(rule.minSubtotal)}`,
     rule.usageLimit !== null &&
       `${rule.usageLimit} ${rule.usageLimit === 1 ? 'uso' : 'usos'} no total`,
@@ -101,7 +109,7 @@ const STATUS_ORDER = { active: 0, scheduled: 1, paused: 2, ended: 3 } as const
 export const discountsTool: ToolDefinition = {
   name: 'discounts',
   description:
-    'Promoções (preço menor em itens ou categorias, por dias da semana e horário) e cupons (código digitado no checkout ou no PDV) da loja: situação (ativa, agendada, pausada, encerrada), se a promoção está valendo agora, o que cobre, regras e quantas vezes cada cupom foi usado e quanto descontou. Use antes de pausar ou para "quais promoções estão ativas", "quanto o cupom X rendeu".',
+    'Promoções (preço menor em itens ou categorias, ou "Leve N, pague M", por dias da semana e horário) e cupons (código digitado no checkout ou no PDV) da loja: situação (ativa, agendada, pausada, encerrada), se a promoção está valendo agora, o que cobre, regras e quantas vezes cada cupom foi usado e quanto descontou. Use antes de pausar ou para "quais promoções estão ativas", "quanto o cupom X rendeu".',
   inputSchema: object({}),
   validate: (input) => noInput.validate(input),
   roles: managers,
@@ -239,8 +247,10 @@ export const createPromotion: ToolDefinition = {
       if (items.length !== itemIds.length) {
         throw new ToolError('Alguns itens não são desta loja: consulte o menu_items de novo.')
       }
-      const rule: PromotionInput = {
+      // Pipo creates price promotions only ("Leve N, pague M" is the panel's).
+      const rule = {
         name: input.name,
+        kind: PromotionKind.PRICE,
         discountType: input.discountType,
         value: input.value,
         weekdays: input.weekdays && input.weekdays.length < 7 ? input.weekdays : null,

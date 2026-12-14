@@ -64,6 +64,9 @@ export function orderEmailData(
       details: [
         ...addonLabels(line.addons).map((label) => `+ ${label}`),
         ...(line.notes ? [`Obs.: ${line.notes}`] : []),
+        ...(line.promotionDiscount > 0
+          ? [`${line.promotionName ?? 'Promoção'}: − ${formatMoney(line.promotionDiscount)}`]
+          : []),
         ...(line.discount > 0 ? [`Desconto: − ${formatMoney(line.discount)}`] : []),
       ],
       amount: formatMoney(line.total),

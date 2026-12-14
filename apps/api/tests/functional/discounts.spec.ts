@@ -918,3 +918,136 @@ test.group('Surcharges and line discounts', (group) => {
     assert.lengthOf(broadcasts, 0)
   })
 })
+
+test.group('Leve N, pague M and coupons for some items', (group) => {
+  group.each.setup(() => emptyDatabase)
+
+  test('a bundle: the cheapest of every 3 pastries goes free, on the menu, the quote and the order', async ({
+    client,
+    assert,
+  }) => {
+    const { store, pastries, carne, queijo, coca, manager, attendant, base } = await setup()
+    const created = await client
+      .post(`${base}/promotions`)
+      .json({
+        ...promotionBody({ name: 'Leve 3, pague 2', categoryIds: [pastries.id] }),
+        kind: 'bundle',
+        discountType: undefined,
+        value: undefined,
+        buyQuantity: 3,
+        payQuantity: 2,
+      })
+      .loginAs(manager)
+    created.assertStatus(200)
+    created.assertBodyContains({
+      data: { kind: 'bundle', buyQuantity: 3, payQuantity: 2, label: 'Leve 3, pague 2' },
+    })
+
+    const menu = await client.get(`/api/v1/public/menu/${store.slug}`)
+    const item = menu
+      .body()
+      .data.categories.flatMap((category: { items: { id: string }[] }) => category.items)
+      .find((candidate: { id: string }) => candidate.id === carne.id)
+    assert.equal(item.price, 15)
+    assert.deepEqual(
+      item.bundles.map((bundle: { label: string }) => bundle.label),
+      ['Leve 3, pague 2']
+    )
+
+    // 2 × carne (15) + 1 × queijo (14) + a coca: the queijo goes free.
+    const lines = [
+      { itemId: carne.id, quantity: 2 },
+      { itemId: queijo.id, quantity: 1 },
+      { itemId: coca.id, quantity: 1 },
+    ]
+    const quote = await client.post(`${base}/orders/quote`).json({ lines }).loginAs(attendant)
+    quote.assertStatus(200)
+    quote.assertBodyContains({ data: { subtotal: 36, promotionSavings: 14, total: 36 } })
+
+    const pos = await client
+      .post(`${base}/orders`)
+      .json({ customer: { name: 'Balcão' }, lines, counterMethod: 'pix', amount: 36 })
+      .loginAs(attendant)
+    pos.assertStatus(200)
+    const items = await OrderItem.query().where('orderId', pos.body().data.id).orderBy('id')
+    const queijoLine = items.find((line) => line.itemId === queijo.id)!
+    assert.equal(queijoLine.promotionDiscount, 14)
+    assert.equal(queijoLine.total, 0)
+    assert.equal(queijoLine.promotionName, 'Leve 3, pague 2')
+
+    const report = await client
+      .get(`${base}/reports/sales?from=${today()}&to=${today()}`)
+      .loginAs(manager)
+    assert.equal(report.body().data.discounts.promotions, 14)
+
+    // The rule is checked.
+    const refused = await client
+      .post(`${base}/promotions`)
+      .json({
+        ...promotionBody({ categoryIds: [pastries.id] }),
+        kind: 'bundle',
+        buyQuantity: 2,
+        payQuantity: 2,
+      })
+      .loginAs(manager)
+    refused.assertStatus(422)
+  })
+
+  test('a coupon for some items counts only their lines; the minimum counts the whole order', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, coca, manager, other, base } = await setup()
+    const drinks = await coca.related('category').query().firstOrFail()
+    const created = await client
+      .post(`${base}/coupons`)
+      .json(couponBody({ code: 'BEBIDA50', value: 50, minSubtotal: 20, categoryIds: [drinks.id] }))
+      .loginAs(manager)
+    created.assertStatus(200)
+    created.assertBodyContains({ data: { categories: [{ id: drinks.id, name: 'Bebidas' }] } })
+
+    const quote = await client.post(`/api/v1/public/menu/${store.slug}/quote`).json({
+      lines: [
+        { itemId: carne.id, quantity: 1 },
+        { itemId: coca.id, quantity: 1 },
+      ],
+      couponCode: 'BEBIDA50',
+    })
+    quote.assertStatus(200)
+    // 50% of the coca (6), on a 21 order.
+    quote.assertBodyContains({
+      data: { subtotal: 21, couponDiscount: 3, total: 18, coupon: { categoryIds: [drinks.id] } },
+    })
+
+    const without = await client.post(`/api/v1/public/menu/${store.slug}/quote`).json({
+      lines: [{ itemId: carne.id, quantity: 2 }],
+      couponCode: 'BEBIDA50',
+    })
+    without.assertStatus(422)
+    assert.equal(without.body().code, 'E_COUPON_NOT_ELIGIBLE')
+
+    // Another store's items are never linked.
+    const foreign = await client
+      .post(`${base}/coupons`)
+      .json(couponBody({ code: 'OUTRO', itemIds: [other.carne.id] }))
+      .loginAs(manager)
+    foreign.assertStatus(422)
+    assert.equal(foreign.body().code, 'E_INVALID_COUPON_TARGET')
+    assert.equal(
+      await Coupon.query()
+        .where('code', 'OUTRO')
+        .count('* as total')
+        .then((r) => Number(r[0].$extras.total)),
+      0
+    )
+
+    // Its category deleted, the coupon covers nothing: never the whole order.
+    await drinks.delete()
+    const gone = await client.post(`/api/v1/public/menu/${store.slug}/quote`).json({
+      lines: [{ itemId: carne.id, quantity: 2 }],
+      couponCode: 'BEBIDA50',
+    })
+    gone.assertStatus(422)
+    assert.equal(gone.body().code, 'E_COUPON_NOT_ELIGIBLE')
+  })
+})

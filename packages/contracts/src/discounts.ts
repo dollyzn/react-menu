@@ -8,6 +8,9 @@ import type { OrderLineInput } from './orders.ts';
 /** percent: a percentage; amount: R$ (off each unit for promotions, off the order otherwise). */
 export type DiscountType = 'percent' | 'amount';
 
+/** price: a price off each unit; bundle: "Leve N, pague M" (of every N units, N − M go free, the cheapest). */
+export type PromotionKind = 'price' | 'bundle';
+
 /** On the panel's lists: paused wins, then ended (past its last day), then not started yet. */
 export type DiscountStatus = 'active' | 'scheduled' | 'paused' | 'ended';
 
@@ -15,9 +18,13 @@ export type DiscountStatus = 'active' | 'scheduled' | 'paused' | 'ended';
 export type Promotion = {
   id: string;
   name: string;
+  kind: PromotionKind;
+  /** Price promotions: percent (20 = 20%) or R$ off each unit (a bundle keeps 0%). */
   discountType: DiscountType;
-  /** Percent (20 = 20%) or R$ off each unit. */
   value: number;
+  /** Bundles: leve `buyQuantity`, pague `payQuantity` (null on price promotions). */
+  buyQuantity: number | null;
+  payQuantity: number | null;
   /** 0 = Sunday … 6 = Saturday; null: every day. */
   weekdays: number[] | null;
   /** "HH:mm", end excluded; both null: all day. */
@@ -30,9 +37,9 @@ export type Promotion = {
   status: DiscountStatus;
   /** Lowering prices right now (inside its days and hours). */
   running: boolean;
-  /** "-20%", "-R$ 2,00". */
+  /** "-20%", "-R$ 2,00", "Leve 3, pague 2". */
   label: string;
-  /** Items it names, with the price it gives them. */
+  /** Items it names, with the price it gives them (a bundle: their price). */
   items: { id: string; name: string; price: number; promotedPrice: number }[];
   /** Whole categories it covers. */
   categories: { id: number; name: string }[];
@@ -43,8 +50,14 @@ export type Promotion = {
 /** `POST /promotions`, `PUT /promotions/:id` (the whole rule). */
 export type PromotionInput = {
   name: string;
-  discountType: DiscountType;
-  value: number;
+  /** Left out: price. */
+  kind?: PromotionKind;
+  /** Price promotions only. */
+  discountType?: DiscountType;
+  value?: number;
+  /** Bundles only: leve (2–20), pague (at least 1, fewer than leve). */
+  buyQuantity?: number | null;
+  payQuantity?: number | null;
   weekdays: number[] | null;
   startTime: string | null;
   endTime: string | null;
@@ -73,6 +86,10 @@ export type Coupon = {
   perCustomerLimit: number | null;
   /** Only for a phone with no order at the store yet. */
   firstOrderOnly: boolean;
+  /** Only some items and categories, counted on their lines (none left: it covers nothing). */
+  scoped: boolean;
+  items: { id: string; name: string }[];
+  categories: { id: number; name: string }[];
   paused: boolean;
   status: DiscountStatus;
   /** Orders not cancelled that used it. */
@@ -97,7 +114,11 @@ export type CouponInput = Pick<
   | 'usageLimit'
   | 'perCustomerLimit'
   | 'firstOrderOnly'
->;
+> & {
+  /** Only these (both empty or left out: the whole order). */
+  itemIds?: string[];
+  categoryIds?: number[];
+};
 
 /** A discount given by hand: at the POS or on the board. Attendants up to `Store.attendantDiscountLimit`. */
 export type ManualDiscountInput = {
@@ -110,7 +131,12 @@ export type ManualDiscountInput = {
 export type CouponTerms = Pick<
   Coupon,
   'code' | 'description' | 'discountType' | 'value' | 'maxDiscount' | 'minSubtotal'
->;
+> & {
+  /** Only these items and categories when `scoped`; the minimum counts the whole order. */
+  scoped: boolean;
+  itemIds: string[];
+  categoryIds: number[];
+};
 
 /**
  * `POST /public/menu/:slug/quote` and `POST /stores/:id/orders/quote`: an

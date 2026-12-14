@@ -93,6 +93,8 @@ export function publicOrder(
       /** The price before a promotion, and its name (null: none). */
       listUnitPrice: line.listUnitPrice,
       promotionName: line.promotionName,
+      /** "Leve N, pague M": the free units taken off the line. */
+      promotionDiscount: line.promotionDiscount,
       quantity: line.quantity,
       notes: line.notes,
       /** What the line sold for, after a discount given at the POS (`discount`; its reason stays staff's). */

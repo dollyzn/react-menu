@@ -1,5 +1,7 @@
 import vine from '@vinejs/vine'
 import DiscountType from '#enums/discount_type'
+import PromotionKind from '#enums/promotion_kind'
+import { BUNDLE_MAX } from '#discounts/promotions'
 
 /**
  * Promotions, coupons and manual discounts (ADR 0029). The rules that tie
@@ -17,8 +19,12 @@ const date = vine.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const promotionValidator = vine.create(
   vine.object({
     name: vine.string().trim().minLength(2).maxLength(80),
-    discountType,
-    value,
+    /** price (default): `discountType`/`value` off each unit; bundle: leve `buyQuantity`, pague `payQuantity`. */
+    kind: vine.enum(Object.values(PromotionKind)).optional(),
+    discountType: discountType.clone().optional(),
+    value: value.clone().optional(),
+    buyQuantity: vine.number().withoutDecimals().min(2).max(BUNDLE_MAX).nullable().optional(),
+    payQuantity: vine.number().withoutDecimals().min(1).max(BUNDLE_MAX).nullable().optional(),
     /** 0 = Sunday … 6 = Saturday; null: every day. */
     weekdays: vine
       .array(vine.number().withoutDecimals().min(0).max(6))
@@ -56,6 +62,13 @@ const couponValidator = vine.create(
     usageLimit: vine.number().withoutDecimals().min(1).max(100000).nullable(),
     perCustomerLimit: vine.number().withoutDecimals().min(1).max(100).nullable(),
     firstOrderOnly: vine.boolean(),
+    /** Only these items and categories (both empty or left out: the whole order). */
+    itemIds: vine.array(vine.string().uuid()).distinct().maxLength(500).optional(),
+    categoryIds: vine
+      .array(vine.number().withoutDecimals().min(1))
+      .distinct()
+      .maxLength(200)
+      .optional(),
   })
 )
 

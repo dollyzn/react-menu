@@ -89,7 +89,8 @@ Tests need Postgres and Redis reachable with `apps/api/.env`; see README.
    `app/kitchen/production_queue.ts` (unit-tested). Discounts (ADR 0029):
    `total = subtotal − coupon − discount by hand + surcharge` (the subtotal
    is the lines after the POS's per-line discounts); promotions lower the
-   line's price (snapshotting the list price); clients send a coupon code
+   line's price (snapshotting the list price), and "Leve N, pague M" frees
+   units into `order_items.promotion_discount`; clients send a coupon code
    or the discount's (or surcharge's) rule, never amounts, and the pure rules live in
    `app/discounts/`.
 7. **Store roles** (`manager | attendant | kitchen | partner`, pivot `store_user.role`):

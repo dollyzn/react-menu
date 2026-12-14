@@ -213,3 +213,97 @@ test("POS: a discount on one line and a surcharge go with the order; the board a
   await expect(page.getByText(new RegExp(`Pedido #${unpaidNumber} agora custa R\\$`))).toBeVisible();
   await expect(unpaidCard).toContainText("com adicional de");
 });
+
+test("leve 3, pague 2 and a coupon for one category: created in the panel, in the bag and at checkout", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const store = await createStoreViaApi(page, "Leve3");
+  const api = storeApi(page, store.id);
+  const pastries = await api.post("/categories", { name: "Pastéis" });
+  const drinks = await api.post("/categories", { name: "Bebidas" });
+  await api.post(`/categories/${pastries.id}/items`, { name: "Pastel de carne", price: 20 });
+  await api.post(`/categories/${pastries.id}/items`, { name: "Pastel de queijo", price: 18 });
+  await api.post(`/categories/${drinks.id}/items`, { name: "Coca-Cola", price: 6 });
+  const base = `${API_URL}/api/v1/stores/${store.id}`;
+  await page.request.patch(`${base}/status`, { data: { status: "open" } });
+  const { slug } = (await (await page.request.get(base)).json()).data;
+
+  await page.context().clearCookies();
+  await signIn(page);
+  await page.goto(`/app/stores/${store.id}/promotions`, { timeout: 30_000 });
+
+  // "Leve 3, pague 2" on the pastries.
+  await page.getByRole("button", { name: "Nova promoção" }).click();
+  const promo = page.getByRole("dialog", { name: "Nova promoção" });
+  await promo.getByLabel("Nome").fill("Leve 3, pague 2");
+  await promo.getByRole("button", { name: "Leve N, pague M" }).click();
+  await expect(promo).toContainText("a cada 3, a mais barata sai de graça");
+  await promo.getByPlaceholder("Ex.: Pastéis salgados").click();
+  await page.getByRole("option", { name: "Pastéis" }).click();
+  await page.keyboard.press("Escape");
+  await promo.getByRole("button", { name: "Criar promoção" }).click();
+  await expect(promo).toBeHidden();
+  await expect(page.getByRole("row", { name: /Leve 3, pague 2/ })).toContainText("Ativa");
+
+  // Half off the drinks only.
+  await page.getByRole("tab", { name: "Cupons" }).click();
+  await page.getByRole("button", { name: "Novo cupom" }).click();
+  const couponDialog = page.getByRole("dialog", { name: "Novo cupom" });
+  await couponDialog.getByLabel("Código").fill("BEBIDA");
+  await couponDialog.getByLabel("Porcentagem do pedido").fill("50");
+  await couponDialog.getByRole("switch", { name: "Só em alguns itens" }).click();
+  await couponDialog.getByPlaceholder("Ex.: Bebidas").click();
+  await page.getByRole("option", { name: "Bebidas" }).click();
+  await page.keyboard.press("Escape");
+  await couponDialog.getByRole("button", { name: "Criar cupom" }).click();
+  await expect(couponDialog).toBeHidden();
+  await expect(page.getByRole("row", { name: /BEBIDA/ })).toContainText("em alguns itens");
+
+  // The menu shows it; the bag takes the cheapest pastry off.
+  await page.goto(`/${slug}`);
+  const meat = page.getByRole("button", { name: /^Pastel de carne/ });
+  await expect(meat).toContainText("Leve 3, pague 2");
+  const add = async (name: RegExp, times = 1) => {
+    await page.getByRole("button", { name }).click();
+    const item = page.getByRole("dialog");
+    for (let i = 1; i < times; i++) await item.getByRole("button", { name: "Aumentar quantidade" }).click();
+    await item.getByRole("button", { name: /^Adicionar/ }).click();
+    await expect(item).toBeHidden();
+  };
+  await add(/^Pastel de carne/, 2);
+  await add(/^Pastel de queijo/);
+  await add(/^Coca-Cola/);
+  await page.getByRole("button", { name: /Ver sacola/ }).click();
+  const bag = page.getByRole("dialog");
+  await expect(bag).toContainText("Leve 3, pague 2");
+  await expect(bag).toContainText("−R$ 18,00");
+  await expect(bag).toContainText("R$ 46,00");
+  await page.getByRole("button", { name: "Continuar" }).click();
+  await page.getByLabel("Seu nome").fill("Leo Leve");
+  await page.getByLabel("Celular (WhatsApp)").fill(`119${String(Date.now()).slice(-8)}`);
+  await page.getByRole("button", { name: "Continuar" }).click();
+
+  // The coupon counts only the drink: 50% of R$ 6.
+  await page.getByRole("button", { name: /Tem um cupom/ }).click();
+  await page.getByLabel("Cupom de desconto").fill("bebida");
+  await page.getByRole("button", { name: "Aplicar" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "BEBIDA aplicado" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Fazer pedido/ })).toContainText("43,00");
+  await page.getByText("Pagar na retirada", { exact: true }).click();
+  await page.getByRole("button", { name: /Fazer pedido/ }).click();
+
+  await expect(page).toHaveURL(/\/pedido\/[0-9a-f-]{36}$/);
+  const summary = page.locator("section").filter({ has: page.getByRole("heading", { name: "Resumo" }) });
+  await expect(summary).toContainText("Leve 3, pague 2 · −R$ 18,00");
+  await expect(summary).toContainText("R$ 43,00");
+
+  // The POS works it out the same way: the amount it sends is the API's.
+  await page.goto(`/app/stores/${store.id}/pos`);
+  for (const name of [/^Pastel de carne R\$/, /^Pastel de carne R\$/, /^Pastel de queijo R\$/]) {
+    await page.getByRole("button", { name }).click();
+  }
+  const ticket = page.getByRole("complementary", { name: "Comanda" });
+  await expect(ticket).toContainText("Leve 3, pague 2 −R$ 18,00");
+  await ticket.getByRole("group", { name: "Enviar pago em" }).getByRole("button", { name: "Pix" }).click();
+  await page.getByRole("dialog", { name: "Enviar o pedido pago" }).getByRole("button", { name: "Enviar · Pix" }).click();
+  await expect(page.getByText(/Pedido #\d+ enviado · pago no Pix/)).toBeVisible();
+});

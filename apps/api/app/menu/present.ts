@@ -5,8 +5,10 @@ import type Item from '#models/item'
 import { optionPrice } from '#models/option_group'
 import { isNewItem } from '#menu/badges'
 import { groupFillable } from '#menu/availability'
+import PromotionKind from '#enums/promotion_kind'
 import {
   bestPromotion,
+  coversItem,
   promotionEndsAt,
   promotionLabel,
   type PromotionRule,
@@ -49,6 +51,23 @@ function promotionOf(item: Item, context: MenuContext) {
       endsAt: promotionEndsAt(rule, context.now)?.toISO() ?? null,
     },
   }
+}
+
+/**
+ * The "Leve N, pague M" running on an item (ADR 0029): the badge, and what
+ * the bag and the POS need to work out the free units as the order will.
+ */
+function bundlesOf(item: Item, context: MenuContext) {
+  return (context.promotions ?? [])
+    .filter((rule) => rule.kind === PromotionKind.BUNDLE && coversItem(rule, item))
+    .map((rule) => ({
+      id: rule.id,
+      name: rule.name,
+      buyQuantity: rule.buyQuantity!,
+      payQuantity: rule.payQuantity!,
+      label: promotionLabel(rule),
+      endsAt: promotionEndsAt(rule, context.now)?.toISO() ?? null,
+    }))
 }
 
 /** An add-on as an option: on sale only while switched on and not out of stock. */
@@ -94,6 +113,8 @@ export function presentItem(item: Item, context: MenuContext) {
     /** The price before the promotion (null: none running). */
     listPrice: promoted?.listPrice ?? null,
     promotion: promoted?.promotion ?? null,
+    /** "Leve N, pague M" running on it (worked out on the whole order). */
+    bundles: bundlesOf(item, context),
     photoUrl: item.photoUrl,
     photoBlur: item.photoBlur,
     isAvailable: item.isAvailable && stockLeft !== 0 && groupsOk,

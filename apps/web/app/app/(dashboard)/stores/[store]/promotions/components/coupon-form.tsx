@@ -8,6 +8,7 @@ import { Shuffle, TicketPercent } from "lucide-react";
 import type { Coupon, CouponInput } from "@react-menu/contracts";
 import { DiscountTypeToggle, DiscountValueInput } from "@/components/app/discounts/discount-value-input";
 import { ValidityField, validityLabel } from "@/components/app/discounts/validity-field";
+import MultiCombobox from "@/components/app/multi-combobox";
 import { NumberStepper } from "@/components/app/number-stepper";
 import {
   Field,
@@ -47,6 +48,10 @@ const couponSchema = z
     usageLimit: z.number().int().nullable(),
     perCustomerLimit: z.number().int().nullable(),
     firstOrderOnly: z.boolean(),
+    /** "Só em alguns itens": on, the items and categories it covers (off: the whole order). */
+    scoped: z.boolean(),
+    itemIds: z.array(z.string()),
+    categoryIds: z.array(z.number()),
   })
   .superRefine((values, ctx) => {
     if (values.value <= 0) ctx.addIssue({ code: "custom", path: ["value"], message: "O desconto precisa ser maior que zero." });
@@ -56,6 +61,8 @@ const couponSchema = z
       ctx.addIssue({ code: "custom", path: ["maxDiscount"], message: "Informe o valor máximo." });
     if (values.minSubtotal !== null && values.minSubtotal <= 0)
       ctx.addIssue({ code: "custom", path: ["minSubtotal"], message: "Informe o valor mínimo." });
+    if (values.scoped && !values.itemIds.length && !values.categoryIds.length)
+      ctx.addIssue({ code: "custom", path: ["itemIds"], message: "Escolha itens ou categorias." });
   });
 
 export type CouponFormValues = z.infer<typeof couponSchema>;
@@ -72,6 +79,9 @@ const EMPTY_COUPON: CouponFormValues = {
   usageLimit: null,
   perCustomerLimit: 1,
   firstOrderOnly: false,
+  scoped: false,
+  itemIds: [],
+  categoryIds: [],
 };
 
 export function couponValues(coupon: Coupon): CouponFormValues {
@@ -87,14 +97,20 @@ export function couponValues(coupon: Coupon): CouponFormValues {
     usageLimit: coupon.usageLimit,
     perCustomerLimit: coupon.perCustomerLimit,
     firstOrderOnly: coupon.firstOrderOnly,
+    scoped: coupon.scoped,
+    itemIds: coupon.items.map((item) => item.id),
+    categoryIds: coupon.categories.map((category) => category.id),
   };
 }
 
 export function couponInput(values: CouponFormValues): CouponInput {
+  const { scoped, ...rest } = values;
   return {
-    ...values,
+    ...rest,
     description: values.description.trim() || null,
     maxDiscount: values.discountType === "percent" ? values.maxDiscount : null,
+    itemIds: scoped ? values.itemIds : [],
+    categoryIds: scoped ? values.categoryIds : [],
   };
 }
 
@@ -156,6 +172,7 @@ function CouponPreview({ values }: { values: CouponFormValues }) {
     values.usageLimit !== null ? `${values.usageLimit} usos no total` : null,
     values.perCustomerLimit !== null ? `${values.perCustomerLimit}× por cliente` : null,
     values.firstOrderOnly ? "só no primeiro pedido" : null,
+    values.scoped ? "só em alguns itens" : null,
     values.startsOn || values.endsOn ? validityLabel(values.startsOn, values.endsOn).toLowerCase() : null,
   ].filter(Boolean);
   return (
@@ -167,7 +184,12 @@ function CouponPreview({ values }: { values: CouponFormValues }) {
         <p className="truncate font-mono text-lg font-bold tracking-widest text-primary">{values.code || "CÓDIGO"}</p>
         <p className="text-sm font-medium">
           {valid
-            ? couponSummary({ ...values, maxDiscount: values.discountType === "percent" ? values.maxDiscount : null }).split(" · ")[0]
+            ? couponSummary({
+                ...values,
+                maxDiscount: values.discountType === "percent" ? values.maxDiscount : null,
+                // The scope is told in the rules under it.
+                scoped: false,
+              }).split(" · ")[0]
             : "Informe o desconto"}
         </p>
         <p className="text-xs text-muted-foreground">{rules.length ? rules.join(" · ") : "Sem regras: vale para qualquer pedido"}</p>
@@ -177,7 +199,17 @@ function CouponPreview({ values }: { values: CouponFormValues }) {
 }
 
 /** A coupon: the code customers type, what it gives, and its limits. */
-export function CouponFields({ form, disabled }: { form: UseFormReturn<CouponFormValues>; disabled?: boolean }) {
+export function CouponFields({
+  form,
+  items,
+  categories,
+  disabled,
+}: {
+  form: UseFormReturn<CouponFormValues>;
+  items: Item[];
+  categories: Category[];
+  disabled?: boolean;
+}) {
   const { control } = form;
   const values = useWatch({ control }) as CouponFormValues;
   const set = <K extends keyof CouponFormValues>(name: K, value: CouponFormValues[K]) =>
@@ -381,6 +413,59 @@ export function CouponFields({ form, disabled }: { form: UseFormReturn<CouponFor
             disabled={disabled}
           />
         </div>
+        <OptionalLimit
+          id="coupon-scope-on"
+          label="Só em alguns itens"
+          description="O desconto conta só os itens e categorias escolhidos; o pedido mínimo conta o pedido todo."
+          enabled={values.scoped}
+          onEnabledChange={(on) => set("scoped", on)}
+          disabled={disabled}
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Controller
+              name="categoryIds"
+              control={control}
+              render={({ field }) => (
+                <Field>
+                  <FieldLabel htmlFor="coupon-categories">Categorias inteiras</FieldLabel>
+                  <MultiCombobox
+                    id="coupon-categories"
+                    items={categories}
+                    value={field.value.map(String)}
+                    onChange={(ids) => field.onChange(ids.map(Number))}
+                    getValue={(category) => String(category.id)}
+                    getLabel={(category) => category.name}
+                    disabled={disabled}
+                    placeholder="Ex.: Bebidas"
+                    emptyMessage="Nenhuma categoria encontrada"
+                  />
+                </Field>
+              )}
+            />
+            <Controller
+              name="itemIds"
+              control={control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid}>
+                  <FieldLabel htmlFor="coupon-items">Itens</FieldLabel>
+                  <MultiCombobox
+                    id="coupon-items"
+                    items={items}
+                    value={field.value}
+                    onChange={field.onChange}
+                    getValue={(item) => item.id}
+                    getLabel={(item) => item.name}
+                    disabled={disabled}
+                    invalid={fieldState.invalid}
+                    placeholder="Ex.: Pastel de carne"
+                    emptyMessage="Nenhum item encontrado"
+                  />
+                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                </Field>
+              )}
+            />
+          </div>
+        </OptionalLimit>
       </FieldSet>
     </FieldGroup>
   );

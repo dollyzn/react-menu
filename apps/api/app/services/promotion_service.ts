@@ -4,6 +4,8 @@ import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { Infer } from '@vinejs/vine/types'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
+import DiscountType from '#enums/discount_type'
+import PromotionKind from '#enums/promotion_kind'
 import { broadcastMenuChanged } from '#helpers/realtime'
 import {
   assertPromotionRule,
@@ -119,12 +121,32 @@ export default class PromotionService {
     // Every day is the same as no days set.
     const weekdays =
       input.weekdays && input.weekdays.length < 7 ? [...input.weekdays].sort((a, b) => a - b) : null
-    const rule = { ...input, weekdays: input.weekdays?.length === 0 ? [] : weekdays }
-    assertPromotionRule(rule)
+    const kind = input.kind ?? PromotionKind.PRICE
+    const bundle = kind === PromotionKind.BUNDLE
+    if (!bundle && (input.discountType === undefined || input.value === undefined)) {
+      throw new AppException('Informe o desconto da promoção.', 422, 'E_INVALID_PROMOTION')
+    }
+    // A bundle has no price off: kept as 0% so the columns stay filled.
+    const discountType = bundle ? DiscountType.PERCENT : input.discountType!
+    const value = bundle ? 0 : input.value!
+    const buyQuantity = bundle ? (input.buyQuantity ?? null) : null
+    const payQuantity = bundle ? (input.payQuantity ?? null) : null
+    assertPromotionRule({
+      ...input,
+      kind,
+      discountType,
+      value,
+      buyQuantity,
+      payQuantity,
+      weekdays: input.weekdays?.length === 0 ? [] : weekdays,
+    })
     return {
       name: input.name,
-      discountType: input.discountType,
-      value: input.value,
+      kind,
+      discountType,
+      value,
+      buyQuantity,
+      payQuantity,
       weekdays,
       startTime: input.startTime ?? null,
       endTime: input.endTime ?? null,
@@ -167,8 +189,11 @@ export default class PromotionService {
     return {
       id: promotion.id,
       name: promotion.name,
+      kind: promotion.kind,
       discountType: promotion.discountType,
       value: promotion.value,
+      buyQuantity: promotion.buyQuantity,
+      payQuantity: promotion.payQuantity,
       weekdays: promotion.weekdays,
       startTime: promotion.startTime,
       endTime: promotion.endTime,
@@ -183,7 +208,9 @@ export default class PromotionService {
         id: item.id,
         name: item.name,
         price: item.price,
-        promotedPrice: promotedPrice(item.price, rule),
+        // A bundle doesn't change the price of one unit.
+        promotedPrice:
+          rule.kind === PromotionKind.BUNDLE ? item.price : promotedPrice(item.price, rule),
       })),
       categories: promotion.categories.map((category) => ({
         id: category.id,

@@ -88,15 +88,29 @@ export function LineDiscount({
   );
 }
 
-/** "Happy hour · de R$ 12,00" under a line sold on promotion. */
+/** "Happy hour · de R$ 12,00" (or "Leve 3, pague 2 · −R$ 10,00") under a line sold on promotion. */
 export function LinePromotion({
   line,
   className,
 }: {
-  line: { listUnitPrice: number | null; promotionName: string | null; unitPrice: number };
+  line: {
+    listUnitPrice: number | null;
+    promotionName: string | null;
+    unitPrice: number;
+    promotionDiscount?: number;
+  };
   className?: string;
 }) {
-  if (!line.promotionName || line.listUnitPrice === null || line.listUnitPrice <= line.unitPrice) return null;
+  if (!line.promotionName) return null;
+  if (line.promotionDiscount) {
+    return (
+      <p className={cn("flex items-center gap-1 text-xs text-destructive", className)}>
+        <BadgePercent aria-hidden className="size-3" />
+        {line.promotionName} · −<span className="tabular-nums">{formatCurrencyBRL(line.promotionDiscount)}</span>
+      </p>
+    );
+  }
+  if (line.listUnitPrice === null || line.listUnitPrice <= line.unitPrice) return null;
   return (
     <p className={cn("flex items-center gap-1 text-xs text-destructive", className)}>
       <BadgePercent aria-hidden className="size-3" />

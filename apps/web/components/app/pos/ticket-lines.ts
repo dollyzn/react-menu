@@ -7,23 +7,34 @@ import { lineAddonsInput } from "@/redux/slices/cart";
  * A line of the POS ticket: what `ItemCustomizer` built, with a key of its
  * own and, on the store's POS, a discount given on it (ADR 0029).
  */
-export type TicketLine = CustomizedLine & { key: string; discount?: ManualDiscountInput | null };
+export type TicketLine = CustomizedLine & {
+  key: string;
+  discount?: ManualDiscountInput | null;
+  /**
+   * "Leve N, pague M" on this line (`lib/bundles.ts`): worked out from the
+   * whole ticket on each render (`usePosTicket`'s `pricedLines`), never kept.
+   */
+  bundle?: { name: string; off: number } | null;
+};
+
+type Discounted = CustomizedLine & { discount?: ManualDiscountInput | null; bundle?: { off: number } | null };
 
 export const unitTotal = (line: CustomizedLine) =>
   line.unitPrice + line.addons.reduce((sum, addon) => sum + addon.price, 0);
 /** The line before its discount, to the cent. */
 export const lineTotal = (line: CustomizedLine) => Math.round(unitTotal(line) * line.quantity * 100) / 100;
+/** The line after "Leve N, pague M" took its free units off, before a discount by hand. */
+export const lineGross = (line: Discounted) => Math.round((lineTotal(line) - (line.bundle?.off ?? 0)) * 100) / 100;
 /** What the line's discount takes off (as the API: never more than the line). */
-export const lineDiscount = (line: CustomizedLine & { discount?: ManualDiscountInput | null }) =>
-  line.discount ? manualDiscountAmount(line.discount, lineTotal(line)) : 0;
-/** What the line sells for, after its discount. */
-export const lineNet = (line: CustomizedLine & { discount?: ManualDiscountInput | null }) =>
-  Math.round((lineTotal(line) - lineDiscount(line)) * 100) / 100;
+export const lineDiscount = (line: Discounted) =>
+  line.discount ? manualDiscountAmount(line.discount, lineGross(line)) : 0;
+/** What the line sells for, after its promotions and discount. */
+export const lineNet = (line: Discounted) => Math.round((lineGross(line) - lineDiscount(line)) * 100) / 100;
 /** To the cent: a float sum (1.1 + 2.2) would make the exact cash amount look short. */
-export const ticketTotal = (lines: (CustomizedLine & { discount?: ManualDiscountInput | null })[]) =>
+export const ticketTotal = (lines: Discounted[]) =>
   Math.round(lines.reduce((sum, line) => sum + lineNet(line), 0) * 100) / 100;
 /** The lines' discounts together. */
-export const ticketLineDiscounts = (lines: (CustomizedLine & { discount?: ManualDiscountInput | null })[]) =>
+export const ticketLineDiscounts = (lines: Discounted[]) =>
   Math.round(lines.reduce((sum, line) => sum + lineDiscount(line), 0) * 100) / 100;
 export const linesInput = (lines: TicketLine[]) =>
   lines.map((line) => ({
@@ -40,10 +51,7 @@ const discountKey = (discount?: ManualDiscountInput | null) =>
  * discount. A line with a discount in R$ never joins another: it is off the
  * whole line, and the joined line would keep only one of them.
  */
-export const sameLine = (
-  a: CustomizedLine & { discount?: ManualDiscountInput | null },
-  b: CustomizedLine & { discount?: ManualDiscountInput | null }
-) =>
+export const sameLine = (a: Discounted, b: Discounted) =>
   a.itemId === b.itemId &&
   a.notes === b.notes &&
   a.discount?.type !== "amount" &&

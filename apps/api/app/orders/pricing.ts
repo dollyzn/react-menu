@@ -6,7 +6,7 @@ import { optionPrice, pickPrice } from '#models/option_group'
 import type Addon from '#models/addon'
 import type Item from '#models/item'
 import type OptionGroup from '#models/option_group'
-import { bestPromotion, type PromotionRule } from '#discounts/promotions'
+import { applyBundles, bestPromotion, type PromotionRule } from '#discounts/promotions'
 
 /**
  * Pricing an order line from the current menu (rule 6 in AGENTS.md): pure,
@@ -41,9 +41,11 @@ export type PricedLine<I extends PricingItem = PricingItem> = {
   item: I
   /** One unit of the item as sold: its price, or the promotion's (ADR 0029). */
   unitPrice: number
-  /** The item's price when a promotion lowered it (null: none). */
+  /** The item's price when a promotion lowered it, or a bundle took the line (null: none). */
   listUnitPrice: number | null
   promotion: { id: string; name: string } | null
+  /** What "Leve N, pague M" took off the line (`total` is net of it). */
+  promotionDiscount: number
   addons: { id: string; name: string; price: number; groupName: string | null }[]
   displayName: string | null
   quantity: number
@@ -181,6 +183,7 @@ export function priceLine<I extends PricingItem>(
     unitPrice,
     listUnitPrice: promoted ? item.price : null,
     promotion: promoted?.promotion ?? null,
+    promotionDiscount: 0,
     addons,
     // "Pastel de Frango com Catupiry", "Pastel de Carne (Cortado ao meio)" on the
     // staff screens (see OptionGroup.replacesInName and appendsToName).
@@ -199,21 +202,43 @@ export function priceLine<I extends PricingItem>(
   }
 }
 
+/**
+ * "Leve N, pague M" on the priced lines of one order (`applyBundles`): a
+ * line a bundle takes is sold at the item's list price (its price
+ * promotion gives way) with the free units off its total.
+ */
+export function withBundles<L extends PricedLine>(priced: L[], promotions: PromotionRule[]): L[] {
+  const results = applyBundles(priced, promotions)
+  return priced.map((line, index) => {
+    const result = results[index]
+    if (!result) return line
+    const addons = line.addons.reduce((sum, addon) => sum + addon.price, 0)
+    return {
+      ...line,
+      unitPrice: line.item.price,
+      listUnitPrice: line.item.price,
+      promotion: result.promotion,
+      promotionDiscount: result.discount,
+      total: money((line.item.price + addons) * line.quantity - result.discount),
+    }
+  })
+}
+
 /** The sum of priced lines, to the cent. */
 export function linesTotal(priced: Pick<PricedLine, 'total'>[]) {
   return money(priced.reduce((sum, line) => sum + line.total, 0))
 }
 
-/** What the promotions took off the lines (list price − price, per unit). */
+/** What the promotions took off the lines (list price − price, per unit, plus the bundles' free units). */
 export function promotionSavings(
-  priced: Pick<PricedLine, 'unitPrice' | 'listUnitPrice' | 'quantity'>[]
+  priced: Pick<PricedLine, 'unitPrice' | 'listUnitPrice' | 'quantity' | 'promotionDiscount'>[]
 ) {
   return money(
     priced.reduce(
       (sum, line) =>
-        line.listUnitPrice === null
-          ? sum
-          : sum + (line.listUnitPrice - line.unitPrice) * line.quantity,
+        sum +
+        line.promotionDiscount +
+        (line.listUnitPrice === null ? 0 : (line.listUnitPrice - line.unitPrice) * line.quantity),
       0
     )
   )
