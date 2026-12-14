@@ -7,7 +7,7 @@ import type {
   WhatsAppNoticeKind,
   WhatsAppTemplateStatus,
 } from '@react-menu/contracts'
-import WhatsAppAccount from '#models/whatsapp_account'
+import WhatsAppAccountRepository from '#repositories/whatsapp_account_repository'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
 import WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
@@ -241,12 +241,11 @@ export const updateWhatsAppSettings: ToolDefinition = {
     async apply(_input: UpdateInput, ctx, state: { before: Settings; after: Settings } | null) {
       if (!state) throw new ToolError(CHANGED_SINCE)
       const accounts = await app.container.make(WhatsAppAccountService)
-      // Compared and saved under the row's lock: a save in the tab waits, or wins first.
+      const repo = await app.container.make(WhatsAppAccountRepository)
+      // Compared and saved under the row's lock, which the tab's saves take
+      // too (`updateSettings`): one waits for the other.
       await db.transaction(async (trx) => {
-        const account = await WhatsAppAccount.query({ client: trx })
-          .where('storeId', ctx.store.id)
-          .forUpdate()
-          .first()
+        const account = await repo.lockInStore(ctx.store.id, trx)
         const shown = accounts.present(account).account
         if (!account || !shown) throw new ToolError(NOT_CONNECTED)
         // Changed in the tab since the card was shown: propose again.
@@ -257,21 +256,25 @@ export const updateWhatsAppSettings: ToolDefinition = {
             (kind) => state.before.notices[kind] !== state.after.notices[kind]
           ).map((kind) => [kind, state.after.notices[kind]])
         )
-        await accounts.updateSettings(account, {
-          ...(state.before.notifyOrders !== state.after.notifyOrders && {
-            notifyOrders: state.after.notifyOrders,
-          }),
-          ...(state.before.customerLogin !== state.after.customerLogin && {
-            customerLogin: state.after.customerLogin,
-          }),
-          ...(state.before.attendantEnabled !== state.after.attendantEnabled && {
-            attendantEnabled: state.after.attendantEnabled,
-          }),
-          ...(state.before.attendantAi !== state.after.attendantAi && {
-            attendantAi: state.after.attendantAi,
-          }),
-          notices,
-        })
+        await accounts.updateSettings(
+          ctx.store.id,
+          {
+            ...(state.before.notifyOrders !== state.after.notifyOrders && {
+              notifyOrders: state.after.notifyOrders,
+            }),
+            ...(state.before.customerLogin !== state.after.customerLogin && {
+              customerLogin: state.after.customerLogin,
+            }),
+            ...(state.before.attendantEnabled !== state.after.attendantEnabled && {
+              attendantEnabled: state.after.attendantEnabled,
+            }),
+            ...(state.before.attendantAi !== state.after.attendantAi && {
+              attendantAi: state.after.attendantAi,
+            }),
+            notices,
+          },
+          trx
+        )
       })
       return state.after
     },

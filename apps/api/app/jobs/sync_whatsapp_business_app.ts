@@ -4,7 +4,9 @@ import { exponentialBackoff } from '@adonisjs/queue'
 import type { JobOptions } from '@adonisjs/queue/types'
 import { DateTime } from 'luxon'
 import AppJob from '#jobs/app_job'
-import WhatsAppAccount, { type AppSync } from '#models/whatsapp_account'
+import type WhatsAppAccount from '#models/whatsapp_account'
+import type { AppSync } from '#models/whatsapp_account'
+import WhatsAppAccountRepository from '#repositories/whatsapp_account_repository'
 import WhatsAppClient, { WhatsAppApiError } from '#whatsapp/client'
 
 type Payload = { accountId: string; generation?: number }
@@ -31,7 +33,10 @@ export default class SyncWhatsAppBusinessApp extends AppJob<Payload> {
     retry: { backoff: exponentialBackoff({ baseDelay: '30s', maxDelay: '30m' }) },
   }
 
-  constructor(private client: WhatsAppClient) {
+  constructor(
+    private client: WhatsAppClient,
+    private repo: WhatsAppAccountRepository
+  ) {
     super()
   }
 
@@ -44,7 +49,7 @@ export default class SyncWhatsAppBusinessApp extends AppJob<Payload> {
   }
 
   async execute() {
-    const account = await WhatsAppAccount.find(this.payload.accountId)
+    const account = await this.repo.find(this.payload.accountId)
     if (!account || !account.coexistence || !account.appOnboardedAt) return
     // Onboarded again since: that onboarding has its own sync.
     const onboardedAt = account.appOnboardedAt
@@ -113,10 +118,7 @@ export default class SyncWhatsAppBusinessApp extends AppJob<Payload> {
    * meanwhile (new `app_onboarded_at`, sync reset) is never overwritten.
    */
   private async save(account: WhatsAppAccount, onboardedAt: DateTime, sync: AppSync) {
-    await WhatsAppAccount.query()
-      .where('id', account.id)
-      .where('appOnboardedAt', onboardedAt.toJSDate())
-      .update({ appSync: JSON.stringify(sync) })
+    await this.repo.saveAppSyncIfSame(account.id, onboardedAt, sync)
   }
 
   /** The steps not done yet fail with this reason (the panel stops waiting). */
@@ -130,7 +132,7 @@ export default class SyncWhatsAppBusinessApp extends AppJob<Payload> {
 
   /** Meta kept not answering: the step waiting fails, so the panel tells to reconnect. */
   async failed(error: Error) {
-    const account = await WhatsAppAccount.find(this.payload.accountId)
+    const account = await this.repo.find(this.payload.accountId)
     if (account?.appOnboardedAt && account.appOnboardedAt.toMillis() === this.payload.generation) {
       const sync: AppSync = { ...account.appSync }
       this.markPending(sync, 'O WhatsApp (Meta) não respondeu a tempo para sincronizar.')

@@ -2,7 +2,8 @@ import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
 import type { JobOptions } from '@adonisjs/queue/types'
 import AppJob from '#jobs/app_job'
-import WhatsAppAccount from '#models/whatsapp_account'
+import type WhatsAppAccount from '#models/whatsapp_account'
+import WhatsAppAccountRepository from '#repositories/whatsapp_account_repository'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 
 /** `generation`: the connection it polls for (a reconnect starts a new chain). */
@@ -21,7 +22,10 @@ const ROUNDS = 200
 export default class SyncWhatsAppTemplates extends AppJob<Payload> {
   static options: JobOptions = { maxRetries: 2 }
 
-  constructor(private accounts: WhatsAppAccountService) {
+  constructor(
+    private accounts: WhatsAppAccountService,
+    private repo: WhatsAppAccountRepository
+  ) {
     super()
   }
 
@@ -36,7 +40,7 @@ export default class SyncWhatsAppTemplates extends AppJob<Payload> {
   }
 
   async execute() {
-    const account = await WhatsAppAccount.find(this.payload.accountId)
+    const account = await this.repo.find(this.payload.accountId)
     if (!account || !account.isUsable) return
     // Reconnected since: the new connection's own chain polls now.
     const generation = account.webhookSubscribedAt?.toMillis() ?? 0

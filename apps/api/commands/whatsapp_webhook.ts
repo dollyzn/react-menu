@@ -1,7 +1,7 @@
 import { BaseCommand, flags } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 import Store from '#models/store'
-import WhatsAppAccount from '#models/whatsapp_account'
+import WhatsAppAccountRepository from '#repositories/whatsapp_account_repository'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 import { whatsappConfig } from '#whatsapp/config'
 
@@ -21,7 +21,7 @@ export default class WhatsAppWebhook extends BaseCommand {
   declare store?: string
 
   async run() {
-    const query = WhatsAppAccount.query().preload('store')
+    let storeId: string | undefined
     if (this.store) {
       const store = await Store.findBy('slug', this.store)
       if (!store) {
@@ -29,9 +29,10 @@ export default class WhatsAppWebhook extends BaseCommand {
         this.exitCode = 1
         return
       }
-      query.where('storeId', store.id)
+      storeId = store.id
     }
-    const accounts = await query
+    const repo = await this.app.container.make(WhatsAppAccountRepository)
+    const accounts = await repo.allWithStore(storeId)
     const service = await this.app.container.make(WhatsAppAccountService)
     this.logger.info(`Webhook: ${whatsappConfig().webhookUrl}`)
     for (const account of accounts) {

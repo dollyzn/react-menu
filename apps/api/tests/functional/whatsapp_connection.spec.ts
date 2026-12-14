@@ -426,6 +426,71 @@ test.group('WhatsApp connection (store page)', (group) => {
     again.assertStatus(200)
   })
 
+  test('two settings saved at once both stay (the account row is locked)', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager } = await setup()
+    const account = await connectStore(store)
+    const base = `/api/v1/stores/${store.id}/whatsapp/settings`
+    const responses = await Promise.all([
+      client
+        .put(base)
+        .json({ notices: { ready: false } })
+        .loginAs(manager),
+      client
+        .put(base)
+        .json({ notices: { completed: true } })
+        .loginAs(manager),
+      client.put(base).json({ customerLogin: false }).loginAs(manager),
+    ])
+    for (const response of responses) response.assertStatus(200)
+    await account.refresh()
+    assert.deepEqual(account.notices, { ready: false, completed: true })
+    assert.isFalse(account.customerLogin)
+  })
+
+  test('the same number connected by two stores at once: one wins, the other is told why', async ({
+    client,
+    assert,
+  }) => {
+    fakeQueue()
+    const first = await setup()
+    const second = await setup()
+    const responses = await Promise.all(
+      [first, second].map(({ store, manager }) =>
+        client.post(`/api/v1/stores/${store.id}/whatsapp`).json(signup).loginAs(manager)
+      )
+    )
+    assert.sameMembers(
+      responses.map((response) => response.status()),
+      [200, 409]
+    )
+    const refused = responses.find((response) => response.status() === 409)!
+    refused.assertBodyContains({ code: 'E_WHATSAPP_NUMBER_IN_USE' })
+    assert.lengthOf(await WhatsAppAccount.query().where('phoneNumberId', PHONE_NUMBER_ID), 1)
+  })
+
+  test("a template read that started before a reconnect doesn't overwrite the new connection's", async ({
+    assert,
+  }) => {
+    const { store } = await setup()
+    const before = DateTime.now().minus({ hours: 1 })
+    await connectStore(store, { webhookSubscribedAt: before })
+    const stale = await WhatsAppAccount.findByOrFail('storeId', store.id)
+    // Reconnected meanwhile: a new subscription, its templates still being read.
+    const fresh = await WhatsAppAccount.findByOrFail('storeId', store.id)
+    fresh.webhookSubscribedAt = DateTime.now()
+    fresh.templates = {}
+    await fresh.save()
+
+    const service = await app.container.make(WhatsAppAccountService)
+    await service.syncTemplates(stale, { create: false })
+    await fresh.refresh()
+    assert.deepEqual(fresh.templates, {})
+    assert.isNull(fresh.templatesCheckedAt)
+  })
+
   test('only managers of the store', async ({ client }) => {
     const { store } = await setup()
     const attendant = await createStaff()
