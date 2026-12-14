@@ -222,8 +222,9 @@ export default class ReportService {
 
   /**
    * What the sales gave away (ADR 0029): the coupons' and the manual
-   * discounts (on the order), the promotions' (price before − price on each
-   * line), the orders that got any, and the coupons and promotions used most.
+   * discounts (on the order and on lines at the POS), the promotions' (price
+   * before − price on each line), the orders that got any, and the coupons
+   * and promotions used most; and the surcharges added by hand.
    */
   private async discounts(sales: ReturnType<typeof db.from>) {
     const promoLines = () =>
@@ -231,16 +232,23 @@ export default class ReportService {
         .clone()
         .join('order_items', 'order_items.order_id', 'orders.id')
         .whereNotNull('order_items.list_unit_price')
-    const [[orderLevel], [promotion], coupons, promotions] = await Promise.all([
+    const [[orderLevel], [lineLevel], [promotion], coupons, promotions] = await Promise.all([
       sales.clone().select(
         db.raw('coalesce(sum(coupon_discount), 0) as coupon'),
         db.raw('coalesce(sum(manual_discount), 0) as manual'),
+        db.raw('coalesce(sum(surcharge), 0) as surcharge'),
+        db.raw('count(*) filter (where surcharge > 0) as surcharged'),
         db.raw(
           `count(*) filter (where coupon_discount > 0 or manual_discount > 0 or exists (
-              select 1 from order_items oi where oi.order_id = orders.id and oi.list_unit_price is not null
+              select 1 from order_items oi where oi.order_id = orders.id
+                and (oi.list_unit_price is not null or oi.discount > 0)
             )) as orders`
         )
       ),
+      sales
+        .clone()
+        .join('order_items', 'order_items.order_id', 'orders.id')
+        .select(db.raw('coalesce(sum(order_items.discount), 0) as discount')),
       promoLines().select(
         db.raw(
           'coalesce(sum((order_items.list_unit_price - order_items.unit_price) * order_items.quantity), 0) as savings'
@@ -269,7 +277,8 @@ export default class ReportService {
         .limit(10),
     ])
     const coupon = money(orderLevel?.coupon)
-    const manual = money(orderLevel?.manual)
+    // By hand: the orders' and the lines' (POS).
+    const manual = money(Number(orderLevel?.manual ?? 0) + Number(lineLevel?.discount ?? 0))
     const promotionTotal = money(promotion?.savings)
     return {
       total: money(coupon + manual + promotionTotal),
@@ -277,6 +286,10 @@ export default class ReportService {
       coupon,
       manual,
       promotions: promotionTotal,
+      surcharges: {
+        total: money(orderLevel?.surcharge),
+        orders: Number(orderLevel?.surcharged ?? 0),
+      },
       byCoupon: coupons.map((row) => ({
         code: row.coupon_code as string,
         orders: Number(row.orders),

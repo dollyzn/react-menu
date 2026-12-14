@@ -59,6 +59,19 @@ export default class PromotionRepository {
       .orderBy('created_at', 'asc')
   }
 
+  /**
+   * Every store's promotions that may start or stop (the scheduler's
+   * `menu.changed` hint): only their rule, never read for one store's screen.
+   */
+  async liveAcrossStores() {
+    const yesterday = DateTime.now().setZone(BUSINESS_TIMEZONE).minus({ days: 1 }).toISODate()!
+    return await Promotion.query()
+      .whereNull('paused_at')
+      .where((query) => query.whereNull('ends_on').orWhere('ends_on', '>=', yesterday))
+      .preload('items', (items) => items.select('id'))
+      .preload('categories', (categories) => categories.select('id'))
+  }
+
   private filtered(storeId: string, options: DiscountListOptions, except?: 'status') {
     const search = [options.filters?.search ?? []].flat()[0]?.trim()
     const statuses = statusesOf(options.filters?.status)

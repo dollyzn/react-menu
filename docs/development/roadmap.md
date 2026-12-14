@@ -19,19 +19,13 @@ picked from Product below, one PR at a time.
 
 ## Product
 
-- **Discounts, next steps (ADR 0029)**: buy-X-get-Y, coupons limited to
-  some items or categories, a discount per line at the POS, and a
-  `menu.changed` hint when a promotion's window opens or closes (today
-  screens see it on their next menu read).
+- **Discounts, next steps (ADR 0029)**: buy-X-get-Y ("Leve N, pague M")
+  and coupons limited to some items or categories.
 - **Reviews**: the 5-star rating on the menu and store page is an
   intentional placeholder for a future review system (not backed by data).
-- **WhatsApp attendant, next steps (ADR 0030)**: stop the bot when a
-  person answers from the WhatsApp Business app (`smb_message_echoes`
-  reach only the app's default callback today, not our override); answer
-  from the panel's Conversas instead of the store's phone; realtime on
-  Conversas (it polls every 15 s); and, if stores ask, a Meta catalog or
-  Flows for picking items (declined for v1: the menu link with its
-  preview does the job without keeping a second catalog in sync).
+- **WhatsApp attendant, next steps (ADR 0030)**: if stores ask, a Meta
+  catalog or Flows for picking items (declined for v1: the menu link with
+  its preview does the job without keeping a second catalog in sync).
 
 ## Technical
 

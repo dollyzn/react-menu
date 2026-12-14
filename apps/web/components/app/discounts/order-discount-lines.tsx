@@ -8,14 +8,17 @@ type DiscountedOrder = {
   couponDiscount: number;
   manualDiscount: number;
   manualDiscountReason?: string | null;
+  surcharge: number;
+  surchargeReason: string | null;
 };
 
-/** Whether an order has a coupon or a discount given by hand. */
-export const hasOrderDiscount = (order: DiscountedOrder) => order.couponDiscount > 0 || order.manualDiscount > 0;
+/** Whether an order has a coupon, a discount given by hand or a surcharge. */
+export const hasOrderDiscount = (order: DiscountedOrder) =>
+  order.couponDiscount > 0 || order.manualDiscount > 0 || order.surcharge > 0;
 
 /**
- * Subtotal, coupon and discount rows above an order's total (tracking page,
- * the board's detail). Nothing when the order has none.
+ * Subtotal, coupon, discount and surcharge rows above an order's total
+ * (tracking page, the board's detail). Nothing when the order has none.
  */
 export function OrderDiscountLines({
   order,
@@ -55,7 +58,33 @@ export function OrderDiscountLines({
           <dd className="tabular-nums">−{formatCurrencyBRL(order.manualDiscount)}</dd>
         </div>
       )}
+      {order.surcharge > 0 && (
+        <div className={rowClassName}>
+          <dt>{order.surchargeReason || "Adicional"}</dt>
+          <dd className="tabular-nums">+{formatCurrencyBRL(order.surcharge)}</dd>
+        </div>
+      )}
     </dl>
+  );
+}
+
+/** "Desconto −R$ 2,00 · Cliente fiel" under a line discounted at the POS. */
+export function LineDiscount({
+  line,
+  className,
+  showReason = false,
+}: {
+  line: { discount?: number; discountReason?: string | null };
+  className?: string;
+  showReason?: boolean;
+}) {
+  if (!line.discount) return null;
+  return (
+    <p className={cn("flex items-center gap-1 text-xs text-success", className)}>
+      <BadgePercent aria-hidden className="size-3" />
+      Desconto −<span className="tabular-nums">{formatCurrencyBRL(line.discount)}</span>
+      {showReason && line.discountReason && <span className="text-muted-foreground"> · {line.discountReason}</span>}
+    </p>
   );
 }
 

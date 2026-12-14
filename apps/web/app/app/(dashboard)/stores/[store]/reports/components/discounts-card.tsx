@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BadgePercent, Hand, TicketPercent } from "lucide-react";
+import { BadgePercent, CirclePlus, Hand, TicketPercent } from "lucide-react";
 import type { SalesReport } from "@react-menu/contracts";
 import { RankedList } from "@/components/app/ranked-list";
 import { buttonVariants } from "@/components/ui/button";
@@ -12,7 +12,8 @@ const orders = (count: number) => (count === 1 ? "1 pedido" : `${count} pedidos`
 
 /**
  * What the period gave away (ADR 0029): coupons, discounts by hand and
- * promotions, with the coupons and promotions that gave the most.
+ * promotions, with the coupons and promotions that gave the most; and,
+ * apart, what was added by hand ("Acréscimos": packaging, a service fee).
  */
 export function DiscountsCard({
   storeId,
@@ -56,6 +57,16 @@ export function DiscountsCard({
             </div>
           ))}
         </dl>
+        {discounts.surcharges.total > 0 && (
+          <p className="-mt-2 flex items-center gap-1.5 text-sm text-muted-foreground">
+            <CirclePlus aria-hidden className="size-3.5" />
+            Acréscimos:{" "}
+            <span className="font-semibold text-foreground tabular-nums">
+              +{formatCurrencyBRL(discounts.surcharges.total)}
+            </span>{" "}
+            em {orders(discounts.surcharges.orders)}
+          </p>
+        )}
         <div className="grid gap-5 md:grid-cols-2">
           <section className="flex flex-col gap-2">
             <h3 className="text-sm font-medium">Cupons mais usados</h3>

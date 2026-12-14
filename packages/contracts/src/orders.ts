@@ -53,7 +53,11 @@ export type OrderItem = {
   preparedQuantity: number;
   requiresPreparation: boolean;
   notes: string | null;
+  /** What the line sold for: (unit price + add-ons) × quantity − `discount`. */
   total: number;
+  /** Taken off this line by hand at the POS (0: none), and why. */
+  discount: number;
+  discountReason: string | null;
   /** The item's price before a promotion (null: none applied; `unitPrice` is the one sold). */
   listUnitPrice: number | null;
   /** The promotion's name when it was sold. */
@@ -100,7 +104,10 @@ export type Order = {
   manualDiscountReason: string | null;
   /** `couponDiscount` + `manualDiscount`. */
   discount: number;
-  /** `subtotal` − `discount`. */
+  /** Added by hand (packaging, a service fee), after the discounts, and why. */
+  surcharge: number;
+  surchargeReason: string | null;
+  /** `subtotal` − `discount` + `surcharge`. */
   total: number;
   /** Received so far (all receipts); paid when it covers the total. */
   amountPaid: number;
@@ -138,6 +145,8 @@ export type Order = {
   paidBy?: { id: string; name: string | null } | null;
   /** Only on GET /orders/:id: who gave the discount by hand. */
   manualDiscountBy?: { id: string; name: string | null } | null;
+  /** Only on GET /orders/:id: who added the surcharge. */
+  surchargeBy?: { id: string; name: string | null } | null;
   /** Only on GET /orders/:id: every amount received, oldest first. */
   receipts?: OrderReceipt[];
 };
@@ -185,6 +194,8 @@ export type PublicOrder = Pick<
   | 'couponCode'
   | 'couponDiscount'
   | 'manualDiscount'
+  | 'surcharge'
+  | 'surchargeReason'
   | 'total'
   | 'amountDue'
   | 'notes'
@@ -208,7 +219,15 @@ export type PublicOrder = Pick<
   timeline: { status: OrderStatus; at: string }[];
   items: (Pick<
     OrderItem,
-    'itemId' | 'name' | 'unitPrice' | 'listUnitPrice' | 'promotionName' | 'quantity' | 'notes' | 'total'
+    | 'itemId'
+    | 'name'
+    | 'unitPrice'
+    | 'listUnitPrice'
+    | 'promotionName'
+    | 'quantity'
+    | 'notes'
+    | 'total'
+    | 'discount'
   > & {
     addons: Pick<OrderItemAddon, 'addonId' | 'name' | 'groupName' | 'unitPrice'>[];
   })[];
@@ -350,6 +369,8 @@ export type OrderLineInput = {
   /** What was picked in each choice group (the group sets the price). */
   choices?: { groupId: string; addonId: string }[];
   notes?: string;
+  /** POS only: a discount by hand on this line (counts in the attendants' limit). */
+  discount?: ManualDiscountInput;
 };
 
 export type CreatePublicOrderInput = {
@@ -375,8 +396,10 @@ export type CreatePosOrderInput = {
   payLater?: boolean;
   /** A coupon the customer showed (ADR 0029). */
   couponCode?: string;
-  /** A discount by hand: attendants up to the store's limit (403 `E_DISCOUNT_LIMIT`). */
+  /** A discount by hand: attendants up to the store's limit, with the lines' (403 `E_DISCOUNT_LIMIT`). */
   discount?: ManualDiscountInput;
+  /** A surcharge (packaging, a service fee): R$ or a percent of the subtotal. */
+  surcharge?: ManualDiscountInput;
   /** With `counterMethod`: the total the cashier showed and took (409 `E_AMOUNT_CHANGED` when it differs). */
   amount?: number;
 };

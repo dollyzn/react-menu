@@ -41,6 +41,12 @@ export function orderEmailData(
   if (order.manualDiscount > 0) {
     totals.push({ label: 'Desconto', value: `− ${formatMoney(order.manualDiscount)}` })
   }
+  if (order.surcharge > 0) {
+    totals.push({
+      label: order.surchargeReason || 'Adicional',
+      value: formatMoney(order.surcharge),
+    })
+  }
   if (cardFee > 0) totals.push({ label: 'Taxa do cartão', value: formatMoney(cardFee) })
   const paid = addMoney(order.total, cardFee)
   totals.push({ label: 'Total', value: formatMoney(paid), strong: true })
@@ -58,6 +64,7 @@ export function orderEmailData(
       details: [
         ...addonLabels(line.addons).map((label) => `+ ${label}`),
         ...(line.notes ? [`Obs.: ${line.notes}`] : []),
+        ...(line.discount > 0 ? [`Desconto: − ${formatMoney(line.discount)}`] : []),
       ],
       amount: formatMoney(line.total),
     })),

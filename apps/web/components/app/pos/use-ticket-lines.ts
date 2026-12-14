@@ -33,11 +33,17 @@ export function useTicketLines({
   const total = ticketTotal(lines);
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
 
-  /** A plain item (no picks, no notes) joins the line it already has; anything else is a new line. */
+  /** A plain item (no picks, notes or discount) joins the line it already has; anything else is a new line. */
   const addToTicket = (line: CustomizedLine) =>
     setLines((current) => {
       const same = current.find(
-        (l) => l.itemId === line.itemId && !l.notes && !line.notes && l.addons.length === 0 && line.addons.length === 0
+        (l) =>
+          l.itemId === line.itemId &&
+          !l.notes &&
+          !l.discount &&
+          !line.notes &&
+          l.addons.length === 0 &&
+          line.addons.length === 0
       );
       if (same) return current.map((l) => (l === same ? { ...l, quantity: l.quantity + line.quantity } : l));
       return [...current, { ...line, key: randomId() }];

@@ -126,6 +126,10 @@ export type OrderQuote = {
   coupon: CouponTerms | null;
   couponDiscount: number;
   manualDiscount: number;
+  /** What the lines' discounts by hand took off (already out of `subtotal`). */
+  lineDiscount: number;
+  /** Added by hand (POS), after the discounts. */
+  surcharge: number;
   total: number;
 };
 
@@ -136,7 +140,10 @@ export type PublicQuoteInput = {
   phone?: string;
 };
 
-export type PosQuoteInput = PublicQuoteInput & { discount?: ManualDiscountInput };
+export type PosQuoteInput = PublicQuoteInput & {
+  discount?: ManualDiscountInput;
+  surcharge?: ManualDiscountInput;
+};
 
 /** `PUT /stores/:id/orders/:orderId/discount` ("Dar desconto"): null takes it off. */
 export type OrderDiscountInput = { discount: ManualDiscountInput | null };

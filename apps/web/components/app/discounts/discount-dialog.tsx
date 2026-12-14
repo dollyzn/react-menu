@@ -5,20 +5,17 @@ import { AnimatePresence, motion } from "motion/react";
 import { Info, TicketPercent, X } from "lucide-react";
 import type { CouponTerms, DiscountType, ManualDiscountInput } from "@react-menu/contracts";
 import { ResponsiveModal } from "@/components/app/responsive-modal";
-import { DiscountTypeToggle, DiscountValueInput } from "@/components/app/discounts/discount-value-input";
+import { AdjustmentFields, useAdjustment } from "@/components/app/discounts/adjustment-fields";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Separator } from "@/components/ui/separator";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   attendantAllowance,
   couponDiscount,
   couponSummary,
   DISCOUNT_REASONS,
-  discountValueLabel,
   manualDiscountAmount,
   normalizeCouponCode,
   orderTotals,
@@ -28,7 +25,6 @@ import { cn } from "@/lib/utils";
 import { formatCurrencyBRL } from "@/utils/string";
 
 const QUICK: Record<DiscountType, number[]> = { percent: [5, 10, 15, 20], amount: [2, 5, 10, 20] };
-const REASON_MAX = 120;
 
 /** What the dialog applies: a discount by hand and, at the POS, a coupon. */
 export type DiscountChoice = { discount: ManualDiscountInput | null; couponCode: string | null };
@@ -52,6 +48,7 @@ export function DiscountDialog({
   title = "Desconto",
   description,
   fixedCoupon = null,
+  given = 0,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -68,38 +65,35 @@ export function DiscountDialog({
   description?: string;
   /** An order's coupon, already taken off (the board): kept as it is. */
   fixedCoupon?: { code: string; off: number } | null;
+  /** What the lines' own discounts already took off (they count in the attendant's limit). */
+  given?: number;
 }) {
-  const [type, setType] = useState<DiscountType>(initial.discount?.type ?? "percent");
-  const [value, setValue] = useState<number>(initial.discount?.value ?? Number.NaN);
-  const [reason, setReason] = useState(initial.discount?.reason ?? "");
+  const { adjustment, setAdjustment, hasValue, tooMuch, input } = useAdjustment(open, initial.discount);
+  const { type, value } = adjustment;
   const [code, setCode] = useState(initial.couponCode ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Each opening starts from what the ticket (or the order) has now.
-  const reset = () => {
-    setType(initial.discount?.type ?? "percent");
-    setValue(initial.discount?.value ?? Number.NaN);
-    setReason(initial.discount?.reason ?? "");
-    setCode(initial.couponCode ?? "");
-    setError(null);
-  };
   const [openedWith, setOpenedWith] = useState(open);
   if (open !== openedWith) {
     setOpenedWith(open);
-    if (open) reset();
+    if (open) {
+      setCode(initial.couponCode ?? "");
+      setError(null);
+    }
   }
 
-  const hasValue = Number.isFinite(value) && value > 0;
   // The preview uses the coupon on screen only while its code is the one applied.
   const previewCoupon = coupon && normalizeCouponCode(code) === coupon.code ? coupon : null;
   const couponOff = fixedCoupon ? fixedCoupon.off : previewCoupon ? couponDiscount(previewCoupon, subtotal) : 0;
   const couponLabel = fixedCoupon?.code ?? previewCoupon?.code;
   const manualOff = hasValue ? manualDiscountAmount({ type, value }, subtotal - couponOff) : 0;
   const totals = orderTotals(subtotal, couponOff, manualOff);
-  const allowance = limitPercent === null ? null : attendantAllowance(subtotal, limitPercent);
+  // The lines' discounts count in the attendant's limit, over the order before them (as the API).
+  const allowance =
+    limitPercent === null ? null : Math.max(0, attendantAllowance(subtotal + given, limitPercent) - given);
   const overLimit = allowance !== null && manualOff > allowance + 0.005;
-  const tooMuch = type === "percent" && hasValue && value > 100;
 
   const apply = async (choice: DiscountChoice) => {
     setBusy(true);
@@ -111,7 +105,7 @@ export function DiscountDialog({
 
   const submit = () =>
     apply({
-      discount: hasValue ? { type, value, ...(reason.trim() && { reason: reason.trim() }) } : null,
+      discount: input,
       couponCode: allowCoupon ? normalizeCouponCode(code) || null : null,
     });
 
@@ -156,77 +150,27 @@ export function DiscountDialog({
           </>
         )}
 
-        <FieldSet>
-          <FieldLegend variant="label">Desconto na hora</FieldLegend>
-          <DiscountTypeToggle
-            value={type}
-            onChange={(next) => {
-              setType(next);
-              setValue(Number.NaN);
-            }}
-            disabled={busy}
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <ToggleGroup
-              aria-label="Valores rápidos"
-              variant="outline"
-              size="sm"
-              value={hasValue && QUICK[type].includes(value) ? [String(value)] : []}
-              onValueChange={(next: string[]) => next[0] && setValue(Number(next[0]))}
-              disabled={busy}
-            >
-              {QUICK[type].map((quick) => (
-                <ToggleGroupItem key={quick} value={String(quick)} className="tabular-nums">
-                  {discountValueLabel(type, quick)}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            <DiscountValueInput
-              type={type}
-              value={value}
-              onChange={setValue}
-              disabled={busy}
-              invalid={overLimit || tooMuch}
-              className="w-28 flex-1"
-              aria-label="Valor do desconto"
-            />
-          </div>
-          {allowance !== null && (
-            <p className={cn("flex items-start gap-1.5 text-xs", overLimit ? "text-destructive" : "text-muted-foreground")}>
-              <Info aria-hidden className="mt-px size-3.5 shrink-0" />
-              {limitPercent === 0
-                ? "Nesta loja só gerentes dão desconto. O cupom do cliente vale."
-                : `Você pode dar até ${formatPercent(limitPercent!)} (${formatCurrencyBRL(allowance)} neste pedido). Mais que isso, peça a um gerente.`}
-            </p>
-          )}
-          <Field>
-            <FieldLabel htmlFor="discount-reason">Motivo (opcional)</FieldLabel>
-            <div className="flex flex-wrap gap-1.5">
-              {DISCOUNT_REASONS.map((option) => (
-                <Button
-                  key={option}
-                  type="button"
-                  size="xs"
-                  variant={reason === option ? "default" : "outline"}
-                  className="rounded-full"
-                  aria-pressed={reason === option}
-                  onClick={() => setReason(reason === option ? "" : option)}
-                  disabled={busy}
-                >
-                  {option}
-                </Button>
-              ))}
-            </div>
-            <Input
-              id="discount-reason"
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              maxLength={REASON_MAX}
-              placeholder="Ou escreva o motivo"
-              disabled={busy}
-            />
-          </Field>
-        </FieldSet>
+        <AdjustmentFields
+          id="discount"
+          legend="Desconto na hora"
+          value={adjustment}
+          onChange={setAdjustment}
+          quick={QUICK}
+          reasons={DISCOUNT_REASONS}
+          invalid={overLimit || tooMuch}
+          disabled={busy}
+          valueLabel="Valor do desconto"
+          note={
+            allowance !== null && (
+              <p className={cn("flex items-start gap-1.5 text-xs", overLimit ? "text-destructive" : "text-muted-foreground")}>
+                <Info aria-hidden className="mt-px size-3.5 shrink-0" />
+                {limitPercent === 0
+                  ? "Nesta loja só gerentes dão desconto. O cupom do cliente vale."
+                  : `Você pode dar até ${formatPercent(limitPercent!)} (${formatCurrencyBRL(allowance)} neste pedido${given > 0 ? `, ${formatCurrencyBRL(given)} já nos itens` : ""}). Mais que isso, peça a um gerente.`}
+              </p>
+            )
+          }
+        />
 
         <dl className="flex flex-col gap-1 rounded-xl bg-muted/50 p-3 text-sm">
           <div className="flex justify-between text-muted-foreground">

@@ -2,15 +2,20 @@
 
 import { toast } from "sonner";
 import type { Order } from "@react-menu/contracts";
+import type { ManualDiscountInput } from "@react-menu/contracts";
+import { AdjustmentDialog } from "@/components/app/discounts/adjustment-dialog";
 import { DiscountDialog, type DiscountChoice } from "@/components/app/discounts/discount-dialog";
 import { useStoreRole } from "@/hooks/use-store-role";
 import { useGetStoreByIdQuery } from "@/redux/features/store/storeApi";
-import { useSetOrderDiscountMutation } from "@/redux/features/discount/discountApi";
+import {
+  useSetOrderDiscountMutation,
+  useSetOrderSurchargeMutation,
+} from "@/redux/features/discount/discountApi";
 import { getErrorMessage } from "@/utils/get-error-message";
 import { formatCurrencyBRL } from "@/utils/string";
 
 /**
- * "Dar desconto" fits an order paid at the counter with nothing received
+ * "Dar desconto" and "Adicionar valor" fit an order paid at the counter with nothing received
  * yet (ADR 0029): online orders are charged as placed, and money already
  * received isn't given back by a discount. The API checks it again.
  */
@@ -72,6 +77,59 @@ export function OrderDiscountDialog({
       coupon={null}
       allowCoupon={false}
       limitPercent={role === "manager" ? null : (store?.attendantDiscountLimit ?? 0)}
+      given={lineDiscountsOf(order)}
+      onApply={apply}
+    />
+  );
+}
+
+/** What the order's lines' own discounts (given at the POS) took off, together. */
+export const lineDiscountsOf = (order: Order) =>
+  Math.round(order.items.reduce((sum, line) => sum + (line.discount ?? 0), 0) * 100) / 100;
+
+/** The board's "Adicionar valor": a surcharge (packaging, a service fee) on an unpaid counter order. */
+export function OrderSurchargeDialog({
+  order,
+  storeId,
+  open,
+  onOpenChange,
+}: {
+  order: Order;
+  storeId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [setSurcharge] = useSetOrderSurchargeMutation();
+
+  const apply = async (surcharge: ManualDiscountInput | null) => {
+    try {
+      const updated = await setSurcharge({ storeId, orderId: order.id, surcharge }).unwrap();
+      toast.success(
+        surcharge
+          ? `Pedido #${order.number} agora custa ${formatCurrencyBRL(updated.total)}`
+          : `Adicional do pedido #${order.number} retirado`
+      );
+      return null;
+    } catch (error) {
+      return getErrorMessage(error, "Não foi possível adicionar o valor.");
+    }
+  };
+
+  return (
+    <AdjustmentDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      kind="surcharge"
+      title={`Adicional no pedido #${order.number}`}
+      description={`${order.customerName} · antes de receber o pagamento.`}
+      base={order.subtotal}
+      baseLabel="Pedido"
+      before={Math.round((order.total - order.surcharge) * 100) / 100}
+      initial={
+        order.surcharge > 0
+          ? { type: "amount", value: order.surcharge, reason: order.surchargeReason ?? undefined }
+          : null
+      }
       onApply={apply}
     />
   );

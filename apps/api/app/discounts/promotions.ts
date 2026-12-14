@@ -69,6 +69,14 @@ export function isRunning(promotion: PromotionRule, now: DateTime) {
   return true
 }
 
+/**
+ * The promotion started or stopped between two moments (the scheduler's
+ * last check and now): the screens showing prices read the menu again.
+ */
+export function windowTurned(promotion: PromotionRule, from: DateTime, to: DateTime) {
+  return isRunning(promotion, from) !== isRunning(promotion, to)
+}
+
 /** The price of one unit with the promotion, never below zero. */
 export function promotedPrice(price: number, rule: Pick<PromotionRule, 'discountType' | 'value'>) {
   // In cents, half up: 20% of R$ 7,99 is R$ 1,60 off, R$ 6,39.

@@ -1,3 +1,4 @@
+import type { ManualDiscountInput } from "@react-menu/contracts";
 import type { CartLine } from "@/redux/slices/cart";
 
 /**
@@ -8,7 +9,8 @@ import type { CartLine } from "@/redux/slices/cart";
  * then the ticket simply isn't kept.
  */
 export type SavedTicket = {
-  lines: CartLine[];
+  /** With the discount given on each line, if any. */
+  lines: (CartLine & { discount?: ManualDiscountInput | null })[];
   customerName: string;
   customerPhone: string;
   savedAt: number;

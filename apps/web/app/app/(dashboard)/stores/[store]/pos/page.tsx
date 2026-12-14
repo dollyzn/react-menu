@@ -30,10 +30,11 @@ import { usePosTicket } from "./components/use-pos-ticket";
 import { usePosSend } from "./components/use-pos-send";
 import type { TicketDiscounts } from "./components/ticket";
 import { DiscountDialog, type DiscountChoice } from "@/components/app/discounts/discount-dialog";
-import { linesInput } from "@/components/app/pos/ticket-lines";
+import { lineDiscount, linesInput, lineTotal } from "@/components/app/pos/ticket-lines";
+import { AdjustmentDialog } from "@/components/app/discounts/adjustment-dialog";
 import { useStoreRole } from "@/hooks/use-store-role";
 import { formatPercent } from "@/lib/card-fee";
-import { couponErrorMessage } from "@/lib/discounts";
+import { attendantAllowance, couponErrorMessage } from "@/lib/discounts";
 import { useLazyQuotePosOrderQuery } from "@/redux/features/discount/discountApi";
 import { errorCode, getErrorMessage } from "@/utils/get-error-message";
 
@@ -93,6 +94,10 @@ export default function PosPage() {
     setDiscount,
     coupon,
     setCoupon,
+    surcharge,
+    setSurcharge,
+    setLineDiscount,
+    lineDiscounts,
     count,
     addToTicket,
     saveLine,
@@ -157,7 +162,7 @@ export default function PosPage() {
     }
   };
   const ticketDiscounts: TicketDiscounts | null =
-    !addingTo && (discount || coupon)
+    !addingTo && (discount || coupon || surcharge)
       ? {
           subtotal: total,
           coupon: coupon ? { code: coupon.code, off: totals.couponDiscount, missing: couponMissing } : null,
@@ -168,8 +173,32 @@ export default function PosPage() {
                 reason: discount.reason ?? null,
               }
             : null,
+          surcharge: surcharge
+            ? {
+                amount: totals.surcharge,
+                label: surcharge.type === "percent" ? formatPercent(surcharge.value) : "",
+                reason: surcharge.reason ?? null,
+              }
+            : null,
         }
       : null;
+  /**
+   * "Adicional" and the discount on one line (ADR 0029): the surcharge has no
+   * limit; a line's discount counts in the attendant's limit with the order's
+   * and the other lines', which the API checks again on sending.
+   */
+  const limitPercent = role === "manager" ? null : (store?.attendantDiscountLimit ?? 0);
+  const [surcharging, setSurcharging] = useState(false);
+  const [discountingLine, setDiscountingLine] = useState<string | null>(null);
+  const lineShown = useLastValue(
+    discountingLine ? (lines.find((line) => line.key === discountingLine) ?? null) : null,
+    () => discountingLine !== null
+  );
+  const lineAllowance = (line: TicketLine | null) => {
+    if (limitPercent === null || !line) return null;
+    const others = lineDiscounts - lineDiscount(line) + totals.manualDiscount;
+    return Math.max(0, attendantAllowance(total + lineDiscounts, limitPercent) - others);
+  };
   const [ticketOpen, setTicketOpen] = useState(false);
   // Mercado Pago Point: a machine on lets the ticket be charged right after it is sent.
   const { data: point } = useGetPointConfigQuery(storeId);
@@ -264,6 +293,7 @@ export default function PosPage() {
       // A coupon short of its minimum stays on the ticket but doesn't go.
       couponCode: coupon && !couponMissing ? coupon.code : null,
       discount,
+      surcharge,
     },
     addTo,
     blocked,
@@ -297,6 +327,9 @@ export default function PosPage() {
     onDiscount: addingTo ? undefined : () => setDiscounting(true),
     onRemoveCoupon: () => setCoupon(null),
     onRemoveDiscount: () => setDiscount(null),
+    onSurcharge: addingTo ? undefined : () => setSurcharging(true),
+    onRemoveSurcharge: () => setSurcharge(null),
+    onLineDiscount: addingTo ? undefined : setDiscountingLine,
     onSendFree: () => void sendFree(),
     customerName,
     customerPhone,
@@ -467,8 +500,43 @@ export default function PosPage() {
         initial={{ discount: discountShown.discount, couponCode: discountShown.coupon?.code ?? null }}
         coupon={discountShown.coupon}
         allowCoupon
-        limitPercent={role === "manager" ? null : (store?.attendantDiscountLimit ?? 0)}
+        limitPercent={limitPercent}
+        given={lineDiscounts}
         onApply={applyDiscount}
+      />
+
+      <AdjustmentDialog
+        open={surcharging}
+        onOpenChange={setSurcharging}
+        kind="surcharge"
+        title="Adicional"
+        description="Um valor a mais neste pedido: embalagem, taxa de serviço, um item fora do cardápio."
+        base={total}
+        baseLabel="Pedido"
+        before={totals.total - totals.surcharge}
+        initial={surcharge}
+        onApply={(next) => {
+          setSurcharge(next);
+          return null;
+        }}
+      />
+
+      <AdjustmentDialog
+        open={discountingLine !== null}
+        onOpenChange={(open) => !open && setDiscountingLine(null)}
+        kind="discount"
+        title={lineShown ? `Desconto em ${lineShown.name}` : "Desconto no item"}
+        description="Só nesta linha da comanda. Aparece no pedido e no relatório."
+        base={lineShown ? lineTotal(lineShown) : 0}
+        baseLabel={lineShown ? `${lineShown.quantity} × ${lineShown.name}` : "Item"}
+        before={lineShown ? lineTotal(lineShown) : 0}
+        initial={lineShown?.discount ?? null}
+        allowance={lineAllowance(lineShown)}
+        limitPercent={limitPercent}
+        onApply={(next) => {
+          if (discountingLine) setLineDiscount(discountingLine, next);
+          return null;
+        }}
       />
 
       <PointChargeDialog

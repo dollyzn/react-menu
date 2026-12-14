@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { BadgePercent, Clock, Gift, ListPlus, Minus, Pencil, Phone, Plus, ReceiptText, SmartphoneNfc, Trash2, X } from "lucide-react";
+import { BadgePercent, CirclePlus, Clock, Gift, ListPlus, Minus, Pencil, Phone, Plus, ReceiptText, SmartphoneNfc, Trash2, X } from "lucide-react";
 import type { CounterPaymentMethod, Order } from "@react-menu/contracts";
 import { COUNTER_METHOD_ORDER, COUNTER_METHODS } from "@/components/app/payments/counter-methods";
 import { AnimatedPrice } from "@/components/app/animated-price";
@@ -9,27 +9,30 @@ import { Input } from "@/components/ui/input";
 import { addonLabels } from "@/lib/addon-label";
 import { cn } from "@/lib/utils";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
-import { lineTotal, unitTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
+import { lineDiscount, lineNet, lineTotal, unitTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
 
-/** A new order's coupon and discount by hand, as the ticket shows them. */
+/** A new order's coupon, discount and surcharge by hand, as the ticket shows them. */
 export type TicketDiscounts = {
-  /** Items, promotions applied. */
+  /** Items, promotions and the lines' discounts applied. */
   subtotal: number;
   coupon: { code: string; off: number; /** R$ still missing for its minimum. */ missing: number } | null;
   manual: { off: number; label: string; reason: string | null } | null;
+  surcharge: { amount: number; label: string; reason: string | null } | null;
 };
 
-/** Subtotal, coupon and discount above the total, each one removable. */
+/** Subtotal, coupon, discount and surcharge above the total, each one removable. */
 function DiscountRows({
   discounts,
   onRemoveCoupon,
   onRemoveDiscount,
+  onRemoveSurcharge,
 }: {
   discounts: TicketDiscounts;
   onRemoveCoupon: () => void;
   onRemoveDiscount: () => void;
+  onRemoveSurcharge: () => void;
 }) {
-  const { coupon, manual } = discounts;
+  const { coupon, manual, surcharge } = discounts;
   return (
     <dl className="flex flex-col gap-1 text-sm">
       <div className="flex justify-between text-muted-foreground">
@@ -65,6 +68,20 @@ function DiscountRows({
           <dd className="text-success tabular-nums">−{formatCurrencyBRL(manual.off)}</dd>
         </div>
       )}
+      {surcharge && (
+        <div className="flex items-center justify-between gap-2">
+          <dt className="flex min-w-0 items-center gap-1">
+            <span className="truncate">
+              Adicional {surcharge.label}
+              {surcharge.reason && <span className="text-muted-foreground"> · {surcharge.reason}</span>}
+            </span>
+            <Button variant="ghost" size="icon-xs" aria-label="Tirar o adicional" onClick={onRemoveSurcharge}>
+              <X />
+            </Button>
+          </dt>
+          <dd className="tabular-nums">+{formatCurrencyBRL(surcharge.amount)}</dd>
+        </div>
+      )}
     </dl>
   );
 }
@@ -95,6 +112,9 @@ export function Ticket({
   onDiscount,
   onRemoveCoupon,
   onRemoveDiscount,
+  onSurcharge,
+  onRemoveSurcharge,
+  onLineDiscount,
   onSendFree,
 }: {
   storeId: string;
@@ -125,12 +145,17 @@ export function Ticket({
   onLeaveAdding: () => void;
   /** In the phone drawer/dialog the parent scrolls, so the footer sticks. */
   inModal?: boolean;
-  /** A new order's coupon and discount; null when it has none. */
+  /** A new order's coupon, discount and surcharge; null when it has none. */
   discounts: TicketDiscounts | null;
   /** Opens "Desconto ou cupom" (new orders only). */
   onDiscount?: () => void;
   onRemoveCoupon: () => void;
   onRemoveDiscount: () => void;
+  /** Opens "Adicional" (new orders only). */
+  onSurcharge?: () => void;
+  onRemoveSurcharge: () => void;
+  /** Opens the discount of one line (new orders only). */
+  onLineDiscount?: (key: string) => void;
   /** Total 0 (a courtesy): sent paid, nothing to receive. */
   onSendFree: () => void;
 }) {
@@ -238,9 +263,27 @@ export function Ticket({
                   {line.notes && <span className="block text-xs text-warning italic">“{line.notes}”</span>}
                   <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
                     {line.quantity} × {formatCurrencyBRL(unitTotal(line))} ={" "}
-                    <span className="font-semibold text-foreground">{formatCurrencyBRL(lineTotal(line))}</span>
+                    {lineDiscount(line) > 0 && <s className="mr-1">{formatCurrencyBRL(lineTotal(line))}</s>}
+                    <span className="font-semibold text-foreground">{formatCurrencyBRL(lineNet(line))}</span>
                   </span>
+                  {lineDiscount(line) > 0 && (
+                    <span className="block text-xs text-success tabular-nums">
+                      Desconto −{formatCurrencyBRL(lineDiscount(line))}
+                      {line.discount?.reason && <span className="text-muted-foreground"> · {line.discount.reason}</span>}
+                    </span>
+                  )}
                 </button>
+                {onLineDiscount && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className={cn("rounded-full", line.discount ? "text-success" : "text-muted-foreground")}
+                    aria-label={line.discount ? `Alterar o desconto de ${line.name}` : `Dar desconto em ${line.name}`}
+                    onClick={() => onLineDiscount(line.key)}
+                  >
+                    <BadgePercent />
+                  </Button>
+                )}
                 <div className="flex items-center rounded-full border">
                   <Button
                     variant="ghost"
@@ -271,17 +314,36 @@ export function Ticket({
       )}
 
       <div className={cn("flex flex-col gap-3 border-t bg-card p-4", inModal && "tall:sticky tall:bottom-0")}>
-        {onDiscount && lines.length > 0 && !discounts && (
-          <Button variant="outline" size="sm" className="w-full justify-start border-dashed text-muted-foreground" onClick={onDiscount}>
-            <BadgePercent className="text-primary" /> Desconto ou cupom
-          </Button>
-        )}
         {discounts && lines.length > 0 && (
-          <div className="flex flex-col gap-1">
-            <DiscountRows discounts={discounts} onRemoveCoupon={onRemoveCoupon} onRemoveDiscount={onRemoveDiscount} />
+          <DiscountRows
+            discounts={discounts}
+            onRemoveCoupon={onRemoveCoupon}
+            onRemoveDiscount={onRemoveDiscount}
+            onRemoveSurcharge={onRemoveSurcharge}
+          />
+        )}
+        {(onDiscount || onSurcharge) && lines.length > 0 && (
+          <div className="grid grid-cols-2 gap-2">
             {onDiscount && (
-              <Button variant="link" size="xs" className="self-start px-0" onClick={onDiscount}>
-                Alterar desconto
+              <Button
+                variant="outline"
+                size="sm"
+                className={cn("justify-start border-dashed text-muted-foreground", !onSurcharge && "col-span-2")}
+                onClick={onDiscount}
+              >
+                <BadgePercent className="text-primary" />
+                {discounts?.coupon || discounts?.manual ? "Alterar desconto" : "Desconto ou cupom"}
+              </Button>
+            )}
+            {onSurcharge && (
+              <Button
+                variant="outline"
+                size="sm"
+                className={cn("justify-start border-dashed text-muted-foreground", !onDiscount && "col-span-2")}
+                onClick={onSurcharge}
+              >
+                <CirclePlus className="text-primary" />
+                {discounts?.surcharge ? "Alterar adicional" : "Adicional"}
               </Button>
             )}
           </div>
