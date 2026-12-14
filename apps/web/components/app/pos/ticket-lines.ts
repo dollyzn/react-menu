@@ -35,13 +35,18 @@ export const linesInput = (lines: TicketLine[]) =>
   }));
 const discountKey = (discount?: ManualDiscountInput | null) =>
   discount ? `${discount.type}:${discount.value}:${discount.reason ?? ""}` : "";
-/** Same item, picks (in the order chosen: it sets their prices), notes and discount. */
+/**
+ * Same item, picks (in the order chosen: it sets their prices), notes and
+ * discount. A line with a discount in R$ never joins another: it is off the
+ * whole line, and the joined line would keep only one of them.
+ */
 export const sameLine = (
   a: CustomizedLine & { discount?: ManualDiscountInput | null },
   b: CustomizedLine & { discount?: ManualDiscountInput | null }
 ) =>
   a.itemId === b.itemId &&
   a.notes === b.notes &&
+  a.discount?.type !== "amount" &&
   discountKey(a.discount) === discountKey(b.discount) &&
   a.addons.map((addon) => `${addon.groupId ?? ""}:${addon.id}`).join("|") ===
     b.addons.map((addon) => `${addon.groupId ?? ""}:${addon.id}`).join("|");

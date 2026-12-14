@@ -78,6 +78,7 @@ export function OrderDiscountDialog({
       allowCoupon={false}
       limitPercent={role === "manager" ? null : (store?.attendantDiscountLimit ?? 0)}
       given={lineDiscountsOf(order)}
+      surcharge={order.surcharge}
       onApply={apply}
     />
   );

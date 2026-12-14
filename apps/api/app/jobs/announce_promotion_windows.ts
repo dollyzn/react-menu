@@ -1,4 +1,5 @@
 import app from '@adonisjs/core/services/app'
+import logger from '@adonisjs/core/services/logger'
 import redis from '@adonisjs/redis/services/main'
 import type { JobOptions } from '@adonisjs/queue/types'
 import { DateTime } from 'luxon'
@@ -34,5 +35,12 @@ export default class AnnouncePromotionWindows extends AppJob<Record<string, neve
     await redis.set(CHECKED_AT, now.toISO()!, 'EX', 3600)
   }
 
-  protected notifyFailureByEmail = false
+  /**
+   * A hint that runs every minute: a lasting failure (the database or Redis
+   * down) is logged, never a notice to the super users each minute. The
+   * next run covers what this one missed.
+   */
+  async failed(error: Error) {
+    logger.warn({ err: error }, 'could not announce promotion windows')
+  }
 }

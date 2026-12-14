@@ -502,6 +502,7 @@ export default function PosPage() {
         allowCoupon
         limitPercent={limitPercent}
         given={lineDiscounts}
+        surcharge={totals.surcharge}
         onApply={applyDiscount}
       />
 

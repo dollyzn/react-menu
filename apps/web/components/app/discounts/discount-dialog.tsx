@@ -49,6 +49,7 @@ export function DiscountDialog({
   description,
   fixedCoupon = null,
   given = 0,
+  surcharge = 0,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -67,6 +68,8 @@ export function DiscountDialog({
   fixedCoupon?: { code: string; off: number } | null;
   /** What the lines' own discounts already took off (they count in the attendant's limit). */
   given?: number;
+  /** The order's surcharge ("Adicional"), on top of the total. */
+  surcharge?: number;
 }) {
   const { adjustment, setAdjustment, hasValue, tooMuch, input } = useAdjustment(open, initial.discount);
   const { type, value } = adjustment;
@@ -89,7 +92,7 @@ export function DiscountDialog({
   const couponOff = fixedCoupon ? fixedCoupon.off : previewCoupon ? couponDiscount(previewCoupon, subtotal) : 0;
   const couponLabel = fixedCoupon?.code ?? previewCoupon?.code;
   const manualOff = hasValue ? manualDiscountAmount({ type, value }, subtotal - couponOff) : 0;
-  const totals = orderTotals(subtotal, couponOff, manualOff);
+  const totals = orderTotals(subtotal, couponOff, manualOff, surcharge);
   // The lines' discounts count in the attendant's limit, over the order before them (as the API).
   const allowance =
     limitPercent === null ? null : Math.max(0, attendantAllowance(subtotal + given, limitPercent) - given);
@@ -187,6 +190,12 @@ export function DiscountDialog({
             <div className="flex justify-between text-success">
               <dt>Desconto {type === "percent" ? formatPercent(value) : ""}</dt>
               <dd className="tabular-nums">−{formatCurrencyBRL(totals.manualDiscount)}</dd>
+            </div>
+          )}
+          {totals.surcharge > 0 && (
+            <div className="flex justify-between">
+              <dt>Adicional</dt>
+              <dd className="tabular-nums">+{formatCurrencyBRL(totals.surcharge)}</dd>
             </div>
           )}
           <div className="mt-1 flex justify-between border-t pt-2 text-base font-semibold">
