@@ -30,7 +30,11 @@ picked from Product below, one PR at a time.
   other notices on for that order; their reply also opens the 24-hour
   service window, inside which the later notices cost nothing (free-form
   messages, or utility templates sent while the window is open). Saves
-  the stores the utility templates nobody wanted. A Meta catalog or Flows
+  the stores the utility templates nobody wanted. Inside the window the
+  notices can be free-form text instead of templates, so they can be laid
+  out properly (the items one per line, the total, the pickup time), which
+  a template variable can't (it never holds line breaks); outside it they
+  fall back to the templates. A Meta catalog or Flows
   for picking items is not planned: the menu link with its preview does
   the job without a second catalog to keep in sync.
 
