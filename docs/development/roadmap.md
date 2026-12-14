@@ -23,9 +23,16 @@ picked from Product below, one PR at a time.
   and coupons limited to some items or categories.
 - **Reviews**: the 5-star rating on the menu and store page is an
   intentional placeholder for a future review system (not backed by data).
-- **WhatsApp attendant, next steps (ADR 0030)**: if stores ask, a Meta
-  catalog or Flows for picking items (declined for v1: the menu link with
-  its preview does the job without keeping a second catalog in sync).
+- **WhatsApp order notices, asked first (ADR 0025)**: instead of sending
+  every notice the customer ticked at checkout, send one template when the
+  order arrives ("Recebemos seu pedido… Quer acompanhar o andamento por
+  aqui?") with quick-reply buttons (Sim / Não). Only a "Sim" turns the
+  other notices on for that order; their reply also opens the 24-hour
+  service window, inside which the later notices cost nothing (free-form
+  messages, or utility templates sent while the window is open). Saves
+  the stores the utility templates nobody wanted. A Meta catalog or Flows
+  for picking items is not planned: the menu link with its preview does
+  the job without a second catalog to keep in sync.
 
 ## Technical
 
