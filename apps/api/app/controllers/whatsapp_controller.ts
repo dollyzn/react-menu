@@ -1,9 +1,8 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import { inject } from '@adonisjs/core'
 import { randomUUID } from 'node:crypto'
-import AppException from '#exceptions/app_exception'
 import { messageOnly, ok, updated } from '#helpers/api_response'
-import Store from '#models/store'
+import StoreRepository from '#repositories/store_repository'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
 import { storeExistValidator } from '#validators/common'
@@ -19,7 +18,8 @@ import { whatsappConfig } from '#whatsapp/config'
 export default class WhatsAppController {
   constructor(
     private accounts: WhatsAppAccountService,
-    private messageLog: WhatsAppMessageService
+    private messageLog: WhatsAppMessageService,
+    private stores: StoreRepository
   ) {}
 
   async show({ params }: HttpContext) {
@@ -33,7 +33,7 @@ export default class WhatsAppController {
    */
   async connect({ params, request, auth }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
-    const store = await Store.findOrFail(storeId)
+    const store = await this.stores.requireById(storeId)
     this.accounts.assertEnabled()
 
     const input = whatsappConfig().fake
@@ -46,17 +46,13 @@ export default class WhatsAppController {
   /** Reads the number and the templates again and re-applies the webhook override. */
   async refresh({ params }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
-    const account = await this.connected(storeId)
-    await this.accounts.refresh(account)
-    return ok(this.accounts.present(account))
+    return ok(this.accounts.present(await this.accounts.refresh(storeId)))
   }
 
   async updateSettings({ params, request }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
     const input = await request.validateUsing(whatsappSettingsValidator)
-    const account = await this.connected(storeId)
-    await this.accounts.updateSettings(account, input)
-    return ok(this.accounts.present(account))
+    return ok(this.accounts.present(await this.accounts.updateSettings(storeId, input)))
   }
 
   /** Repeating it once disconnected is harmless (ADR 0013). */
@@ -72,18 +68,6 @@ export default class WhatsAppController {
     const storeId = await storeExistValidator.validate(params.storeId)
     const { messages, today } = await this.messageLog.recent(storeId)
     return ok(messages, { today })
-  }
-
-  private async connected(storeId: string) {
-    const account = await this.accounts.forStore(storeId)
-    if (!account) {
-      throw new AppException(
-        'Esta loja não tem WhatsApp conectado.',
-        404,
-        'E_WHATSAPP_NOT_CONNECTED'
-      )
-    }
-    return account
   }
 
   /** Development fake: a test number per store, no Meta involved. */

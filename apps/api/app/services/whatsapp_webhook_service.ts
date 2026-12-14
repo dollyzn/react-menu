@@ -1,6 +1,7 @@
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
-import WhatsAppAccount from '#models/whatsapp_account'
+import type WhatsAppAccount from '#models/whatsapp_account'
+import WhatsAppAccountRepository from '#repositories/whatsapp_account_repository'
 import CustomerLoginService from '#services/customer_login_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
 import WhatsAppAttendantService from '#services/whatsapp_attendant_service'
@@ -39,7 +40,8 @@ export default class WhatsAppWebhookService {
     private messages: WhatsAppMessageService,
     private login: CustomerLoginService,
     private attendant: WhatsAppAttendantService,
-    private conversations: WhatsAppConversationService
+    private conversations: WhatsAppConversationService,
+    private accounts: WhatsAppAccountRepository
   ) {}
 
   #failed = false
@@ -62,7 +64,7 @@ export default class WhatsAppWebhookService {
         const phoneNumberId = change.value.metadata?.phone_number_id
         if (!phoneNumberId) continue
         // Another product's number on the same app: not ours.
-        const account = await WhatsAppAccount.findBy('phoneNumberId', phoneNumberId)
+        const account = await this.accounts.findByPhoneNumberId(phoneNumberId)
         if (!account) continue
 
         for (const echo of change.value.message_echoes ?? []) {

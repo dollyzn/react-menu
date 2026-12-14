@@ -1,22 +1,23 @@
-import { randomInt } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
+import db from '@adonisjs/lucid/services/db'
+import redis from '@adonisjs/redis/services/main'
+import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
-import WhatsAppAccount, { type AppSyncStep, type TemplateState } from '#models/whatsapp_account'
+import WhatsAppAccount, { type TemplateState } from '#models/whatsapp_account'
+import WhatsAppAccountRepository from '#repositories/whatsapp_account_repository'
 import type Store from '#models/store'
 import type User from '#models/user'
 import WhatsAppClient, { WhatsAppApiError } from '#whatsapp/client'
 import { whatsappConfig } from '#whatsapp/config'
+import { presentConnection, publicFeatures } from '#whatsapp/present'
 import {
-  LOGIN_CODE_PREVIEW,
-  loginReply,
   NOTICES,
   type NoticeKind,
-  previewOf,
   TEMPLATE_DEFINITIONS,
   TEMPLATE_LANGUAGE,
-  TEMPLATES,
 } from '#whatsapp/templates'
 import env from '#start/env'
 
@@ -52,16 +53,46 @@ function refused(error: unknown, fallback: string): never {
   throw error
 }
 
+const numberInUse = () =>
+  new AppException('Este número já está conectado a outra loja.', 409, 'E_WHATSAPP_NUMBER_IN_USE')
+
+/**
+ * Two connects at once: the unique indexes keep one account per store and
+ * per number; the loser answers as the check before them would have.
+ */
+function sameAccountRace(error: unknown): never {
+  if ((error as { code?: string })?.code === '23505') {
+    const constraint = String((error as { constraint?: string }).constraint ?? '')
+    if (constraint.includes('phone_number_id')) throw numberInUse()
+    throw new AppException(
+      'O WhatsApp acabou de ser conectado em outra tela. Atualize a página.',
+      409,
+      'E_WHATSAPP_CONNECTING'
+    )
+  }
+  throw error
+}
+
 /**
  * A store's WhatsApp number (ADR 0025): connecting it through Embedded
  * Signup, our templates in its WABA, the webhook override and the switches.
  */
 @inject()
 export default class WhatsAppAccountService {
-  constructor(private client: WhatsAppClient) {}
+  constructor(
+    private client: WhatsAppClient,
+    private repo: WhatsAppAccountRepository
+  ) {}
 
-  async forStore(storeId: string) {
-    return await WhatsAppAccount.findBy('storeId', storeId)
+  async forStore(storeId: string, trx?: TransactionClientContract) {
+    return await this.repo.findInStore(storeId, trx)
+  }
+
+  /** The store's account, or 404 when it has none. */
+  async connectedInStore(storeId: string, trx?: TransactionClientContract) {
+    const account = await this.repo.findInStore(storeId, trx)
+    if (!account) throw notConnected()
+    return account
   }
 
   assertEnabled() {
@@ -83,7 +114,17 @@ export default class WhatsAppAccountService {
    */
   async connect(store: Store, input: ConnectInput, actor?: User) {
     this.assertEnabled()
+    // One connect or refresh per store at a time (two would each register
+    // and subscribe, and only one is saved).
+    const release = await claim(storeKey(store.id))
+    try {
+      return await this.connectStore(store, input, actor)
+    } finally {
+      await release()
+    }
+  }
 
+  private async connectStore(store: Store, input: ConnectInput, actor?: User) {
     let token = input.token
     if (!token) {
       try {
@@ -111,17 +152,29 @@ export default class WhatsAppAccountService {
       ? { wabaId: input.wabaId!, phoneNumberId: input.phoneNumberId! }
       : await this.discover(token, input.wabaId)
 
-    const taken = await WhatsAppAccount.query()
-      .where('phoneNumberId', phoneNumberId)
-      .whereNot('storeId', store.id)
-      .first()
-    if (taken) {
-      throw new AppException(
-        'Este número já está conectado a outra loja.',
-        409,
-        'E_WHATSAPP_NUMBER_IN_USE'
-      )
+    // One connect per number at a time: two would each register it with
+    // their own PIN, and the one saved might not be the number's.
+    const release = await claim(`whatsapp:connecting:${phoneNumberId}`)
+    try {
+      return await this.connectNumber(store, input, actor, {
+        token,
+        wabaId,
+        phoneNumberId,
+        fromWindow,
+      })
+    } finally {
+      await release()
     }
+  }
+
+  private async connectNumber(
+    store: Store,
+    input: ConnectInput,
+    actor: User | undefined,
+    found: { token: string; wabaId: string; phoneNumberId: string; fromWindow: boolean }
+  ) {
+    const { token, wabaId, phoneNumberId, fromWindow } = found
+    if (await this.repo.numberTakenElsewhere(phoneNumberId, store.id)) throw numberInUse()
 
     let info
     try {
@@ -200,7 +253,7 @@ export default class WhatsAppAccountService {
       account.customerLogin = true
       account.templates = {}
     }
-    await account.save()
+    await account.save().catch(sameAccountRace)
     // Which way Embedded Signup gave the WABA and number (Grafana: this message).
     logger.info(
       {
@@ -291,6 +344,8 @@ export default class WhatsAppAccountService {
    * missing ones. A token that stopped working marks the connection broken.
    */
   async syncTemplates(account: WhatsAppAccount, options: { create: boolean }) {
+    // The connection this read is for: a reconnect meanwhile keeps its own.
+    const subscribedAt = account.webhookSubscribedAt
     let existing
     try {
       existing = await this.client.listTemplates(account.accessToken, account.wabaId)
@@ -344,14 +399,32 @@ export default class WhatsAppAccountService {
       }
     }
 
-    account.templates = templates
-    account.templatesCheckedAt = DateTime.now()
-    await account.save()
+    const checkedAt = DateTime.now()
+    const saved = await this.repo.updateIfSameConnection(account.id, subscribedAt, {
+      templates: JSON.stringify(templates),
+      templatesCheckedAt: checkedAt.toJSDate(),
+    })
+    if (saved) setSaved(account, { templates, templatesCheckedAt: checkedAt })
     return account
   }
 
-  /** Applies the webhook override again (a new domain, or Meta lost it). */
-  async resubscribe(account: WhatsAppAccount) {
+  /**
+   * Applies the webhook override again (a new domain, or Meta lost it) to
+   * the store's current connection, read under the store's claim.
+   */
+  async resubscribeInStore(storeId: string) {
+    const release = await claim(storeKey(storeId))
+    try {
+      const account = await this.connectedInStore(storeId)
+      await this.resubscribe(account)
+      await this.keepPolling(account)
+      return account
+    } finally {
+      await release()
+    }
+  }
+
+  private async resubscribe(account: WhatsAppAccount) {
     const { webhookUrl, verifyToken } = whatsappConfig()
     try {
       await this.client.subscribeApp(
@@ -368,9 +441,40 @@ export default class WhatsAppAccountService {
     await account.save()
   }
 
-  /** "Atualizar" in the panel: the number's name, the templates and the override again. */
-  async refresh(account: WhatsAppAccount) {
+  /**
+   * The review polling follows the subscription (its generation): after a
+   * resubscribe the old chain stops, so templates still waiting get a new
+   * one. Best effort: the subscription already changed at Meta.
+   */
+  private async keepPolling(account: WhatsAppAccount) {
+    if (!account.templatesWaiting) return
+    try {
+      const { default: SyncWhatsAppTemplates } = await import('#jobs/sync_whatsapp_templates')
+      await SyncWhatsAppTemplates.scheduleFor(account, 0)
+    } catch (error) {
+      logger.warn(
+        { err: error, storeId: account.storeId },
+        'could not schedule the template polling'
+      )
+    }
+  }
+
+  /**
+   * "Atualizar" in the panel: the number's name, the templates and the
+   * override again, on the connection read under the store's claim (a
+   * reconnect in another tab is never written over).
+   */
+  async refresh(storeId: string) {
     this.assertEnabled()
+    const release = await claim(storeKey(storeId))
+    try {
+      return await this.refreshConnection(await this.connectedInStore(storeId))
+    } finally {
+      await release()
+    }
+  }
+
+  private async refreshConnection(account: WhatsAppAccount) {
     try {
       const info = await this.client.phoneNumber(account.accessToken, account.phoneNumberId)
       account.displayPhoneNumber = info.display_phone_number
@@ -384,11 +488,17 @@ export default class WhatsAppAccountService {
     account.brokenAt = null
     account.lastError = null
     await account.save()
+    await this.keepPolling(account)
     return account
   }
 
+  /**
+   * The switches, saved under the account's lock (`outer`: the caller's
+   * transaction, Pipo's, which compared them under the same lock): two saves
+   * at once never lose each other's notices.
+   */
   async updateSettings(
-    account: WhatsAppAccount,
+    storeId: string,
     input: {
       notifyOrders?: boolean
       customerLogin?: boolean
@@ -396,11 +506,25 @@ export default class WhatsAppAccountService {
       attendantAi?: boolean
       attendantModel?: string | null
       notices?: Partial<Record<NoticeKind, boolean>>
+    },
+    outer?: TransactionClientContract
+  ) {
+    const run = async (trx: TransactionClientContract) => {
+      const account = await this.repo.lockInStore(storeId, trx)
+      if (!account) throw notConnected()
+      return await this.applySettings(account, input, trx)
     }
+    return outer ? await run(outer) : await db.transaction(run)
+  }
+
+  private async applySettings(
+    account: WhatsAppAccount,
+    input: Parameters<WhatsAppAccountService['updateSettings']>[1],
+    trx: TransactionClientContract
   ) {
     const { notices, ...switches } = input
     if (switches.attendantModel) {
-      const store = await account.related('store').query().firstOrFail()
+      const store = await account.related('store').query().useTransaction(trx).firstOrFail()
       if (!store.usableAssistantModels().some((model) => model.id === switches.attendantModel)) {
         throw new AppException(
           'Esse modelo não está entre os modelos do assistente da loja.',
@@ -421,7 +545,7 @@ export default class WhatsAppAccountService {
       }
       account.notices = next
     }
-    await account.save()
+    await account.useTransaction(trx).save()
     return account
   }
 
@@ -439,125 +563,85 @@ export default class WhatsAppAccountService {
   }
 
   /** A refusal that says something about the connection itself. */
+  /**
+   * A broken token or a payment refusal, recorded only while the account is
+   * still the connection it was read as (`webhook_subscribed_at`): a send or
+   * read with the old token failing never marks a reconnect broken.
+   */
   async noteFailure(account: WhatsAppAccount, error: unknown) {
     if (!(error instanceof WhatsAppApiError)) return
+    let fields: Partial<Pick<WhatsAppAccount, 'brokenAt' | 'lastError' | 'paymentIssueAt'>>
     if (error.tokenInvalid) {
-      account.brokenAt = DateTime.now()
-      account.lastError = error.message.slice(0, 300)
-      await account.save()
+      fields = { brokenAt: DateTime.now(), lastError: error.message.slice(0, 300) }
     } else if (error.paymentIssue && !account.paymentIssueAt) {
-      account.paymentIssueAt = DateTime.now()
-      await account.save()
+      fields = { paymentIssueAt: DateTime.now() }
+    } else {
+      return
     }
+    const saved = await this.repo.updateIfSameConnection(
+      account.id,
+      account.webhookSubscribedAt,
+      Object.fromEntries(
+        Object.entries(fields).map(([key, value]) => [
+          key,
+          value instanceof DateTime ? value.toJSDate() : value,
+        ])
+      )
+    )
+    if (saved) setSaved(account, fields)
   }
 
-  /**
-   * What the public menu offers (PublicMenu `whatsapp`): the checkout's
-   * "avisos pelo WhatsApp" and the history sign-in ways.
-   */
+  /** What the public menu offers (`#whatsapp/present`). */
   publicFeatures(account: WhatsAppAccount | null) {
-    const usable = Boolean(account?.isUsable)
-    return {
-      // Offered when at least one notice the store sends can go out.
-      notifications:
-        usable &&
-        account!.notifyOrders &&
-        NOTICES.some(
-          (notice) => account!.noticeOn(notice.kind) && account!.templateApproved(notice.name)
-        ),
-      login:
-        usable && account!.customerLogin
-          ? { message: true, code: account!.templateApproved(TEMPLATES.LOGIN_CODE) }
-          : null,
-    }
+    return publicFeatures(account)
   }
 
   /** What the panel shows (WhatsAppConnection contract); never the token. */
   present(account: WhatsAppAccount | null) {
-    const config = whatsappConfig()
-    return {
-      available: config.enabled,
-      signup: config.enabled
-        ? {
-            appId: config.appId,
-            configId: config.configId,
-            graphVersion: config.graphVersion,
-            fake: config.fake,
-          }
-        : null,
-      account: account
-        ? {
-            displayPhoneNumber: account.displayPhoneNumber,
-            verifiedName: account.verifiedName,
-            wabaId: account.wabaId,
-            coexistence: account.coexistence,
-            // Tracked only for onboardings since the sync exists.
-            appSync:
-              account.coexistence && account.appOnboardedAt ? this.appSyncState(account) : null,
-            notifyOrders: account.notifyOrders,
-            customerLogin: account.customerLogin,
-            attendant: {
-              // A row just inserted hasn't read the database's defaults back.
-              enabled: account.attendantEnabled ?? false,
-              ai: account.attendantAi ?? false,
-              model: account.attendantModel ?? null,
-            },
-            broken: Boolean(account.brokenAt),
-            lastError: account.lastError,
-            paymentIssue: Boolean(account.paymentIssueAt),
-            notices: NOTICES.map((notice) => ({
-              kind: notice.kind,
-              label: notice.label,
-              when: notice.when,
-              enabled: account.noticeOn(notice.kind),
-              template: this.templateState(account, notice.name, notice.label),
-              preview: { text: previewOf(notice), button: notice.button?.text ?? null },
-            })),
-            loginTemplate: this.templateState(account, TEMPLATES.LOGIN_CODE, 'Código de acesso'),
-            // The two ways of the history sign-in, as the customer reads them.
-            loginSteps: [
-              {
-                kind: 'message' as const,
-                label: 'Entrar pelo WhatsApp',
-                when: 'O cliente manda a mensagem pronta para a loja; a resposta confirma a entrada. Grátis: quem escreveu foi o cliente.',
-                template: null,
-                preview: { text: loginReply(account.verifiedName ?? 'loja'), button: null },
-              },
-              {
-                kind: 'code' as const,
-                label: 'Receber um código',
-                when: 'O cliente digita o celular e recebe um código de 6 dígitos (mensagem cobrada).',
-                template: this.templateState(account, TEMPLATES.LOGIN_CODE, 'Código de acesso'),
-                preview: { text: LOGIN_CODE_PREVIEW, button: 'Copiar código' },
-              },
-            ],
-            templatesCheckedAt: account.templatesCheckedAt?.toISO() ?? null,
-            connectedAt: account.createdAt.toISO()!,
-          }
-        : null,
-    }
+    return presentConnection(account, whatsappConfig())
   }
+}
 
-  private templateState(account: WhatsAppAccount, name: string, label: string) {
-    const state = account.templates?.[name]
-    return {
-      name,
-      label,
-      // Not read from Meta yet (just connected): the job is submitting it.
-      status: state?.status ?? (account.templatesCheckedAt ? 'MISSING' : 'SUBMITTING'),
-      category: state?.category ?? null,
-      reason: state?.reason ?? null,
-    }
-  }
+/**
+ * Fields already written by a conditional update: on the model and in its
+ * `$original`, so a later `save()` ("Atualizar") doesn't write them again
+ * over a reconnect that came in between.
+ */
+function setSaved(account: WhatsAppAccount, fields: Partial<WhatsAppAccount>) {
+  account.merge(fields)
+  for (const [key, value] of Object.entries(fields)) account.$original[key] = value
+}
 
-  /** Each coexistence sync step as the panel shows it. */
-  private appSyncState(account: WhatsAppAccount) {
-    const step = (state: AppSyncStep | undefined) =>
-      !state ? ('pending' as const) : state.error ? ('failed' as const) : ('done' as const)
-    return {
-      contacts: step(account.appSync?.contacts),
-      history: step(account.appSync?.history),
-      error: account.appSync?.contacts?.error ?? account.appSync?.history?.error ?? null,
-    }
+function storeKey(storeId: string) {
+  return `whatsapp:connecting:store:${storeId}`
+}
+
+/**
+ * Held while a store's connection or a number is being set up at Meta
+ * (Redis, 2 min at most); answers how to let it go.
+ */
+async function claim(key: string) {
+  const owner = randomUUID()
+  const claimed = await redis.set(key, owner, 'EX', 120, 'NX')
+  if (!claimed) {
+    throw new AppException(
+      'O WhatsApp está sendo conectado ou atualizado em outra tela. Aguarde e atualize a página.',
+      409,
+      'E_WHATSAPP_CONNECTING'
+    )
   }
+  return async () => {
+    await redis
+      .eval(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
+        1,
+        key,
+        owner
+      )
+      .catch((error) => logger.warn({ err: error, key }, 'could not release the connect lock'))
+  }
+}
+
+function notConnected() {
+  return new AppException('Esta loja não tem WhatsApp conectado.', 404, 'E_WHATSAPP_NOT_CONNECTED')
 }

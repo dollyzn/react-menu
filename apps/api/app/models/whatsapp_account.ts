@@ -149,6 +149,14 @@ export default class WhatsAppAccount extends BaseModel {
     return this.notices?.[kind] ?? noticeOf(kind).defaultOn
   }
 
+  /** Templates not read from Meta yet, or still under its review: the job keeps polling. */
+  get templatesWaiting() {
+    if (!this.templatesCheckedAt) return true
+    return Object.values(this.templates ?? {}).some(
+      (template) => template.status === 'PENDING' || template.status === 'IN_APPEAL'
+    )
+  }
+
   templateApproved(name: string) {
     return this.templates?.[name]?.status === 'APPROVED'
   }

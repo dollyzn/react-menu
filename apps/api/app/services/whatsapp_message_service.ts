@@ -15,16 +15,14 @@ import AppException from '#exceptions/app_exception'
 import OrderChannel from '#enums/order_channel'
 import OrderStatus from '#enums/order_status'
 import type Order from '#models/order'
-import Store from '#models/store'
-import WhatsAppAccount from '#models/whatsapp_account'
+import type WhatsAppAccount from '#models/whatsapp_account'
 import { broadcastStoreEvent } from '#helpers/realtime'
-import WhatsAppMessage, {
-  isAfter,
-  type MessageContent,
-  CONVERSATION_KINDS,
-  MessageKind,
-  MessageStatus,
-} from '#models/whatsapp_message'
+import WhatsAppMessage, { MessageKind, MessageStatus } from '#models/whatsapp_message'
+import StoreRepository from '#repositories/store_repository'
+import WhatsAppMessageRepository, {
+  type NewMessage,
+  statusesBefore,
+} from '#repositories/whatsapp_message_repository'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 import WhatsAppClient, { WhatsAppApiError } from '#whatsapp/client'
 import {
@@ -43,9 +41,6 @@ import PaymentStatus from '#enums/payment_status'
 import type { StatusUpdate } from '#whatsapp/webhook'
 import WaitTimeService from '#services/wait_time_service'
 import { waitPhrase } from '#kitchen/wait_estimate'
-
-/** Same as #services/order_service (it imports this service: no import back). */
-const BUSINESS_TIMEZONE = 'America/Sao_Paulo'
 
 const KIND: Record<NoticeKind, MessageKind> = {
   received: MessageKind.ORDER_RECEIVED,
@@ -99,7 +94,9 @@ export default class WhatsAppMessageService {
   constructor(
     private client: WhatsAppClient,
     private accounts: WhatsAppAccountService,
-    private waits: WaitTimeService
+    private waits: WaitTimeService,
+    private repo: WhatsAppMessageRepository,
+    private stores: StoreRepository
   ) {}
 
   /**
@@ -121,16 +118,12 @@ export default class WhatsAppMessageService {
     // "Cancelado" only for an order the customer was told was received: an
     // unpaid Pix left to expire was never confirmed, and each notice is paid.
     if (notice.kind === 'cancelled') {
-      const told = await WhatsAppMessage.query()
-        .where({ dedupKey: `order:${order.id}:received` })
-        .whereNotIn('status', [MessageStatus.FAILED, MessageStatus.SKIPPED])
-        .first()
-      if (!told) return null
+      if (!(await this.repo.toldInStore(order.storeId, `order:${order.id}:received`))) return null
     }
 
     // A new order's tracking token is the database's default: not on the model yet.
     if (!order.publicToken) await order.refresh()
-    const store = await Store.findOrFail(order.storeId)
+    const store = await this.stores.requireById(order.storeId)
     const values: Record<string, () => Promise<string> | string> = {
       cliente: () => templateText(order.customerName.split(' ')[0] || order.customerName, 40),
       numero: () => String(order.number),
@@ -171,34 +164,8 @@ export default class WhatsAppMessageService {
    * and still queued (its dispatch failed: Redis down) is dispatched again;
    * the job's dedup and `deliver`'s status check keep it to one send.
    */
-  async queue(input: {
-    storeId: string
-    orderId?: string | null
-    kind: MessageKind
-    dedupKey: string
-    to: string
-    content: MessageContent
-  }) {
-    const [row] = await db
-      .knexQuery()
-      .table('whatsapp_messages')
-      .insert({
-        store_id: input.storeId,
-        order_id: input.orderId ?? null,
-        kind: input.kind,
-        dedup_key: input.dedupKey,
-        to: input.to,
-        content: JSON.stringify(input.content),
-        status: MessageStatus.QUEUED,
-        created_at: new Date(),
-        updated_at: new Date(),
-      })
-      .onConflict('dedup_key')
-      .ignore()
-      .returning('id')
-    const message = row
-      ? await WhatsAppMessage.findOrFail(row.id ?? row)
-      : await WhatsAppMessage.findBy('dedupKey', input.dedupKey)
+  async queue(input: Omit<NewMessage, 'conversationId' | 'sentById'>) {
+    const { message } = await this.repo.insertOnce(input)
     if (!message || message.status !== MessageStatus.QUEUED) return null
     const { default: SendWhatsAppMessage } = await import('#jobs/send_whatsapp_message')
     await SendWhatsAppMessage.dispatchFor(message)
@@ -211,49 +178,14 @@ export default class WhatsAppMessageService {
    * nothing twice), then `deliver`. Meta not answering leaves it to
    * `SendWhatsAppMessage`'s retries; anything else is recorded on the row.
    */
-  async sendNow(input: {
-    storeId: string
-    orderId?: string | null
-    conversationId?: string | null
-    sentById?: string | null
-    kind: MessageKind
-    dedupKey: string
-    to: string
-    content: MessageContent
-  }) {
-    const [row] = await db
-      .knexQuery()
-      .table('whatsapp_messages')
-      .insert({
-        store_id: input.storeId,
-        order_id: input.orderId ?? null,
-        conversation_id: input.conversationId ?? null,
-        sent_by_id: input.sentById ?? null,
-        kind: input.kind,
-        dedup_key: input.dedupKey,
-        to: input.to,
-        content: JSON.stringify(input.content),
-        status: MessageStatus.QUEUED,
-        created_at: new Date(),
-        updated_at: new Date(),
-      })
-      .onConflict('dedup_key')
-      .ignore()
-      .returning('id')
-    if (!row) {
-      const existing = await WhatsAppMessage.findBy('dedupKey', input.dedupKey)
-      if (existing) await this.resumeStuck(existing)
-      return existing
+  async sendNow(input: NewMessage) {
+    const { message, created } = await this.repo.insertOnce(input)
+    if (!created) {
+      if (message) await this.resumeStuck(message)
+      return message
     }
-    const id = row.id ?? row
-    try {
-      await this.deliver(id)
-    } catch (error) {
-      const { default: SendWhatsAppMessage } = await import('#jobs/send_whatsapp_message')
-      await SendWhatsAppMessage.dispatchFor(await WhatsAppMessage.findOrFail(id))
-      logger.warn({ err: error, messageId: id }, 'WhatsApp reply left to the queue')
-    }
-    return await WhatsAppMessage.find(id)
+    await this.deliverOrQueue(message!.id)
+    return await this.repo.find(message!.id)
   }
 
   /**
@@ -263,19 +195,23 @@ export default class WhatsAppMessageService {
    * when this call sent it again.
    */
   async retry(messageId: string) {
-    const changed = await WhatsAppMessage.query()
-      .where('id', messageId)
-      .whereIn('status', [MessageStatus.FAILED, MessageStatus.SKIPPED])
-      .update({ status: MessageStatus.QUEUED, errorCode: null, errorTitle: null })
-    if (Number(Array.isArray(changed) ? changed[0] : changed) === 0) return false
+    if (!(await this.repo.requeueIfNotSent(messageId))) return false
+    await this.deliverOrQueue(messageId)
+    return true
+  }
+
+  /** Sent now; what a retry may fix (Meta not answering) goes to the queue's retries. */
+  private async deliverOrQueue(messageId: string) {
     try {
       await this.deliver(messageId)
     } catch (error) {
-      const { default: SendWhatsAppMessage } = await import('#jobs/send_whatsapp_message')
-      await SendWhatsAppMessage.dispatchFor(await WhatsAppMessage.findOrFail(messageId))
+      const message = await this.repo.find(messageId)
+      if (message) {
+        const { default: SendWhatsAppMessage } = await import('#jobs/send_whatsapp_message')
+        await SendWhatsAppMessage.dispatchFor(message)
+      }
       logger.warn({ err: error, messageId }, 'WhatsApp reply left to the queue')
     }
-    return true
   }
 
   /**
@@ -298,15 +234,12 @@ export default class WhatsAppMessageService {
   async giveUp(messageId: string, error: Error) {
     logger.warn({ err: error, messageId }, 'WhatsApp: gave up sending a message')
     const refused = error instanceof WhatsAppApiError && error.code !== null && error.status > 0
-    await WhatsAppMessage.query()
-      .where({ id: messageId, status: MessageStatus.QUEUED })
-      .update({
-        status: MessageStatus.FAILED,
-        errorCode: refused ? error.code : null,
-        errorTitle: refused ? (error.details || error.message).slice(0, 300) : NO_ANSWER,
-      })
+    await this.repo.failIfQueued(messageId, {
+      code: refused ? error.code : null,
+      title: refused ? (error.details || error.message).slice(0, 300) : NO_ANSWER,
+    })
     // Conversas shows "Não enviada" and "Tentar de novo" at once (rule 4: after the write).
-    const message = await WhatsAppMessage.find(messageId)
+    const message = await this.repo.find(messageId)
     if (message?.conversationId) {
       broadcastStoreEvent({
         type: 'conversation.changed',
@@ -322,27 +255,8 @@ export default class WhatsAppMessageService {
    */
   async recent(storeId: string, limit = 30) {
     // The attendant's replies are in the conversations, not in this log (ADR 0030).
-    const rows = await WhatsAppMessage.query()
-      .where('storeId', storeId)
-      .whereNotIn('kind', CONVERSATION_KINDS)
-      .preload('order', (order) => order.select('id', 'number', 'customerName'))
-      .orderBy('createdAt', 'desc')
-      .limit(limit)
-    const startOfDay = DateTime.now().setZone(BUSINESS_TIMEZONE).startOf('day')
-    const counts = await db
-      .from('whatsapp_messages')
-      .where('store_id', storeId)
-      .whereNotIn('kind', CONVERSATION_KINDS)
-      .where('created_at', '>=', startOfDay.toJSDate())
-      .groupBy('status')
-      .select('status')
-      .count('* as total')
-    const today = Object.fromEntries(
-      Object.values(MessageStatus).map((status) => [
-        status,
-        Number(counts.find((row) => row.status === status)?.total ?? 0),
-      ])
-    ) as Record<MessageStatus, number>
+    const rows = await this.repo.recentInStore(storeId, limit)
+    const today = await this.repo.todayCountsInStore(storeId)
     return {
       today,
       messages: rows.map((row) => ({
@@ -365,10 +279,10 @@ export default class WhatsAppMessageService {
    * (no answer, rate limits); anything else is recorded on the row.
    */
   async deliver(messageId: string) {
-    const message = await WhatsAppMessage.find(messageId)
+    const message = await this.repo.find(messageId)
     if (!message || message.status !== MessageStatus.QUEUED) return
 
-    const account = await WhatsAppAccount.findBy('storeId', message.storeId)
+    const account = await this.accounts.forStore(message.storeId)
     if (!account || !account.isUsable) {
       await this.skip(message, 'WhatsApp desconectado')
       return
@@ -549,9 +463,7 @@ export default class WhatsAppMessageService {
 
   /** A status webhook: moves the row forward (never back) and notes payment problems. */
   async applyStatus(account: WhatsAppAccount, update: StatusUpdate) {
-    const message = await WhatsAppMessage.query()
-      .where({ wamid: update.id, storeId: account.storeId })
-      .first()
+    const message = await this.repo.findByWamidInStore(account.storeId, update.id)
     if (!message) {
       // Meta can tell a status before our send has saved its wamid: a recent
       // one throws, so the webhook answers 500 and Meta delivers it again.
@@ -567,9 +479,7 @@ export default class WhatsAppMessageService {
           .expire(key, PHONE_WAIT_SECONDS)
           .exec()
         // Saved meanwhile: its statuses are applied now.
-        const saved = await WhatsAppMessage.query()
-          .where({ wamid: update.id, storeId: account.storeId })
-          .first()
+        const saved = await this.repo.findByWamidInStore(account.storeId, update.id)
         if (saved) await this.applyParkedStatuses(account, update.id)
         return
       }
@@ -586,22 +496,23 @@ export default class WhatsAppMessageService {
         : update.status === 'played'
           ? MessageStatus.READ
           : (update.status as MessageStatus)
-    if (!isAfter(next, message.status)) return
-
-    message.status = next
+    if (statusesBefore(next).length === 0) return
     const error = update.errors?.[0]
-    if (next === MessageStatus.FAILED && error) {
-      message.errorCode = error.code
-      message.errorTitle = (error.error_data?.details || error.message || error.title || '').slice(
-        0,
-        300
-      )
-      if (error.code === 131042 && !account.paymentIssueAt) {
-        account.paymentIssueAt = DateTime.now()
-        await account.save()
-      }
+    const failure =
+      next === MessageStatus.FAILED && error
+        ? {
+            code: error.code,
+            title: (error.error_data?.details || error.message || error.title || '').slice(0, 300),
+          }
+        : null
+    // Only forward, in one conditional update: "delivered" and "read" handled
+    // at once never put a read message back.
+    if (!(await this.repo.advanceStatus(message.id, next, failure))) return
+
+    if (failure?.code === 131042 && !account.paymentIssueAt) {
+      account.paymentIssueAt = DateTime.now()
+      await account.save()
     }
-    await message.save()
     // Conversas shows the ticks of the conversation's messages (ADR 0030).
     if (message.conversationId) {
       broadcastStoreEvent({

@@ -6,7 +6,8 @@ import StoreRole from '#enums/store_role'
 import SendWhatsAppMessage from '#jobs/send_whatsapp_message'
 import Order from '#models/order'
 import OrderItem from '#models/order_item'
-import WhatsAppMessage from '#models/whatsapp_message'
+import WhatsAppMessage, { MessageKind, MessageStatus } from '#models/whatsapp_message'
+import WhatsAppMessageRepository from '#repositories/whatsapp_message_repository'
 import { WhatsAppApiError } from '#whatsapp/client'
 import { TEMPLATES } from '#whatsapp/templates'
 import { createMenuStore, createStaff, linkUser } from '#tests/helpers/fixtures'
@@ -369,6 +370,51 @@ test.group('WhatsApp webhook', (group) => {
       .header('x-hub-signature-256', old.signature)
       .json(old.payload)
     ignored.assertStatus(200)
+  })
+
+  test('statuses only move forward, also when "delivered" and "read" arrive at once', async ({
+    client,
+    assert,
+  }) => {
+    const { store } = await createMenuStore()
+    const account = await connectStore(store)
+    const messages = await Promise.all(
+      Array.from({ length: 6 }, (_, index) =>
+        WhatsAppMessage.create({
+          storeId: store.id,
+          kind: MessageKind.ORDER_RECEIVED,
+          dedupKey: `race:${index}`,
+          to: '5511987654321',
+          content: { type: 'text', text: 'oi' } as never,
+          status: MessageStatus.SENT,
+          wamid: `wamid.RACE_${index}`,
+        })
+      )
+    )
+    const post = (wamid: string, status: string) => {
+      const { payload, signature } = webhookBody(account.phoneNumberId, {
+        statuses: [{ id: wamid, status, timestamp: '1749416383', recipient_id: '5511987654321' }],
+      })
+      return client
+        .post('/api/v1/webhooks/whatsapp')
+        .header('x-hub-signature-256', signature)
+        .json(payload)
+    }
+    await Promise.all(
+      messages.flatMap((message) => [
+        post(message.wamid!, 'read'),
+        post(message.wamid!, 'delivered'),
+      ])
+    )
+    for (const message of messages) {
+      await message.refresh()
+      assert.equal(message.status, 'read')
+    }
+
+    // A read message never goes back, whatever an older reading of the row said.
+    const repo = await app.container.make(WhatsAppMessageRepository)
+    assert.isFalse(await repo.advanceStatus(messages[0].id, MessageStatus.DELIVERED))
+    assert.isFalse(await repo.advanceStatus(messages[0].id, MessageStatus.FAILED))
   })
 
   test("Meta's verification of our callback", async ({ client, assert }) => {
