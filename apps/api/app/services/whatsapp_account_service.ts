@@ -114,7 +114,17 @@ export default class WhatsAppAccountService {
    */
   async connect(store: Store, input: ConnectInput, actor?: User) {
     this.assertEnabled()
+    // One connect or refresh per store at a time (two would each register
+    // and subscribe, and only one is saved).
+    const release = await claim(storeKey(store.id))
+    try {
+      return await this.connectStore(store, input, actor)
+    } finally {
+      await release()
+    }
+  }
 
+  private async connectStore(store: Store, input: ConnectInput, actor?: User) {
     let token = input.token
     if (!token) {
       try {
@@ -144,7 +154,7 @@ export default class WhatsAppAccountService {
 
     // One connect per number at a time: two would each register it with
     // their own PIN, and the one saved might not be the number's.
-    const release = await claimNumber(phoneNumberId)
+    const release = await claim(`whatsapp:connecting:${phoneNumberId}`)
     try {
       return await this.connectNumber(store, input, actor, {
         token,
@@ -340,7 +350,7 @@ export default class WhatsAppAccountService {
     try {
       existing = await this.client.listTemplates(account.accessToken, account.wabaId)
     } catch (error) {
-      await this.noteFailure(account, error, subscribedAt)
+      await this.noteFailure(account, error)
       throw error
     }
 
@@ -398,8 +408,23 @@ export default class WhatsAppAccountService {
     return account
   }
 
-  /** Applies the webhook override again (a new domain, or Meta lost it). */
-  async resubscribe(account: WhatsAppAccount) {
+  /**
+   * Applies the webhook override again (a new domain, or Meta lost it) to
+   * the store's current connection, read under the store's claim.
+   */
+  async resubscribeInStore(storeId: string) {
+    const release = await claim(storeKey(storeId))
+    try {
+      const account = await this.connectedInStore(storeId)
+      await this.resubscribe(account)
+      await this.keepPolling(account)
+      return account
+    } finally {
+      await release()
+    }
+  }
+
+  private async resubscribe(account: WhatsAppAccount) {
     const { webhookUrl, verifyToken } = whatsappConfig()
     try {
       await this.client.subscribeApp(
@@ -414,17 +439,42 @@ export default class WhatsAppAccountService {
     }
     account.webhookSubscribedAt = DateTime.now()
     await account.save()
-    // The review polling follows the subscription (its generation): the old
-    // chain stops, so templates still under review get a new one.
-    if (account.templatesWaiting) {
+  }
+
+  /**
+   * The review polling follows the subscription (its generation): after a
+   * resubscribe the old chain stops, so templates still waiting get a new
+   * one. Best effort: the subscription already changed at Meta.
+   */
+  private async keepPolling(account: WhatsAppAccount) {
+    if (!account.templatesWaiting) return
+    try {
       const { default: SyncWhatsAppTemplates } = await import('#jobs/sync_whatsapp_templates')
       await SyncWhatsAppTemplates.scheduleFor(account, 0)
+    } catch (error) {
+      logger.warn(
+        { err: error, storeId: account.storeId },
+        'could not schedule the template polling'
+      )
     }
   }
 
-  /** "Atualizar" in the panel: the number's name, the templates and the override again. */
-  async refresh(account: WhatsAppAccount) {
+  /**
+   * "Atualizar" in the panel: the number's name, the templates and the
+   * override again, on the connection read under the store's claim (a
+   * reconnect in another tab is never written over).
+   */
+  async refresh(storeId: string) {
     this.assertEnabled()
+    const release = await claim(storeKey(storeId))
+    try {
+      return await this.refreshConnection(await this.connectedInStore(storeId))
+    } finally {
+      await release()
+    }
+  }
+
+  private async refreshConnection(account: WhatsAppAccount) {
     try {
       const info = await this.client.phoneNumber(account.accessToken, account.phoneNumberId)
       account.displayPhoneNumber = info.display_phone_number
@@ -438,6 +488,7 @@ export default class WhatsAppAccountService {
     account.brokenAt = null
     account.lastError = null
     await account.save()
+    await this.keepPolling(account)
     return account
   }
 
@@ -513,12 +564,11 @@ export default class WhatsAppAccountService {
 
   /** A refusal that says something about the connection itself. */
   /**
-   * A broken token or a payment refusal, recorded on the account. With
-   * `subscribedAt` (a read that may predate a reconnect), only while the
-   * account is still that connection: the old token failing never marks
-   * the new one broken.
+   * A broken token or a payment refusal, recorded only while the account is
+   * still the connection it was read as (`webhook_subscribed_at`): a send or
+   * read with the old token failing never marks a reconnect broken.
    */
-  async noteFailure(account: WhatsAppAccount, error: unknown, subscribedAt?: DateTime | null) {
+  async noteFailure(account: WhatsAppAccount, error: unknown) {
     if (!(error instanceof WhatsAppApiError)) return
     let fields: Partial<Pick<WhatsAppAccount, 'brokenAt' | 'lastError' | 'paymentIssueAt'>>
     if (error.tokenInvalid) {
@@ -528,14 +578,9 @@ export default class WhatsAppAccountService {
     } else {
       return
     }
-    if (subscribedAt === undefined) {
-      account.merge(fields)
-      await account.save()
-      return
-    }
     const saved = await this.repo.updateIfSameConnection(
       account.id,
-      subscribedAt,
+      account.webhookSubscribedAt,
       Object.fromEntries(
         Object.entries(fields).map(([key, value]) => [
           key,
@@ -567,14 +612,20 @@ function setSaved(account: WhatsAppAccount, fields: Partial<WhatsAppAccount>) {
   for (const [key, value] of Object.entries(fields)) account.$original[key] = value
 }
 
-/** Held while a number connects (Redis, 2 min at most); answers how to let it go. */
-async function claimNumber(phoneNumberId: string) {
-  const key = `whatsapp:connecting:${phoneNumberId}`
+function storeKey(storeId: string) {
+  return `whatsapp:connecting:store:${storeId}`
+}
+
+/**
+ * Held while a store's connection or a number is being set up at Meta
+ * (Redis, 2 min at most); answers how to let it go.
+ */
+async function claim(key: string) {
   const owner = randomUUID()
   const claimed = await redis.set(key, owner, 'EX', 120, 'NX')
   if (!claimed) {
     throw new AppException(
-      'Este número já está sendo conectado em outra tela. Aguarde e atualize a página.',
+      'O WhatsApp está sendo conectado ou atualizado em outra tela. Aguarde e atualize a página.',
       409,
       'E_WHATSAPP_CONNECTING'
     )

@@ -46,9 +46,7 @@ export default class WhatsAppController {
   /** Reads the number and the templates again and re-applies the webhook override. */
   async refresh({ params }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
-    const account = await this.accounts.connectedInStore(storeId)
-    await this.accounts.refresh(account)
-    return ok(this.accounts.present(account))
+    return ok(this.accounts.present(await this.accounts.refresh(storeId)))
   }
 
   async updateSettings({ params, request }: HttpContext) {

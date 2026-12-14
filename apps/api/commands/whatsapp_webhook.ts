@@ -37,7 +37,7 @@ export default class WhatsAppWebhook extends BaseCommand {
     this.logger.info(`Webhook: ${whatsappConfig().webhookUrl}`)
     for (const account of accounts) {
       try {
-        await service.resubscribe(account)
+        await service.resubscribeInStore(account.storeId)
         this.logger.success(`${account.store.name} (${account.displayPhoneNumber})`)
       } catch (error) {
         this.logger.error(

@@ -1,5 +1,6 @@
 import { test } from '@japa/runner'
 import app from '@adonisjs/core/services/app'
+import redis from '@adonisjs/redis/services/main'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 import { DateTime } from 'luxon'
 import StoreRole from '#enums/store_role'
@@ -527,6 +528,26 @@ test.group('WhatsApp connection (store page)', (group) => {
     response.assertStatus(200)
     // The subscription is new, so the old chain stops: a new one is scheduled.
     queue.assertPushed('SyncWhatsAppTemplates')
+  })
+
+  test('"Atualizar" while the store is connecting in another tab waits for it', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager } = await setup()
+    await connectStore(store)
+    const key = `whatsapp:connecting:store:${store.id}`
+    await redis.set(key, 'another-tab', 'EX', 60)
+    try {
+      const busy = await client.post(`/api/v1/stores/${store.id}/whatsapp/refresh`).loginAs(manager)
+      busy.assertStatus(409)
+      busy.assertBodyContains({ code: 'E_WHATSAPP_CONNECTING' })
+      assert.lengthOf(meta.graph.called('subscribeApp'), 0)
+    } finally {
+      await redis.del(key)
+    }
+    const done = await client.post(`/api/v1/stores/${store.id}/whatsapp/refresh`).loginAs(manager)
+    done.assertStatus(200)
   })
 
   test('only managers of the store', async ({ client }) => {
