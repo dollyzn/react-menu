@@ -59,15 +59,32 @@ Card fees, receipts, `amountDue` and every report follow `total` as before.
 - Revenue stays `total`: reports gained a "Descontos" block (coupons, by
   hand, promotions, the top coupons and promotions) instead of a second
   revenue figure.
-- A promotion starting or ending changes prices without a `menu.changed`
-  event; screens pick it up on their next menu read (the customer menu
-  every 2 minutes, the POS when it refetches), and the order is priced by
-  the API anyway.
+- A promotion starting or ending changes prices with no write behind it:
+  the `AnnouncePromotionWindows` job (every minute) broadcasts
+  `menu.changed` to the stores whose promotion window turned since its last
+  run, so screens read the menu again at once; the order is priced by the
+  API anyway.
 - Pipo (ADR 0023) lists promotions and coupons, creates them and pauses or
   resumes them, always through an approval card that shows the prices
   before and during the promotion, or the coupon as customers will see it.
   He never gives a discount by hand: that stays with the person at the
   counter, under the store's limit.
-- Not done: stacking promotions, buy-X-get-Y, discounts per line at the
-  POS, coupons limited to some items. Each would need its own rule in
-  `#discounts/*` and a column on the order lines.
+- Not done: stacking promotions, buy-X-get-Y, coupons limited to some
+  items. Each would need its own rule in `#discounts/*`.
+
+## Addendum (2026-12): surcharges and discounts per line
+
+- **Surcharge ("Adicional")**: the staff add a value to an order, in R$ or
+  a percent of the subtotal, with a reason (packaging, a service fee, an
+  item off the menu): `orders.surcharge`, `surcharge_reason`,
+  `surcharge_by_id`. Any front-of-house member, with no limit: it is
+  money in, not given away. On the POS ticket and, like the discount, on
+  the board's unpaid counter orders (`PUT /orders/:id/surcharge`). Never on
+  a partner's sale. `total = subtotal − coupon − discount by hand +
+  surcharge`; reports keep it apart from the discounts ("Acréscimos").
+- **Discount per line (POS)**: `lines[].discount` on a new POS order (not
+  when adding items to one), kept on the line (`order_items.discount`,
+  `discount_reason`; the line's `total` is net, so the subtotal is the
+  lines after their discounts). It coexists with the order's discount: for
+  attendants both together stay within the store's limit, counted over
+  the order before them. Reports count it with the discounts by hand.

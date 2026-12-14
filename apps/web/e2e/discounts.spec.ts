@@ -147,3 +147,69 @@ test("POS: the attendant's discount stays within the store's limit; the board gi
   await expect(page.getByText(new RegExp(`Pedido #${unpaidNumber} agora custa R\\$`))).toBeVisible();
   await expect(unpaidCard).toContainText("com desconto de");
 });
+
+test("POS: a discount on one line and a surcharge go with the order; the board adds a value before receiving", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const customer = `Adicional ${Date.now() % 100000}`;
+  await signIn(page, DEMO_STAFF.attendant);
+  await page.getByRole("link", { name: "Novo pedido" }).first().click();
+  await expect(page).toHaveURL(/\/pos$/);
+  await page.getByRole("button", { name: /^Pastel de Carne R\$/ }).click();
+  if (await page.getByRole("dialog").isVisible()) await page.getByRole("dialog").getByRole("button", { name: /Adicionar/ }).click();
+  await page.getByRole("combobox", { name: "Nome do cliente" }).fill(customer);
+  const ticket = page.getByRole("complementary", { name: "Comanda" });
+
+  // R$ 1 off the pastel, within the attendant's limit.
+  await ticket.getByRole("button", { name: "Dar desconto em Pastel de Carne" }).click();
+  const line = page.getByRole("dialog", { name: "Desconto em Pastel de Carne" });
+  await expect(line).toContainText("você ainda pode dar");
+  await line.getByRole("button", { name: "Valor em R$" }).click();
+  await line.getByRole("button", { name: "R$ 1,00", exact: true }).click();
+  await line.getByRole("button", { name: "Aplicar" }).click();
+  await expect(line).toBeHidden();
+  await expect(ticket).toContainText("Desconto −R$ 1,00");
+
+  // R$ 2 for the packaging, on top.
+  await ticket.getByRole("button", { name: "Adicional" }).click();
+  const extra = page.getByRole("dialog", { name: "Adicional" });
+  await extra.getByRole("button", { name: "Valor em R$" }).click();
+  await extra.getByRole("button", { name: "R$ 2,00", exact: true }).click();
+  await extra.getByRole("button", { name: "Embalagem" }).click();
+  await extra.getByRole("button", { name: "Aplicar" }).click();
+  await expect(extra).toBeHidden();
+  await expect(ticket).toContainText("Embalagem");
+  await expect(ticket).toContainText("+R$ 2,00");
+
+  await ticket.getByRole("group", { name: "Enviar pago em" }).getByRole("button", { name: "Pix" }).click();
+  await page.getByRole("dialog", { name: "Enviar o pedido pago" }).getByRole("button", { name: "Enviar · Pix" }).click();
+  const sent = await page.getByText(/Pedido #\d+ enviado · pago no Pix/).textContent();
+  const number = sent!.match(/#(\d+)/)![1];
+
+  await page.goto(page.url().replace(/\/pos$/, "/orders"));
+  const card = page.getByRole("article", { name: `Pedido ${number} de ${customer}` });
+  await expect(card).toContainText("com desconto de");
+  await expect(card).toContainText("com adicional de");
+
+  // One to receive at pickup: "Adicionar valor" on the board.
+  await page.goto(page.url().replace(/\/orders$/, "/pos"));
+  await page.getByRole("button", { name: /^Pastel de Carne R\$/ }).click();
+  if (await page.getByRole("dialog").isVisible()) await page.getByRole("dialog").getByRole("button", { name: /Adicionar/ }).click();
+  const second = `${customer} B`;
+  await page.getByRole("combobox", { name: "Nome do cliente" }).fill(second);
+  await page.getByRole("button", { name: "Enviar e receber depois" }).click();
+  await page.getByRole("button", { name: /^Receber na retirada/ }).click();
+  await page.getByRole("button", { name: "Enviar · receber na retirada" }).click();
+  const unpaid = await page.getByText(/Pedido #\d+ enviado · receber depois/).textContent();
+  const unpaidNumber = unpaid!.match(/#(\d+)/)![1];
+
+  await page.goto(page.url().replace(/\/pos$/, "/orders"));
+  const unpaidCard = page.getByRole("article", { name: `Pedido ${unpaidNumber} de ${second}` });
+  await unpaidCard.getByRole("button", { name: `Mais ações do pedido ${unpaidNumber}` }).click();
+  await page.getByRole("menuitem", { name: "Adicionar valor" }).click();
+  const boardDialog = page.getByRole("dialog", { name: `Adicional no pedido #${unpaidNumber}` });
+  await boardDialog.getByRole("button", { name: "10%", exact: true }).click();
+  await boardDialog.getByRole("button", { name: "Taxa de serviço" }).click();
+  await boardDialog.getByRole("button", { name: "Aplicar" }).click();
+  await expect(page.getByText(new RegExp(`Pedido #${unpaidNumber} agora custa R\\$`))).toBeVisible();
+  await expect(unpaidCard).toContainText("com adicional de");
+});

@@ -20,6 +20,7 @@ import logger from '@adonisjs/core/services/logger'
 import SendDailySummaries from '#jobs/send_daily_summaries'
 import PruneAssistantFeedback from '#jobs/prune_assistant_feedback'
 import PruneWhatsAppMedia from '#jobs/prune_whatsapp_media'
+import AnnouncePromotionWindows from '#jobs/announce_promotion_windows'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import UpdateGeoIpDatabase from '#jobs/update_geoip_database'
 import { geoIpInstalled } from '#security/geoip'
@@ -48,6 +49,14 @@ await PruneWhatsAppMedia.schedule({})
   .timezone(BUSINESS_TIMEZONE)
   .run()
   .catch((error) => logger.error({ err: error }, 'could not schedule the WhatsApp media pruning'))
+
+// Promotions start and stop by the clock (ADR 0029): screens hear it within a minute.
+await AnnouncePromotionWindows.schedule({})
+  .id('announce-promotion-windows')
+  .cron('* * * * *')
+  .timezone(BUSINESS_TIMEZONE)
+  .run()
+  .catch((error) => logger.error({ err: error }, 'could not schedule the promotion windows'))
 
 // The GeoIP country database (security e-mails, ADR 0028): DB-IP publishes a
 // new one at the start of each month. Also fetched once now while there is none.

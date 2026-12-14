@@ -8,6 +8,9 @@ import Order from '#models/order'
 import OrderItem from '#models/order_item'
 import Promotion from '#models/promotion'
 import { createMenuStore, createUser, linkUser } from '#tests/helpers/fixtures'
+import redis from '@adonisjs/redis/services/main'
+import AnnouncePromotionWindows from '#jobs/announce_promotion_windows'
+import { runJob } from '#tests/helpers/queue'
 import { emptyDatabase } from '#tests/helpers/database'
 
 const customer = { name: 'Ana Souza', phone: '(11) 98765-4321' }
@@ -703,10 +706,215 @@ test.group('Discounts by hand', (group) => {
       coupon: 2,
       manual: 1.5,
       promotions: 2,
+      surcharges: { total: 0, orders: 0 },
       byCoupon: [{ code: 'DEZ', orders: 1, discount: 2 }],
       byPromotion: [{ name: 'Pastel -R$ 1', units: 2, discount: 2 }],
     })
     // (15 − 1) × 2 − 2 − 1,50
     assert.equal(report.body().data.summary.revenue, 24.5)
+  })
+})
+
+test.group('Surcharges and line discounts', (group) => {
+  group.each.setup(() => emptyDatabase)
+
+  test('the POS ticket: a discount per line, one on the order and a surcharge', async ({
+    client,
+    assert,
+  }) => {
+    const { carne, coca, attendant, manager, base } = await setup()
+    const lines = [
+      { itemId: carne.id, quantity: 2, discount: { type: 'amount', value: 2, reason: 'Amassado' } },
+      { itemId: coca.id, quantity: 1 },
+    ]
+    // 30 + 6 = 36 before discounts; R$ 2 off the pastries' line, R$ 1 off
+    // the order (R$ 3 by hand of R$ 3,60 allowed), then 10% of 34 added.
+    const ticket = {
+      lines,
+      discount: { type: 'amount', value: 1 },
+      surcharge: { type: 'percent', value: 10, reason: 'Embalagem' },
+    }
+    const quote = await client.post(`${base}/orders/quote`).json(ticket).loginAs(attendant)
+    quote.assertStatus(200)
+    quote.assertBodyContains({
+      data: { subtotal: 34, lineDiscount: 2, manualDiscount: 1, surcharge: 3.4, total: 36.4 },
+    })
+
+    // The lines' discounts count in the attendants' limit (10% of R$ 36).
+    const over = await client
+      .post(`${base}/orders/quote`)
+      .json({ ...ticket, discount: { type: 'amount', value: 2 } })
+      .loginAs(attendant)
+    over.assertStatus(403)
+    over.assertBodyContains({ code: 'E_DISCOUNT_LIMIT' })
+
+    const sent = await client
+      .post(`${base}/orders`)
+      .json({ customer: { name: 'Balcão' }, ...ticket, counterMethod: 'cash', amount: 36.4 })
+      .loginAs(attendant)
+    sent.assertStatus(200)
+    sent.assertBodyContains({
+      data: {
+        subtotal: 34,
+        manualDiscount: 1,
+        surcharge: 3.4,
+        surchargeReason: 'Embalagem',
+        total: 36.4,
+        paymentStatus: 'paid',
+      },
+    })
+    const id = sent.body().data.id
+    const line = await OrderItem.query().where({ orderId: id, itemId: carne.id }).firstOrFail()
+    assert.include(line.serialize(), { total: 28, discount: 2, discountReason: 'Amassado' })
+
+    const detail = await client.get(`${base}/orders/${id}`).loginAs(manager)
+    assert.deepEqual(detail.body().data.surchargeBy, { id: attendant.id, name: 'Caio Caixa' })
+    assert.equal(detail.body().data.receipts[0].amount, 36.4)
+
+    // Reports: by hand counts the line's and the order's; the surcharge apart.
+    const report = await client
+      .get(`${base}/reports/sales?from=${today()}&to=${today()}`)
+      .loginAs(manager)
+    assert.include(report.body().data.discounts, { manual: 3, total: 3, orders: 1 })
+    assert.deepEqual(report.body().data.discounts.surcharges, { total: 3.4, orders: 1 })
+    assert.equal(report.body().data.summary.revenue, 36.4)
+  })
+
+  test('customers and partners never send discounts by hand', async ({ client, assert }) => {
+    const { store, carne } = await setup()
+    const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer,
+      paymentMethod: 'counter',
+      lines: [{ itemId: carne.id, quantity: 1, discount: { type: 'percent', value: 100 } }],
+      surcharge: { type: 'amount', value: 5 },
+    })
+    placed.assertStatus(200)
+    const order = await Order.findByOrFail('publicToken', placed.body().data.publicToken)
+    assert.equal(order.total, 15)
+    assert.equal(order.surcharge, 0)
+  })
+
+  test('"Adicionar valor" on the board: before receiving, once, any front of house', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, attendant, manager, other, base } = await setup()
+    const sent = await client
+      .post(`${base}/orders`)
+      .json({ customer: { name: 'Balcão' }, lines: [{ itemId: carne.id, quantity: 2 }] })
+      .loginAs(attendant)
+    const id = sent.body().data.id
+
+    const added = await client
+      .put(`${base}/orders/${id}/surcharge`)
+      .json({ surcharge: { type: 'amount', value: 50, reason: 'Item fora do cardápio' } })
+      .loginAs(attendant)
+    added.assertStatus(200)
+    added.assertBodyContains({
+      data: { surcharge: 50, surchargeReason: 'Item fora do cardápio', total: 80, amountDue: 80 },
+    })
+    // Again (a retry): nothing changes.
+    const again = await client
+      .put(`${base}/orders/${id}/surcharge`)
+      .json({ surcharge: { type: 'amount', value: 50, reason: 'Item fora do cardápio' } })
+      .loginAs(attendant)
+    again.assertBodyContains({ data: { total: 80 } })
+
+    // A discount afterwards keeps the surcharge on top.
+    const discounted = await client
+      .put(`${base}/orders/${id}/discount`)
+      .json({ discount: { type: 'amount', value: 3 } })
+      .loginAs(attendant)
+    discounted.assertBodyContains({ data: { manualDiscount: 3, surcharge: 50, total: 77 } })
+
+    const removed = await client
+      .put(`${base}/orders/${id}/surcharge`)
+      .json({ surcharge: null })
+      .loginAs(manager)
+    removed.assertBodyContains({ data: { surcharge: 0, surchargeReason: null, total: 27 } })
+
+    // Another store's manager, and the kitchen, can't.
+    const kitchen = await createUser()
+    await linkUser(store, kitchen, StoreRole.KITCHEN)
+    const byKitchen = await client
+      .put(`${base}/orders/${id}/surcharge`)
+      .json({ surcharge: { type: 'amount', value: 1 } })
+      .loginAs(kitchen)
+    byKitchen.assertStatus(403)
+    const outsider = await createUser()
+    await linkUser(other.store, outsider, StoreRole.MANAGER)
+    const foreign = await client
+      .put(`${base}/orders/${id}/surcharge`)
+      .json({ surcharge: { type: 'amount', value: 1 } })
+      .loginAs(outsider)
+    foreign.assertStatus(403)
+
+    await client.post(`${base}/orders/${id}/payment`).json({ method: 'cash' }).loginAs(attendant)
+    const paid = await client
+      .put(`${base}/orders/${id}/surcharge`)
+      .json({ surcharge: { type: 'amount', value: 1 } })
+      .loginAs(manager)
+    paid.assertStatus(409)
+    paid.assertBodyContains({ code: 'E_ALREADY_PAID' })
+    const kept = await Order.findOrFail(id)
+    assert.equal(kept.total, 27)
+  })
+
+  test("the board's discount counts the lines' given at the POS", async ({ client }) => {
+    const { carne, attendant, base } = await setup()
+    const sent = await client
+      .post(`${base}/orders`)
+      .json({
+        customer: { name: 'Balcão' },
+        lines: [{ itemId: carne.id, quantity: 2, discount: { type: 'amount', value: 2 } }],
+      })
+      .loginAs(attendant)
+    sent.assertStatus(200)
+    // R$ 3 allowed of R$ 30: R$ 2 went on the line, so R$ 1,50 more is too much.
+    const over = await client
+      .put(`${base}/orders/${sent.body().data.id}/discount`)
+      .json({ discount: { type: 'amount', value: 1.5 } })
+      .loginAs(attendant)
+    over.assertStatus(403)
+    over.assertBodyContains({ code: 'E_DISCOUNT_LIMIT' })
+  })
+
+  test("a promotion starting tells its store's screens within the minute", async ({
+    assert,
+    cleanup,
+  }) => {
+    const { store, pastries, other } = await setup()
+    const now = DateTime.now().setZone(BUSINESS_TIMEZONE)
+    const promotion = await Promotion.create({
+      storeId: store.id,
+      name: 'Happy hour',
+      discountType: 'percent',
+      value: 10,
+      startTime: now.toFormat('HH:mm'),
+      endTime: now.plus({ hours: 2 }).toFormat('HH:mm'),
+    })
+    await promotion.related('categories').attach([pastries.id])
+    // All day: it was running already, nothing to tell.
+    const always = await Promotion.create({
+      storeId: other.store.id,
+      name: 'Sempre',
+      discountType: 'percent',
+      value: 10,
+    })
+    await always.related('categories').attach([other.carne.categoryId])
+
+    const broadcasts: unknown[] = []
+    cleanup(transmit.on('broadcast', ({ payload }) => broadcasts.push(payload)))
+    await redis.set('promotions:windows:checked-at', now.minus({ minutes: 2 }).toISO()!)
+    cleanup(async () => {
+      await redis.del('promotions:windows:checked-at')
+    })
+    await runJob(AnnouncePromotionWindows, {})
+    assert.deepEqual(broadcasts, [{ type: 'menu.changed', storeId: store.id }])
+
+    // The next minute nothing turned.
+    broadcasts.length = 0
+    await runJob(AnnouncePromotionWindows, {})
+    assert.lengthOf(broadcasts, 0)
   })
 })

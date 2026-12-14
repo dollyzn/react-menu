@@ -23,6 +23,24 @@ const lines = vine
   .minLength(1)
   .maxLength(50)
 
+/** The POS's lines: each may take a discount by hand (ADR 0029). */
+const posLines = vine
+  .array(
+    vine.object({
+      itemId: vine.string().uuid(),
+      quantity: vine.number().withoutDecimals().min(1).max(50),
+      addonIds: vine.array(vine.string().uuid()).maxLength(20).optional(),
+      choices: vine
+        .array(vine.object({ groupId: vine.string().uuid(), addonId: vine.string().uuid() }))
+        .maxLength(40)
+        .optional(),
+      notes: vine.string().trim().maxLength(200).optional(),
+      discount: manualDiscount.clone().optional(),
+    })
+  )
+  .minLength(1)
+  .maxLength(50)
+
 const customerName = vine.string().trim().minLength(2).maxLength(80)
 const notes = vine.string().trim().maxLength(500).optional()
 
@@ -93,7 +111,7 @@ const posOrderValidator = vine.create(
       name: customerName,
       phone: vine.string().trim().maxLength(25).optional(),
     }),
-    lines,
+    lines: posLines,
     notes,
     /** Paid as it was sent: how. Left out: paid later (or on the card machine). */
     counterMethod: vine.enum(COUNTER_PAYMENT_METHODS).optional(),
@@ -103,20 +121,23 @@ const posOrderValidator = vine.create(
     payLater: vine.boolean().optional(),
     /** A coupon the customer showed (ADR 0029). */
     couponCode: couponCode.clone().optional(),
-    /** A discount by hand: attendants up to the store's limit. */
+    /** A discount by hand: attendants up to the store's limit (with the lines'). */
     discount: manualDiscount.clone().optional(),
+    /** A surcharge (packaging, a service fee): R$ or a percent of the subtotal. */
+    surcharge: manualDiscount.clone().optional(),
     /** The total the cashier showed: taken with `counterMethod`, or 0 for a courtesy (409 if the API's differs). */
     amount: vine.number().min(0).max(999999.99).optional(),
   })
 )
 
-/** The POS ticket's totals (ADR 0029): promotions, the coupon and the discount by hand. */
+/** The POS ticket's totals (ADR 0029): promotions, the coupon, discounts and surcharge by hand. */
 const posQuoteValidator = vine.create(
   vine.object({
-    lines,
+    lines: posLines,
     couponCode: couponCode.clone().optional(),
     phone: vine.string().trim().maxLength(25).optional(),
     discount: manualDiscount.clone().optional(),
+    surcharge: manualDiscount.clone().optional(),
   })
 )
 

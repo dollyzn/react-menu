@@ -144,13 +144,14 @@ export function assertNotOver(order: Pick<Order, 'status'>) {
 }
 
 /**
- * A discount by hand on the board (ADR 0029) goes in before anything is
- * received: an order paid (in part, or approved online) would need a refund
+ * A discount or a surcharge by hand on the board (ADR 0029) goes in before
+ * anything is received: an order paid (in part, or approved online) would need a refund
  * instead. Online payments (Pix, card) take the total of their attempt, so
  * only orders paid at the counter take one.
  */
 export function assertDiscountable(
-  order: Pick<Order, 'status' | 'paymentStatus' | 'paymentMethod' | 'amountPaid'>
+  order: Pick<Order, 'status' | 'paymentStatus' | 'paymentMethod' | 'amountPaid'>,
+  what: 'desconto' | 'adicional' = 'desconto'
 ) {
   if (order.status === OrderStatus.CANCELLED) {
     throw new AppException('Este pedido foi cancelado.', 409, 'E_ORDER_CANCELLED')
@@ -160,14 +161,14 @@ export function assertDiscountable(
   }
   if (order.amountPaid > 0 || order.paymentStatus === PaymentStatus.PAID) {
     throw new AppException(
-      'Este pedido já tem pagamento: o desconto entra antes de receber.',
+      `Este pedido já tem pagamento: o ${what} entra antes de receber.`,
       409,
       'E_ALREADY_PAID'
     )
   }
   if (order.paymentMethod !== PaymentMethod.COUNTER) {
     throw new AppException(
-      'Pedido pago online: o desconto não muda o valor da cobrança.',
+      `Pedido pago online: o ${what} não muda o valor da cobrança.`,
       409,
       'E_NOT_DISCOUNTABLE'
     )

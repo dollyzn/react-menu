@@ -125,6 +125,24 @@ export const discountApi = baseApi.injectEndpoints({
         kitchenTag(storeId),
       ],
     }),
+    /** "Adicionar valor" on an unpaid counter order (packaging, a service fee); null takes it off. */
+    setOrderSurcharge: build.mutation<
+      Order,
+      { storeId: string; orderId: string; surcharge: ManualDiscountInput | null }
+    >({
+      query: ({ storeId, orderId, surcharge }) => ({
+        url: `stores/${storeId}/orders/${orderId}/surcharge`,
+        method: "PUT",
+        body: { surcharge },
+      }),
+      // The dialog shows the refusal (a payment meanwhile).
+      extraOptions: { quiet: true },
+      invalidatesTags: (_res, _err, { storeId, orderId }) => [
+        ordersTag(storeId),
+        orderTag(orderId),
+        payLaterTag(storeId),
+      ],
+    }),
   }),
 });
 
@@ -143,4 +161,5 @@ export const {
   useQuotePosOrderQuery,
   useLazyQuotePosOrderQuery,
   useSetOrderDiscountMutation,
+  useSetOrderSurchargeMutation,
 } = discountApi;

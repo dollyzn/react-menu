@@ -58,6 +58,11 @@ export default function registerStoreOrderRoutes() {
     .put('/orders/:orderId/discount', [OrdersController, 'discount'])
     .as('orders.discount')
     .use(frontOfHouse)
+  // "Adicionar valor" (packaging, a service fee) before anything is received; no limit.
+  router
+    .put('/orders/:orderId/surcharge', [OrdersController, 'surcharge'])
+    .as('orders.surcharge')
+    .use(frontOfHouse)
   router
     .post('/orders/:orderId/payment', [OrdersController, 'markPaid'])
     .as('orders.markPaid')

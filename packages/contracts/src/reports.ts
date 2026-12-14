@@ -43,8 +43,11 @@ export interface SalesReport {
     /** Orders with any discount. */
     orders: number;
     coupon: number;
+    /** By hand: on the orders and on their lines (POS). */
     manual: number;
     promotions: number;
+    /** Added by hand (packaging, a service fee): not a discount, kept apart. */
+    surcharges: { total: number; orders: number };
     /** The coupons used most. */
     byCoupon: { code: string; orders: number; discount: number }[];
     byPromotion: { name: string; units: number; discount: number }[];

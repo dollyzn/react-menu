@@ -104,7 +104,7 @@ export default class Order extends BaseModel {
   @column(decimal)
   declare subtotal: number
 
-  /** `subtotal` − `couponDiscount` − `manualDiscount` (ADR 0029). */
+  /** `subtotal` − `couponDiscount` − `manualDiscount` + `surcharge` (ADR 0029). */
   @column(decimal)
   declare total: number
 
@@ -129,6 +129,16 @@ export default class Order extends BaseModel {
 
   @column({ serializeAs: null })
   declare manualDiscountById: string | null
+
+  /** What the staff added by hand (packaging, a service fee), after the discounts. */
+  @column(decimal)
+  declare surcharge: number
+
+  @column()
+  declare surchargeReason: string | null
+
+  @column({ serializeAs: null })
+  declare surchargeById: string | null
 
   /**
    * What was received so far (the sum of its receipts). Paid when it covers
@@ -184,6 +194,10 @@ export default class Order extends BaseModel {
   /** Who gave the manual discount (the detail shows the name). */
   @belongsTo(() => User, { foreignKey: 'manualDiscountById' })
   declare manualDiscountBy: BelongsTo<typeof User>
+
+  /** Who added the surcharge (the detail shows the name). */
+  @belongsTo(() => User, { foreignKey: 'surchargeById' })
+  declare surchargeBy: BelongsTo<typeof User>
 
   @belongsTo(() => User, { foreignKey: 'payLaterById' })
   declare payLaterBy: BelongsTo<typeof User>

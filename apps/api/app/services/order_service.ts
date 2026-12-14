@@ -45,7 +45,10 @@ import {
   assertManualDiscountAllowed,
   manualDiscountAmount,
   orderTotals,
+  surchargeAmount,
+  withLineDiscounts,
   type ManualDiscountInput,
+  type SurchargeInput,
 } from '#discounts/manual'
 import type Coupon from '#models/coupon'
 import CouponService from '#services/coupon_service'
@@ -87,12 +90,16 @@ export type CreateOrderInput = {
 } & OrderDiscounts
 
 /**
- * What takes money off a new order besides the promotions (ADR 0029): a
- * coupon, and at the POS a discount by hand (`manager` decides the limit).
+ * What changes a new order's money besides the promotions (ADR 0029): a
+ * coupon and, at the POS, a discount by hand (on the order, and on lines
+ * through `lines[].discount`) and a surcharge. `manager` decides the
+ * discounts' limit.
  */
 export type OrderDiscounts = {
   couponCode?: string | null
-  discount?: (ManualDiscountInput & { manager: boolean }) | null
+  discount?: ManualDiscountInput | null
+  surcharge?: SurchargeInput | null
+  manager?: boolean
   /** POS paid as sent: the total the cashier showed and took (409 when it differs). */
   expectedTotal?: number
 }
@@ -220,6 +227,9 @@ export default class OrderService {
           manualDiscount: pricing.manualDiscount,
           manualDiscountReason: pricing.manualDiscount > 0 ? input.discount?.reason || null : null,
           manualDiscountById: pricing.manualDiscount > 0 ? (actor?.id ?? null) : null,
+          surcharge: pricing.surcharge,
+          surchargeReason: pricing.surcharge > 0 ? input.surcharge?.reason || null : null,
+          surchargeById: pricing.surcharge > 0 ? (actor?.id ?? null) : null,
           notes: input.notes || null,
           createdById: actor?.id ?? null,
           idempotencyKey: key,
@@ -463,7 +473,7 @@ export default class OrderService {
   /** Priced lines become rows: names and prices are snapshots, like the whole order. */
   private async createLines(
     orderId: string,
-    priced: PricedLine<Item>[],
+    priced: (PricedLine<Item> & { discount?: number; discountReason?: string | null })[],
     trx: TransactionClientContract,
     extra: { addedAt?: DateTime; addedById?: string; additionKey?: string | null } = {}
   ) {
@@ -483,6 +493,8 @@ export default class OrderService {
           requiresPreparation: line.item.category.requiresPreparation,
           notes: line.notes,
           total: line.total,
+          discount: line.discount ?? 0,
+          discountReason: line.discountReason ?? null,
           addedAt: extra.addedAt ?? null,
           addedById: extra.addedById ?? null,
           additionKey: extra.additionKey ?? null,
@@ -806,9 +818,11 @@ export default class OrderService {
 
   /**
    * A new order's money (ADR 0029): the lines with today's promotions (none
-   * for a partner's sale: the commission is on the subtotal), the coupon off
-   * the subtotal, then the discount by hand off what is left, within the
-   * attendants' limit. The same for the order and its quote.
+   * for a partner's sale: the commission is on the subtotal) and their
+   * discounts by hand, the coupon off the subtotal, then the order's
+   * discount by hand off what is left (the lines' and the order's within
+   * the attendants' limit), then the surcharge. The same for the order and
+   * its quote.
    */
   private async priceOrder(
     store: Store,
@@ -817,12 +831,18 @@ export default class OrderService {
   ) {
     const now = DateTime.now()
     const partner = input.channel === OrderChannel.PARTNER
-    if (partner && (input.couponCode || input.discount)) {
+    const lineDiscounts = input.lines.map((line) => line.discount ?? null)
+    if (
+      partner &&
+      (input.couponCode || input.discount || input.surcharge || lineDiscounts.some(Boolean))
+    ) {
       throw new AppException('Vendas de parceiro não têm desconto.', 422, 'E_PARTNER_ORDER')
     }
     const promotions = partner ? [] : await this.promotions.runningInStore(store.id, now, trx)
-    const priced = await this.priceLines(store, input.lines, trx, promotions)
+    const listed = await this.priceLines(store, input.lines, trx, promotions)
+    const priced = withLineDiscounts(listed, lineDiscounts)
     const subtotal = linesTotal(priced)
+    const lineDiscount = money(priced.reduce((sum, line) => sum + line.discount, 0))
     const redeemed = input.couponCode
       ? await this.coupons.redeem(
           store.id,
@@ -834,19 +854,21 @@ export default class OrderService {
     const manual = input.discount
       ? manualDiscountAmount(input.discount, money(subtotal - (redeemed?.discount ?? 0)))
       : 0
-    if (input.discount) {
+    if (input.discount || lineDiscount > 0) {
       assertManualDiscountAllowed({
-        amount: manual,
-        subtotal,
-        manager: input.discount.manager,
+        amount: money(manual + lineDiscount),
+        subtotal: money(subtotal + lineDiscount),
+        manager: input.manager ?? false,
         limitPercent: store.attendantDiscountLimit,
       })
     }
-    const totals = orderTotals(subtotal, redeemed?.discount ?? 0, manual)
+    const surcharge = input.surcharge ? surchargeAmount(input.surcharge, subtotal) : 0
+    const totals = orderTotals(subtotal, redeemed?.discount ?? 0, manual, surcharge)
     return {
       priced,
       coupon: redeemed?.coupon ?? null,
       promotionSavings: promotionSavings(priced),
+      lineDiscount,
       ...totals,
     }
   }
@@ -905,8 +927,9 @@ export default class OrderService {
   async setDiscount(
     storeId: string,
     orderId: string,
-    input: (ManualDiscountInput & { manager: boolean }) | null,
-    actor: User
+    input: ManualDiscountInput | null,
+    actor: User,
+    manager: boolean
   ) {
     const order = await this.orders.findInStore(storeId, orderId)
     assertNotPartnerOrder(order)
@@ -926,17 +949,56 @@ export default class OrderService {
       )
       const store = await Store.findOrFail(storeId, { client: trx })
       if (input) {
+        // The lines' discounts given at the POS count in the same limit.
+        const lineDiscount = money(order.items.reduce((sum, line) => sum + line.discount, 0))
         assertManualDiscountAllowed({
-          amount,
-          subtotal: order.subtotal,
-          manager: input.manager,
+          amount: money(amount + lineDiscount),
+          subtotal: money(order.subtotal + lineDiscount),
+          manager,
           limitPercent: store.attendantDiscountLimit,
         })
       }
       order.manualDiscount = amount
       order.manualDiscountReason = reason
       order.manualDiscountById = amount > 0 ? actor.id : null
-      order.total = orderTotals(order.subtotal, order.couponDiscount, amount).total
+      order.total = orderTotals(order.subtotal, order.couponDiscount, amount, order.surcharge).total
+      await order.useTransaction(trx).save()
+      if (order.total <= 0) await this.settleFree(order, trx, actor)
+      return true
+    })
+    if (changed) await this.events.afterChange(order)
+    return await this.orders.findInStore(storeId, orderId)
+  }
+
+  /**
+   * A surcharge on an order already sent, before anything is received
+   * ("Adicionar valor" on the board): packaging, a service fee. Replaces the
+   * one it had (null takes it off); any front-of-house member, no limit.
+   */
+  async setSurcharge(storeId: string, orderId: string, input: SurchargeInput | null, actor: User) {
+    const order = await this.orders.findInStore(storeId, orderId)
+    assertNotPartnerOrder(order)
+    const changed = await db.transaction(async (trx) => {
+      await this.lock(order, trx)
+      const amount = input ? surchargeAmount(input, order.subtotal) : 0
+      const reason = amount > 0 ? input?.reason || null : null
+      // The same surcharge again (a retry): nothing changes.
+      if (amount === order.surcharge && reason === order.surchargeReason) return false
+      assertDiscountable(order, 'adicional')
+      await Payment.assertNoChargeWaiting(
+        order.id,
+        trx,
+        'Há uma cobrança na maquininha para este pedido. Termine ou cancele essa cobrança antes de mudar o valor.'
+      )
+      order.surcharge = amount
+      order.surchargeReason = reason
+      order.surchargeById = amount > 0 ? actor.id : null
+      order.total = orderTotals(
+        order.subtotal,
+        order.couponDiscount,
+        order.manualDiscount,
+        amount
+      ).total
       await order.useTransaction(trx).save()
       if (order.total <= 0) await this.settleFree(order, trx, actor)
       return true
@@ -1058,9 +1120,11 @@ export default class OrderService {
 export function quoteOf(pricing: {
   subtotal: number
   promotionSavings: number
+  lineDiscount: number
   coupon: Coupon | null
   couponDiscount: number
   manualDiscount: number
+  surcharge: number
   total: number
 }) {
   const { coupon } = pricing
@@ -1079,6 +1143,8 @@ export function quoteOf(pricing: {
       : null,
     couponDiscount: pricing.couponDiscount,
     manualDiscount: pricing.manualDiscount,
+    lineDiscount: pricing.lineDiscount,
+    surcharge: pricing.surcharge,
     total: pricing.total,
   }
 }

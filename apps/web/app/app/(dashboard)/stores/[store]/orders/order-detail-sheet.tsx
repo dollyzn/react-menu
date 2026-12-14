@@ -14,7 +14,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { useGetOrderQuery, useRefundOrderMutation } from "@/redux/features/order/orderApi";
 import { useStoreRole } from "@/hooks/use-store-role";
-import { hasOrderDiscount, LinePromotion, OrderDiscountLines } from "@/components/app/discounts/order-discount-lines";
+import { hasOrderDiscount, LineDiscount, LinePromotion, OrderDiscountLines } from "@/components/app/discounts/order-discount-lines";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 import { cn } from "@/lib/utils";
 import { ATTEMPT, CHANNEL, PAYMENT, STATUS, paymentSummary } from "./order-labels";
@@ -152,6 +152,7 @@ export function OrderDetailSheet({
                           <p className="text-xs font-medium text-warning">“{line.notes}”</p>
                         )}
                         <LinePromotion line={line} />
+                        <LineDiscount line={line} showReason />
                         {line.addedAt && (
                           <p className="text-xs text-muted-foreground tabular-nums">
                             Adicionado às {format(parseISO(line.addedAt), "HH:mm")}
@@ -171,6 +172,9 @@ export function OrderDetailSheet({
                       <OrderDiscountLines order={show} showReason />
                       {show.manualDiscount > 0 && show.manualDiscountBy && (
                         <p className="mt-1 text-xs text-muted-foreground">Desconto dado por {show.manualDiscountBy.name ?? "alguém da equipe"}</p>
+                      )}
+                      {show.surcharge > 0 && show.surchargeBy && (
+                        <p className="mt-1 text-xs text-muted-foreground">Adicional por {show.surchargeBy.name ?? "alguém da equipe"}</p>
                       )}
                     </li>
                   )}

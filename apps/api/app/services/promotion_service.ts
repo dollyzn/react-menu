@@ -9,6 +9,7 @@ import {
   assertPromotionRule,
   discountStatus,
   isRunning,
+  windowTurned,
   promotedPrice,
   promotionLabel,
   type PromotionRule,
@@ -56,6 +57,21 @@ export default class PromotionService {
   async runningInStore(storeId: string, now: DateTime, trx?: TransactionClientContract) {
     const live = await this.repo.liveInStore(storeId, trx)
     return live.map((promotion) => promotion.toRule()).filter((rule) => isRunning(rule, now))
+  }
+
+  /**
+   * The stores where a promotion started or stopped between `from` and `to`
+   * (ADR 0029: prices change by the clock, with no write to announce them).
+   */
+  async storesWithTurnedWindows(from: DateTime, to: DateTime) {
+    const live = await this.repo.liveAcrossStores()
+    return [
+      ...new Set(
+        live
+          .filter((promotion) => windowTurned(promotion.toRule(), from, to))
+          .map((promotion) => promotion.storeId)
+      ),
+    ]
   }
 
   async create(storeId: string, input: PromotionInput) {

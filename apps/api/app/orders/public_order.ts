@@ -61,6 +61,9 @@ export function publicOrder(
     couponCode: order.couponCode,
     couponDiscount: order.couponDiscount,
     manualDiscount: order.manualDiscount,
+    /** Added by the store (packaging, a service fee), with why. */
+    surcharge: order.surcharge,
+    surchargeReason: order.surchargeReason,
     total: order.total,
     /** Still to receive at the counter (items added after it was paid). */
     amountDue: order.amountDue,
@@ -92,7 +95,9 @@ export function publicOrder(
       promotionName: line.promotionName,
       quantity: line.quantity,
       notes: line.notes,
+      /** What the line sold for, after a discount given at the POS (`discount`; its reason stays staff's). */
       total: line.total,
+      discount: line.discount,
       addons: line.addons.map((addon) => ({
         addonId: addon.addonId,
         name: addon.name,

@@ -76,6 +76,13 @@ const orderDiscountValidator = vine.create(
   })
 )
 
+/** "Adicionar valor" on the board: R$ or a percent of the subtotal; null takes it off. */
+const orderSurchargeValidator = vine.create(
+  vine.object({
+    surcharge: manualDiscount.clone().nullable(),
+  })
+)
+
 export {
   promotionValidator,
   pausedValidator,
@@ -83,4 +90,5 @@ export {
   couponCode,
   manualDiscount,
   orderDiscountValidator,
+  orderSurchargeValidator,
 }

@@ -48,9 +48,10 @@ export function usePosSend({
     /** What the order costs: with the coupon and the discount for a new order, the items when adding. */
     total: number;
     count: number;
-    /** A new order's coupon and discount by hand (the API prices them again). */
+    /** A new order's coupon, discount and surcharge by hand (the API prices them again). */
     couponCode: string | null;
     discount: ManualDiscountInput | null;
+    surcharge: ManualDiscountInput | null;
     /** Lines and customer gone (the ticket went as a new order). */
     emptyTicket: () => void;
     /** Only the lines gone (they went into an order; the customer fields stay as they were). */
@@ -70,7 +71,8 @@ export function usePosSend({
   closeTicket: () => void;
 }) {
   const router = useRouter();
-  const { lines, customerName, customerPhone, total, count, emptyTicket, clearLines, couponCode, discount } = ticket;
+  const { lines, customerName, customerPhone, total, count, emptyTicket, clearLines, couponCode, discount, surcharge } =
+    ticket;
   const [createOrder, { isLoading: creating }] = useCreatePosOrderMutation();
   const [addItems, { isLoading: adding }] = useAddOrderItemsMutation();
   const [markPayLater] = useMarkPayLaterMutation();
@@ -131,6 +133,7 @@ export function usePosSend({
       ...(courtesy ? { amount: 0 } : {}),
       ...(couponCode ? { couponCode } : {}),
       ...(discount ? { discount } : {}),
+      ...(surcharge ? { surcharge } : {}),
       // Charged on the card machine next: the store may hold it from the kitchen until approved.
       ...(payOnMachine ? { payOnMachine } : {}),
       // "Pagar depois" (fiado): handed over unpaid, settled another day.

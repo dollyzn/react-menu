@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { CouponTerms, ManualDiscountInput, PublicMenu } from "@react-menu/contracts";
-import { couponDiscount, manualDiscountAmount, orderTotals } from "@/lib/discounts";
+import { couponDiscount, manualDiscountAmount, orderTotals, surchargeAmount } from "@/lib/discounts";
 import { rebuildLine, repriceLine, type CustomizedLine } from "@/lib/item-customization";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { readTicket, saveTicket } from "@/lib/pos-ticket-storage";
-import { POS_TOAST, sameLine } from "@/components/app/pos/ticket-lines";
+import { POS_TOAST, sameLine, ticketLineDiscounts } from "@/components/app/pos/ticket-lines";
 import { useTicketLines } from "@/components/app/pos/use-ticket-lines";
 
 /**
@@ -27,6 +27,8 @@ export function usePosTicket({
   /** A discount by hand and a coupon (checked by the API when applied; ADR 0029). Not when adding to an order. */
   const [discount, setDiscount] = useState<ManualDiscountInput | null>(null);
   const [coupon, setCoupon] = useState<CouponTerms | null>(null);
+  /** A value added by hand ("Adicional": packaging, a service fee). Not when adding to an order. */
+  const [surcharge, setSurcharge] = useState<ManualDiscountInput | null>(null);
 
   const itemsById = useMemo(
     () => new Map((menu?.categories ?? []).flatMap((category) => category.items).map((item) => [item.id, item])),
@@ -74,6 +76,7 @@ export function usePosTicket({
     setCustomerPhone("");
     setDiscount(null);
     setCoupon(null);
+    setSurcharge(null);
   }, [setLines]);
 
   /**
@@ -145,11 +148,13 @@ export function usePosTicket({
     lines.reduce((sum, line) => (line.itemId === itemId && line.key !== exceptKey ? sum + line.quantity : sum), 0);
 
   /**
-   * The edited line takes its place; if it now matches another line (same
-   * picks and notes), the two become one, like adding the same item twice.
+   * The edited line takes its place (keeping its discount); if it now
+   * matches another line (same picks, notes and discount), the two become
+   * one, like adding the same item twice.
    */
-  const saveLine = (key: string, changed: CustomizedLine) =>
+  const saveLine = (key: string, edited: CustomizedLine) =>
     setLines((current) => {
+      const changed = { ...edited, discount: current.find((candidate) => candidate.key === key)?.discount ?? null };
       const twin = current.find((candidate) => candidate.key !== key && sameLine(candidate, changed));
       if (!twin) return current.map((candidate) => (candidate.key === key ? { ...changed, key } : candidate));
       return current
@@ -159,15 +164,27 @@ export function usePosTicket({
         );
     });
 
+  /** A discount on one line (null takes it off); new orders only. */
+  const setLineDiscount = (key: string, next: ManualDiscountInput | null) =>
+    setLines((current) => current.map((line) => (line.key === key ? { ...line, discount: next } : line)));
+  // Adding to an order takes no discounts on its lines (the API prices them as sold).
+  if (addingToId && lines.some((line) => line.discount)) {
+    setLines(lines.map((line) => (line.discount ? { ...line, discount: null } : line)));
+  }
+
   /**
-   * The ticket's money, as the API will price it: the coupon off the items
-   * (only from its minimum on), then the discount by hand off the rest.
+   * The ticket's money, as the API will price it: the lines after their
+   * discounts are the subtotal; the coupon off it (only from its minimum
+   * on), then the discount by hand off the rest, then the surcharge on top.
    */
   const discounted = !addingToId && (discount || coupon);
   const couponMissing = coupon?.minSubtotal && total < coupon.minSubtotal ? coupon.minSubtotal - total : 0;
   const couponOff = discounted && coupon && !couponMissing ? couponDiscount(coupon, total) : 0;
   const manualOff = discounted && discount ? manualDiscountAmount(discount, total - couponOff) : 0;
-  const totals = orderTotals(total, couponOff, manualOff);
+  const surchargeOn = !addingToId && surcharge ? surchargeAmount(surcharge, total) : 0;
+  const totals = orderTotals(total, couponOff, manualOff, surchargeOn);
+  /** What the lines' discounts took off, together. */
+  const lineDiscounts = ticketLineDiscounts(lines);
 
   return {
     lines,
@@ -189,6 +206,10 @@ export function usePosTicket({
     setDiscount,
     coupon: addingToId ? null : coupon,
     setCoupon,
+    surcharge: addingToId ? null : surcharge,
+    setSurcharge,
+    setLineDiscount,
+    lineDiscounts,
     count,
     addToTicket,
     saveLine,

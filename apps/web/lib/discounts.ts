@@ -28,15 +28,23 @@ export function manualDiscountAmount(input: Pick<ManualDiscountInput, "type" | "
   return Math.min(Math.max(0, off), Math.max(0, cents(base))) / 100;
 }
 
-/** The coupon off the subtotal, then the manual discount off what is left. */
-export function orderTotals(subtotal: number, couponOff: number, manualOff: number) {
+/** A surcharge given by hand ("Adicional"): a percent of `base` (the subtotal) or an amount. */
+export function surchargeAmount(input: Pick<ManualDiscountInput, "type" | "value">, base: number) {
+  const value = input.type === "percent" ? Math.round((cents(base) * input.value) / 100) : cents(input.value);
+  return Math.max(0, value) / 100;
+}
+
+/** The coupon off the subtotal, then the manual discount off what is left, then the surcharge on top. */
+export function orderTotals(subtotal: number, couponOff: number, manualOff: number, surcharge = 0) {
   const coupon = Math.min(cents(couponOff), cents(subtotal));
   const manual = Math.min(cents(manualOff), cents(subtotal) - coupon);
+  const extra = Math.max(0, cents(surcharge));
   return {
     subtotal,
     couponDiscount: coupon / 100,
     manualDiscount: manual / 100,
-    total: (cents(subtotal) - coupon - manual) / 100,
+    surcharge: extra / 100,
+    total: (cents(subtotal) - coupon - manual + extra) / 100,
   };
 }
 
@@ -87,6 +95,9 @@ export const DISCOUNT_STATUS_CLASS: Record<DiscountStatus, string> = {
 
 /** Quick reasons for a discount given by hand (the POS and the board). */
 export const DISCOUNT_REASONS = ["Cliente fiel", "Cortesia", "Pedido com problema", "Funcionário", "Erro de cobrança"];
+
+/** Quick reasons for a surcharge ("Adicional"). */
+export const SURCHARGE_REASONS = ["Embalagem", "Taxa de serviço", "Item fora do cardápio"];
 
 /** The coupon codes the API refuses, in the customer's words. */
 export function couponErrorMessage(error: unknown) {

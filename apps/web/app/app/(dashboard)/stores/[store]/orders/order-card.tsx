@@ -11,6 +11,7 @@ import {
   HandCoins,
   Handshake,
   BadgePercent,
+  CirclePlus,
   ListPlus,
   MoreHorizontal,
   Store as StoreIcon,
@@ -40,7 +41,7 @@ import { ReceivePayment } from "./receive-payment";
 import { CancelRequestBanner } from "./cancel-request-banner";
 import { CancelOrderDialog, isDiscard } from "./cancel-order-dialog";
 import { paymentSummary, stalledMinutes } from "./order-labels";
-import { canDiscount, OrderDiscountDialog } from "./order-discount";
+import { canDiscount, lineDiscountsOf, OrderDiscountDialog, OrderSurchargeDialog } from "./order-discount";
 
 /** The card's "Pagar depois (fiado)": already sent, only who to charge is asked. */
 const PAY_LATER_ONLY = ["payLater" as const];
@@ -105,6 +106,8 @@ export function OrderCard({
   // A discount by hand before anything is received (counter orders).
   const discountable = canDiscount(order);
   const [discounting, setDiscounting] = useState(false);
+  const [surcharging, setSurcharging] = useState(false);
+  const discountShown = Math.round((order.discount + lineDiscountsOf(order)) * 100) / 100;
   const router = useRouter();
 
   return (
@@ -206,10 +209,16 @@ export function OrderCard({
         <div className="text-sm">
           <p className="flex items-baseline gap-1.5 font-semibold tabular-nums">
             {formatCurrencyBRL(order.total)}
-            {order.discount > 0 && (
+            {discountShown > 0 && (
               <span className="inline-flex items-center gap-0.5 text-xs font-medium text-success">
                 <BadgePercent aria-hidden className="size-3" />
-                <span className="sr-only">com desconto de </span>−{formatCurrencyBRL(order.discount)}
+                <span className="sr-only">com desconto de </span>−{formatCurrencyBRL(discountShown)}
+              </span>
+            )}
+            {order.surcharge > 0 && (
+              <span className="inline-flex items-center gap-0.5 text-xs font-medium text-muted-foreground">
+                <CirclePlus aria-hidden className="size-3" />
+                <span className="sr-only">com adicional de </span>+{formatCurrencyBRL(order.surcharge)}
               </span>
             )}
           </p>
@@ -241,6 +250,11 @@ export function OrderCard({
                   {discountable && (
                     <DropdownMenuItem onClick={() => setDiscounting(true)}>
                       <BadgePercent /> {order.manualDiscount > 0 ? "Alterar desconto" : "Dar desconto"}
+                    </DropdownMenuItem>
+                  )}
+                  {discountable && (
+                    <DropdownMenuItem onClick={() => setSurcharging(true)}>
+                      <CirclePlus /> {order.surcharge > 0 ? "Alterar adicional" : "Adicionar valor"}
                     </DropdownMenuItem>
                   )}
                   {canPayLater && (
@@ -299,6 +313,9 @@ export function OrderCard({
 
       {canOperate && discountable && (
         <OrderDiscountDialog order={order} storeId={storeId} open={discounting} onOpenChange={setDiscounting} />
+      )}
+      {canOperate && discountable && (
+        <OrderSurchargeDialog order={order} storeId={storeId} open={surcharging} onOpenChange={setSurcharging} />
       )}
 
       <CancelOrderDialog order={order} storeId={storeId} open={confirmCancel} onOpenChange={setConfirmCancel} />

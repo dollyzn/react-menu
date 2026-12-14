@@ -19,19 +19,24 @@ picked from Product below, one PR at a time.
 
 ## Product
 
-- **Discounts, next steps (ADR 0029)**: buy-X-get-Y, coupons limited to
-  some items or categories, a discount per line at the POS, and a
-  `menu.changed` hint when a promotion's window opens or closes (today
-  screens see it on their next menu read).
+- **Discounts, next steps (ADR 0029)**: buy-X-get-Y ("Leve N, pague M")
+  and coupons limited to some items or categories.
 - **Reviews**: the 5-star rating on the menu and store page is an
   intentional placeholder for a future review system (not backed by data).
-- **WhatsApp attendant, next steps (ADR 0030)**: stop the bot when a
-  person answers from the WhatsApp Business app (`smb_message_echoes`
-  reach only the app's default callback today, not our override); answer
-  from the panel's Conversas instead of the store's phone; realtime on
-  Conversas (it polls every 15 s); and, if stores ask, a Meta catalog or
-  Flows for picking items (declined for v1: the menu link with its
-  preview does the job without keeping a second catalog in sync).
+- **WhatsApp order notices, asked first (ADR 0025)**: instead of sending
+  every notice the customer ticked at checkout, send one template when the
+  order arrives ("Recebemos seu pedido… Quer acompanhar o andamento por
+  aqui?") with quick-reply buttons (Sim / Não). Only a "Sim" turns the
+  other notices on for that order; their reply also opens the 24-hour
+  service window, inside which the later notices cost nothing (free-form
+  messages, or utility templates sent while the window is open). Saves
+  the stores the utility templates nobody wanted. Inside the window the
+  notices can be free-form text instead of templates, so they can be laid
+  out properly (the items one per line, the total, the pickup time), which
+  a template variable can't (it never holds line breaks); outside it they
+  fall back to the templates. A Meta catalog or Flows
+  for picking items is not planned: the menu link with its preview does
+  the job without a second catalog to keep in sync.
 
 ## Technical
 

@@ -10,7 +10,13 @@ import {
   type CouponRule,
   type CouponUse,
 } from '#discounts/coupons'
-import { assertManualDiscountAllowed, manualDiscountAmount, orderTotals } from '#discounts/manual'
+import {
+  assertManualDiscountAllowed,
+  manualDiscountAmount,
+  orderTotals,
+  surchargeAmount,
+  withLineDiscounts,
+} from '#discounts/manual'
 import {
   assertPromotionRule,
   bestPromotion,
@@ -19,6 +25,7 @@ import {
   promotedPrice,
   promotionEndsAt,
   promotionLabel,
+  windowTurned,
   type PromotionRule,
 } from '#discounts/promotions'
 import { priceLine, promotionSavings, type PricingItem } from '#orders/pricing'
@@ -88,6 +95,17 @@ test.group('promotions: when they run', () => {
       promotionEndsAt(lastNight, tuesday.set({ hour: 23, minute: 0 }))?.toISO(),
       tuesday.plus({ days: 1 }).set({ hour: 2, minute: 0, second: 0, millisecond: 0 }).toISO()
     )
+  })
+
+  test('the window turned: started or stopped between two checks', ({ assert }) => {
+    const happyHour = promotion({ startTime: '15:30', endTime: '17:00' })
+    const before = tuesday.minus({ minutes: 1 })
+    assert.isTrue(windowTurned(happyHour, before, tuesday))
+    assert.isFalse(windowTurned(happyHour, tuesday, tuesday.plus({ minutes: 1 })))
+    const end = tuesday.set({ hour: 17, minute: 0 })
+    assert.isTrue(windowTurned(happyHour, end.minus({ minutes: 1 }), end))
+    // All day, every day: never turns.
+    assert.isFalse(windowTurned(promotion(), before, tuesday))
   })
 
   test('never while paused', ({ assert }) => {
@@ -393,13 +411,54 @@ test.group('manual discounts and totals', () => {
       subtotal: 50,
       couponDiscount: 5,
       manualDiscount: 4.5,
+      surcharge: 0,
       total: 40.5,
     })
     assert.deepEqual(orderTotals(10, 8, 5), {
       subtotal: 10,
       couponDiscount: 8,
       manualDiscount: 2,
+      surcharge: 0,
       total: 0,
     })
+  })
+
+  test('the surcharge goes on top of what is left, even of a free order', ({ assert }) => {
+    assert.deepEqual(orderTotals(50, 5, 4.5, 3), {
+      subtotal: 50,
+      couponDiscount: 5,
+      manualDiscount: 4.5,
+      surcharge: 3,
+      total: 43.5,
+    })
+    assert.equal(orderTotals(10, 10, 0, 2).total, 2)
+  })
+
+  test('a surcharge: an amount, or a percent of the subtotal to the cent', ({ assert }) => {
+    assert.equal(surchargeAmount({ type: DiscountType.AMOUNT, value: 2.5 }, 30), 2.5)
+    assert.equal(surchargeAmount({ type: DiscountType.PERCENT, value: 10 }, 45.55), 4.56)
+    assert.equal(
+      refusalOf(() => surchargeAmount({ type: DiscountType.PERCENT, value: 101 }, 10)),
+      'E_INVALID_DISCOUNT'
+    )
+  })
+
+  test('line discounts: each off its own line, never more, with the reason kept', ({ assert }) => {
+    const lines = withLineDiscounts(
+      [{ total: 30 }, { total: 12 }, { total: 8 }],
+      [
+        { type: DiscountType.PERCENT, value: 10, reason: ' Amassado ' },
+        null,
+        { type: DiscountType.AMOUNT, value: 20 },
+      ]
+    )
+    assert.deepEqual(
+      lines.map(({ total, discount, discountReason }) => ({ total, discount, discountReason })),
+      [
+        { total: 27, discount: 3, discountReason: 'Amassado' },
+        { total: 12, discount: 0, discountReason: null },
+        { total: 0, discount: 8, discountReason: null },
+      ]
+    )
   })
 })

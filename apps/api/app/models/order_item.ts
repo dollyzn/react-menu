@@ -67,9 +67,16 @@ export default class OrderItem extends BaseModel {
   @column()
   declare notes: string | null
 
-  /** (unit price + add-ons) × quantity. */
+  /** (unit price + add-ons) × quantity − `discount`: what the line sold for. */
   @column(decimal)
   declare total: number
+
+  /** Taken off this line by hand at the POS (ADR 0029). */
+  @column(decimal)
+  declare discount: number
+
+  @column()
+  declare discountReason: string | null
 
   @belongsTo(() => Order)
   declare order: BelongsTo<typeof Order>

@@ -29,7 +29,7 @@ import {
   posQuoteValidator,
   receivePaymentValidator,
 } from '#validators/order'
-import { orderDiscountValidator } from '#validators/discount'
+import { orderDiscountValidator, orderSurchargeValidator } from '#validators/discount'
 
 @inject()
 export default class OrdersController {
@@ -111,6 +111,7 @@ export default class OrdersController {
       this.payments.listFor(order),
       order.load('paidBy'),
       order.load('manualDiscountBy'),
+      order.load('surchargeBy'),
       order.load('receipts', (receipts) => receipts.preload('receivedBy').orderBy('id')),
     ])
     const refundPending =
@@ -138,7 +139,9 @@ export default class OrdersController {
         payOnMachine: input.payOnMachine,
         payLater: input.payLater,
         couponCode: input.couponCode,
-        discount: input.discount ? { ...input.discount, manager } : null,
+        discount: input.discount ?? null,
+        surcharge: input.surcharge ?? null,
+        manager,
         expectedTotal: input.amount,
         idempotencyKey: request.header('idempotency-key'),
       },
@@ -165,7 +168,9 @@ export default class OrdersController {
       lines: input.lines,
       phone: input.phone,
       couponCode: input.couponCode,
-      discount: input.discount ? { ...input.discount, manager } : null,
+      discount: input.discount ?? null,
+      surcharge: input.surcharge ?? null,
+      manager,
     })
     // A read sent as POST: never kept for a replay (it changes with the menu).
     noStore(response)
@@ -182,14 +187,30 @@ export default class OrdersController {
     const order = await this.orders.setDiscount(
       storeId,
       orderId,
-      discount ? { ...discount, manager } : null,
-      auth.getUserOrFail()
+      discount,
+      auth.getUserOrFail(),
+      manager
     )
     return updated(
       order,
       discount
         ? `Desconto aplicado ao pedido #${order.number}`
         : `Desconto retirado do pedido #${order.number}`
+    )
+  }
+
+  /** "Adicionar valor" on the board: before anything is received; null takes it off. */
+  async surcharge({ params, request, auth }: HttpContext) {
+    const storeId = await storeExistValidator.validate(params.storeId)
+    const orderId = await uuidValidator.validate(params.orderId)
+    const { surcharge } = await request.validateUsing(orderSurchargeValidator)
+
+    const order = await this.orders.setSurcharge(storeId, orderId, surcharge, auth.getUserOrFail())
+    return updated(
+      order,
+      surcharge
+        ? `Valor adicionado ao pedido #${order.number}`
+        : `Adicional retirado do pedido #${order.number}`
     )
   }
 
