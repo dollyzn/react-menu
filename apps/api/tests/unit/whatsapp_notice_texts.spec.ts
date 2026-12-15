@@ -42,8 +42,9 @@ test.group('WhatsApp notices asked first', () => {
   test('the window their tap opened: 24 hours less a margin', ({ assert }) => {
     const now = DateTime.fromISO('2026-12-15T12:00:00Z') as DateTime<true>
     assert.isFalse(windowOpen(null, now))
-    assert.isTrue(windowOpen(now.minus({ hours: 23 }), now))
-    assert.isFalse(windowOpen(now.minus({ hours: 23, minutes: 50 }), now))
+    assert.isTrue(windowOpen(now.minus({ hours: 22, minutes: 59 }), now))
+    // An hour before Meta closes it: the send job's retries still fit.
+    assert.isFalse(windowOpen(now.minus({ hours: 23 }), now))
   })
 
   test('free texts are laid out with line breaks; "recebido" is the question itself', ({

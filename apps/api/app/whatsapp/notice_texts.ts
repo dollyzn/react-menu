@@ -28,10 +28,11 @@ export function parseNoticePayload(payload: string | null | undefined) {
 }
 
 /**
- * The window the customer's tap opened: 24 hours, less a margin so a
- * message never leaves just as it closes (Meta would refuse it).
+ * The window the customer's tap opened: 24 hours, less an hour so a
+ * message queued just before it closes still leaves in time through the
+ * job's retries (Meta refuses free text once it closed).
  */
-export const WINDOW_MINUTES = 24 * 60 - 15
+export const WINDOW_MINUTES = 23 * 60
 
 export function windowOpen(answeredAt: DateTime | null, now = DateTime.now()) {
   return Boolean(answeredAt && now.diff(answeredAt, 'minutes').minutes < WINDOW_MINUTES)
@@ -64,7 +65,7 @@ export function answerReply(answer: NoticeAnswer, facts: NoticeFacts): Reply {
   }
   return text(
     [
-      `Combinado, ${facts.customer}! 😉 Te aviso por aqui quando o pedido nº ${facts.number} entrar em preparo e quando ficar pronto.`,
+      `Combinado, ${facts.customer}! 😉 Te aviso por aqui como o pedido nº ${facts.number} for andando.`,
       '',
       '🧾 *Itens*',
       itemLines(facts),

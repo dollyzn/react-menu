@@ -74,6 +74,11 @@ export default class WhatsAppMessageRepository {
   }
 
   /** The key's message went out (or is on its way): not failed, not skipped. */
+  /** A message with this key was ever saved (sent or not). */
+  async existsInStore(storeId: string, dedupKey: string) {
+    return Boolean(await WhatsAppMessage.query().where({ storeId, dedupKey }).select('id').first())
+  }
+
   async toldInStore(storeId: string, dedupKey: string) {
     const row = await WhatsAppMessage.query()
       .where({ storeId, dedupKey })

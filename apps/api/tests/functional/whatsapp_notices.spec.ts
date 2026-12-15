@@ -3,6 +3,8 @@ import { DateTime } from 'luxon'
 import { NO_ANSWER } from '#whatsapp/errors'
 import app from '@adonisjs/core/services/app'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
+import WhatsAppNoticeService from '#services/whatsapp_notice_service'
+import OrderStatus from '#enums/order_status'
 import StoreRole from '#enums/store_role'
 import SendWhatsAppMessage from '#jobs/send_whatsapp_message'
 import Order from '#models/order'
@@ -523,6 +525,81 @@ test.group('WhatsApp order notices', (group) => {
 
     // The taps never reached the attendant (no conversation was opened).
     assert.lengthOf(await WhatsAppMessage.query().whereNotNull('conversationId'), 0)
+  })
+
+  test('asked first, the edges: never asked after the plain "recebido", a question that failed asks nothing, an older tap never wins', async ({
+    client,
+    assert,
+  }) => {
+    fakeQueue()
+    const { store, carne, account } = await setup()
+    const notices = await app.container.make(WhatsAppNoticeService)
+    const place = async (phone: string) => {
+      const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+        customer: { ...customer, phone },
+        paymentMethod: 'counter',
+        lines: [{ itemId: carne.id, quantity: 1 }],
+        whatsappOptIn: true,
+      })
+      placed.assertStatus(200)
+      return await Order.findByOrFail('publicToken', placed.body().data.publicToken)
+    }
+    const approveQuestion = async () => {
+      account.templates = {
+        ...account.templates,
+        [TEMPLATES.ORDER_RECEIVED_ASK]: {
+          id: 'tpl-ask',
+          status: 'APPROVED',
+          category: null,
+          reason: null,
+        },
+      }
+      await account.save()
+    }
+
+    // The plain "recebido" went; the question is approved later and the order changes
+    // while still received (items added): it is not asked, and nothing goes twice.
+    const plain = await place('(11) 98765-4321')
+    await sendQueued()
+    assert.lengthOf(meta.graph.sent, 1)
+    await approveQuestion()
+    await notices.queueOrderNotice(plain)
+    await sendQueued()
+    await plain.refresh()
+    assert.isNull(plain.whatsappNotices)
+    assert.lengthOf(meta.graph.sent, 1)
+
+    // Meta refuses the question: the order isn't left waiting for a "Sim" it can't
+    // get, and its next notice goes as the template.
+    const refused = await place('(11) 91234-5678')
+    await refused.refresh()
+    assert.equal(refused.whatsappNotices, 'asked')
+    meta.graph.failNextSend = new WhatsAppApiError('Not delivered', 400, 131026)
+    await sendQueued()
+    await refused.refresh()
+    assert.isNull(refused.whatsappNotices)
+    await Order.query().where('id', refused.id).update({ status: OrderStatus.PREPARING })
+    await refused.refresh()
+    await notices.queueOrderNotice(refused)
+    await sendQueued()
+    const last = meta.graph.sent.at(-1)!.body.template as { name: string }
+    assert.equal(last.name, TEMPLATES.ORDER_PREPARING)
+
+    // Taps out of order (Meta delivering an older batch again): the newest stays.
+    const asked = await place('(11) 95555-4444')
+    await sendQueued()
+    const tap = (answer: 'yes' | 'no', id: string, secondsAgo: number) =>
+      notices.answer(account, {
+        from: '5511955554444',
+        id,
+        timestamp: String(Math.floor(Date.now() / 1000) - secondsAgo),
+        type: 'button',
+        button: { text: answer, payload: `notices:${answer}:${asked.id}` },
+      } as never)
+    assert.isTrue(await tap('no', 'wamid.NEWER', 10))
+    assert.isTrue(await tap('yes', 'wamid.OLDER', 60))
+    await asked.refresh()
+    assert.equal(asked.whatsappNotices, 'no')
   })
 })
 

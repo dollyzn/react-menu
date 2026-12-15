@@ -101,10 +101,10 @@ export default class WhatsAppNoticeService {
     const next = orderNotice(order)
     if (!next) return null
     const notice = noticeOf(next.notice)
+    // The answer as saved now: a "Sim" tapped while this change ran counts.
+    const answer = await this.orders.noticesAnswerInStore(order.storeId, order.id)
     // Asked first: nothing after the question until "Sim".
-    if (notice.kind !== 'received' && order.whatsappNotices && order.whatsappNotices !== 'yes') {
-      return null
-    }
+    if (notice.kind !== 'received' && answer.notices && answer.notices !== 'yes') return null
 
     const account = await this.accounts.forStore(order.storeId)
     if (!account || !account.isUsable || !account.notifyOrders) return null
@@ -120,7 +120,7 @@ export default class WhatsAppNoticeService {
     const store = await this.stores.requireById(order.storeId)
 
     // Inside the window their "Sim" opened: free text, laid out.
-    if (order.whatsappNotices === 'yes' && windowOpen(order.whatsappAnsweredAt)) {
+    if (answer.notices === 'yes' && windowOpen(answer.answeredAt)) {
       const reply = freeNotice(notice.kind, await this.facts(order, store))
       if (reply) {
         return await this.messages.queue({
@@ -135,12 +135,17 @@ export default class WhatsAppNoticeService {
     }
 
     // The template: the question when the store has it approved, else the plain one.
-    const ask = notice.quickReplies && account.templateApproved(notice.name)
-    const template = account.templateApproved(notice.name)
-      ? notice
-      : notice.fallback && account.templateApproved(notice.fallback.name)
-        ? notice.fallback
-        : null
+    // Asked only by the message that goes now: an order whose "received" already
+    // went (the plain one, before the question was approved) is never asked.
+    const ask =
+      Boolean(notice.quickReplies && account.templateApproved(notice.name)) &&
+      !(await this.repo.existsInStore(order.storeId, next.key))
+    const template =
+      account.templateApproved(notice.name) && (ask || !notice.quickReplies)
+        ? notice
+        : notice.fallback && account.templateApproved(notice.fallback.name)
+          ? notice.fallback
+          : null
     if (!template) return null
     if (ask) await this.orders.markNoticesAskedInStore(order.storeId, order.id)
 

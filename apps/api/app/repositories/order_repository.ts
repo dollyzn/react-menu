@@ -70,6 +70,32 @@ export default class OrderRepository {
    * The WhatsApp question went (notices asked first): nothing more until
    * "Sim". Only on an order never asked, so an answer already in stays.
    */
+  /**
+   * The customer's answer as saved now (not as an order loaded before a
+   * transaction had it): a tap while the order moves is never lost.
+   */
+  async noticesAnswerInStore(storeId: string, orderId: string) {
+    const row = await Order.query()
+      .where({ id: orderId, storeId })
+      .select('whatsappNotices', 'whatsappAnsweredAt')
+      .first()
+    return {
+      notices: row?.whatsappNotices ?? null,
+      answeredAt: row?.whatsappAnsweredAt ?? null,
+    }
+  }
+
+  /**
+   * The question never reached the customer (refused, skipped, given up):
+   * the order goes back to not asked, so its notices go as templates like
+   * a store without the question.
+   */
+  async unaskNoticesInStore(storeId: string, orderId: string) {
+    await Order.query()
+      .where({ id: orderId, storeId, whatsappNotices: 'asked' })
+      .update({ whatsappNotices: null })
+  }
+
   async markNoticesAskedInStore(storeId: string, orderId: string) {
     await Order.query()
       .where({ id: orderId, storeId })
@@ -93,6 +119,10 @@ export default class OrderRepository {
       .where({ id: orderId, storeId })
       .whereIn('customerPhone', phones)
       .whereNotNull('whatsappNotices')
+      // Meta may deliver an older tap again after a newer one: it never wins.
+      .where((query) =>
+        query.whereNull('whatsappAnsweredAt').orWhere('whatsappAnsweredAt', '<=', at.toJSDate())
+      )
       .update({ whatsappNotices: answer, whatsappAnsweredAt: at.toJSDate() })
     if (!(Number(Array.isArray(changed) ? changed[0] : changed) > 0)) return null
     return await Order.query().where({ id: orderId, storeId }).first()

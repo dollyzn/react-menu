@@ -67,6 +67,19 @@ const sameSettings = (a: Settings, b: Settings) =>
   a.attendantAi === b.attendantAi &&
   NOTICE_KINDS.every((kind) => a.notices[kind] === b.notices[kind])
 
+/**
+ * The template a notice goes with: its own, or, while that one waits for
+ * Meta, its approved plain `fallback` ("recebido" without the question).
+ */
+function sendingTemplate(notice: {
+  template: { status: string; reason: string | null }
+  fallback: { status: string; reason: string | null } | null
+}) {
+  return notice.template.status !== 'APPROVED' && notice.fallback?.status === 'APPROVED'
+    ? notice.fallback
+    : notice.template
+}
+
 export const whatsappStatus: ToolDefinition = {
   name: 'whatsapp_status',
   description:
@@ -93,14 +106,17 @@ export const whatsappStatus: ToolDefinition = {
         ai: shown.attendant.ai,
         waitingForPerson: counts.waiting,
       },
-      notices: shown.notices.map((notice) => ({
-        kind: notice.kind,
-        label: notice.label,
-        when: notice.when,
-        enabled: notice.enabled,
-        template: notice.template.status as WhatsAppTemplateStatus,
-        reason: notice.template.reason,
-      })),
+      notices: shown.notices.map((notice) => {
+        const template = sendingTemplate(notice)
+        return {
+          kind: notice.kind,
+          label: notice.label,
+          when: notice.when,
+          enabled: notice.enabled,
+          template: template.status as WhatsAppTemplateStatus,
+          reason: template.reason,
+        }
+      }),
       loginTemplate: {
         status: shown.loginTemplate.status as WhatsAppTemplateStatus,
         reason: shown.loginTemplate.reason,
@@ -225,7 +241,7 @@ export const updateWhatsAppSettings: ToolDefinition = {
           before: before.notices[notice.kind],
           after: after.notices[notice.kind],
           note:
-            after.notices[notice.kind] && notice.template.status !== 'APPROVED'
+            after.notices[notice.kind] && sendingTemplate(notice).status !== 'APPROVED'
               ? 'O modelo ainda não foi aprovado pela Meta: o aviso só sai depois.'
               : after.notices[notice.kind] && !after.notifyOrders
                 ? 'Os avisos de pedido estão desligados: este só sai quando forem ligados.'

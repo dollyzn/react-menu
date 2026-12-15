@@ -123,18 +123,22 @@ the cost per message matters little; who pays it does.
 - **The tap** reaches our webhook as a `button` message. It is handled
   before the login code and the attendant (`WhatsAppNoticeService.answer`):
   only a tap from the order's phone counts (its spellings, `phoneVariants`),
-  the last one wins (`yes`/`no` with `whatsapp_answered_at`). The answer
+  the last one wins (`yes`/`no` with `whatsapp_answered_at`; a tap Meta
+  delivers again after a newer one never replaces it). The answer
   goes at once, inside the window the tap opened: "Sim" tells the order
   again, laid out (items one per line, total, pickup time); "Não" leaves
   the tracking link. After "Sim", the notice of where the order is now goes
   too (it may have moved meanwhile).
-- **Inside the window** (the tap plus 24 hours, less 15 minutes) the next
+- **Inside the window** (the tap plus 23 hours: an hour's margin for the send job's retries) the next
   notices are free text (`#whatsapp/notice_texts`; "em preparo" as a link
   card), laid out with line breaks and charged nothing; outside it they are
   the templates, as before.
 - **Until Meta approves the question**, a store sends the plain "recebido"
   (`rm_pedido_recebido_v2`) and every notice, as before: the order isn't
-  asked (`whatsapp_notices` null). The panel shows both reviews.
+  asked (`whatsapp_notices` null). The panel shows both reviews. An order
+  whose plain "recebido" already went is never asked later, and a question
+  that never reached the customer (refused, skipped, given up) puts the
+  order back to not asked: its notices go as templates.
 - Not done: a Meta catalog or Flows to pick items in WhatsApp. The menu's
   link with its preview does the job without a second catalog to keep in
   sync.
