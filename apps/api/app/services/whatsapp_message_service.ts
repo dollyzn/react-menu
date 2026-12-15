@@ -12,13 +12,9 @@ import {
 import WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
-import OrderChannel from '#enums/order_channel'
-import OrderStatus from '#enums/order_status'
-import type Order from '#models/order'
 import type WhatsAppAccount from '#models/whatsapp_account'
 import { broadcastStoreEvent } from '#helpers/realtime'
 import WhatsAppMessage, { MessageKind, MessageStatus } from '#models/whatsapp_message'
-import StoreRepository from '#repositories/store_repository'
 import WhatsAppMessageRepository, {
   type NewMessage,
   statusesBefore,
@@ -26,60 +22,12 @@ import WhatsAppMessageRepository, {
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 import WhatsAppClient, { WhatsAppApiError } from '#whatsapp/client'
 import {
-  bodyParams,
   codeComponents,
-  noticeOf,
-  type NoticeKind,
   TEMPLATE_LANGUAGE,
   TEMPLATES,
   templateComponents,
-  templateText,
 } from '#whatsapp/templates'
-import OrderItem from '#models/order_item'
-import PaymentMethod from '#enums/payment_method'
-import PaymentStatus from '#enums/payment_status'
 import type { StatusUpdate } from '#whatsapp/webhook'
-import WaitTimeService from '#services/wait_time_service'
-import { waitPhrase } from '#kitchen/wait_estimate'
-
-const KIND: Record<NoticeKind, MessageKind> = {
-  received: MessageKind.ORDER_RECEIVED,
-  preparing: MessageKind.ORDER_PREPARING,
-  ready: MessageKind.ORDER_READY,
-  completed: MessageKind.ORDER_COMPLETED,
-  cancelled: MessageKind.ORDER_CANCELLED,
-}
-
-/** Which notice an order's current state calls for, and its dedup key. */
-function orderNotice(order: Order): { notice: NoticeKind; key: string } | null {
-  switch (order.status) {
-    case OrderStatus.RECEIVED:
-      return { notice: 'received', key: `order:${order.id}:received` }
-    case OrderStatus.PREPARING:
-      return { notice: 'preparing', key: `order:${order.id}:preparing` }
-    case OrderStatus.READY:
-      // Once per time it became ready (an order sent back and done again is told again).
-      return order.readyAt
-        ? { notice: 'ready', key: `order:${order.id}:ready:${order.readyAt.toMillis()}` }
-        : null
-    case OrderStatus.COMPLETED:
-      return { notice: 'completed', key: `order:${order.id}:completed` }
-    case OrderStatus.CANCELLED:
-      return { notice: 'cancelled', key: `order:${order.id}:cancelled` }
-    default:
-      return null
-  }
-}
-
-const brl = (value: number) =>
-  value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }).replace(/\s/g, ' ')
-
-/** How the order is paid, in the customer's words. */
-function paymentLabel(order: Order) {
-  if (order.paymentMethod === PaymentMethod.COUNTER) return 'Pagamento na retirada'
-  const method = order.paymentMethod === PaymentMethod.PIX ? 'Pix' : 'Cartão'
-  return order.paymentStatus === PaymentStatus.PAID ? `${method} (pago)` : method
-}
 
 /**
  * Messages through a store's number (ADR 0025): each one is a row first,
@@ -94,69 +42,8 @@ export default class WhatsAppMessageService {
   constructor(
     private client: WhatsAppClient,
     private accounts: WhatsAppAccountService,
-    private waits: WaitTimeService,
-    private repo: WhatsAppMessageRepository,
-    private stores: StoreRepository
+    private repo: WhatsAppMessageRepository
   ) {}
-
-  /**
-   * After an order changed (committed): queues the notice its new state
-   * calls for, when the customer asked for them and the store can send it.
-   * Returns the message to send, or null.
-   */
-  async queueOrderNotice(order: Order) {
-    if (!order.whatsappOptIn || order.channel !== OrderChannel.ONLINE || !order.customerPhone) {
-      return null
-    }
-    const next = orderNotice(order)
-    if (!next) return null
-    const notice = noticeOf(next.notice)
-
-    const account = await this.accounts.forStore(order.storeId)
-    if (!account || !account.isUsable || !account.notifyOrders) return null
-    if (!account.noticeOn(notice.kind) || !account.templateApproved(notice.name)) return null
-    // "Cancelado" only for an order the customer was told was received: an
-    // unpaid Pix left to expire was never confirmed, and each notice is paid.
-    if (notice.kind === 'cancelled') {
-      if (!(await this.repo.toldInStore(order.storeId, `order:${order.id}:received`))) return null
-    }
-
-    // A new order's tracking token is the database's default: not on the model yet.
-    if (!order.publicToken) await order.refresh()
-    const store = await this.stores.requireById(order.storeId)
-    const values: Record<string, () => Promise<string> | string> = {
-      cliente: () => templateText(order.customerName.split(' ')[0] || order.customerName, 40),
-      numero: () => String(order.number),
-      loja: () => templateText(store.name, 60),
-      itens: async () => {
-        const lines = await OrderItem.query().where('orderId', order.id).orderBy('id')
-        const text = lines
-          .map((line) => `${line.quantity}x ${line.displayName ?? line.name}`)
-          .join(', ')
-        return templateText(text, 400)
-      },
-      pagamento: () => paymentLabel(order),
-      total: () => brl(order.total),
-      // The live wait: the kitchen's queue and pace, plus frying.
-      previsao: async () => waitPhrase(await this.waits.forOrder(order, store)),
-    }
-    const params: Record<string, string> = {}
-    for (const param of bodyParams(notice.body)) params[param] = await values[param]()
-
-    return await this.queue({
-      storeId: order.storeId,
-      orderId: order.id,
-      kind: KIND[notice.kind],
-      dedupKey: next.key,
-      to: order.customerPhone,
-      content: {
-        type: 'template',
-        name: notice.name,
-        params,
-        ...(notice.button && { urlSuffix: order.publicToken }),
-      },
-    })
-  }
 
   /**
    * A row per message, at most once per key: a repeated change, a retried

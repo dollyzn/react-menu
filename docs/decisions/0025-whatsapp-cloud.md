@@ -52,21 +52,14 @@ the cost per message matters little; who pays it does.
   the connection broken; a payment problem (131042) marks it in the panel
   until a message gets through.
 - **Templates are ours, created in each WABA** (prefix `rm_`, version
-  suffix: a changed text is a new template), utility, pt_BR, named body
-  parameters, in the tone of the delivery apps customers know: "recebido"
-  carries the order (items on one line, payment, total, pickup time) and no
-  link; "em preparo" carries the "Acompanhar pedido" link; "pronto",
-  "retirado" and "cancelado" are plain text (`rm_pedido_recebido_v2`,
-  `rm_pedido_preparo_v1`, `rm_pedido_pronto_v2`, `rm_pedido_retirado_v1`,
-  `rm_pedido_cancelado_v2`). Each store turns each notice on or off
-  ("retirado" starts off: every message is paid). Authentication with a
-  copy-code button: `rm_codigo_acesso_v1`.
-- **Order notices are opt-in per order** (`orders.whatsapp_opt_in`, a
-  checkbox at checkout, offered only when the store's notices can go out).
-  Online orders only. Every notice is a `whatsapp_messages` row with a
-  unique `dedup_key` (each step once, ready once per `ready_at`, cancelled
-  only after "recebido" was told), then a `SendWhatsAppMessage` job; status
-  webhooks update the row.
+  suffix: a changed text is a new template), pt_BR. Since the addendum
+  below only the login code is one: authentication with a copy-code
+  button, `rm_codigo_acesso_v1`. (The order notices were utility templates
+  until then; they stay in the WABAs, unused.)
+- **Order notices are asked for by the customer** (addendum below): every
+  notice is a `whatsapp_messages` row with a unique `dedup_key` (each step
+  once, ready once per `ready_at`), then a `SendWhatsAppMessage` job;
+  status webhooks update the row. Each store turns each notice on or off.
 - **History needs a verified phone**, per store, two ways:
   - *Message* (default, free): the menu shows a code and opens
     `wa.me/<store number>?text=…<code>`; the customer's message arrives on
@@ -111,3 +104,45 @@ the cost per message matters little; who pays it does.
 - Meta changes these APIs often: the Graph version is `WHATSAPP_GRAPH_VERSION`.
 - Tests: `apps/api/tests/functional/whatsapp_*.spec.ts`,
   `customer_history.spec.ts`, `apps/web/e2e/order-history.spec.ts`.
+
+## Addendum (2026-12): the customer asks for the notices
+
+The checkout's opt-in sent paid templates to whoever ticked a box, typed
+number included. Now the customer writes first, which opens the 24-hour
+window, and every notice is free text inside it:
+
+- **"Acompanhar pelo WhatsApp"** on the tracking page (`PublicOrder.whatsapp`:
+  while the order is in progress, has a phone and isn't a partner's sale,
+  when the store sends notices) opens `wa.me/<store number>` with "Quero
+  acompanhar meu pedido" written. No code: the message finds the orders by
+  the number it came from (its spellings, `phoneVariants`), in progress and
+  placed in the last day, the latest three when several (`followInStore`). A
+  number with none is told so; the attendant doesn't answer it (while a
+  person has the conversation it is kept in their inbox, unanswered by the
+  bot). Saying no or asking for another change ("não", "cancelar",
+  "trocar"…) isn't following. The checkout's checkbox and
+  `orders.whatsapp_opt_in` are gone.
+- **The message** (a short text with "acompanhar" and "pedido",
+  `isFollowRequest`) is handled after the login code and before the
+  attendant (`WhatsAppNoticeService.follow`): `orders.whatsapp_followed_at`
+  takes its time (a newer one renews it; an older one Meta delivers again
+  never shortens it) and `whatsapp_wa_id` the WhatsApp id that wrote: the
+  answer and the notices go there, inside its window (an older number's id
+  lacks the ninth digit the order's phone has); the answer goes at once (`sendNow`, kind
+  `order_follow`: the order laid out, items one per line, total and pickup
+  time), then the notice of where the order is now, and the tracking page
+  is told (`order.updated`) so it shows "Você vai receber os avisos".
+- **Inside the window** (the message plus 23 hours: an hour's margin for
+  the send job's retries) the notices are free text (`#whatsapp/notices`;
+  "em preparo" as a link card, "pronto", "retirado", "cancelado"; never
+  "cancelado" for an order cancelled while it waited for payment, which the
+  customer gave up on), laid out with line breaks; they aren't templates, so they need no review and
+  aren't charged as one. Past it nothing goes: sending "Quero acompanhar"
+  again opens it again. Orders the attendant places (ADR 0030) are
+  followed at once: the customer is already writing to the store.
+- Considered: a "recebido" template asking Sim / Não (quick replies) before
+  the others. Every order still paid for the question, the number typed at
+  checkout wasn't proven, and Meta had to approve it first.
+- Not done: a Meta catalog or Flows to pick items in WhatsApp. The menu's
+  link with its preview does the job without a second catalog to keep in
+  sync.

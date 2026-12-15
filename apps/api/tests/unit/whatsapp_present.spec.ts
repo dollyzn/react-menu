@@ -3,12 +3,19 @@ import { DateTime } from 'luxon'
 import WhatsAppAccount from '#models/whatsapp_account'
 import { MessageStatus } from '#models/whatsapp_message'
 import { statusesBefore } from '#repositories/whatsapp_message_repository'
-import { appSyncState, presentConnection, publicFeatures, templateState } from '#whatsapp/present'
-import { NOTICES, TEMPLATES } from '#whatsapp/templates'
+import {
+  appSyncState,
+  followLink,
+  presentConnection,
+  publicFeatures,
+  templateState,
+} from '#whatsapp/present'
+import { NOTICES } from '#whatsapp/notices'
+import { TEMPLATES } from '#whatsapp/templates'
 
 function account(fields: Partial<WhatsAppAccount> = {}) {
   const approved = Object.fromEntries(
-    [...NOTICES.map((notice) => notice.name), TEMPLATES.LOGIN_CODE].map((name) => [
+    [TEMPLATES.LOGIN_CODE].map((name) => [
       name,
       { id: `tpl-${name}`, status: 'APPROVED', category: 'UTILITY', reason: null },
     ])
@@ -42,22 +49,12 @@ const config = {
 } as Parameters<typeof presentConnection>[1]
 
 test.group('WhatsApp: what the panel and the menu show', () => {
-  test('the menu offers notices only when one can go out, and the code only when approved', ({
+  test('the menu offers the code only when approved; the tracking page the follow link when a notice goes', ({
     assert,
   }) => {
-    assert.deepEqual(publicFeatures(null), { notifications: false, login: null })
-    assert.deepEqual(publicFeatures(account({ brokenAt: DateTime.now() })), {
-      notifications: false,
-      login: null,
-    })
-    assert.deepEqual(publicFeatures(account()), {
-      notifications: true,
-      login: { message: true, code: true },
-    })
-    assert.isFalse(publicFeatures(account({ notifyOrders: false })).notifications)
-    // Every notice off, or none approved: nothing to offer at checkout.
-    const off = Object.fromEntries(NOTICES.map((notice) => [notice.kind, false]))
-    assert.isFalse(publicFeatures(account({ notices: off })).notifications)
+    assert.deepEqual(publicFeatures(null), { login: null })
+    assert.deepEqual(publicFeatures(account({ brokenAt: DateTime.now() })), { login: null })
+    assert.deepEqual(publicFeatures(account()), { login: { message: true, code: true } })
     const pending = account()
     pending.templates = Object.fromEntries(
       Object.entries(pending.templates!).map(([name, state]) => [
@@ -65,11 +62,19 @@ test.group('WhatsApp: what the panel and the menu show', () => {
         { ...state, status: 'PENDING' },
       ])
     )
-    assert.deepEqual(publicFeatures(pending), {
-      notifications: false,
-      login: { message: true, code: false },
-    })
+    assert.deepEqual(publicFeatures(pending), { login: { message: true, code: false } })
     assert.isNull(publicFeatures(account({ customerLogin: false })).login)
+
+    // The store's chat with the message written: no template needed.
+    assert.equal(
+      followLink(account({ templates: {} })),
+      'https://wa.me/551133334444?text=Quero%20acompanhar%20meu%20pedido'
+    )
+    assert.isNull(followLink(null))
+    assert.isNull(followLink(account({ brokenAt: DateTime.now() })))
+    assert.isNull(followLink(account({ notifyOrders: false })))
+    const off = Object.fromEntries(NOTICES.map((notice) => [notice.kind, false]))
+    assert.isNull(followLink(account({ notices: off })))
   })
 
   test('a template not read from Meta yet is being submitted; read and absent is missing', ({

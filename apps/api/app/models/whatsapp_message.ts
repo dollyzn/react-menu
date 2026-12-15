@@ -77,6 +77,9 @@ export type MessageContent =
   TemplateContent | TextContent | CodeContent | InteractiveContent | MediaContent
 
 export const MessageKind = {
+  /** The answer to "Quero acompanhar meu pedido": the order laid out, or none found (ADR 0025). */
+  ORDER_FOLLOW: 'order_follow',
+  /** Messages of earlier versions (the "received" template), kept in the log. */
   ORDER_RECEIVED: 'order_received',
   ORDER_PREPARING: 'order_preparing',
   ORDER_READY: 'order_ready',

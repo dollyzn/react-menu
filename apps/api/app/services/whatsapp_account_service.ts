@@ -13,12 +13,8 @@ import type User from '#models/user'
 import WhatsAppClient, { WhatsAppApiError } from '#whatsapp/client'
 import { whatsappConfig } from '#whatsapp/config'
 import { presentConnection, publicFeatures } from '#whatsapp/present'
-import {
-  NOTICES,
-  type NoticeKind,
-  TEMPLATE_DEFINITIONS,
-  TEMPLATE_LANGUAGE,
-} from '#whatsapp/templates'
+import { NOTICES, type NoticeKind } from '#whatsapp/notices'
+import { TEMPLATE_DEFINITIONS, TEMPLATE_LANGUAGE } from '#whatsapp/templates'
 import env from '#start/env'
 
 export type ConnectInput = {

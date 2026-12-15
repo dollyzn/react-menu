@@ -71,6 +71,10 @@ export default function e2eRoutes() {
             ? { type: 'audio', audio: { id: encodeURIComponent(audio), voice: true } }
             : { type: 'text', text: { body: text } }),
       }
+      // "Quero acompanhar meu pedido": the order notices take it (ADR 0025), as the webhook does.
+      const { default: WhatsAppNoticeService } = await import('#services/whatsapp_notice_service')
+      const notices = await app.container.make(WhatsAppNoticeService)
+      if (await notices.follow(account, message)) return { matched: false, followed: true }
       const conversation = await attendant.receive(
         account,
         message,

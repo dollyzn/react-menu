@@ -42,12 +42,19 @@ function publicPayment(payment: Payment) {
   }
 }
 
+/**
+ * "Acompanhar pelo WhatsApp" (ADR 0025): the store's chat with the message
+ * written, while the order is in progress, and whether it is followed now.
+ */
+export type WhatsAppFollow = { link: string; following: boolean } | null
+
 /** Customer-facing order (PublicOrder contract): no ids, no phone. */
 export function publicOrder(
   order: Order,
   store: Store,
   checkout?: CheckoutState,
-  wait: WaitEstimate | null = null
+  wait: WaitEstimate | null = null,
+  whatsapp: WhatsAppFollow = null
 ) {
   return {
     publicToken: order.publicToken,
@@ -73,6 +80,7 @@ export function publicOrder(
     completedAt: order.completedAt?.toISO() ?? null,
     /** How long it still takes (queue ahead + its own, fried); null once out of the kitchen. */
     wait,
+    whatsapp,
     store: {
       name: store.name,
       slug: store.slug,

@@ -12,7 +12,6 @@ export type FlowInput = {
   counterMethod?: CounterPaymentMethod | null
   payOnMachine?: boolean
   payLater?: boolean
-  whatsappOptIn?: boolean
 }
 
 /**
@@ -24,7 +23,6 @@ export type FlowInput = {
  *   and so does a POS order charged on the machine when the store says so
  *   (`pointKitchenAfterPayment`); a partner's order always waits for the
  *   partner's machine (ADR 0024).
- * - `whatsappOptIn`: only online customers ask for notices, with a phone.
  *
  * Online orders need a phone to be followed. A free order (`free`) is paid
  * as placed and goes to the kitchen, whatever way it was to be paid.
@@ -52,6 +50,5 @@ export function orderFlow(
       (!isOnlinePayment(input.paymentMethod) &&
         !waitsForMachine &&
         input.channel !== OrderChannel.PARTNER),
-    whatsappOptIn: input.channel === OrderChannel.ONLINE && Boolean(input.whatsappOptIn && phone),
   }
 }

@@ -22,8 +22,6 @@ interface CustomerState {
   email?: string;
   recentOrders: RecentOrder[];
   tokens?: Record<string, string>;
-  /** The last answer to "Receber avisos pelo WhatsApp". */
-  whatsappOptIn?: boolean;
 }
 
 const initialState: CustomerState = { name: "", phone: "", recentOrders: [], tokens: {} };
@@ -38,9 +36,6 @@ const customerSlice = createSlice({
     },
     rememberEmail(state, action: PayloadAction<string>) {
       state.email = action.payload;
-    },
-    rememberWhatsAppOptIn(state, action: PayloadAction<boolean>) {
-      state.whatsappOptIn = action.payload;
     },
     addRecentOrder(state, action: PayloadAction<RecentOrder>) {
       state.recentOrders = [
@@ -66,7 +61,6 @@ const customerSlice = createSlice({
 export const {
   rememberCustomer,
   rememberEmail,
-  rememberWhatsAppOptIn,
   addRecentOrder,
   linkStore,
   unlinkStore,

@@ -4,6 +4,7 @@ import type WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppAccountRepository from '#repositories/whatsapp_account_repository'
 import CustomerLoginService from '#services/customer_login_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
+import WhatsAppNoticeService from '#services/whatsapp_notice_service'
 import WhatsAppAttendantService from '#services/whatsapp_attendant_service'
 import WhatsAppConversationService from '#services/whatsapp_conversation_service'
 import type { InboundMessage, WebhookPayload } from '#whatsapp/webhook'
@@ -27,8 +28,9 @@ function textOf(message: InboundMessage) {
  * the coexistence ones (template and account events go to the app's
  * default callback). Messages the store sent from the WhatsApp Business
  * app (`smb_message_echoes`) join the customer's conversation. Statuses
- * update the messages we sent; inbound messages may carry a login code,
- * else they go to the store's attendant when it has one (ADR 0030).
+ * update the messages we sent; inbound messages may carry a login code or
+ * ask to follow the customer's order ("Quero acompanhar meu pedido"), else
+ * they go to the store's attendant when it has one (ADR 0030).
  * Every item is handled on its own (one failure never drops the rest); if
  * any failed, `handle` throws so the answer is a 500 and Meta delivers the
  * batch again, which is safe: statuses only move forward, a challenge is
@@ -41,7 +43,8 @@ export default class WhatsAppWebhookService {
     private login: CustomerLoginService,
     private attendant: WhatsAppAttendantService,
     private conversations: WhatsAppConversationService,
-    private accounts: WhatsAppAccountRepository
+    private accounts: WhatsAppAccountRepository,
+    private notices: WhatsAppNoticeService
   ) {}
 
   #failed = false
@@ -91,7 +94,14 @@ export default class WhatsAppWebhookService {
           await this.safely('inbound message', account, async () => {
             // A history sign-in code is answered by the sign-in alone.
             const login = text && (await this.login.receiveMessage(account, message.from, text))
-            if (!login) await this.attendant.receive(account, message, name)
+            if (login) return
+            // "Quero acompanhar meu pedido": the order notices answer it, not the
+            // attendant; a person talking to the customer still sees it.
+            if (await this.notices.follow(account, message)) {
+              await this.attendant.receiveAnswered(account, message, name)
+              return
+            }
+            await this.attendant.receive(account, message, name)
           })
           // What the store wrote on its phone before this message reached us.
           const from = message.from

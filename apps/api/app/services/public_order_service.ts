@@ -8,12 +8,16 @@ import NotifyOrderReady from '#jobs/notify_order_ready'
 import type Order from '#models/order'
 import type Store from '#models/store'
 import { assertNotOver } from '#orders/guards'
-import { publicOrder, publicOrderSummary } from '#orders/public_order'
+import { ACTIVE_STATUSES } from '#orders/order_state'
+import { publicOrder, publicOrderSummary, type WhatsAppFollow } from '#orders/public_order'
 import OrderRepository from '#repositories/order_repository'
 import OrderService from '#services/order_service'
 import PaymentService from '#services/payment_service'
 import PushService from '#services/push_service'
 import WaitTimeService from '#services/wait_time_service'
+import WhatsAppAccountService from '#services/whatsapp_account_service'
+import { windowOpen } from '#whatsapp/notices'
+import { followLink } from '#whatsapp/present'
 import type {
   publicOrderValidator,
   publicPaymentValidator,
@@ -32,7 +36,8 @@ export default class PublicOrderService {
     private orderRepo: OrderRepository,
     private payments: PaymentService,
     private push: PushService,
-    private waits: WaitTimeService
+    private waits: WaitTimeService,
+    private whatsapp: WhatsAppAccountService
   ) {}
 
   /**
@@ -42,11 +47,13 @@ export default class PublicOrderService {
   async place(
     store: Store,
     input: Infer<typeof publicOrderValidator>,
-    idempotencyKey: string | undefined
+    idempotencyKey: string | undefined,
+    /** The WhatsApp attendant's order: followed there at once (ADR 0025). */
+    options: { whatsappFollowing?: string } = {}
   ) {
     const order = await this.orders.create(
       store.id,
-      { ...input, channel: OrderChannel.ONLINE, idempotencyKey },
+      { ...input, channel: OrderChannel.ONLINE, idempotencyKey, ...options },
       undefined,
       { assertNew: (locked) => this.payments.assertCheckoutMethod(locked, input.paymentMethod) }
     )
@@ -134,7 +141,7 @@ export default class PublicOrderService {
     await this.push.unsubscribeFromOrder(order.id, fid)
   }
 
-  /** The order as its tracking page shows it: checkout state and its live wait. */
+  /** The order as its tracking page shows it: checkout state, its live wait and WhatsApp. */
   private async present(order: Order, store: Store) {
     return publicOrder(
       order,
@@ -143,7 +150,22 @@ export default class PublicOrderService {
         payment: await this.payments.latestFor(order),
         methods: this.payments.onlineMethods(store),
       },
-      await this.waits.forOrder(order, store)
+      await this.waits.forOrder(order, store),
+      await this.follow(order)
     )
+  }
+
+  /**
+   * "Acompanhar pelo WhatsApp" (ADR 0025): offered while the order is in
+   * progress, has a phone and isn't a partner's sale (the message finds it
+   * by the number), when the store sends notices.
+   */
+  private async follow(order: Order): Promise<WhatsAppFollow> {
+    const inProgress = [OrderStatus.PENDING_PAYMENT, ...ACTIVE_STATUSES].includes(
+      order.status as (typeof ACTIVE_STATUSES)[number]
+    )
+    if (!inProgress || !order.customerPhone || order.channel === OrderChannel.PARTNER) return null
+    const link = followLink(await this.whatsapp.forStore(order.storeId))
+    return link ? { link, following: windowOpen(order.whatsappFollowedAt) } : null
   }
 }

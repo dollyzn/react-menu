@@ -21,7 +21,7 @@ import type { WaitEstimate } from '#kitchen/wait_estimate'
 export function publicStore(
   store: Store,
   paymentMethods: PaymentMethod[],
-  whatsapp: PublicWhatsApp = { notifications: false, login: null },
+  whatsapp: PublicWhatsApp = { login: null },
   wait: WaitEstimate = { minutes: store.pickupEtaMinutes, live: false }
 ) {
   return {

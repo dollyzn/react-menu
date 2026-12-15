@@ -4,12 +4,15 @@ import type { ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import CancelRequestStatus from '#enums/cancel_request_status'
+import OrderChannel from '#enums/order_channel'
 import OrderStatus from '#enums/order_status'
 import PaymentStatus from '#enums/payment_status'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { containing } from '#helpers/like'
 import { money } from '#helpers/money'
 import Order from '#models/order'
+import OrderItem from '#models/order_item'
+import OrderStatusHistory from '#models/order_status_history'
 import type Customer from '#models/customer'
 import { debtorOf } from '#orders/guards'
 import { ACTIVE_STATUSES } from '#orders/order_state'
@@ -47,6 +50,9 @@ function matchingSearch(search: string) {
   }
 }
 
+/** Orders one "Quero acompanhar meu pedido" follows at most (the latest). */
+const FOLLOWED_AT_ONCE = 3
+
 /**
  * Reading orders, always through the store (or the partner, or the public
  * token). Writes and their rules live in `OrderService`.
@@ -64,6 +70,71 @@ export default class OrderRepository {
       .first()
     if (!order) throw new AppException('Pedido não encontrado', 404)
     return order
+  }
+
+  /**
+   * "Quero acompanhar meu pedido" (ADR 0025): the orders in progress of
+   * the phone it came from (any of its spellings) at the store, placed in
+   * the last day, now followed from the message's time (a newer message
+   * renews the window; an older one delivered again never shortens it) and
+   * sent to the WhatsApp id that wrote (older numbers' ids lack the ninth
+   * digit). Partners' sales aren't the customer's to follow. The orders
+   * followed (the latest few: a number many counter orders carry doesn't
+   * get dozens of messages), read again after the update.
+   */
+  async followInStore(storeId: string, phones: string[], from: { at: DateTime; waId: string }) {
+    const found = await Order.query()
+      .where({ storeId })
+      .whereIn('customerPhone', phones)
+      .whereIn('status', [OrderStatus.PENDING_PAYMENT, ...ACTIVE_STATUSES])
+      .whereNot('channel', OrderChannel.PARTNER)
+      .where('createdAt', '>', from.at.minus({ days: 1 }).toJSDate())
+      .orderBy('createdAt', 'desc')
+      .limit(FOLLOWED_AT_ONCE)
+      .select('id')
+    if (found.length === 0) return []
+    const ids = found.map((order) => order.id)
+    await Order.query()
+      .whereIn('id', ids)
+      .where((query) =>
+        query.whereNull('whatsappFollowedAt').orWhere('whatsappFollowedAt', '<', from.at.toJSDate())
+      )
+      .update({ whatsappFollowedAt: from.at.toJSDate(), whatsappWaId: from.waId })
+    return await Order.query().where({ storeId }).whereIn('id', ids).orderBy('createdAt')
+  }
+
+  /**
+   * Whether and where the order is followed, as saved now (not as an order
+   * loaded before a transaction had it): a message while the order moves is
+   * never lost.
+   */
+  async followOfInStore(storeId: string, orderId: string) {
+    const row = await Order.query()
+      .where({ id: orderId, storeId })
+      .select('whatsappFollowedAt', 'whatsappWaId')
+      .first()
+    return { at: row?.whatsappFollowedAt ?? null, waId: row?.whatsappWaId ?? null }
+  }
+
+  /**
+   * Cancelled while it waited for payment (a Pix left unpaid, expired): it
+   * never reached the kitchen, and "cancelado" would tell the customer of an
+   * order they had given up on.
+   */
+  async cancelledUnpaidInStore(storeId: string, orderId: string) {
+    const row = await OrderStatusHistory.query()
+      .whereIn('orderId', Order.query().where({ id: orderId, storeId }).select('id'))
+      .where({ toStatus: OrderStatus.CANCELLED, fromStatus: OrderStatus.PENDING_PAYMENT })
+      .select('id')
+      .first()
+    return Boolean(row)
+  }
+
+  /** The order's lines, in the order they were placed. */
+  async linesInStore(storeId: string, orderId: string) {
+    return await OrderItem.query()
+      .whereIn('orderId', Order.query().where({ id: orderId, storeId }).select('id'))
+      .orderBy('id')
   }
 
   /** The order placed with this Idempotency-Key (only its payment method), or null. */

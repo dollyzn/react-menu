@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, Copy, ExternalLink, KeyRound, MessageCircleReply } from "lucide-react";
-import type { WhatsAppLoginStep, WhatsAppNotice, WhatsAppTemplate } from "@react-menu/contracts";
+import type { WhatsAppConnection, WhatsAppLoginStep, WhatsAppNotice, WhatsAppTemplate } from "@react-menu/contracts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -117,21 +117,36 @@ function MessageRow({
   );
 }
 
+const FREE = <span className="rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">Grátis</span>;
+
 /**
- * The order notices a store sends, each with its switch, the review of its
- * template and the message as the customer reads it.
+ * The order notices (ADR 0025): first how the customer turns them on (the
+ * tracking page's button sends "Quero acompanhar meu pedido", answered with
+ * the order), then each notice with its switch and the message as the
+ * customer reads it. All free text inside the window their message opened.
  */
 export function NoticeList({
+  follow,
   notices,
   disabled,
   onToggle,
 }: {
+  follow: NonNullable<WhatsAppConnection["account"]>["follow"];
   notices: WhatsAppNotice[];
   disabled: boolean;
   onToggle: (notice: WhatsAppNotice, on: boolean) => void;
 }) {
   return (
     <ol className="divide-y rounded-xl border">
+      <MessageRow
+        marker={<MessageCircleReply className="size-3.5" />}
+        active={!disabled && notices.some((notice) => notice.enabled)}
+        label="O cliente pede para acompanhar"
+        when={`Na página do pedido, "Acompanhar pelo WhatsApp" abre a conversa com "${follow.message}". A resposta mostra o pedido; o pedido é achado pelo número de quem escreveu.`}
+        template={null}
+        badge={FREE}
+        preview={follow.preview}
+      />
       {notices.map((notice, index) => (
         <MessageRow
           key={notice.kind}
@@ -139,7 +154,8 @@ export function NoticeList({
           active={!disabled && notice.enabled}
           label={notice.label}
           when={notice.when}
-          template={notice.template}
+          template={null}
+          badge={FREE}
           preview={notice.preview}
           control={
             <Switch
@@ -167,9 +183,7 @@ export function LoginStepList({ steps, active }: { steps: WhatsAppLoginStep[]; a
           label={step.label}
           when={step.when}
           template={step.template}
-          badge={
-            <span className="rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">Grátis</span>
-          }
+          badge={FREE}
           preview={step.preview}
         />
       ))}

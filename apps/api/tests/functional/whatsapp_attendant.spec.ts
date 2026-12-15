@@ -457,7 +457,8 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(order.customerPhone, FROM)
     assert.equal(order.paymentMethod, 'counter')
     assert.equal(order.total, 42)
-    assert.isTrue(order.whatsappOptIn)
+    // Talking to the store already: the order is followed there at once.
+    assert.isNotNull(order.whatsappFollowedAt)
     assert.lengthOf(order.items, 2)
 
     conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)

@@ -1,7 +1,14 @@
 import type WhatsAppAccount from '#models/whatsapp_account'
 import type { AppSyncStep } from '#models/whatsapp_account'
 import type { whatsappConfig } from '#whatsapp/config'
-import { LOGIN_CODE_PREVIEW, loginReply, NOTICES, previewOf, TEMPLATES } from '#whatsapp/templates'
+import {
+  FOLLOW_TEXT,
+  followPreview,
+  NOTICES,
+  noticePreview,
+  noOrderPreview,
+} from '#whatsapp/notices'
+import { LOGIN_CODE_PREVIEW, loginReply, TEMPLATES } from '#whatsapp/templates'
 
 /**
  * What the panel and the menu show of a store's WhatsApp (ADR 0025). Pure:
@@ -17,6 +24,7 @@ type Account = Pick<
   | 'appSync'
   | 'appOnboardedAt'
   | 'notifyOrders'
+  | 'sendsNotices'
   | 'customerLogin'
   | 'attendantEnabled'
   | 'attendantAi'
@@ -30,25 +38,27 @@ type Account = Pick<
   | 'isUsable'
   | 'noticeOn'
   | 'templateApproved'
+  | 'waNumber'
 >
 
-/**
- * What the public menu offers (PublicMenu `whatsapp`): the checkout's
- * "avisos pelo WhatsApp" and the history sign-in ways.
- */
+/** What the public menu offers (PublicMenu `whatsapp`): the history sign-in ways. */
 export function publicFeatures(account: Account | null) {
-  if (!account?.isUsable) return { notifications: false, login: null }
+  if (!account?.isUsable) return { login: null }
   return {
-    // Offered when at least one notice the store sends can go out.
-    notifications:
-      account.notifyOrders &&
-      NOTICES.some(
-        (notice) => account.noticeOn(notice.kind) && account.templateApproved(notice.name)
-      ),
     login: account.customerLogin
       ? { message: true, code: account.templateApproved(TEMPLATES.LOGIN_CODE) }
       : null,
   }
+}
+
+/**
+ * The tracking page's "Acompanhar pelo WhatsApp" (ADR 0025): the store's
+ * chat with the message written, when the store sends notices (at least
+ * one on); else null.
+ */
+export function followLink(account: Account | null) {
+  if (!account?.sendsNotices) return null
+  return `https://wa.me/${account.waNumber}?text=${encodeURIComponent(FOLLOW_TEXT)}`
 }
 
 /** A template as the panel shows it: not read from Meta yet means the job is submitting it. */
@@ -108,13 +118,18 @@ export function presentConnection(
           broken: Boolean(account.brokenAt),
           lastError: account.lastError,
           paymentIssue: Boolean(account.paymentIssueAt),
+          // How the customer turns them on: their message, and what it answers.
+          follow: {
+            message: FOLLOW_TEXT,
+            preview: followPreview(account.verifiedName ?? undefined),
+            notFound: noOrderPreview(account.verifiedName ?? undefined),
+          },
           notices: NOTICES.map((notice) => ({
             kind: notice.kind,
             label: notice.label,
             when: notice.when,
             enabled: account.noticeOn(notice.kind),
-            template: templateState(account, notice.name, notice.label),
-            preview: { text: previewOf(notice), button: notice.button?.text ?? null },
+            preview: noticePreview(notice.kind, account.verifiedName ?? undefined),
           })),
           loginTemplate: templateState(account, TEMPLATES.LOGIN_CODE, 'Código de acesso'),
           // The two ways of the history sign-in, as the customer reads them.

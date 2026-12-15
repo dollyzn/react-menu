@@ -32,7 +32,6 @@ import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CHANNEL, PAYMENT, STATUS } from "@/app/app/(dashboard)/stores/[store]/orders/order-labels";
-import { TemplateStatus } from "@/app/app/(dashboard)/stores/[store]/components/whatsapp-notices";
 import { KIND as WHATSAPP_KIND } from "@/app/app/(dashboard)/stores/[store]/components/whatsapp-message-log";
 import { groupRule, nameRuleLabel } from "@/lib/group-rule";
 import { formatDay, formatWeekday } from "@/lib/report-period";
@@ -732,7 +731,6 @@ export function WhatsAppCard({ data }: { data: AssistantWhatsAppStatus }) {
               <ItemDescription className="line-clamp-1">{notice.when}</ItemDescription>
             </ItemContent>
             <span className="flex shrink-0 items-center gap-1.5">
-              {notice.enabled && <TemplateStatus template={{ status: notice.template }} />}
               <Badge variant={notice.enabled && data.notifyOrders ? "outline" : "secondary"}>
                 {notice.enabled && data.notifyOrders ? "Ligado" : "Desligado"}
               </Badge>

@@ -127,11 +127,35 @@ export default class WhatsAppAttendantService {
   // ─── Inbound ────────────────────────────────────────────────────────────
 
   /**
+   * A message answered elsewhere (the order notices' "Quero acompanhar meu
+   * pedido"): kept in the conversation only while a person has it, so the
+   * team talking to the customer sees it; no turn runs.
+   */
+  async receiveAnswered(
+    account: WhatsAppAccount,
+    message: InboundMessage,
+    profileName?: string | null
+  ) {
+    if (!account.attendantEnabled || !message.from) return
+    const phone = phoneFromWaId(message.from)
+    if (!phone) return
+    const conversation = await this.conversations.findByPhoneInStore(account.storeId, phone)
+    if (!conversation?.humanNow()) return
+    await this.receive(account, message, profileName, { answered: true })
+  }
+
+  /**
    * A customer's message from the webhook (after the history sign-in had
    * its look). Saved once per wamid; the turn runs a few seconds later.
    * Returns the conversation to run, or null (off, duplicate, a person has it).
    */
-  async receive(account: WhatsAppAccount, message: InboundMessage, profileName?: string | null) {
+  async receive(
+    account: WhatsAppAccount,
+    message: InboundMessage,
+    profileName?: string | null,
+    /** Answered elsewhere: kept for the team, never a turn (even if the pause just ended). */
+    { answered = false } = {}
+  ) {
     if (!account.attendantEnabled || !account.isUsable || !message.from) return null
     // Reactions (and their removal) and system notices aren't the customer talking.
     if (isSilent(message.type)) return null
@@ -155,7 +179,7 @@ export default class WhatsAppAttendantService {
       buttonId: inbound.buttonId,
       mediaId: inbound.mediaId,
       replyToWamid: message.context?.id?.slice(0, 255) ?? null,
-      status: conversation.humanNow() ? InboundStatus.IGNORED : InboundStatus.PENDING,
+      status: answered || conversation.humanNow() ? InboundStatus.IGNORED : InboundStatus.PENDING,
       sentAt: at,
     })
     if (id) {
@@ -163,6 +187,7 @@ export default class WhatsAppAttendantService {
       await this.conversations.receivedInStore(storeId, conversation.id)
       changedConversation(conversation)
     }
+    if (answered) return null
     if (conversation.humanNow()) {
       // No turn will read it: its audio or photo is kept (and heard) for the team.
       // Also when Meta delivers it again (the first dispatch may have failed; deduplicated).
@@ -785,10 +810,10 @@ export default class WhatsAppAttendantService {
         },
         paymentMethod: method as 'pix' | 'card' | 'counter',
         lines: orderLines(conversation.cart),
-        // The customer is talking to the store on WhatsApp: the notices go there.
-        whatsappOptIn: true,
       },
-      orderKey(conversation, version)
+      orderKey(conversation, version),
+      // The customer is talking to the store on WhatsApp: the notices go there.
+      { whatsappFollowing: conversation.waId }
     )
     return placed
   }

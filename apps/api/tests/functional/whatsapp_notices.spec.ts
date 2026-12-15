@@ -1,25 +1,33 @@
 import { test } from '@japa/runner'
+import type { ApiClient } from '@japa/api-client'
+import { DateTime } from 'luxon'
 import { NO_ANSWER } from '#whatsapp/errors'
 import app from '@adonisjs/core/services/app'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
+import WhatsAppNoticeService from '#services/whatsapp_notice_service'
 import StoreRole from '#enums/store_role'
 import SendWhatsAppMessage from '#jobs/send_whatsapp_message'
 import Order from '#models/order'
 import OrderItem from '#models/order_item'
+import WhatsAppConversation from '#models/whatsapp_conversation'
+import WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
 import WhatsAppMessage, { MessageKind, MessageStatus } from '#models/whatsapp_message'
 import WhatsAppMessageRepository from '#repositories/whatsapp_message_repository'
 import { WhatsAppApiError } from '#whatsapp/client'
-import { TEMPLATES } from '#whatsapp/templates'
+import { FOLLOW_TEXT } from '#whatsapp/notices'
 import { createMenuStore, createStaff, linkUser } from '#tests/helpers/fixtures'
 import { emptyDatabase } from '#tests/helpers/database'
 import { failJob, fakeQueue, runJob } from '#tests/helpers/queue'
 import { connectStore, useFakeGraph, VERIFY_TOKEN, webhookBody } from '#tests/helpers/fake_whatsapp'
 
 const customer = { name: 'Ana Souza', phone: '(11) 98765-4321' }
+const PHONE = '5511987654321'
 
 /**
- * Order notices by WhatsApp (ADR 0025): only for online customers who asked
- * at checkout, once per state, through the store's number.
+ * Order notices by WhatsApp (ADR 0025): only to customers who ask for them
+ * ("Quero acompanhar meu pedido", from the tracking page's button), found by
+ * the number their message came from, as free text inside the window it
+ * opened. No templates.
  */
 test.group('WhatsApp order notices', (group) => {
   group.each.setup(() => emptyDatabase)
@@ -32,7 +40,9 @@ test.group('WhatsApp order notices', (group) => {
     await linkUser(store, cook, StoreRole.KITCHEN)
     const cashier = await createStaff()
     await linkUser(store, cashier, StoreRole.ATTENDANT)
-    return { store, carne, coca, account, cook, cashier }
+    const manager = await createStaff()
+    await linkUser(store, manager, StoreRole.MANAGER)
+    return { store, carne, coca, account, cook, cashier, manager }
   }
 
   async function sendQueued() {
@@ -40,55 +50,89 @@ test.group('WhatsApp order notices', (group) => {
     for (const message of queued) await runJob(SendWhatsAppMessage, { messageId: message.id })
   }
 
-  test('every step of the order, once each: the order on "recebido", the link on "em preparo", "pronto" without one', async ({
+  type Sent = {
+    type: string
+    text?: { body: string }
+    interactive?: { type: string; body: { text: string }; action: { parameters: { url: string } } }
+  }
+  const sent = (index: number) => meta.graph.sent.at(index)!.body as Sent
+
+  let wamid = 0
+  /** A text from the customer's phone, through the webhook. */
+  async function say(
+    client: ApiClient,
+    account: { phoneNumberId: string },
+    body: string,
+    { from = PHONE, secondsAgo = 0 } = {}
+  ) {
+    const { payload, signature } = webhookBody(account.phoneNumberId, {
+      contacts: [{ wa_id: from, profile: { name: 'Ana' } }],
+      messages: [
+        {
+          from,
+          id: `wamid.IN${++wamid}`,
+          timestamp: String(Math.floor(Date.now() / 1000) - secondsAgo),
+          type: 'text',
+          text: { body },
+        },
+      ],
+    })
+    const response = await client
+      .post('/api/v1/webhooks/whatsapp')
+      .header('x-hub-signature-256', signature)
+      .json(payload)
+    response.assertStatus(200)
+  }
+
+  async function place(
+    client: ApiClient,
+    store: { slug: string },
+    lines: { itemId: string; quantity: number }[],
+    phone = customer.phone
+  ) {
+    const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer: { ...customer, phone },
+      paymentMethod: 'counter',
+      lines,
+    })
+    placed.assertStatus(200)
+    return await Order.findByOrFail('publicToken', placed.body().data.publicToken)
+  }
+
+  test('nothing until the customer asks; their message follows the order, answered with it laid out, then every step once, as free text', async ({
     client,
     assert,
   }) => {
     fakeQueue()
-    const { store, carne, coca, cook, cashier, account } = await setup()
-    const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
-      customer,
-      paymentMethod: 'counter',
-      lines: [
-        { itemId: carne.id, quantity: 2 },
-        { itemId: coca.id, quantity: 1 },
-      ],
-      whatsappOptIn: true,
-    })
-    placed.assertStatus(200)
-    const order = await Order.findByOrFail('publicToken', placed.body().data.publicToken)
-    assert.isTrue(order.whatsappOptIn)
-    // The pickup time is the database's default: not on the fixture's model.
-    await store.refresh()
-
-    type Sent = {
-      name: string
-      language: { code: string }
-      components: { type: string; parameters: { parameter_name?: string; text: string }[] }[]
-    }
-    const sent = (index: number) => meta.graph.sent[index].body.template as Sent
-
+    const { store, carne, coca, cook, cashier, manager, account } = await setup()
+    const order = await place(client, store, [
+      { itemId: carne.id, quantity: 2 },
+      { itemId: coca.id, quantity: 1 },
+    ])
     await sendQueued()
+    assert.lengthOf(meta.graph.sent, 0)
+
+    // The tracking page offers the store's chat with the message written.
+    const page = async () => {
+      const response = await client.get(`/api/v1/public/orders/${order.publicToken}`)
+      return response.body().data.whatsapp
+    }
+    assert.deepEqual(await page(), {
+      link: `https://wa.me/${account.waNumber}?text=Quero%20acompanhar%20meu%20pedido`,
+      following: false,
+    })
+
+    // Their message: the order laid out, at once.
+    await say(client, account, FOLLOW_TEXT)
     assert.lengthOf(meta.graph.sent, 1)
-    assert.equal(meta.graph.sent[0].to, '5511987654321')
-    const received = sent(0)
-    assert.equal(received.name, TEMPLATES.ORDER_RECEIVED)
-    assert.equal(received.language.code, 'pt_BR')
-    // Named parameters: any order (jsonb keeps its own). No button: the order is in the text.
-    assert.sameDeepMembers(received.components[0].parameters, [
-      { type: 'text', parameter_name: 'cliente', text: 'Ana' },
-      { type: 'text', parameter_name: 'numero', text: String(order.number) },
-      { type: 'text', parameter_name: 'loja', text: store.name },
-      { type: 'text', parameter_name: 'itens', text: '2x Pastel de Carne, 1x Coca-Cola' },
-      { type: 'text', parameter_name: 'pagamento', text: 'Pagamento na retirada' },
-      { type: 'text', parameter_name: 'total', text: 'R$ 36,00' },
-      {
-        type: 'text',
-        parameter_name: 'previsao',
-        text: `fica pronto em cerca de ${store.pickupEtaMinutes} minutos`,
-      },
-    ] as never)
-    assert.lengthOf(received.components, 1)
+    assert.equal(meta.graph.sent[0].to, PHONE)
+    assert.equal(sent(0).type, 'text')
+    assert.include(
+      sent(0).text!.body,
+      '• 2x Pastel de Carne\n• 1x Coca-Cola\n\n💰 *Total: R$ 36,00*'
+    )
+    const followed = await page()
+    assert.isTrue(followed.following)
 
     // The kitchen makes one of the two pastries: "em preparo", with the link.
     const line = await OrderItem.query()
@@ -99,47 +143,36 @@ test.group('WhatsApp order notices', (group) => {
         .post(`/api/v1/stores/${store.id}/kitchen/prepare`)
         .json({ units: [{ lineId: line.id, quantity: 1 }] })
         .loginAs(cook)
-    const first = await prepare()
-    first.assertStatus(200)
+    const started = await prepare()
+    started.assertStatus(200)
     await sendQueued()
-    const preparing = sent(1)
-    assert.equal(preparing.name, TEMPLATES.ORDER_PREPARING)
-    assert.deepEqual(preparing.components[0].parameters, [
-      { type: 'text', parameter_name: 'numero', text: String(order.number) },
-    ] as never)
-    assert.deepEqual(preparing.components[1].parameters, [
-      { type: 'text', text: order.publicToken },
-    ] as never)
+    assert.equal(sent(1).interactive!.type, 'cta_url')
+    assert.include(sent(1).interactive!.body.text, 'Já estamos preparando')
+    assert.include(sent(1).interactive!.action.parameters.url, `/pedido/${order.publicToken}`)
 
-    // The second one: "pronto", no link.
-    const second = await prepare()
-    second.assertStatus(200)
-    await sendQueued()
-    const ready = sent(2)
-    assert.equal(ready.name, TEMPLATES.ORDER_READY)
-    assert.lengthOf(ready.components, 1)
-
-    // "Retirado" is off until the store turns it on.
-    const manager = await createStaff()
-    await linkUser(store, manager, StoreRole.MANAGER)
+    // The store turns "retirado" off; only what differs from the defaults is kept.
     const toggled = await client
       .put(`/api/v1/stores/${store.id}/whatsapp/settings`)
-      .json({ notices: { completed: true, preparing: false } })
+      .json({ notices: { completed: false } })
       .loginAs(manager)
     toggled.assertStatus(200)
     const notices = toggled.body().data.account.notices as { kind: string; enabled: boolean }[]
     assert.deepEqual(Object.fromEntries(notices.map((notice) => [notice.kind, notice.enabled])), {
-      received: true,
-      preparing: false,
+      preparing: true,
       ready: true,
-      completed: true,
+      completed: false,
       cancelled: true,
     })
     await account.refresh()
-    // Only what differs from the defaults is kept.
-    assert.deepEqual(account.notices, { completed: true, preparing: false })
+    assert.deepEqual(account.notices, { completed: false })
 
-    // Paid at the counter, then handed over.
+    // The second one: "pronto".
+    const done = await prepare()
+    done.assertStatus(200)
+    await sendQueued()
+    assert.include(sent(2).text!.body, 'pronto para retirar')
+
+    // Paid and handed over: "retirado" is off, nothing goes.
     const paid = await client
       .post(`/api/v1/stores/${store.id}/orders/${order.id}/payment`)
       .json({ method: 'cash' })
@@ -150,92 +183,190 @@ test.group('WhatsApp order notices', (group) => {
       .loginAs(cashier)
     delivered.assertStatus(200)
     await sendQueued()
-    assert.equal(sent(3).name, TEMPLATES.ORDER_COMPLETED)
+    assert.lengthOf(meta.graph.sent, 3)
+    assert.isNull(await page())
 
-    // Nothing is sent twice, whatever runs again.
+    // Nothing is sent twice, whatever runs again; nothing reached the attendant.
     const rows = await WhatsAppMessage.query().where('orderId', order.id)
-    assert.lengthOf(rows, 4)
+    assert.sameMembers(
+      rows.map((row) => row.kind),
+      ['order_follow', 'order_preparing', 'order_ready']
+    )
     for (const row of rows) await runJob(SendWhatsAppMessage, { messageId: row.id })
-    assert.lengthOf(meta.graph.sent, 4)
+    assert.lengthOf(meta.graph.sent, 3)
+    assert.lengthOf(await WhatsAppMessage.query().whereNotNull('conversationId'), 0)
   })
 
-  test('nothing without the opt-in, at the POS, or with the template not approved', async ({
+  test("found by the number only: another number is told none is in progress; a long message is the attendant's; a store without notices leaves it too", async ({
     client,
     assert,
   }) => {
     fakeQueue()
-    const { store, carne, cashier, account } = await setup()
+    const { store, carne, account } = await setup()
+    const order = await place(client, store, [{ itemId: carne.id, quantity: 1 }])
 
-    await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
-      customer,
-      paymentMethod: 'counter',
-      lines: [{ itemId: carne.id, quantity: 1 }],
-    })
-    await client
-      .post(`/api/v1/stores/${store.id}/orders`)
-      .json({ customer, lines: [{ itemId: carne.id, quantity: 1 }], counterMethod: 'cash' })
-      .loginAs(cashier)
-    assert.lengthOf(await WhatsAppMessage.all(), 0)
+    await say(client, account, 'quero acompanhar o pedido', { from: '5511900001111' })
+    assert.lengthOf(meta.graph.sent, 1)
+    assert.include(sent(0).text!.body, 'Não encontrei nenhum pedido em andamento')
+    assert.equal(meta.graph.sent[0].to, '5511900001111')
+    await order.refresh()
+    assert.isNull(order.whatsappFollowedAt)
 
-    account.templates = {
-      ...account.templates,
-      [TEMPLATES.ORDER_RECEIVED]: { id: null, status: 'PENDING', category: null, reason: null },
-    }
-    await account.save()
-    await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
-      customer,
-      paymentMethod: 'counter',
-      lines: [{ itemId: carne.id, quantity: 1 }],
-      whatsappOptIn: true,
-    })
-    assert.lengthOf(await WhatsAppMessage.all(), 0)
+    // A conversation that mentions it isn't the button's message.
+    await say(
+      client,
+      account,
+      'quero acompanhar meu pedido mas antes queria saber se vocês têm pastel de palmito hoje'
+    )
+    await order.refresh()
+    assert.isNull(order.whatsappFollowedAt)
 
-    // The store turned notices off: the checkout no longer offers them.
+    // The store doesn't send notices: no button, and the message isn't taken.
     account.notifyOrders = false
     await account.save()
-    const menu = await client.get(`/api/v1/public/menu/${store.slug}`)
-    assert.deepEqual(menu.body().data.store.whatsapp, {
-      notifications: false,
-      login: { message: true, code: true },
-    })
+    const page = await client.get(`/api/v1/public/orders/${order.publicToken}`)
+    assert.isNull(page.body().data.whatsapp)
+    await say(client, account, FOLLOW_TEXT)
+    await order.refresh()
+    assert.isNull(order.whatsappFollowedAt)
+    assert.lengthOf(await WhatsAppMessage.query().where('kind', 'order_follow'), 1)
   })
 
-  test('"cancelado" only after "recebido": an unpaid order left to expire is not told', async ({
+  test('an older number (no ninth digit in its WhatsApp id) gets the answer and the notices on that id; saying no is not following; every notice off leaves it; a person talking sees it', async ({
     client,
     assert,
   }) => {
     fakeQueue()
-    const { store, carne } = await setup()
-    const { default: OrderService } = await import('#services/order_service')
-    const orders = await app.container.make(OrderService)
-    const place = async () => {
-      const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
-        customer,
-        paymentMethod: 'counter',
-        lines: [{ itemId: carne.id, quantity: 1 }],
-        whatsappOptIn: true,
-      })
-      return await Order.findByOrFail('publicToken', placed.body().data.publicToken)
-    }
+    const { store, carne, account, cook } = await setup()
+    const order = await place(client, store, [{ itemId: carne.id, quantity: 1 }])
+    const OLD_ID = '551187654321'
 
-    // A Pix never paid: still pending_payment, never told it was received
-    // (the tests have no gateway, so it is set as such), cancelled without a word.
-    const unpaid = await place()
-    await WhatsAppMessage.query().where('orderId', unpaid.id).delete()
-    await Order.query().where('id', unpaid.id).update({ status: 'pending_payment' })
-    await orders.cancel(store.id, unpaid.id)
-    assert.lengthOf(await WhatsAppMessage.query().where('orderId', unpaid.id), 0)
+    // Saying no, or asking for another change, goes to the attendant.
+    await say(client, account, 'não quero acompanhar o pedido, quero cancelar', { from: OLD_ID })
+    await order.refresh()
+    assert.isNull(order.whatsappFollowedAt)
 
-    // Received and told: cancelling it is told too.
-    const received = await place()
+    await say(client, account, FOLLOW_TEXT, { from: OLD_ID })
+    assert.equal(meta.graph.sent.at(-1)!.to, OLD_ID)
+    assert.include(sent(-1).text!.body, 'Combinado')
+    await order.refresh()
+    assert.equal(order.whatsappWaId, OLD_ID)
+
+    const line = await OrderItem.query().where({ orderId: order.id }).firstOrFail()
+    const made = await client
+      .post(`/api/v1/stores/${store.id}/kitchen/prepare`)
+      .json({ units: [{ lineId: line.id, quantity: 1 }] })
+      .loginAs(cook)
+    made.assertStatus(200)
     await sendQueued()
-    await orders.cancel(store.id, received.id)
-    const rows = await WhatsAppMessage.query().where('orderId', received.id)
-    const kinds = rows.map((row) => row.kind)
-    assert.sameMembers(kinds, ['order_received', 'order_cancelled'])
+    assert.equal(meta.graph.sent.at(-1)!.to, OLD_ID)
+    assert.include(sent(-1).text!.body, 'pronto')
+
+    // Every notice off: no button, and the message isn't taken.
+    const sentBefore = meta.graph.sent.length
+    account.notices = { preparing: false, ready: false, completed: false, cancelled: false }
+    await account.save()
+    const page = await client.get(`/api/v1/public/orders/${order.publicToken}`)
+    assert.isNull(page.body().data.whatsapp)
+    await say(client, account, FOLLOW_TEXT, { from: OLD_ID })
+    assert.lengthOf(meta.graph.sent, sentBefore)
+
+    // Notices on and a person talking to the customer: answered, and kept in their inbox.
+    account.notices = {}
+    account.attendantEnabled = true
+    await account.save()
+    const conversation = await WhatsAppConversation.create({
+      storeId: store.id,
+      phone: PHONE,
+      waId: OLD_ID,
+      state: 'human',
+      humanUntil: DateTime.now().plus({ hours: 2 }),
+      lastInboundAt: DateTime.now().minus({ minutes: 5 }),
+    })
+    await say(client, account, FOLLOW_TEXT, { from: OLD_ID })
+    assert.include(sent(-1).text!.body, 'Combinado')
+    const kept = await WhatsAppInboundMessage.query().where('conversationId', conversation.id)
+    assert.deepEqual(
+      kept.map((row) => [row.text, row.status]),
+      [[FOLLOW_TEXT, 'ignored']]
+    )
   })
 
-  test('a notice whose dispatch failed goes out on the next change; a job that gives up says so', async ({
+  test('waiting for payment it can be followed; past the window nothing goes, a new message renews it, an older one never shortens it; "cancelado" is told', async ({
+    client,
+    assert,
+  }) => {
+    fakeQueue()
+    const { store, carne, account } = await setup()
+    const { default: OrderService } = await import('#services/order_service')
+    const orders = await app.container.make(OrderService)
+    const order = await place(client, store, [{ itemId: carne.id, quantity: 1 }])
+    // A Pix waiting to be paid (the tests have no gateway: set as such).
+    await Order.query().where('id', order.id).update({ status: 'pending_payment' })
+
+    await say(client, account, FOLLOW_TEXT)
+    assert.include(sent(0).text!.body, 'Assim que o pagamento for aprovado')
+
+    // The window closed: the notice doesn't go.
+    await Order.query()
+      .where('id', order.id)
+      .update({
+        status: 'received',
+        whatsappFollowedAt: DateTime.now().minus({ hours: 24 }).toJSDate(),
+      })
+    await order.refresh()
+    const notices = await app.container.make(WhatsAppNoticeService)
+    await Order.query().where('id', order.id).update({ status: 'preparing' })
+    await order.refresh()
+    assert.isNull(await notices.queueOrderNotice(order))
+
+    // Asked again: followed anew, the order and where it is now.
+    await say(client, account, FOLLOW_TEXT)
+    await sendQueued()
+    assert.include(sent(-2).text!.body, 'Combinado')
+    assert.include(sent(-1).interactive!.body.text, 'Já estamos preparando')
+    await order.refresh()
+    const renewed = order.whatsappFollowedAt!
+
+    // An older message delivered again leaves it.
+    await say(client, account, FOLLOW_TEXT, { secondsAgo: 3600 })
+    await order.refresh()
+    assert.equal(order.whatsappFollowedAt!.toMillis(), renewed.toMillis())
+
+    await orders.cancel(store.id, order.id)
+    await sendQueued()
+    assert.include(sent(-1).text!.body, 'foi *cancelado*')
+  })
+
+  test('an order cancelled while it waited for payment is not told "cancelado"; one message follows the latest three orders at most', async ({
+    client,
+    assert,
+  }) => {
+    fakeQueue()
+    const { store, carne, account } = await setup()
+    const { default: OrderService } = await import('#services/order_service')
+    const orders = await app.container.make(OrderService)
+    const placed = []
+    for (let i = 0; i < 4; i++)
+      placed.push(await place(client, store, [{ itemId: carne.id, quantity: 1 }]))
+    // The oldest is a Pix never paid (the tests have no gateway: set as such).
+    const [unpaid] = placed
+    await Order.query().where('id', unpaid.id).update({ status: 'pending_payment' })
+
+    await say(client, account, FOLLOW_TEXT)
+    const answers = await WhatsAppMessage.query().where('kind', 'order_follow')
+    assert.lengthOf(answers, 3)
+    await unpaid.refresh()
+    assert.isNull(unpaid.whatsappFollowedAt)
+
+    // Followed by hand, then cancelled while still unpaid: nothing goes.
+    await Order.query().where('id', unpaid.id).update({ whatsappFollowedAt: new Date() })
+    await orders.cancel(store.id, unpaid.id)
+    await sendQueued()
+    assert.lengthOf(await WhatsAppMessage.query().where('kind', MessageKind.ORDER_CANCELLED), 0)
+  })
+
+  test('a message whose dispatch failed goes out on the next try; a job that gives up says so', async ({
     assert,
   }) => {
     const queue = fakeQueue()
@@ -243,18 +374,18 @@ test.group('WhatsApp order notices', (group) => {
     // A row whose dispatch was lost (Redis down when it was queued).
     const lost = await WhatsAppMessage.create({
       storeId: store.id,
-      kind: 'order_received',
-      dedupKey: 'order:lost:received',
-      to: '5511987654321',
-      content: { type: 'template', name: TEMPLATES.ORDER_RECEIVED, params: {} },
+      kind: 'order_ready',
+      dedupKey: 'order:lost:ready',
+      to: PHONE,
+      content: { type: 'text', body: 'Pronto!' },
       status: 'queued',
     })
     const service = await app.container.make(WhatsAppMessageService)
     const again = await service.queue({
       storeId: store.id,
-      kind: 'order_received',
-      dedupKey: 'order:lost:received',
-      to: '5511987654321',
+      kind: 'order_ready',
+      dedupKey: 'order:lost:ready',
+      to: PHONE,
       content: lost.content,
     })
     assert.equal(again?.id, lost.id)
@@ -268,9 +399,9 @@ test.group('WhatsApp order notices', (group) => {
     // Meta kept refusing it (a rate limit): its code stays, so the panel says why.
     const limited = await WhatsAppMessage.create({
       storeId: store.id,
-      kind: 'order_received',
-      dedupKey: 'order:limited:received',
-      to: '5511987654321',
+      kind: 'order_ready',
+      dedupKey: 'order:limited:ready',
+      to: PHONE,
       content: lost.content,
       status: 'queued',
     })
@@ -290,16 +421,19 @@ test.group('WhatsApp order notices', (group) => {
     assert,
   }) => {
     fakeQueue()
-    const { store, carne, account } = await setup()
-    const order = async () =>
-      await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
-        customer,
-        paymentMethod: 'counter',
-        lines: [{ itemId: carne.id, quantity: 1 }],
-        whatsappOptIn: true,
+    const { store, account } = await setup()
+    const service = await app.container.make(WhatsAppMessageService)
+    let n = 0
+    const queue = () =>
+      service.queue({
+        storeId: store.id,
+        kind: 'order_ready',
+        dedupKey: `order:pay:${++n}`,
+        to: PHONE,
+        content: { type: 'text', body: 'Pronto!' },
       })
 
-    await order()
+    await queue()
     meta.graph.failNextSend = new WhatsAppApiError('Payment issue', 400, 131042)
     await sendQueued()
     const failed = await WhatsAppMessage.firstOrFail()
@@ -309,7 +443,7 @@ test.group('WhatsApp order notices', (group) => {
     assert.isNotNull(account.paymentIssueAt)
 
     // Meta not answering: the job throws so the queue retries it.
-    await order()
+    await queue()
     meta.graph.failNextSend = new WhatsAppApiError('Meta did not answer', 0, null)
     const queued = await WhatsAppMessage.query().where('status', 'queued').firstOrFail()
     await assert.rejects(() => runJob(SendWhatsAppMessage, { messageId: queued.id }))
@@ -325,7 +459,7 @@ test.group('WhatsApp order notices', (group) => {
             id: queued.wamid,
             status: value,
             timestamp: '1749416383',
-            recipient_id: '5511987654321',
+            recipient_id: PHONE,
           },
         ],
       })

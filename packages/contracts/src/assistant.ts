@@ -866,13 +866,12 @@ export interface AssistantWhatsAppStatus {
   customerLogin: boolean;
   /** The attendant that answers customers (ADR 0030): on, with the AI, and the conversations a person has now. */
   attendant: { enabled: boolean; ai: boolean; waitingForPerson: number };
+  /** Free text, only to customers who asked ("Quero acompanhar meu pedido"). */
   notices: {
     kind: WhatsAppNoticeKind;
     label: string;
     when: string;
     enabled: boolean;
-    template: WhatsAppTemplateStatus;
-    reason: string | null;
   }[];
   loginTemplate: { status: WhatsAppTemplateStatus; reason: string | null };
   /** Today's messages per status. */

@@ -174,7 +174,7 @@ test("managers connect providers and choose the chat's models", async ({ page })
   await expect(tab.getByText("Conecte um provedor para escolher os modelos.")).toBeVisible();
 });
 
-test("on the WhatsApp tab the assistant reads the connection and turns a notice on after approval", async ({ page }) => {
+test("on the WhatsApp tab the assistant reads the connection and turns a notice off after approval", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
   const storeId = menu.data.store.id as string;
@@ -184,7 +184,7 @@ test("on the WhatsApp tab the assistant reads the connection and turns a notice 
   await expect(page.getByText("+55 11 90000-0000")).toBeVisible();
   try {
     const retirado = page.getByRole("switch", { name: 'Enviar "Retirado"' });
-    await expect(retirado).not.toBeChecked();
+    await expect(retirado).toBeChecked();
 
     await page.getByRole("button", { name: "Abrir o Pipo" }).click();
     const sheet = page.getByRole("dialog", { name: /Pipo/ });
@@ -192,7 +192,7 @@ test("on the WhatsApp tab the assistant reads the connection and turns a notice 
     // of the three only this tab has (the fourth every manager screen may show).
     await expect(
       sheet.getByRole("button", {
-        name: /^(Alguma mensagem falhou hoje\?|Quais avisos os clientes recebem\?|Liga o aviso de pedido entregue)$/,
+        name: /^(Alguma mensagem falhou hoje\?|Quais avisos os clientes recebem\?|Desliga o aviso de pedido entregue)$/,
       })
     ).not.toHaveCount(0);
 
@@ -203,13 +203,13 @@ test("on the WhatsApp tab the assistant reads the connection and turns a notice 
     await expect(sheet.getByText("Avisos de pedido ligados")).toBeVisible();
 
     // A write: the card says what changes; the tab follows once approved.
-    await field.fill("Liga o aviso de entregue");
+    await field.fill("Desliga o aviso de entregue");
     await field.press("Enter");
-    await expect(sheet.getByText("Ligar no WhatsApp: Retirado")).toBeVisible();
+    await expect(sheet.getByText("Desligar no WhatsApp: Retirado")).toBeVisible();
     await sheet.getByRole("button", { name: "Aprovar" }).click();
     await expect(sheet.getByText("Pronto: o WhatsApp foi atualizado.")).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(retirado).toBeChecked();
+    await expect(retirado).not.toBeChecked();
   } finally {
     // The other tests run without WhatsApp, even when this one fails.
     await page.goto(`/app/stores/${storeId}?aba=whatsapp`);

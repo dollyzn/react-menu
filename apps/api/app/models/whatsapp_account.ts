@@ -3,7 +3,8 @@ import encryption from '@adonisjs/core/services/encryption'
 import { BaseModel, belongsTo, column } from '@adonisjs/lucid/orm'
 import type { BelongsTo } from '@adonisjs/lucid/types/relations'
 import Store from '#models/store'
-import { noticeOf, type NoticeKind } from '#whatsapp/templates'
+import { NOTICES, noticeOf, type NoticeKind } from '#whatsapp/notices'
+import { TEMPLATE_DEFINITIONS } from '#whatsapp/templates'
 
 const encrypt = (value: string | null) => (value ? encryption.encrypt(value) : null)
 const decrypt = (value: string | null) =>
@@ -144,17 +145,31 @@ export default class WhatsAppAccount extends BaseModel {
     return !this.brokenAt
   }
 
+  /** The store sends order notices: on, and some notice on. */
+  get sendsNotices() {
+    return (
+      this.isUsable && this.notifyOrders && NOTICES.some((notice) => this.noticeOn(notice.kind))
+    )
+  }
+
   /** The store sends this notice (its choice, else the notice's default). */
   noticeOn(kind: NoticeKind) {
     return this.notices?.[kind] ?? noticeOf(kind).defaultOn
   }
 
-  /** Templates not read from Meta yet, or still under its review: the job keeps polling. */
+  /**
+   * Templates not read from Meta yet (a new one released since the last
+   * read, too: the sync submits it), or still under its review: the job
+   * keeps polling.
+   */
   get templatesWaiting() {
     if (!this.templatesCheckedAt) return true
-    return Object.values(this.templates ?? {}).some(
-      (template) => template.status === 'PENDING' || template.status === 'IN_APPEAL'
-    )
+    const templates = this.templates ?? {}
+    // Ours only: templates of earlier versions read back then aren't polled.
+    return TEMPLATE_DEFINITIONS.some((definition) => {
+      const template = templates[definition.name]
+      return !template || template.status === 'PENDING' || template.status === 'IN_APPEAL'
+    })
   }
 
   templateApproved(name: string) {

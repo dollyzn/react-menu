@@ -73,15 +73,6 @@ export default class WhatsAppMessageRepository {
     return await WhatsAppMessage.query().where({ storeId, wamid }).first()
   }
 
-  /** The key's message went out (or is on its way): not failed, not skipped. */
-  async toldInStore(storeId: string, dedupKey: string) {
-    const row = await WhatsAppMessage.query()
-      .where({ storeId, dedupKey })
-      .whereNotIn('status', [MessageStatus.FAILED, MessageStatus.SKIPPED])
-      .first()
-    return Boolean(row)
-  }
-
   /**
    * Meta's status, applied only when it moves the message forward, in one
    * conditional update: two webhooks at once ("delivered" and "read") can't
