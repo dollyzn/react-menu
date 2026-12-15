@@ -120,8 +120,8 @@ window, and every notice is free text inside it:
   number with none is told so; the attendant doesn't answer it (while a
   person has the conversation it is kept in their inbox, unanswered by the
   bot). Saying no or asking for another change ("não", "cancelar",
-  "trocar"…) isn't following. The checkout's checkbox is gone
-  (`orders.whatsapp_opt_in`, no longer read, is dropped in a later release).
+  "trocar"…) isn't following. The checkout's checkbox and
+  `orders.whatsapp_opt_in` are gone.
 - **The message** (a short text with "acompanhar" and "pedido",
   `isFollowRequest`) is handled after the login code and before the
   attendant (`WhatsAppNoticeService.follow`): `orders.whatsapp_followed_at`
