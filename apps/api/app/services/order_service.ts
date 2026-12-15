@@ -86,8 +86,11 @@ export type CreateOrderInput = {
    * paid on the partner's machine.
    */
   partnerId?: string
-  /** Online: the customer asked for WhatsApp notices (ADR 0025). */
-  whatsappOptIn?: boolean
+  /**
+   * Placed by the WhatsApp attendant (ADR 0030): the customer is writing to
+   * the store, so the order is followed there at once (ADR 0025).
+   */
+  whatsappFollowing?: boolean
 } & OrderDiscounts
 
 /**
@@ -206,7 +209,7 @@ export default class OrderService {
           customerName: input.customer.name,
           customerPhone: phone,
           channel: input.channel,
-          whatsappOptIn: flow.whatsappOptIn,
+          whatsappFollowedAt: input.whatsappFollowing && phone ? DateTime.now() : null,
           status: OrderStatus.PENDING_PAYMENT,
           paymentMethod: input.paymentMethod,
           ...(input.counterMethod || free

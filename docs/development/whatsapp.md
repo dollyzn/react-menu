@@ -148,11 +148,12 @@ node ace whatsapp:webhook --store=jj # one
 
 ## Costs (Meta, charged to the store)
 
-Per delivered template message, by category and country. Utility (order
-notices) and authentication (login codes) are charged; since October 2026
-utility is charged inside the customer service window too. Messages
-customers send us cost nothing, and the reply to "Entrar pelo WhatsApp"
-is a service message (1,000 free per number per month). Without a payment
+Per delivered template message, by category and country: only the login
+code (authentication) is a template. Messages customers send us cost
+nothing, and what we answer inside the window they opened is a service
+message, not a template: the reply to "Entrar pelo WhatsApp", and the order
+notices of a customer who sent "Quero acompanhar meu pedido" (ADR 0025
+addendum; 1,000 service messages free per number per month). Without a payment
 method in WhatsApp Manager, Meta refuses the templates (131042): the tab
 shows it until a message is delivered again.
 

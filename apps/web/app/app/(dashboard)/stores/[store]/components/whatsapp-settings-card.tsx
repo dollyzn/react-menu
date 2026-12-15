@@ -53,8 +53,7 @@ export function WhatsAppSettingsCard({ store }: { store: Store }) {
   const { data, isLoading } = useGetWhatsAppQuery(store.id, { pollingInterval: submitting ? 5_000 : 0 });
   const appSync = data?.account?.appSync;
   const nowSubmitting = Boolean(
-    data?.account?.notices.some((notice) => notice.template.status === "SUBMITTING") ||
-      data?.account?.loginTemplate.status === "SUBMITTING" ||
+    data?.account?.loginTemplate.status === "SUBMITTING" ||
       // Coexistence: the contacts and history sync is running.
       (appSync && (appSync.contacts === "pending" || appSync.history === "pending") && !appSync.error)
   );
@@ -317,9 +316,7 @@ function ConnectedPanel({
   const [save] = useUpdateWhatsAppSettingsMutation();
   const [refresh, { isLoading: refreshing }] = useRefreshWhatsAppMutation();
   const [disconnect, { isLoading: disconnecting }] = useDisconnectWhatsAppMutation();
-  const pending = [...account.notices.map((notice) => notice.template), account.loginTemplate].some(
-    (template) => template.status === "PENDING"
-  );
+  const pending = account.loginTemplate.status === "PENDING";
   const noticesOn = account.notices.filter((notice) => notice.enabled).length;
 
   return (
@@ -405,10 +402,10 @@ function ConnectedPanel({
             active={account.notifyOrders}
             description={
               <>
-                Para quem marcar “Receber avisos pelo WhatsApp” no checkout.{" "}
+                Para quem toca em “Acompanhar pelo WhatsApp” na página do pedido e envia a mensagem.{" "}
                 {account.notifyOrders
-                  ? `${noticesOn} de ${account.notices.length} ligados; cada mensagem é cobrada pela Meta.`
-                  : "Desligados: ninguém recebe avisos."}
+                  ? `${noticesOn} de ${account.notices.length} ligados; grátis: vão na conversa que o cliente abriu.`
+                  : "Desligados: a página do pedido não oferece o botão."}
               </>
             }
             control={
@@ -418,16 +415,9 @@ function ConnectedPanel({
                 onCheckedChange={(checked) => void save({ storeId, input: { notifyOrders: checked } })}
               />
             }
-            footer={
-              <p className="text-xs text-muted-foreground">
-                A Meta analisa cada mensagem antes do primeiro envio (de minutos a um dia).{" "}
-                {pending && "Conferimos de tempos em tempos; “Atualizar” confere agora."}
-                {account.templatesCheckedAt &&
-                  ` Última conferência ${formatDistanceToNow(parseISO(account.templatesCheckedAt), { addSuffix: true, locale: ptBR })}.`}
-              </p>
-            }
           >
             <NoticeList
+              follow={account.follow}
               notices={account.notices}
               disabled={!account.notifyOrders}
               onToggle={(notice, on) => void save({ storeId, input: { notices: { [notice.kind]: on } } })}
@@ -446,6 +436,14 @@ function ConnectedPanel({
                 aria-label="Oferecer o histórico pelo WhatsApp"
                 onCheckedChange={(checked) => void save({ storeId, input: { customerLogin: checked } })}
               />
+            }
+            footer={
+              <p className="text-xs text-muted-foreground">
+                A Meta analisa o modelo do código antes do primeiro envio (de minutos a um dia).{" "}
+                {pending && "Conferimos de tempos em tempos; “Atualizar” confere agora."}
+                {account.templatesCheckedAt &&
+                  ` Última conferência ${formatDistanceToNow(parseISO(account.templatesCheckedAt), { addSuffix: true, locale: ptBR })}.`}
+              </p>
             }
           >
             <LoginStepList steps={account.loginSteps} active={account.customerLogin} />

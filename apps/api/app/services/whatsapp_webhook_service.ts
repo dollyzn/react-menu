@@ -28,9 +28,9 @@ function textOf(message: InboundMessage) {
  * the coexistence ones (template and account events go to the app's
  * default callback). Messages the store sent from the WhatsApp Business
  * app (`smb_message_echoes`) join the customer's conversation. Statuses
- * update the messages we sent; inbound messages may answer the order
- * notices' question (Sim / Não) or carry a login code, else they go to the
- * store's attendant when it has one (ADR 0030).
+ * update the messages we sent; inbound messages may carry a login code or
+ * ask to follow the customer's order ("Quero acompanhar meu pedido"), else
+ * they go to the store's attendant when it has one (ADR 0030).
  * Every item is handled on its own (one failure never drops the rest); if
  * any failed, `handle` throws so the answer is a 500 and Meta delivers the
  * batch again, which is safe: statuses only move forward, a challenge is
@@ -92,11 +92,12 @@ export default class WhatsAppWebhookService {
           const name =
             contacts.find((contact) => contact.wa_id === message.from)?.profile?.name ?? onlyContact
           await this.safely('inbound message', account, async () => {
-            // "Quer receber os avisos?": answered by the notices alone.
-            if (await this.notices.answer(account, message)) return
             // A history sign-in code is answered by the sign-in alone.
             const login = text && (await this.login.receiveMessage(account, message.from, text))
-            if (!login) await this.attendant.receive(account, message, name)
+            if (login) return
+            // "Quero acompanhar meu pedido": the order notices, not the attendant.
+            if (await this.notices.follow(account, message)) return
+            await this.attendant.receive(account, message, name)
           })
           // What the store wrote on its phone before this message reached us.
           const from = message.from

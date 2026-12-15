@@ -7,7 +7,7 @@ const phone = "11912345678";
 const waId = "5511912345678";
 
 /** Orders one Pastel de Carne as `name`; returns the API response. */
-async function order(page: Page, name: string, options: { notices?: boolean } = {}) {
+async function order(page: Page, name: string) {
   await page.goto("/");
   await page.getByRole("button", { name: /^Pastel de Carne, R\$/ }).first().click();
   await page.getByRole("dialog").getByRole("button", { name: /Adicionar/ }).click();
@@ -16,14 +16,13 @@ async function order(page: Page, name: string, options: { notices?: boolean } = 
   await page.getByLabel("Seu nome").fill(name);
   await page.getByLabel("Celular (WhatsApp)").fill(phone);
   await page.getByRole("button", { name: "Continuar" }).click();
-  if (options.notices) await page.getByRole("checkbox", { name: /Receber avisos pelo WhatsApp/ }).check();
   const placed = page.waitForResponse((r) => r.url().endsWith("/orders") && r.request().method() === "POST");
   await page.getByText("Pagar na retirada", { exact: true }).click();
   await page.getByRole("button", { name: /Fazer pedido/ }).click();
   const response = await placed;
   const body = await response.json();
   await expect(page).toHaveURL(/\/pedido\//);
-  return { ...(body.data as { number: number; store: { slug: string } }), sent: response.request().postDataJSON() };
+  return body.data as { number: number; store: { slug: string } };
 }
 
 async function device(browser: Browser) {
@@ -34,7 +33,7 @@ async function device(browser: Browser) {
 const orderCard = (page: Page, number: number) =>
   page.getByRole("article", { name: new RegExp(`Pedido ${number}:`) });
 
-test("with the store's WhatsApp, customers ask for notices and open their history by proving the phone", async ({
+test("with the store's WhatsApp, customers follow an order by writing to it and open their history by proving the phone", async ({
   page,
   browser,
 }) => {
@@ -49,22 +48,31 @@ test("with the store's WhatsApp, customers ask for notices and open their histor
   await page.goto(`/app/stores/${storeId}?aba=whatsapp`);
   await page.getByRole("button", { name: "Conectar número de teste" }).click();
   await expect(page.getByText("+55 11 90000-0000")).toBeVisible();
-  // Five order notices, all approved (development fake); the message as the customer reads it.
+  // The customer's message and four notices, free text (no templates); the answer as the customer reads it.
   const notices = page.getByRole("region", { name: "Avisos do pedido" });
-  await expect(notices.getByText("Aprovado", { exact: true })).toHaveCount(5);
+  await expect(notices.getByText("Grátis", { exact: true })).toHaveCount(5);
   await notices.getByRole("button", { name: "Ver mensagem" }).first().click();
-  await expect(notices.getByText("Recebemos o seu pedido nº 42")).toBeVisible();
+  await expect(notices.getByText(/Te aviso por aqui como o pedido nº 42/)).toBeVisible();
   // The history's two ways: the free reply and the code.
   const history = page.getByRole("region", { name: "Histórico pelo WhatsApp" });
   await expect(history.getByText("Grátis", { exact: true })).toBeVisible();
   await history.getByRole("button", { name: "Ver mensagem" }).last().click();
   await expect(history.getByText("é seu código de verificação", { exact: false })).toBeVisible();
 
-  // A customer asks for notices at checkout.
+  // A customer orders; the order page offers the store's chat with the message written.
   const customer = await device(browser);
   const name = `Zap ${Date.now()}`;
-  const first = await order(customer, name, { notices: true });
-  expect(first.sent.whatsappOptIn).toBe(true);
+  const first = await order(customer, name);
+  await expect(customer.getByRole("link", { name: "Acompanhar pelo WhatsApp" })).toHaveAttribute(
+    "href",
+    "https://wa.me/5511900000000?text=Quero%20acompanhar%20meu%20pedido"
+  );
+  // Their message, from the order's phone: the order is followed, and the page says so.
+  const follow = await customer.request.post(`${API_URL}/api/v1/__e2e/whatsapp/inbound`, {
+    data: { slug: first.store.slug, from: waId, text: "Quero acompanhar meu pedido" },
+  });
+  expect((await follow.json()).followed).toBe(true);
+  await expect(customer.getByText("Você vai receber os avisos pelo WhatsApp.")).toBeVisible();
 
   // The history page offers the sign-in; the code goes by WhatsApp from the phone.
   await customer.goto("/pedidos");
@@ -111,9 +119,9 @@ test("with the store's WhatsApp, customers ask for notices and open their histor
   await expect(orderCard(stranger, strangerOrder.number)).toBeVisible();
   await expect(orderCard(stranger, first.number)).toHaveCount(0);
 
-  // The panel lists the notice; then the store disconnects (the other tests run without it).
+  // The panel lists the answer; then the store disconnects (the other tests run without it).
   await page.reload();
-  await expect(page.getByRole("region", { name: "Últimas mensagens" }).getByText("Pedido recebido")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Últimas mensagens" }).getByText("Acompanhar pedido")).toBeVisible();
   await page.getByRole("button", { name: "Desconectar" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
   await expect(page.getByRole("button", { name: "Conectar número de teste" })).toBeVisible();

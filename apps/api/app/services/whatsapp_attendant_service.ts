@@ -785,10 +785,10 @@ export default class WhatsAppAttendantService {
         },
         paymentMethod: method as 'pix' | 'card' | 'counter',
         lines: orderLines(conversation.cart),
-        // The customer is talking to the store on WhatsApp: the notices go there.
-        whatsappOptIn: true,
       },
-      orderKey(conversation, version)
+      orderKey(conversation, version),
+      // The customer is talking to the store on WhatsApp: the notices go there.
+      { whatsappFollowing: true }
     )
     return placed
   }

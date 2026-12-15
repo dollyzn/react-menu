@@ -17,9 +17,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { addonLabels } from "@/lib/addon-label";
 import { clearCart, lineAddonsInput, lineTotal, type CartLine } from "@/redux/slices/cart";
-import { addRecentOrder, rememberCustomer, rememberWhatsAppOptIn } from "@/redux/slices/customer";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Icons } from "@/components/app/icons";
+import { addRecentOrder, rememberCustomer } from "@/redux/slices/customer";
 import { usePlaceOrderMutation } from "@/redux/features/public/publicApi";
 import { errorCode, isConnectionError } from "@/utils/get-error-message";
 import { releaseIdempotencyKey, stableIdempotencyKey } from "@/lib/idempotency";
@@ -38,8 +36,6 @@ const CheckoutSchema = z.object({
     .refine((value) => [10, 11].includes(value.replace(/\D/g, "").length), "Informe DDD + número"),
   paymentMethod: z.enum(["pix", "card", "counter"]),
   notes: z.string().max(500).optional(),
-  /** "Receber avisos pelo WhatsApp" (ADR 0025): opt-in, remembered for next time. */
-  whatsappOptIn: z.boolean(),
 });
 type CheckoutValues = z.infer<typeof CheckoutSchema>;
 
@@ -92,7 +88,6 @@ export function CheckoutFlow({
       phone: formatPhoneBR(customer.phone),
       paymentMethod: methods[0]?.value ?? "counter",
       notes: "",
-      whatsappOptIn: customer.whatsappOptIn ?? false,
     },
   });
 
@@ -126,12 +121,10 @@ export function CheckoutFlow({
 
   const submit = async (values: CheckoutValues) => {
     setError(null);
-    const notices = store.whatsapp.notifications && values.whatsappOptIn;
     const core = {
       customer: { name: values.name, phone: values.phone },
       paymentMethod: values.paymentMethod,
       notes: values.notes || undefined,
-      ...(notices && { whatsappOptIn: true }),
       lines: orderLines(lines),
     };
     // Same order, same key: tapping again after a dropped connection (or
@@ -150,7 +143,6 @@ export function CheckoutFlow({
       setLastAttempt(null);
 
       dispatch(rememberCustomer({ name: values.name, phone: values.phone }));
-      if (store.whatsapp.notifications) dispatch(rememberWhatsAppOptIn(values.whatsappOptIn));
       dispatch(
         addRecentOrder({
           publicToken: order.publicToken,
@@ -313,32 +305,6 @@ export function CheckoutFlow({
               )}
             />
           </FieldSet>
-
-          {store.whatsapp.notifications && (
-            <Controller
-              name="whatsappOptIn"
-              control={form.control}
-              render={({ field }) => (
-                <FieldLabel htmlFor="checkout-whatsapp">
-                  <Field orientation="horizontal">
-                    <Checkbox
-                      id="checkout-whatsapp"
-                      checked={field.value}
-                      onCheckedChange={(checked) => field.onChange(checked === true)}
-                    />
-                    <FieldContent>
-                      <FieldTitle>
-                        <Icons.whatsapp className="size-4 text-whatsapp" /> Receber avisos pelo WhatsApp
-                      </FieldTitle>
-                      <FieldDescription>
-                        Quando a loja receber o pedido e quando ele ficar pronto, no {phone}.
-                      </FieldDescription>
-                    </FieldContent>
-                  </Field>
-                </FieldLabel>
-              )}
-            />
-          )}
 
           <Controller
             name="notes"

@@ -17,10 +17,11 @@ import {
   ReceiptText,
   ShoppingBag,
 } from "lucide-react";
-import type { OrderStatus, OrderTrackingEvent } from "@react-menu/contracts";
+import type { OrderStatus, OrderTrackingEvent, PublicOrder } from "@react-menu/contracts";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { Confetti, type ConfettiRef } from "@/components/ui/confetti";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Icons } from "@/components/app/icons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAppDispatch } from "@/redux/hooks";
 import { baseApi } from "@/redux/api/baseApi";
@@ -171,6 +172,8 @@ export function OrderTracking({ token }: { token: string }) {
             <strong suppressHydrationWarning>{eta}</strong>
           </p>
         )}
+
+        {order.whatsapp && <WhatsAppFollow follow={order.whatsapp} />}
 
         {readyAlert.supported && (order.status === "received" || order.status === "preparing") && (
           <div className="mt-4">
@@ -329,5 +332,37 @@ export function OrderTracking({ token }: { token: string }) {
         className="mt-6"
       />
     </CustomerShell>
+  );
+}
+
+/**
+ * "Acompanhar pelo WhatsApp" (ADR 0025): the store's chat with the message
+ * written; sending it turns the notices on for this order (the store finds
+ * it by the number it came from). Once followed, it says so: the page
+ * refetches on the order's realtime event.
+ */
+function WhatsAppFollow({ follow }: { follow: NonNullable<PublicOrder["whatsapp"]> }) {
+  if (follow.following) {
+    return (
+      <p role="status" className="mt-4 inline-flex items-center gap-1.5 text-sm text-success">
+        <Icons.whatsapp className="size-4 shrink-0" /> Você vai receber os avisos pelo WhatsApp.
+      </p>
+    );
+  }
+  return (
+    <div className="mt-4 flex flex-col items-center gap-1.5">
+      <a
+        href={follow.link}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={cn(
+          buttonVariants({ size: "lg" }),
+          "h-11 rounded-full bg-whatsapp text-whatsapp-foreground hover:bg-whatsapp-hover"
+        )}
+      >
+        <Icons.whatsapp /> Acompanhar pelo WhatsApp
+      </a>
+      <p className="text-xs text-muted-foreground">Abre a conversa com a loja com a mensagem pronta: é só enviar.</p>
+    </div>
   );
 }

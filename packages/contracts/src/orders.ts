@@ -208,6 +208,13 @@ export type PublicOrder = Pick<
   publicToken: string;
   /** How long it still takes; null once out of the kitchen (ready, handed over, cancelled). */
   wait: WaitEstimate | null;
+  /**
+   * "Acompanhar pelo WhatsApp" (ADR 0025): the store's chat with "Quero
+   * acompanhar meu pedido" written (its message finds the order by the
+   * number), and whether it is followed now (notices for 23 hours). Null
+   * when the store doesn't send notices or the order is over.
+   */
+  whatsapp: { link: string; following: boolean } | null;
   store: {
     name: string;
     slug: string;
@@ -381,8 +388,6 @@ export type CreatePublicOrderInput = {
   paymentMethod: PaymentMethod;
   lines: OrderLineInput[];
   notes?: string;
-  /** "Receber avisos pelo WhatsApp" (only when the menu's `whatsapp.notifications`). */
-  whatsappOptIn?: boolean;
   /** A coupon (ADR 0029): a 422 says why it doesn't apply. */
   couponCode?: string;
 };
@@ -602,8 +607,6 @@ export type PublicMenu = {
     cardFees: CardFees | null;
     /** WhatsApp of the store (ADR 0025). */
     whatsapp: {
-      /** The checkout offers "Receber avisos pelo WhatsApp". */
-      notifications: boolean;
       /** History sign-in ways; null: the store doesn't offer it. */
       login: { message: boolean; code: boolean } | null;
     };

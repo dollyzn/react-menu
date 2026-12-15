@@ -20,7 +20,6 @@ import WhatsAppMessageRepository, {
   statusesBefore,
 } from '#repositories/whatsapp_message_repository'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
-import OrderRepository from '#repositories/order_repository'
 import WhatsAppClient, { WhatsAppApiError } from '#whatsapp/client'
 import {
   codeComponents,
@@ -43,8 +42,7 @@ export default class WhatsAppMessageService {
   constructor(
     private client: WhatsAppClient,
     private accounts: WhatsAppAccountService,
-    private repo: WhatsAppMessageRepository,
-    private orders: OrderRepository
+    private repo: WhatsAppMessageRepository
   ) {}
 
   /**
@@ -129,7 +127,6 @@ export default class WhatsAppMessageService {
     })
     // Conversas shows "Não enviada" and "Tentar de novo" at once (rule 4: after the write).
     const message = await this.repo.find(messageId)
-    if (message?.status === MessageStatus.FAILED) await this.#questionLost(message)
     if (message?.conversationId) {
       broadcastStoreEvent({
         type: 'conversation.changed',
@@ -193,7 +190,7 @@ export default class WhatsAppMessageService {
           ? await this.client.sendTemplate(account.accessToken, account.phoneNumberId, message.to, {
               name: content.name,
               language: TEMPLATE_LANGUAGE,
-              components: templateComponents(content.params, content.urlSuffix, content.payloads),
+              components: templateComponents(content.params, content.urlSuffix),
             })
           : content.type === 'interactive'
             ? await this.client.sendInteractive(
@@ -398,7 +395,6 @@ export default class WhatsAppMessageService {
     // Only forward, in one conditional update: "delivered" and "read" handled
     // at once never put a read message back.
     if (!(await this.repo.advanceStatus(message.id, next, failure))) return
-    if (next === MessageStatus.FAILED) await this.#questionLost(message)
 
     if (failure?.code === 131042 && !account.paymentIssueAt) {
       account.paymentIssueAt = DateTime.now()
@@ -424,19 +420,6 @@ export default class WhatsAppMessageService {
     message.status = MessageStatus.SKIPPED
     message.errorTitle = reason
     await message.save()
-    await this.#questionLost(message)
-  }
-
-  /**
-   * The notices' question (asked first) never reached the customer: the
-   * order is no longer waiting for a "Sim" it can't get, and its notices go
-   * as templates.
-   */
-  async #questionLost(message: WhatsAppMessage) {
-    const content = message.content
-    if (message.kind !== MessageKind.ORDER_RECEIVED || !message.orderId) return
-    if (content.type !== 'template' || !content.payloads?.length) return
-    await this.orders.unaskNoticesInStore(message.storeId, message.orderId)
   }
 
   private async fail(message: WhatsAppMessage, account: WhatsAppAccount, error: unknown) {
@@ -450,7 +433,6 @@ export default class WhatsAppMessageService {
       message.errorTitle = 'Erro interno'
     }
     await message.save()
-    await this.#questionLost(message)
   }
 }
 

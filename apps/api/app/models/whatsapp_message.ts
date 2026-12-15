@@ -13,8 +13,6 @@ export type TemplateContent = {
   params: Record<string, string>
   /** The URL button's dynamic part, when the template has one. */
   urlSuffix?: string
-  /** What the quick replies send back when tapped, in their order. */
-  payloads?: string[]
 }
 
 /**
@@ -79,6 +77,9 @@ export type MessageContent =
   TemplateContent | TextContent | CodeContent | InteractiveContent | MediaContent
 
 export const MessageKind = {
+  /** The answer to "Quero acompanhar meu pedido": the order laid out, or none found (ADR 0025). */
+  ORDER_FOLLOW: 'order_follow',
+  /** Messages of earlier versions (the "received" template), kept in the log. */
   ORDER_RECEIVED: 'order_received',
   ORDER_PREPARING: 'order_preparing',
   ORDER_READY: 'order_ready',
@@ -86,8 +87,6 @@ export const MessageKind = {
   ORDER_CANCELLED: 'order_cancelled',
   LOGIN_CODE: 'login_code',
   LOGIN_REPLY: 'login_reply',
-  /** The answer to the customer's "Sim"/"Não" on the order's notices (free text). */
-  NOTICE_ANSWER: 'notice_answer',
   /** The attendant's answers in a conversation (ADR 0030). */
   CHAT_REPLY: 'chat_reply',
   /** A person of the store answering from the panel's Conversas. */

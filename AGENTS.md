@@ -122,8 +122,8 @@ Tests need Postgres and Redis reachable with `apps/api/.env`; see README.
 12. **WhatsApp goes through the store's own number** (ADR 0025): Graph API
    calls only through `WhatsAppClient` (swapped in tests, fake in
    development), every message a `whatsapp_messages` row once per
-   `dedup_key`, then a job (the attendant's replies and the answer to a tap on
-   the notices' question are sent at once and fall back to the job: `sendNow`). Our webhook is an override per WABA: never change
+   `dedup_key`, then a job (the attendant's replies and the answer to "Quero
+   acompanhar meu pedido" are sent at once and fall back to the job: `sendNow`). Our webhook is an override per WABA: never change
    the Tech Provider app's default callback (it belongs to another product).
    New template texts are new templates (`_vN`) in `app/whatsapp/templates.ts`;
    the attendant's free replies (inside the 24-hour window) live in

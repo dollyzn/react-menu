@@ -175,21 +175,13 @@ export default class Order extends BaseModel {
   @column.dateTime({ serializeAs: null })
   declare readyNotifiedAt: DateTime | null
 
-  /** The customer asked for WhatsApp notices at checkout (ADR 0025). */
-  @column({ serializeAs: null })
-  declare whatsappOptIn: boolean
-
   /**
-   * Notices asked first: `asked` (the "received" notice asked; nothing more
-   * until "Sim"), `yes` or `no` (their answer); null: never asked, every
-   * notice goes.
+   * When the customer asked to follow it on WhatsApp ("Quero acompanhar meu
+   * pedido", ADR 0025): their message opened the 24-hour window, inside
+   * which the notices go as free text. Null: not followed, no notices.
    */
-  @column({ serializeAs: null })
-  declare whatsappNotices: 'asked' | 'yes' | 'no' | null
-
-  /** When they answered: it opens the 24-hour window (free-text notices). */
   @column.dateTime({ serializeAs: null })
-  declare whatsappAnsweredAt: DateTime | null
+  declare whatsappFollowedAt: DateTime | null
 
   @column.dateTime()
   declare completedAt: DateTime | null

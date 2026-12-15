@@ -31,10 +31,9 @@ export const whatsappSettingsValidator = vine.create(
     attendantEnabled: vine.boolean().optional(),
     attendantAi: vine.boolean().optional(),
     attendantModel: vine.string().trim().maxLength(200).nullable().optional(),
-    /** Per order notice: on or off (received, preparing, ready, completed, cancelled). */
+    /** Per order notice: on or off (preparing, ready, completed, cancelled). */
     notices: vine
       .object({
-        received: vine.boolean().optional(),
         preparing: vine.boolean().optional(),
         ready: vine.boolean().optional(),
         completed: vine.boolean().optional(),

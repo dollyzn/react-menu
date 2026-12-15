@@ -4,6 +4,7 @@ import type { ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import CancelRequestStatus from '#enums/cancel_request_status'
+import OrderChannel from '#enums/order_channel'
 import OrderStatus from '#enums/order_status'
 import PaymentStatus from '#enums/payment_status'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
@@ -67,65 +68,43 @@ export default class OrderRepository {
   }
 
   /**
-   * The WhatsApp question went (notices asked first): nothing more until
-   * "Sim". Only on an order never asked, so an answer already in stays.
+   * "Quero acompanhar meu pedido" (ADR 0025): the orders in progress of
+   * the phone it came from (any of its spellings) at the store, placed in
+   * the last day, now followed from the message's time (a newer message
+   * renews the window; an older one delivered again never shortens it).
+   * Partners' sales aren't the customer's to follow. The orders followed.
    */
+  async followInStore(storeId: string, phones: string[], at: DateTime) {
+    const orders = await Order.query()
+      .where({ storeId })
+      .whereIn('customerPhone', phones)
+      .whereIn('status', [OrderStatus.PENDING_PAYMENT, ...ACTIVE_STATUSES])
+      .whereNot('channel', OrderChannel.PARTNER)
+      .where('createdAt', '>', at.minus({ days: 1 }).toJSDate())
+      .orderBy('createdAt')
+    if (orders.length === 0) return []
+    await Order.query()
+      .whereIn(
+        'id',
+        orders.map((order) => order.id)
+      )
+      .where((query) =>
+        query.whereNull('whatsappFollowedAt').orWhere('whatsappFollowedAt', '<', at.toJSDate())
+      )
+      .update({ whatsappFollowedAt: at.toJSDate() })
+    return orders
+  }
+
   /**
-   * The customer's answer as saved now (not as an order loaded before a
-   * transaction had it): a tap while the order moves is never lost.
+   * When the order was followed, as saved now (not as an order loaded before
+   * a transaction had it): a message while the order moves is never lost.
    */
-  async noticesAnswerInStore(storeId: string, orderId: string) {
+  async followedAtInStore(storeId: string, orderId: string) {
     const row = await Order.query()
       .where({ id: orderId, storeId })
-      .select('whatsappNotices', 'whatsappAnsweredAt')
+      .select('whatsappFollowedAt')
       .first()
-    return {
-      notices: row?.whatsappNotices ?? null,
-      answeredAt: row?.whatsappAnsweredAt ?? null,
-    }
-  }
-
-  /**
-   * The question never reached the customer (refused, skipped, given up):
-   * the order goes back to not asked, so its notices go as templates like
-   * a store without the question.
-   */
-  async unaskNoticesInStore(storeId: string, orderId: string) {
-    await Order.query()
-      .where({ id: orderId, storeId, whatsappNotices: 'asked' })
-      .update({ whatsappNotices: null })
-  }
-
-  async markNoticesAskedInStore(storeId: string, orderId: string) {
-    await Order.query()
-      .where({ id: orderId, storeId })
-      .whereNull('whatsappNotices')
-      .update({ whatsappNotices: 'asked' })
-  }
-
-  /**
-   * The customer's answer to the question, on an order of theirs (one of
-   * the phone's spellings) that was asked; the last tap wins. The order, or
-   * null when none matches.
-   */
-  async answerNoticesInStore(
-    storeId: string,
-    orderId: string,
-    phones: string[],
-    answer: 'yes' | 'no',
-    at: DateTime
-  ) {
-    const changed = await Order.query()
-      .where({ id: orderId, storeId })
-      .whereIn('customerPhone', phones)
-      .whereNotNull('whatsappNotices')
-      // Meta may deliver an older tap again after a newer one: it never wins.
-      .where((query) =>
-        query.whereNull('whatsappAnsweredAt').orWhere('whatsappAnsweredAt', '<=', at.toJSDate())
-      )
-      .update({ whatsappNotices: answer, whatsappAnsweredAt: at.toJSDate() })
-    if (!(Number(Array.isArray(changed) ? changed[0] : changed) > 0)) return null
-    return await Order.query().where({ id: orderId, storeId }).first()
+    return row?.whatsappFollowedAt ?? null
   }
 
   /** The order placed with this Idempotency-Key (only its payment method), or null. */

@@ -251,7 +251,7 @@ test.group('Customer order history', (group) => {
     badToken.assertStatus(401)
 
     const menu = await client.get(`/api/v1/public/menu/${other.store.slug}`)
-    assert.deepEqual(menu.body().data.store.whatsapp, { notifications: false, login: null })
+    assert.deepEqual(menu.body().data.store.whatsapp, { login: null })
     const refused = await client
       .post(`/api/v1/public/menu/${other.store.slug}/customer-login`)
       .json({ method: 'message' })

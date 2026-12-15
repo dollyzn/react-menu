@@ -11,7 +11,7 @@ import WhatsAppAccountRepository from '#repositories/whatsapp_account_repository
 import WhatsAppAccountService from '#services/whatsapp_account_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
 import WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
-import { NOTICE_KINDS } from '#whatsapp/templates'
+import { NOTICE_KINDS } from '#whatsapp/notices'
 import {
   type ToolDefinition,
   CHANGED_SINCE,
@@ -67,23 +67,10 @@ const sameSettings = (a: Settings, b: Settings) =>
   a.attendantAi === b.attendantAi &&
   NOTICE_KINDS.every((kind) => a.notices[kind] === b.notices[kind])
 
-/**
- * The template a notice goes with: its own, or, while that one waits for
- * Meta, its approved plain `fallback` ("recebido" without the question).
- */
-function sendingTemplate(notice: {
-  template: { status: string; reason: string | null }
-  fallback: { status: string; reason: string | null } | null
-}) {
-  return notice.template.status !== 'APPROVED' && notice.fallback?.status === 'APPROVED'
-    ? notice.fallback
-    : notice.template
-}
-
 export const whatsappStatus: ToolDefinition = {
   name: 'whatsapp_status',
   description:
-    'O WhatsApp da loja: o número conectado, se há problema (token que parou de funcionar, pagamento recusado pela Meta), se os avisos de pedido, a entrada pelo WhatsApp ("Histórico pelo WhatsApp") e o atendimento automático (com ou sem IA, e quantas conversas esperam uma pessoa) estão ligados, cada aviso (recebido, em preparo, pronto, entregue, cancelado) com a análise do modelo pela Meta, quantas mensagens saíram hoje por situação e as últimas falhas.',
+    'O WhatsApp da loja: o número conectado, se há problema (token que parou de funcionar, pagamento recusado pela Meta), se os avisos de pedido, a entrada pelo WhatsApp ("Histórico pelo WhatsApp") e o atendimento automático (com ou sem IA, e quantas conversas esperam uma pessoa) estão ligados, cada aviso (em preparo, pronto, retirado, cancelado; vão em texto, de graça, só a quem pediu mandando "Quero acompanhar meu pedido" pelo botão da página do pedido), quantas mensagens saíram hoje por situação e as últimas falhas.',
   inputSchema: object({}),
   validate: (input) => noInput.validate(input),
   roles: managers,
@@ -106,17 +93,12 @@ export const whatsappStatus: ToolDefinition = {
         ai: shown.attendant.ai,
         waitingForPerson: counts.waiting,
       },
-      notices: shown.notices.map((notice) => {
-        const template = sendingTemplate(notice)
-        return {
-          kind: notice.kind,
-          label: notice.label,
-          when: notice.when,
-          enabled: notice.enabled,
-          template: template.status as WhatsAppTemplateStatus,
-          reason: template.reason,
-        }
-      }),
+      notices: shown.notices.map((notice) => ({
+        kind: notice.kind,
+        label: notice.label,
+        when: notice.when,
+        enabled: notice.enabled,
+      })),
       loginTemplate: {
         status: shown.loginTemplate.status as WhatsAppTemplateStatus,
         reason: shown.loginTemplate.reason,
@@ -169,7 +151,7 @@ function changed(current: Settings, input: UpdateInput): Settings {
 export const updateWhatsAppSettings: ToolDefinition = {
   name: 'update_whatsapp_settings',
   description:
-    'Liga ou desliga, no WhatsApp da loja: notifyOrders (todos os avisos de pedido aos clientes que pediram), customerLogin (o cliente entrar no histórico pelo WhatsApp), attendantEnabled (o atendimento automático que responde os clientes), attendantAi (a IA nesse atendimento, com o modelo do assistente da loja) e cada aviso em notices (received, preparing, ready, completed, cancelled: true liga, false desliga). Mande só o que muda. Um aviso cujo modelo a Meta ainda não aprovou só sai depois da aprovação. Pede aprovação.',
+    'Liga ou desliga, no WhatsApp da loja: notifyOrders (todos os avisos de pedido aos clientes que pediram), customerLogin (o cliente entrar no histórico pelo WhatsApp), attendantEnabled (o atendimento automático que responde os clientes), attendantAi (a IA nesse atendimento, com o modelo do assistente da loja) e cada aviso em notices (preparing, ready, completed, cancelled: true liga, false desliga). Mande só o que muda. Pede aprovação.',
   inputSchema: object({
     notifyOrders: { type: 'boolean' },
     customerLogin: { type: 'boolean' },
@@ -241,11 +223,9 @@ export const updateWhatsAppSettings: ToolDefinition = {
           before: before.notices[notice.kind],
           after: after.notices[notice.kind],
           note:
-            after.notices[notice.kind] && sendingTemplate(notice).status !== 'APPROVED'
-              ? 'O modelo ainda não foi aprovado pela Meta: o aviso só sai depois.'
-              : after.notices[notice.kind] && !after.notifyOrders
-                ? 'Os avisos de pedido estão desligados: este só sai quando forem ligados.'
-                : null,
+            after.notices[notice.kind] && !after.notifyOrders
+              ? 'Os avisos de pedido estão desligados: este só sai quando forem ligados.'
+              : null,
         })
       }
       if (rows.length === 0) throw new ToolError('Nada muda: o WhatsApp já está assim.')

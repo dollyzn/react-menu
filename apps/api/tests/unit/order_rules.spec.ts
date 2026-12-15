@@ -61,16 +61,6 @@ test.group('orderFlow', () => {
       'E_INVALID_PHONE'
     )
   })
-
-  test('WhatsApp notices only for online customers who asked, with a phone', ({ assert }) => {
-    const online = {
-      channel: OrderChannel.ONLINE,
-      paymentMethod: PaymentMethod.PIX,
-      whatsappOptIn: true,
-    }
-    assert.isTrue(orderFlow(online, kitchenAtOnce, phone).whatsappOptIn)
-    assert.isFalse(orderFlow(pos({ whatsappOptIn: true }), kitchenAtOnce, phone).whatsappOptIn)
-  })
 })
 
 test.group('order guards', () => {

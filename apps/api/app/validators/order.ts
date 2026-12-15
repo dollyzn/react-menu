@@ -55,8 +55,6 @@ const publicOrderValidator = vine.create(
     paymentMethod: vine.enum([PaymentMethod.PIX, PaymentMethod.CARD, PaymentMethod.COUNTER]),
     lines,
     notes,
-    /** "Receber avisos pelo WhatsApp" (ADR 0025); ignored where the store can't send them. */
-    whatsappOptIn: vine.boolean().optional(),
     /** A coupon (ADR 0029): refused with the reason when it doesn't apply. */
     couponCode: couponCode.clone().optional(),
   })

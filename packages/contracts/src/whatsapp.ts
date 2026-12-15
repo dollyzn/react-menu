@@ -21,7 +21,7 @@ export type WhatsAppTemplateStatus =
   | 'MISSING';
 
 /** The order notices a store can send, in the order they happen. */
-export type WhatsAppNoticeKind = 'received' | 'preparing' | 'ready' | 'completed' | 'cancelled';
+export type WhatsAppNoticeKind = 'preparing' | 'ready' | 'completed' | 'cancelled';
 
 export type WhatsAppTemplate = {
   name: string;
@@ -76,7 +76,17 @@ export type WhatsAppConnection = {
     lastError: string | null;
     /** Meta refused a message for the payment method (add one in WhatsApp Manager). */
     paymentIssue: boolean;
-    /** The order notices: whether the store sends each, its template's review and a preview. */
+    /**
+     * How the customer turns the notices on (ADR 0025): the message the
+     * tracking page's button writes, the answer (the order laid out) and
+     * the one when no order in progress came from that number.
+     */
+    follow: {
+      message: string;
+      preview: WhatsAppNotice['preview'];
+      notFound: WhatsAppNotice['preview'];
+    };
+    /** The order notices (free text): whether the store sends each, and a preview. */
     notices: WhatsAppNotice[];
     /** The template of "Receber um código" (history sign-in). */
     loginTemplate: WhatsAppTemplate;
@@ -105,17 +115,8 @@ export type WhatsAppNotice = {
   /** When it goes out. */
   when: string;
   enabled: boolean;
-  template: WhatsAppTemplate;
-  /**
-   * "Recebido" asks first: the template without the question, sent (with
-   * every notice) while `template` isn't approved. Null for the others.
-   */
-  fallback: WhatsAppTemplate | null;
-  /**
-   * The text with example values (WhatsApp's *bold*), its link button, if
-   * any, and its quick replies (the question's Sim / Não).
-   */
-  preview: { text: string; button: string | null; quickReplies?: string[] };
+  /** The text with example values (WhatsApp's *bold*) and its link button, if any. */
+  preview: { text: string; button: string | null };
 };
 
 export type WhatsAppLoginStep = {
@@ -145,7 +146,7 @@ export type WhatsAppMessageKind =
   | 'order_cancelled'
   | 'login_code'
   | 'login_reply'
-  | 'notice_answer'
+  | 'order_follow'
   | 'chat_reply'
   | 'staff_reply'
   | 'phone_reply';

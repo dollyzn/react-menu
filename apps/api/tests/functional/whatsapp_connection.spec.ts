@@ -69,11 +69,6 @@ test.group('WhatsApp connection (store page)', (group) => {
     assert.equal(verifyToken, VERIFY_TOKEN)
     // The templates go to Meta in the job, not in this request (about 5 s each).
     assert.lengthOf(graph.called('createTemplate'), 0)
-    assert.isTrue(
-      account.notices.every(
-        (notice: { template: { status: string } }) => notice.template.status === 'SUBMITTING'
-      )
-    )
     assert.equal(account.loginTemplate.status, 'SUBMITTING')
 
     // The token and PIN are encrypted at rest.
@@ -99,12 +94,12 @@ test.group('WhatsApp connection (store page)', (group) => {
     )
     assert.isTrue(created.every((template) => template.language === 'pt_BR'))
     await saved.refresh()
-    assert.equal(saved.templates[TEMPLATES.ORDER_READY].status, 'PENDING')
+    assert.equal(saved.templates[TEMPLATES.LOGIN_CODE].status, 'PENDING')
 
     meta.graph.approveAll()
     await runJob(SyncWhatsAppTemplates, { accountId: saved.id, round: 1, generation })
     await saved.refresh()
-    assert.isTrue(saved.templateApproved(TEMPLATES.ORDER_READY))
+    assert.isTrue(saved.templateApproved(TEMPLATES.LOGIN_CODE))
   })
 
   test('a WhatsApp Business app number (coexistence) is not registered again', async ({
@@ -441,13 +436,13 @@ test.group('WhatsApp connection (store page)', (group) => {
         .loginAs(manager),
       client
         .put(base)
-        .json({ notices: { completed: true } })
+        .json({ notices: { completed: false } })
         .loginAs(manager),
       client.put(base).json({ customerLogin: false }).loginAs(manager),
     ])
     for (const response of responses) response.assertStatus(200)
     await account.refresh()
-    assert.deepEqual(account.notices, { ready: false, completed: true })
+    assert.deepEqual(account.notices, { ready: false, completed: false })
     assert.isFalse(account.customerLogin)
   })
 
@@ -530,30 +525,21 @@ test.group('WhatsApp connection (store page)', (group) => {
     queue.assertPushed('SyncWhatsAppTemplates')
   })
 
-  test('a template released after the last read is submitted on the next resubscribe (whatsapp:webhook)', async ({
+  test('a template released after the last read is submitted on the next resubscribe (whatsapp:webhook); older versions are not polled', async ({
     assert,
   }) => {
     const queue = fakeQueue()
     const { store } = await setup()
-    // Read before the question template existed: every other one approved.
+    // Read by an earlier version: one of its templates still under review, ours missing.
     const account = await connectStore(store, {
       webhookSubscribedAt: DateTime.now(),
       templatesCheckedAt: DateTime.now(),
     })
-    const read = { ...account.templates }
-    delete read[TEMPLATES.ORDER_RECEIVED_ASK]
-    account.templates = read
+    account.templates = {
+      rm_pedido_pronto_v2: { id: 'tpl-old', status: 'PENDING', category: 'UTILITY', reason: null },
+    }
     await account.save()
-    meta.graph.templates = TEMPLATE_DEFINITIONS.filter(
-      (definition) => definition.name !== TEMPLATES.ORDER_RECEIVED_ASK
-    ).map((definition, index) => ({
-      id: `tpl-${index}`,
-      name: definition.name,
-      language: 'pt_BR',
-      status: 'APPROVED',
-      category: definition.category,
-      rejected_reason: 'NONE',
-    }))
+    meta.graph.templates = []
 
     const service = await app.container.make(WhatsAppAccountService)
     const resubscribed = await service.resubscribeInStore(store.id)
@@ -565,13 +551,15 @@ test.group('WhatsApp connection (store page)', (group) => {
     })
 
     const created = meta.graph.called('createTemplate')
-    assert.lengthOf(created, 1)
-    assert.equal((created[0].args[2] as { name: string }).name, TEMPLATES.ORDER_RECEIVED_ASK)
+    assert.deepEqual(
+      created.map((call) => (call.args[2] as { name: string }).name),
+      TEMPLATE_DEFINITIONS.map((definition) => definition.name)
+    )
     await account.refresh()
-    assert.equal(account.templates[TEMPLATES.ORDER_RECEIVED_ASK].status, 'PENDING')
-    assert.equal(account.templates[TEMPLATES.ORDER_READY].status, 'APPROVED')
+    assert.equal(account.templates[TEMPLATES.LOGIN_CODE].status, 'PENDING')
+    assert.notProperty(account.templates, 'rm_pedido_pronto_v2')
 
-    // Every template read: a resubscribe schedules nothing more.
+    // Ours approved: a resubscribe schedules nothing more.
     meta.graph.approveAll()
     await service.syncTemplates(account, { create: false })
     queue.clearPushedJobs()

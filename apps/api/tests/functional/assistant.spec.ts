@@ -26,7 +26,6 @@ import { emptyDatabase } from '#tests/helpers/database'
 import { connectStore } from '#tests/helpers/fake_whatsapp'
 import WhatsAppMessage from '#models/whatsapp_message'
 import WhatsAppAccount from '#models/whatsapp_account'
-import { TEMPLATES } from '#whatsapp/templates'
 import Coupon from '#models/coupon'
 import Promotion from '#models/promotion'
 
@@ -1951,7 +1950,7 @@ test.group('Store assistant', (group) => {
       kind: 'order_ready',
       dedupKey: 'order:x:ready',
       to: '5511987654321',
-      content: { type: 'template', name: TEMPLATES.ORDER_READY, params: {} },
+      content: { type: 'text', body: 'Seu pedido está pronto' },
       status: 'failed',
       errorTitle: 'Número sem WhatsApp',
     })
@@ -1961,7 +1960,7 @@ test.group('Store assistant', (group) => {
     assert.isTrue(status.notifyOrders)
     assert.deepEqual(
       status.notices.map((notice: any) => notice.kind),
-      ['received', 'preparing', 'ready', 'completed', 'cancelled']
+      ['preparing', 'ready', 'completed', 'cancelled']
     )
     assert.equal(status.today.failed, 1)
     assert.deepEqual(status.failures[0], {
@@ -1974,23 +1973,23 @@ test.group('Store assistant', (group) => {
     // Never the customer's phone.
     assert.notInclude(JSON.stringify(status), '987654321')
 
-    // "Entregue" is off by default: turned on, the card shows only what changes.
+    // "Retirado" is on by default: turned off, the card shows only what changes.
     turns.push([
-      ...say.tool('update_whatsapp_settings', { notices: { completed: true, ready: true } }),
+      ...say.tool('update_whatsapp_settings', { notices: { completed: false, ready: true } }),
     ])
-    const body = ask('Liga o aviso de entregue')
+    const body = ask('Desliga o aviso de retirado')
     const first = await chat(body)
     const preview = first.find((chunk) => chunk.type === 'data-approval')!.data
     assert.equal(preview.kind, 'whatsapp_settings')
     assert.deepEqual(
       preview.rows.map((row: any) => [row.key, row.before, row.after]),
-      [['completed', false, true]]
+      [['completed', true, false]]
     )
     await chat(answer(body.id, first, true))
     const account = await WhatsAppAccount.findByOrFail('storeId', store.id)
-    assert.isTrue(account.noticeOn('completed'))
+    assert.isFalse(account.noticeOn('completed'))
     // Only what the card changed is kept (the other notices stay at their defaults).
-    assert.deepEqual(account.notices, { completed: true })
+    assert.deepEqual(account.notices, { completed: false })
 
     // Changed in the tab after the card: nothing is saved, the model is told.
     turns.push([...say.tool('update_whatsapp_settings', { customerLogin: false })])
