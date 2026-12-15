@@ -338,6 +338,34 @@ test.group('WhatsApp order notices', (group) => {
     assert.include(sent(-1).text!.body, 'foi *cancelado*')
   })
 
+  test('an order cancelled while it waited for payment is not told "cancelado"; one message follows the latest three orders at most', async ({
+    client,
+    assert,
+  }) => {
+    fakeQueue()
+    const { store, carne, account } = await setup()
+    const { default: OrderService } = await import('#services/order_service')
+    const orders = await app.container.make(OrderService)
+    const placed = []
+    for (let i = 0; i < 4; i++)
+      placed.push(await place(client, store, [{ itemId: carne.id, quantity: 1 }]))
+    // The oldest is a Pix never paid (the tests have no gateway: set as such).
+    const [unpaid] = placed
+    await Order.query().where('id', unpaid.id).update({ status: 'pending_payment' })
+
+    await say(client, account, FOLLOW_TEXT)
+    const answers = await WhatsAppMessage.query().where('kind', 'order_follow')
+    assert.lengthOf(answers, 3)
+    await unpaid.refresh()
+    assert.isNull(unpaid.whatsappFollowedAt)
+
+    // Followed by hand, then cancelled while still unpaid: nothing goes.
+    await Order.query().where('id', unpaid.id).update({ whatsappFollowedAt: new Date() })
+    await orders.cancel(store.id, unpaid.id)
+    await sendQueued()
+    assert.lengthOf(await WhatsAppMessage.query().where('kind', MessageKind.ORDER_CANCELLED), 0)
+  })
+
   test('a message whose dispatch failed goes out on the next try; a job that gives up says so', async ({
     assert,
   }) => {

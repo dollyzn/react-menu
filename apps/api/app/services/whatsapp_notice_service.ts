@@ -91,6 +91,12 @@ export default class WhatsAppNoticeService {
     const account = await this.accounts.forStore(order.storeId)
     if (!account?.sendsNotices) return null
     if (!account.noticeOn(next.notice)) return null
+    if (
+      next.notice === 'cancelled' &&
+      (await this.orders.cancelledUnpaidInStore(order.storeId, order.id))
+    ) {
+      return null
+    }
 
     const store = await this.stores.requireById(order.storeId)
     return await this.messages.queue({

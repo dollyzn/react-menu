@@ -403,9 +403,11 @@ function ConnectedPanel({
             description={
               <>
                 Para quem toca em “Acompanhar pelo WhatsApp” na página do pedido e envia a mensagem.{" "}
-                {account.notifyOrders
-                  ? `${noticesOn} de ${account.notices.length} ligados; grátis: vão na conversa que o cliente abriu.`
-                  : "Desligados: a página do pedido não oferece o botão."}
+                {!account.notifyOrders
+                  ? "Desligados: a página do pedido não oferece o botão."
+                  : noticesOn === 0
+                    ? "Nenhum aviso ligado: a página do pedido não oferece o botão."
+                    : `${noticesOn} de ${account.notices.length} ligados; grátis: vão na conversa que o cliente abriu.`}
               </>
             }
             control={

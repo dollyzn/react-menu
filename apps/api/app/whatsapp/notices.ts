@@ -75,7 +75,6 @@ const NOT_FOLLOWING = new Set([
   'nao',
   'parar',
   'pare',
-  'para',
   'sair',
   'cancelar',
   'cancela',
@@ -131,7 +130,16 @@ export type NoticeFacts = {
   trackingUrl: string
 }
 
-const itemLines = (facts: NoticeFacts) => facts.items.map((item) => `• ${item}`).join('\n')
+/** Up to 12 lines, then "+N itens": the pickup line stays inside the card's 1024 characters. */
+const ITEM_LINES = 12
+
+const itemLines = (facts: NoticeFacts) => {
+  const shown = facts.items.length > ITEM_LINES ? facts.items.slice(0, ITEM_LINES - 1) : facts.items
+  const lines = shown.map((item) => `• ${item}`)
+  const rest = facts.items.length - shown.length
+  if (rest > 0) lines.push(`• +${rest} ${rest === 1 ? 'item' : 'itens'}`)
+  return lines.join('\n')
+}
 
 /** The answer to "Quero acompanhar meu pedido", per order found: the order, laid out. */
 export function followReply(facts: NoticeFacts): Reply {

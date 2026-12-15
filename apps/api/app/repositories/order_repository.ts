@@ -12,6 +12,7 @@ import { containing } from '#helpers/like'
 import { money } from '#helpers/money'
 import Order from '#models/order'
 import OrderItem from '#models/order_item'
+import OrderStatusHistory from '#models/order_status_history'
 import type Customer from '#models/customer'
 import { debtorOf } from '#orders/guards'
 import { ACTIVE_STATUSES } from '#orders/order_state'
@@ -49,6 +50,9 @@ function matchingSearch(search: string) {
   }
 }
 
+/** Orders one "Quero acompanhar meu pedido" follows at most (the latest). */
+const FOLLOWED_AT_ONCE = 3
+
 /**
  * Reading orders, always through the store (or the partner, or the public
  * token). Writes and their rules live in `OrderService`.
@@ -75,7 +79,8 @@ export default class OrderRepository {
    * renews the window; an older one delivered again never shortens it) and
    * sent to the WhatsApp id that wrote (older numbers' ids lack the ninth
    * digit). Partners' sales aren't the customer's to follow. The orders
-   * followed, read again after the update.
+   * followed (the latest few: a number many counter orders carry doesn't
+   * get dozens of messages), read again after the update.
    */
   async followInStore(storeId: string, phones: string[], from: { at: DateTime; waId: string }) {
     const found = await Order.query()
@@ -84,6 +89,8 @@ export default class OrderRepository {
       .whereIn('status', [OrderStatus.PENDING_PAYMENT, ...ACTIVE_STATUSES])
       .whereNot('channel', OrderChannel.PARTNER)
       .where('createdAt', '>', from.at.minus({ days: 1 }).toJSDate())
+      .orderBy('createdAt', 'desc')
+      .limit(FOLLOWED_AT_ONCE)
       .select('id')
     if (found.length === 0) return []
     const ids = found.map((order) => order.id)
@@ -107,6 +114,20 @@ export default class OrderRepository {
       .select('whatsappFollowedAt', 'whatsappWaId')
       .first()
     return { at: row?.whatsappFollowedAt ?? null, waId: row?.whatsappWaId ?? null }
+  }
+
+  /**
+   * Cancelled while it waited for payment (a Pix left unpaid, expired): it
+   * never reached the kitchen, and "cancelado" would tell the customer of an
+   * order they had given up on.
+   */
+  async cancelledUnpaidInStore(storeId: string, orderId: string) {
+    const row = await OrderStatusHistory.query()
+      .whereIn('orderId', Order.query().where({ id: orderId, storeId }).select('id'))
+      .where({ toStatus: OrderStatus.CANCELLED, fromStatus: OrderStatus.PENDING_PAYMENT })
+      .select('id')
+      .first()
+    return Boolean(row)
   }
 
   /** The order's lines, in the order they were placed. */

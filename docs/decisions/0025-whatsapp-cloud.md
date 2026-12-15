@@ -116,7 +116,7 @@ window, and every notice is free text inside it:
   when the store sends notices) opens `wa.me/<store number>` with "Quero
   acompanhar meu pedido" written. No code: the message finds the orders by
   the number it came from (its spellings, `phoneVariants`), in progress and
-  placed in the last day, all of them when several (`followInStore`). A
+  placed in the last day, the latest three when several (`followInStore`). A
   number with none is told so; the attendant doesn't answer it (while a
   person has the conversation it is kept in their inbox, unanswered by the
   bot). Saying no or asking for another change ("não", "cancelar",
@@ -134,8 +134,9 @@ window, and every notice is free text inside it:
   is told (`order.updated`) so it shows "Você vai receber os avisos".
 - **Inside the window** (the message plus 23 hours: an hour's margin for
   the send job's retries) the notices are free text (`#whatsapp/notices`;
-  "em preparo" as a link card, "pronto", "retirado", "cancelado"), laid
-  out with line breaks; they aren't templates, so they need no review and
+  "em preparo" as a link card, "pronto", "retirado", "cancelado"; never
+  "cancelado" for an order cancelled while it waited for payment, which the
+  customer gave up on), laid out with line breaks; they aren't templates, so they need no review and
   aren't charged as one. Past it nothing goes: sending "Quero acompanhar"
   again opens it again. Orders the attendant places (ADR 0030) are
   followed at once: the customer is already writing to the store.

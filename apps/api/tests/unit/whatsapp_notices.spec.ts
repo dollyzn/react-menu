@@ -36,6 +36,10 @@ test.group('WhatsApp order notices (followed by the customer)', () => {
     ]) {
       assert.isTrue(isFollowRequest(yes), yes)
     }
+    // "para" is also "for": not a refusal.
+    for (const yes of ['quero acompanhar meu pedido para retirar']) {
+      assert.isTrue(isFollowRequest(yes), yes)
+    }
     for (const no of [
       null,
       '',
@@ -70,6 +74,12 @@ test.group('WhatsApp order notices (followed by the customer)', () => {
       'Assim que o pagamento for aprovado'
     )
     assert.include(body(noOrderReply('JJ Pastéis')), 'Não encontrei nenhum pedido em andamento')
+    // A long order: 11 lines and the rest counted, the pickup line kept.
+    const many = Array.from({ length: 30 }, (_, i) => `1x Pastel de Carne Especial nº ${i + 1}`)
+    const long = body(followReply({ ...facts, items: many }))
+    assert.include(long, '• 1x Pastel de Carne Especial nº 11\n• +19 itens')
+    assert.notInclude(long, 'nº 12')
+    assert.include(long, 'Retirada no balcão')
 
     const preparing = noticeReply('preparing', facts) as unknown as {
       interactive: { type: string; action: { parameters: { url: string } } }

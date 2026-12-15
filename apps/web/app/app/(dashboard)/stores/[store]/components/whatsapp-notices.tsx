@@ -140,7 +140,7 @@ export function NoticeList({
     <ol className="divide-y rounded-xl border">
       <MessageRow
         marker={<MessageCircleReply className="size-3.5" />}
-        active={!disabled}
+        active={!disabled && notices.some((notice) => notice.enabled)}
         label="O cliente pede para acompanhar"
         when={`Na página do pedido, "Acompanhar pelo WhatsApp" abre a conversa com "${follow.message}". A resposta mostra o pedido; o pedido é achado pelo número de quem escreveu.`}
         template={null}
