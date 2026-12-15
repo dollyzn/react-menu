@@ -179,6 +179,18 @@ export default class Order extends BaseModel {
   @column({ serializeAs: null })
   declare whatsappOptIn: boolean
 
+  /**
+   * Notices asked first: `asked` (the "received" notice asked; nothing more
+   * until "Sim"), `yes` or `no` (their answer); null: never asked, every
+   * notice goes.
+   */
+  @column({ serializeAs: null })
+  declare whatsappNotices: 'asked' | 'yes' | 'no' | null
+
+  /** When they answered: it opens the 24-hour window (free-text notices). */
+  @column.dateTime({ serializeAs: null })
+  declare whatsappAnsweredAt: DateTime | null
+
   @column.dateTime()
   declare completedAt: DateTime | null
 

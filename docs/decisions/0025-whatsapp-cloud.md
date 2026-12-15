@@ -111,3 +111,30 @@ the cost per message matters little; who pays it does.
 - Meta changes these APIs often: the Graph version is `WHATSAPP_GRAPH_VERSION`.
 - Tests: `apps/api/tests/functional/whatsapp_*.spec.ts`,
   `customer_history.spec.ts`, `apps/web/e2e/order-history.spec.ts`.
+
+## Addendum (2026-12): notices asked first
+
+- **"Recebido" asks** (`rm_pedido_recebido_pergunta_v1`): the order as
+  before, ending "Quer receber os avisos do andamento por aqui?", with two
+  quick replies, "Sim, quero" and "Não, obrigado", whose payloads are
+  `notices:yes|no:<order id>`. The order is marked `whatsapp_notices =
+  'asked'`; until "Sim" nothing more goes, "cancelado" included. A store
+  pays for "recebido" only, not for the notices nobody wanted.
+- **The tap** reaches our webhook as a `button` message. It is handled
+  before the login code and the attendant (`WhatsAppNoticeService.answer`):
+  only a tap from the order's phone counts (its spellings, `phoneVariants`),
+  the last one wins (`yes`/`no` with `whatsapp_answered_at`). The answer
+  goes at once, inside the window the tap opened: "Sim" tells the order
+  again, laid out (items one per line, total, pickup time); "Não" leaves
+  the tracking link. After "Sim", the notice of where the order is now goes
+  too (it may have moved meanwhile).
+- **Inside the window** (the tap plus 24 hours, less 15 minutes) the next
+  notices are free text (`#whatsapp/notice_texts`; "em preparo" as a link
+  card), laid out with line breaks and charged nothing; outside it they are
+  the templates, as before.
+- **Until Meta approves the question**, a store sends the plain "recebido"
+  (`rm_pedido_recebido_v2`) and every notice, as before: the order isn't
+  asked (`whatsapp_notices` null). The panel shows both reviews.
+- Not done: a Meta catalog or Flows to pick items in WhatsApp. The menu's
+  link with its preview does the job without a second catalog to keep in
+  sync.

@@ -13,6 +13,8 @@ export type TemplateContent = {
   params: Record<string, string>
   /** The URL button's dynamic part, when the template has one. */
   urlSuffix?: string
+  /** What the quick replies send back when tapped, in their order. */
+  payloads?: string[]
 }
 
 /**
@@ -84,6 +86,8 @@ export const MessageKind = {
   ORDER_CANCELLED: 'order_cancelled',
   LOGIN_CODE: 'login_code',
   LOGIN_REPLY: 'login_reply',
+  /** The answer to the customer's "Sim"/"Não" on the order's notices (free text). */
+  NOTICE_ANSWER: 'notice_answer',
   /** The attendant's answers in a conversation (ADR 0030). */
   CHAT_REPLY: 'chat_reply',
   /** A person of the store answering from the panel's Conversas. */

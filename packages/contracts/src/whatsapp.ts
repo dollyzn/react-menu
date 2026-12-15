@@ -106,8 +106,16 @@ export type WhatsAppNotice = {
   when: string;
   enabled: boolean;
   template: WhatsAppTemplate;
-  /** The text with example values (WhatsApp's *bold*), and its link button, if any. */
-  preview: { text: string; button: string | null };
+  /**
+   * "Recebido" asks first: the template without the question, sent (with
+   * every notice) while `template` isn't approved. Null for the others.
+   */
+  fallback: WhatsAppTemplate | null;
+  /**
+   * The text with example values (WhatsApp's *bold*), its link button, if
+   * any, and its quick replies (the question's Sim / Não).
+   */
+  preview: { text: string; button: string | null; quickReplies?: string[] };
 };
 
 export type WhatsAppLoginStep = {
@@ -137,6 +145,7 @@ export type WhatsAppMessageKind =
   | 'order_cancelled'
   | 'login_code'
   | 'login_reply'
+  | 'notice_answer'
   | 'chat_reply'
   | 'staff_reply'
   | 'phone_reply';

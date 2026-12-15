@@ -66,6 +66,38 @@ export default class OrderRepository {
     return order
   }
 
+  /**
+   * The WhatsApp question went (notices asked first): nothing more until
+   * "Sim". Only on an order never asked, so an answer already in stays.
+   */
+  async markNoticesAskedInStore(storeId: string, orderId: string) {
+    await Order.query()
+      .where({ id: orderId, storeId })
+      .whereNull('whatsappNotices')
+      .update({ whatsappNotices: 'asked' })
+  }
+
+  /**
+   * The customer's answer to the question, on an order of theirs (one of
+   * the phone's spellings) that was asked; the last tap wins. The order, or
+   * null when none matches.
+   */
+  async answerNoticesInStore(
+    storeId: string,
+    orderId: string,
+    phones: string[],
+    answer: 'yes' | 'no',
+    at: DateTime
+  ) {
+    const changed = await Order.query()
+      .where({ id: orderId, storeId })
+      .whereIn('customerPhone', phones)
+      .whereNotNull('whatsappNotices')
+      .update({ whatsappNotices: answer, whatsappAnsweredAt: at.toJSDate() })
+    if (!(Number(Array.isArray(changed) ? changed[0] : changed) > 0)) return null
+    return await Order.query().where({ id: orderId, storeId }).first()
+  }
+
   /** The order placed with this Idempotency-Key (only its payment method), or null. */
   async placedByKeyInStore(storeId: string, idempotencyKey: string) {
     const order = await Order.query()

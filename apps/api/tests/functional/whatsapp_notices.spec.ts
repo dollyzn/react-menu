@@ -1,4 +1,5 @@
 import { test } from '@japa/runner'
+import { DateTime } from 'luxon'
 import { NO_ANSWER } from '#whatsapp/errors'
 import app from '@adonisjs/core/services/app'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
@@ -25,9 +26,25 @@ test.group('WhatsApp order notices', (group) => {
   group.each.setup(() => emptyDatabase)
   const meta = useFakeGraph(group)
 
-  async function setup() {
+  /**
+   * A connected store. Without `ask`, its question template is still under
+   * review: "recebido" goes without it and every notice goes (as before).
+   */
+  async function setup({ ask = false } = {}) {
     const { store, carne, coca } = await createMenuStore()
     const account = await connectStore(store)
+    if (!ask) {
+      account.templates = {
+        ...account.templates,
+        [TEMPLATES.ORDER_RECEIVED_ASK]: {
+          id: null,
+          status: 'PENDING',
+          category: null,
+          reason: null,
+        },
+      }
+      await account.save()
+    }
     const cook = await createStaff()
     await linkUser(store, cook, StoreRole.KITCHEN)
     const cashier = await createStaff()
@@ -40,7 +57,7 @@ test.group('WhatsApp order notices', (group) => {
     for (const message of queued) await runJob(SendWhatsAppMessage, { messageId: message.id })
   }
 
-  test('every step of the order, once each: the order on "recebido", the link on "em preparo", "pronto" without one', async ({
+  test('without the question approved, every step of the order, once each: the order on "recebido", the link on "em preparo", "pronto" without one', async ({
     client,
     assert,
   }) => {
@@ -341,6 +358,171 @@ test.group('WhatsApp order notices', (group) => {
     assert.equal(queued.status, 'delivered')
     await account.refresh()
     assert.isNull(account.paymentIssueAt)
+  })
+
+  test('asked first: "recebido" asks, only "Sim" turns the rest on, as free text while the window is open', async ({
+    client,
+    assert,
+  }) => {
+    fakeQueue()
+    const { store, carne, coca, cook, account } = await setup({ ask: true })
+    const place = async (phone = customer.phone) => {
+      const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+        customer: { ...customer, phone },
+        paymentMethod: 'counter',
+        lines: [
+          { itemId: carne.id, quantity: 2 },
+          { itemId: coca.id, quantity: 1 },
+        ],
+        whatsappOptIn: true,
+      })
+      placed.assertStatus(200)
+      return await Order.findByOrFail('publicToken', placed.body().data.publicToken)
+    }
+    const order = await place()
+
+    // The question, with its quick replies' payloads.
+    await sendQueued()
+    assert.lengthOf(meta.graph.sent, 1)
+    const question = meta.graph.sent[0].body.template as {
+      name: string
+      components: { type: string; sub_type?: string; index?: string; parameters: unknown[] }[]
+    }
+    assert.equal(question.name, TEMPLATES.ORDER_RECEIVED_ASK)
+    assert.deepEqual(
+      question.components.filter((component) => component.sub_type === 'quick_reply'),
+      [
+        {
+          type: 'button',
+          sub_type: 'quick_reply',
+          index: '0',
+          parameters: [{ type: 'payload', payload: `notices:yes:${order.id}` }],
+        },
+        {
+          type: 'button',
+          sub_type: 'quick_reply',
+          index: '1',
+          parameters: [{ type: 'payload', payload: `notices:no:${order.id}` }],
+        },
+      ] as never
+    )
+    await order.refresh()
+    assert.equal(order.whatsappNotices, 'asked')
+
+    // No answer yet: the kitchen starts it and nothing goes.
+    const line = await OrderItem.query()
+      .where({ orderId: order.id, itemId: carne.id })
+      .firstOrFail()
+    const prepare = () =>
+      client
+        .post(`/api/v1/stores/${store.id}/kitchen/prepare`)
+        .json({ units: [{ lineId: line.id, quantity: 1 }] })
+        .loginAs(cook)
+    const started = await prepare()
+    started.assertStatus(200)
+    await sendQueued()
+    assert.lengthOf(meta.graph.sent, 1)
+
+    // A tap on the question, through the webhook.
+    let wamid = 0
+    const tap = async (payload: string, from = '5511987654321') => {
+      const { payload: body, signature } = webhookBody(account.phoneNumberId, {
+        contacts: [{ wa_id: from, profile: { name: 'Ana' } }],
+        messages: [
+          {
+            from,
+            id: `wamid.TAP${++wamid}`,
+            timestamp: String(Math.floor(Date.now() / 1000)),
+            type: 'button',
+            button: { text: 'Sim, quero', payload },
+          },
+        ],
+      })
+      const response = await client
+        .post('/api/v1/webhooks/whatsapp')
+        .header('x-hub-signature-256', signature)
+        .json(body)
+      response.assertStatus(200)
+    }
+
+    // Someone else's phone can't answer for the order.
+    await tap(`notices:yes:${order.id}`, '5511900001111')
+    await order.refresh()
+    assert.equal(order.whatsappNotices, 'asked')
+    assert.lengthOf(meta.graph.sent, 1)
+
+    // "Sim": the answer at once (the order laid out), then where it is now, as free text.
+    await tap(`notices:yes:${order.id}`)
+    await order.refresh()
+    assert.equal(order.whatsappNotices, 'yes')
+    assert.isNotNull(order.whatsappAnsweredAt)
+    assert.lengthOf(meta.graph.sent, 2)
+    const answer = meta.graph.sent[1].body as { type: string; text: { body: string } }
+    assert.equal(answer.type, 'text')
+    assert.include(answer.text.body, '• 2x Pastel de Carne\n• 1x Coca-Cola')
+    await sendQueued()
+    assert.lengthOf(meta.graph.sent, 3)
+    const preparing = meta.graph.sent[2].body as {
+      type: string
+      interactive: { type: string; body: { text: string }; action: { parameters: { url: string } } }
+    }
+    assert.equal(preparing.type, 'interactive')
+    assert.equal(preparing.interactive.type, 'cta_url')
+    assert.include(preparing.interactive.body.text, 'Já estamos preparando')
+    assert.include(preparing.interactive.action.parameters.url, `/pedido/${order.publicToken}`)
+
+    // The same tap delivered again sends nothing twice.
+    const { payload: again, signature } = webhookBody(account.phoneNumberId, {
+      messages: [
+        {
+          from: '5511987654321',
+          id: `wamid.TAP${wamid}`,
+          timestamp: String(Math.floor(Date.now() / 1000)),
+          type: 'button',
+          button: { text: 'Sim, quero', payload: `notices:yes:${order.id}` },
+        },
+      ],
+    })
+    await client
+      .post('/api/v1/webhooks/whatsapp')
+      .header('x-hub-signature-256', signature)
+      .json(again)
+    await sendQueued()
+    assert.lengthOf(meta.graph.sent, 3)
+
+    // Past the window, the next notice is its template again.
+    await Order.query()
+      .where('id', order.id)
+      .update({ whatsappAnsweredAt: DateTime.now().minus({ hours: 25 }).toJSDate() })
+    const done = await prepare()
+    done.assertStatus(200)
+    await sendQueued()
+    assert.lengthOf(meta.graph.sent, 4)
+    assert.equal((meta.graph.sent[3].body.template as { name: string }).name, TEMPLATES.ORDER_READY)
+
+    // "Não" on another order: a link to follow it, and nothing more.
+    const other = await place('(11) 91234-5678')
+    await sendQueued()
+    const before = meta.graph.sent.length
+    await tap(`notices:no:${other.id}`, '5511912345678')
+    await other.refresh()
+    assert.equal(other.whatsappNotices, 'no')
+    assert.lengthOf(meta.graph.sent, before + 1)
+    const declined = meta.graph.sent[before].body as { interactive: { body: { text: string } } }
+    assert.include(declined.interactive.body.text, 'Não vou mandar outros avisos')
+    const otherLine = await OrderItem.query()
+      .where({ orderId: other.id, itemId: carne.id })
+      .firstOrFail()
+    const otherStarted = await client
+      .post(`/api/v1/stores/${store.id}/kitchen/prepare`)
+      .json({ units: [{ lineId: otherLine.id, quantity: 1 }] })
+      .loginAs(cook)
+    otherStarted.assertStatus(200)
+    await sendQueued()
+    assert.lengthOf(meta.graph.sent, before + 1)
+
+    // The taps never reached the attendant (no conversation was opened).
+    assert.lengthOf(await WhatsAppMessage.query().whereNotNull('conversationId'), 0)
   })
 })
 

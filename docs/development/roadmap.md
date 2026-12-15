@@ -21,21 +21,6 @@ picked from Product below, one PR at a time.
 
 - **Reviews**: the 5-star rating on the menu and store page is an
   intentional placeholder for a future review system (not backed by data).
-- **WhatsApp order notices, asked first (ADR 0025)**: instead of sending
-  every notice the customer ticked at checkout, send one template when the
-  order arrives ("Recebemos seu pedido… Quer acompanhar o andamento por
-  aqui?") with quick-reply buttons (Sim / Não). Only a "Sim" turns the
-  other notices on for that order; their reply also opens the 24-hour
-  service window, inside which the later notices cost nothing (free-form
-  messages, or utility templates sent while the window is open). Saves
-  the stores the utility templates nobody wanted. Inside the window the
-  notices can be free-form text instead of templates, so they can be laid
-  out properly (the items one per line, the total, the pickup time), which
-  a template variable can't (it never holds line breaks); outside it they
-  fall back to the templates. A Meta catalog or Flows
-  for picking items is not planned: the menu link with its preview does
-  the job without a second catalog to keep in sync.
-
 ## Technical
 
 - **Enforce the Content-Security-Policy.** The web sends it as

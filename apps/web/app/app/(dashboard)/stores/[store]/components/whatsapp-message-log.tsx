@@ -22,6 +22,7 @@ export const KIND: Record<WhatsAppMessageLog["kind"], string> = {
   order_cancelled: "Cancelado",
   login_code: "Código de acesso",
   login_reply: "Confirmação de acesso",
+  notice_answer: "Resposta sobre os avisos",
   chat_reply: "Resposta do atendimento",
   staff_reply: "Resposta da equipe",
   phone_reply: "Enviada pelo celular",

@@ -43,7 +43,10 @@ export function publicFeatures(account: Account | null) {
     notifications:
       account.notifyOrders &&
       NOTICES.some(
-        (notice) => account.noticeOn(notice.kind) && account.templateApproved(notice.name)
+        (notice) =>
+          account.noticeOn(notice.kind) &&
+          (account.templateApproved(notice.name) ||
+            Boolean(notice.fallback && account.templateApproved(notice.fallback.name)))
       ),
     login: account.customerLogin
       ? { message: true, code: account.templateApproved(TEMPLATES.LOGIN_CODE) }
@@ -114,7 +117,14 @@ export function presentConnection(
             when: notice.when,
             enabled: account.noticeOn(notice.kind),
             template: templateState(account, notice.name, notice.label),
-            preview: { text: previewOf(notice), button: notice.button?.text ?? null },
+            fallback: notice.fallback
+              ? templateState(account, notice.fallback.name, `${notice.label} (sem pergunta)`)
+              : null,
+            preview: {
+              text: previewOf(notice),
+              button: notice.button?.text ?? null,
+              quickReplies: notice.quickReplies ? [...notice.quickReplies] : [],
+            },
           })),
           loginTemplate: templateState(account, TEMPLATES.LOGIN_CODE, 'Código de acesso'),
           // The two ways of the history sign-in, as the customer reads them.

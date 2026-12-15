@@ -14,7 +14,7 @@ import type OrderCancelRequest from '#models/order_cancel_request'
 import type User from '#models/user'
 import NotificationService from '#services/notification_service'
 import PushService from '#services/push_service'
-import WhatsAppMessageService from '#services/whatsapp_message_service'
+import WhatsAppNoticeService from '#services/whatsapp_notice_service'
 
 /**
  * What follows an order change once it is committed (rule 4 in AGENTS.md):
@@ -27,7 +27,7 @@ export default class OrderEventsService {
   constructor(
     private notifications: NotificationService,
     private push: PushService,
-    private whatsapp: WhatsAppMessageService
+    private whatsapp: WhatsAppNoticeService
   ) {}
 
   /** After commit: realtime hints for staff and the customer, and staff notifications. */

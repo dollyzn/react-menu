@@ -9,9 +9,17 @@
  * about the order (anything promotional gets recategorized as marketing,
  * which costs more). Replies to a Cloud API number reach nobody unless the
  * store also uses the WhatsApp Business app, so no "é só responder".
+ *
+ * Notices asked first: "received" ends with "Quer receber os avisos por
+ * aqui?" and two quick replies; only "Sim" turns the others on, and their
+ * tap opens the 24-hour window, inside which the next notices go as free
+ * text (`#whatsapp/notice_texts`, free and laid out with line breaks).
  */
 
 export const TEMPLATES = {
+  /** "Recebido" that asks whether to send the others (quick replies Sim / Não). */
+  ORDER_RECEIVED_ASK: 'rm_pedido_recebido_pergunta_v1',
+  /** The plain "recebido": while the store's question template isn't approved. */
   ORDER_RECEIVED: 'rm_pedido_recebido_v2',
   ORDER_PREPARING: 'rm_pedido_preparo_v1',
   ORDER_READY: 'rm_pedido_pronto_v2',
@@ -44,6 +52,9 @@ const EXAMPLE: Record<string, string> = {
 /** A link button to the order's tracking page (`/pedido/<token>`). */
 type Button = { text: string }
 
+/** The question's quick replies, in this order: "Sim" first (its payload says which). */
+export const NOTICE_ANSWERS = ['Sim, quero', 'Não, obrigado'] as const
+
 export type NoticeDefinition = {
   kind: NoticeKind
   name: TemplateName
@@ -55,14 +66,18 @@ export type NoticeDefinition = {
   defaultOn: boolean
   body: string
   button: Button | null
+  /** Quick replies (the question: `NOTICE_ANSWERS`). */
+  quickReplies?: readonly string[]
+  /** Sent instead while `name` isn't approved in the store's WABA (and then every notice goes). */
+  fallback?: { name: TemplateName; body: string }
 }
 
 export const NOTICES: NoticeDefinition[] = [
   {
     kind: 'received',
-    name: TEMPLATES.ORDER_RECEIVED,
+    name: TEMPLATES.ORDER_RECEIVED_ASK,
     label: 'Pedido recebido',
-    when: 'Quando o pedido entra na fila: pago online ou para pagar na retirada.',
+    when: 'Quando o pedido entra na fila: pago online ou para pagar na retirada. Pergunta se o cliente quer os outros avisos: só quem responde "Sim" recebe, e de graça por 24 horas.',
     defaultOn: true,
     body: [
       'Olá, {{cliente}}! 😃 *Recebemos o seu pedido nº {{numero}}* na {{loja}}.',
@@ -72,9 +87,23 @@ export const NOTICES: NoticeDefinition[] = [
       '💰 *Total: {{total}}*',
       '',
       '🛍️ Retirada no balcão: {{previsao}}.',
-      'Vou te avisando por aqui sobre o andamento. 😉',
+      'Quer receber os avisos do andamento por aqui?',
     ].join('\n'),
     button: null,
+    quickReplies: NOTICE_ANSWERS,
+    fallback: {
+      name: TEMPLATES.ORDER_RECEIVED,
+      body: [
+        'Olá, {{cliente}}! 😃 *Recebemos o seu pedido nº {{numero}}* na {{loja}}.',
+        '',
+        '🧾 *Itens:* {{itens}}',
+        '💳 {{pagamento}}',
+        '💰 *Total: {{total}}*',
+        '',
+        '🛍️ Retirada no balcão: {{previsao}}.',
+        'Vou te avisando por aqui sobre o andamento. 😉',
+      ].join('\n'),
+    },
   },
   {
     kind: 'preparing',
@@ -162,8 +191,10 @@ export function bodyParams(body: string) {
   return [...new Set([...body.matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1]))]
 }
 
-/** A utility template with named parameters and, maybe, a link to the order. */
-function noticeTemplate(notice: NoticeDefinition) {
+/** A utility template with named parameters and, maybe, a link to the order or quick replies. */
+function noticeTemplate(
+  notice: Pick<NoticeDefinition, 'name' | 'body' | 'button' | 'quickReplies'>
+) {
   return (frontendUrl: string) => ({
     name: notice.name,
     language: TEMPLATE_LANGUAGE,
@@ -195,17 +226,37 @@ function noticeTemplate(notice: NoticeDefinition) {
             },
           ]
         : []),
+      ...(notice.quickReplies
+        ? [
+            {
+              type: 'BUTTONS',
+              buttons: notice.quickReplies.map((text) => ({ type: 'QUICK_REPLY', text })),
+            },
+          ]
+        : []),
     ],
   })
 }
 
 export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
-  ...NOTICES.map((notice) => ({
-    name: notice.name,
-    category: 'UTILITY' as const,
-    label: notice.label,
-    create: noticeTemplate(notice),
-  })),
+  ...NOTICES.flatMap((notice) => [
+    {
+      name: notice.name,
+      category: 'UTILITY' as const,
+      label: notice.label,
+      create: noticeTemplate(notice),
+    },
+    ...(notice.fallback
+      ? [
+          {
+            name: notice.fallback.name,
+            category: 'UTILITY' as const,
+            label: `${notice.label} (sem pergunta)`,
+            create: noticeTemplate({ ...notice.fallback, button: null }),
+          },
+        ]
+      : []),
+  ]),
   {
     name: TEMPLATES.LOGIN_CODE,
     category: 'AUTHENTICATION',
@@ -249,8 +300,15 @@ export function templateText(value: string, max = 60) {
   return cut || '-'
 }
 
-/** `components` of a send: named body parameters and the URL button's suffix. */
-export function templateComponents(params: Record<string, string>, urlSuffix?: string) {
+/**
+ * `components` of a send: named body parameters, the URL button's suffix
+ * and the quick replies' payloads (what their taps send back, in order).
+ */
+export function templateComponents(
+  params: Record<string, string>,
+  urlSuffix?: string,
+  payloads?: string[]
+) {
   const components: Record<string, unknown>[] = []
   const entries = Object.entries(params)
   if (entries.length > 0) {
@@ -267,6 +325,14 @@ export function templateComponents(params: Record<string, string>, urlSuffix?: s
       parameters: [{ type: 'text', text: urlSuffix }],
     })
   }
+  payloads?.forEach((payload, index) => {
+    components.push({
+      type: 'button',
+      sub_type: 'quick_reply',
+      index: String(index),
+      parameters: [{ type: 'payload', payload }],
+    })
+  })
   return components
 }
 

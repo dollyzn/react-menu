@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, Copy, ExternalLink, KeyRound, MessageCircleReply } from "lucide-react";
+import { ChevronDown, Copy, ExternalLink, KeyRound, MessageCircleReply, Reply } from "lucide-react";
 import type { WhatsAppLoginStep, WhatsAppNotice, WhatsAppTemplate } from "@react-menu/contracts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Switch } from "@/components/ui/switch";
@@ -43,6 +43,19 @@ function MessagePreview({ preview }: { preview: WhatsAppNotice["preview"] }) {
           </p>
         )}
       </div>
+      {/* Quick replies: WhatsApp draws each as its own button under the bubble. */}
+      {preview.quickReplies && preview.quickReplies.length > 0 && (
+        <div className="mt-1 flex max-w-sm gap-1">
+          {preview.quickReplies.map((reply) => (
+            <p
+              key={reply}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-white py-2 text-sm font-medium text-[#008069] shadow-xs dark:bg-[#202c33] dark:text-[#00a884]"
+            >
+              <Reply className="size-4" /> {reply}
+            </p>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -63,6 +76,7 @@ function MessageRow({
   when,
   template,
   badge,
+  note,
   preview,
   control,
 }: {
@@ -72,6 +86,8 @@ function MessageRow({
   when: string;
   template: WhatsAppTemplate | null;
   badge?: React.ReactNode;
+  /** A line under "when" (the question's fallback). */
+  note?: React.ReactNode;
   preview: WhatsAppNotice["preview"];
   control?: React.ReactNode;
 }) {
@@ -95,6 +111,7 @@ function MessageRow({
               {label} {template ? <TemplateStatus template={template} /> : badge}
             </p>
             <p className="text-xs text-muted-foreground">{when}</p>
+            {note}
             {template?.reason && <p className="text-xs text-destructive">{template.reason}</p>}
             {template?.category === "MARKETING" && (
               <p className="text-xs text-warning">A Meta classificou como marketing (custa mais).</p>
@@ -114,6 +131,20 @@ function MessageRow({
         </CollapsibleContent>
       </Collapsible>
     </li>
+  );
+}
+
+/**
+ * While the question isn't approved, "recebido" goes without it (and every
+ * notice with it, as before): said under the row, with that template's review.
+ */
+function FallbackNote({ notice }: { notice: WhatsAppNotice }) {
+  if (!notice.fallback || notice.template.status === "APPROVED") return null;
+  return (
+    <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+      Até a Meta aprovar a pergunta, vai o aviso sem ela e todos os outros:{" "}
+      <TemplateStatus template={notice.fallback} />
+    </p>
   );
 }
 
@@ -140,6 +171,7 @@ export function NoticeList({
           label={notice.label}
           when={notice.when}
           template={notice.template}
+          note={<FallbackNote notice={notice} />}
           preview={notice.preview}
           control={
             <Switch
