@@ -11,6 +11,7 @@ import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { containing } from '#helpers/like'
 import { money } from '#helpers/money'
 import Order from '#models/order'
+import OrderItem from '#models/order_item'
 import type Customer from '#models/customer'
 import { debtorOf } from '#orders/guards'
 import { ACTIVE_STATUSES } from '#orders/order_state'
@@ -71,40 +72,48 @@ export default class OrderRepository {
    * "Quero acompanhar meu pedido" (ADR 0025): the orders in progress of
    * the phone it came from (any of its spellings) at the store, placed in
    * the last day, now followed from the message's time (a newer message
-   * renews the window; an older one delivered again never shortens it).
-   * Partners' sales aren't the customer's to follow. The orders followed.
+   * renews the window; an older one delivered again never shortens it) and
+   * sent to the WhatsApp id that wrote (older numbers' ids lack the ninth
+   * digit). Partners' sales aren't the customer's to follow. The orders
+   * followed, read again after the update.
    */
-  async followInStore(storeId: string, phones: string[], at: DateTime) {
-    const orders = await Order.query()
+  async followInStore(storeId: string, phones: string[], from: { at: DateTime; waId: string }) {
+    const found = await Order.query()
       .where({ storeId })
       .whereIn('customerPhone', phones)
       .whereIn('status', [OrderStatus.PENDING_PAYMENT, ...ACTIVE_STATUSES])
       .whereNot('channel', OrderChannel.PARTNER)
-      .where('createdAt', '>', at.minus({ days: 1 }).toJSDate())
-      .orderBy('createdAt')
-    if (orders.length === 0) return []
+      .where('createdAt', '>', from.at.minus({ days: 1 }).toJSDate())
+      .select('id')
+    if (found.length === 0) return []
+    const ids = found.map((order) => order.id)
     await Order.query()
-      .whereIn(
-        'id',
-        orders.map((order) => order.id)
-      )
+      .whereIn('id', ids)
       .where((query) =>
-        query.whereNull('whatsappFollowedAt').orWhere('whatsappFollowedAt', '<', at.toJSDate())
+        query.whereNull('whatsappFollowedAt').orWhere('whatsappFollowedAt', '<', from.at.toJSDate())
       )
-      .update({ whatsappFollowedAt: at.toJSDate() })
-    return orders
+      .update({ whatsappFollowedAt: from.at.toJSDate(), whatsappWaId: from.waId })
+    return await Order.query().where({ storeId }).whereIn('id', ids).orderBy('createdAt')
   }
 
   /**
-   * When the order was followed, as saved now (not as an order loaded before
-   * a transaction had it): a message while the order moves is never lost.
+   * Whether and where the order is followed, as saved now (not as an order
+   * loaded before a transaction had it): a message while the order moves is
+   * never lost.
    */
-  async followedAtInStore(storeId: string, orderId: string) {
+  async followOfInStore(storeId: string, orderId: string) {
     const row = await Order.query()
       .where({ id: orderId, storeId })
-      .select('whatsappFollowedAt')
+      .select('whatsappFollowedAt', 'whatsappWaId')
       .first()
-    return row?.whatsappFollowedAt ?? null
+    return { at: row?.whatsappFollowedAt ?? null, waId: row?.whatsappWaId ?? null }
+  }
+
+  /** The order's lines, in the order they were placed. */
+  async linesInStore(storeId: string, orderId: string) {
+    return await OrderItem.query()
+      .whereIn('orderId', Order.query().where({ id: orderId, storeId }).select('id'))
+      .orderBy('id')
   }
 
   /** The order placed with this Idempotency-Key (only its payment method), or null. */

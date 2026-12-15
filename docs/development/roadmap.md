@@ -23,6 +23,10 @@ picked from Product below, one PR at a time.
   intentional placeholder for a future review system (not backed by data).
 ## Technical
 
+- **Drop `orders.whatsapp_opt_in`.** No longer read or written since the
+  customer asks for the notices on WhatsApp (#174, ADR 0025 addendum); kept
+  one release so an API still on the previous code keeps placing orders
+  during the deploy. Drop it in a migration of the next release.
 - **Enforce the Content-Security-Policy.** The web sends it as
   `Content-Security-Policy-Report-Only` (`apps/web/lib/csp.ts`, nonce from
   `proxy.ts`); `/csp-report` logs each report and, since 2026-11-28, puts it

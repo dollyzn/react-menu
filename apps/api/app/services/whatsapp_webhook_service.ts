@@ -95,8 +95,12 @@ export default class WhatsAppWebhookService {
             // A history sign-in code is answered by the sign-in alone.
             const login = text && (await this.login.receiveMessage(account, message.from, text))
             if (login) return
-            // "Quero acompanhar meu pedido": the order notices, not the attendant.
-            if (await this.notices.follow(account, message)) return
+            // "Quero acompanhar meu pedido": the order notices answer it, not the
+            // attendant; a person talking to the customer still sees it.
+            if (await this.notices.follow(account, message)) {
+              await this.attendant.receiveAnswered(account, message, name)
+              return
+            }
             await this.attendant.receive(account, message, name)
           })
           // What the store wrote on its phone before this message reached us.

@@ -183,6 +183,13 @@ export default class Order extends BaseModel {
   @column.dateTime({ serializeAs: null })
   declare whatsappFollowedAt: DateTime | null
 
+  /**
+   * The WhatsApp id that asked for the notices, where they go (an older
+   * number's id lacks the ninth digit the order's phone has).
+   */
+  @column({ serializeAs: null })
+  declare whatsappWaId: string | null
+
   @column.dateTime()
   declare completedAt: DateTime | null
 

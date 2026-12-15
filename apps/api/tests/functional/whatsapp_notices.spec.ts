@@ -9,6 +9,8 @@ import StoreRole from '#enums/store_role'
 import SendWhatsAppMessage from '#jobs/send_whatsapp_message'
 import Order from '#models/order'
 import OrderItem from '#models/order_item'
+import WhatsAppConversation from '#models/whatsapp_conversation'
+import WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
 import WhatsAppMessage, { MessageKind, MessageStatus } from '#models/whatsapp_message'
 import WhatsAppMessageRepository from '#repositories/whatsapp_message_repository'
 import { WhatsAppApiError } from '#whatsapp/client'
@@ -228,6 +230,66 @@ test.group('WhatsApp order notices', (group) => {
     await order.refresh()
     assert.isNull(order.whatsappFollowedAt)
     assert.lengthOf(await WhatsAppMessage.query().where('kind', 'order_follow'), 1)
+  })
+
+  test('an older number (no ninth digit in its WhatsApp id) gets the answer and the notices on that id; saying no is not following; every notice off leaves it; a person talking sees it', async ({
+    client,
+    assert,
+  }) => {
+    fakeQueue()
+    const { store, carne, account, cook } = await setup()
+    const order = await place(client, store, [{ itemId: carne.id, quantity: 1 }])
+    const OLD_ID = '551187654321'
+
+    // Saying no, or asking for another change, goes to the attendant.
+    await say(client, account, 'não quero acompanhar o pedido, quero cancelar', { from: OLD_ID })
+    await order.refresh()
+    assert.isNull(order.whatsappFollowedAt)
+
+    await say(client, account, FOLLOW_TEXT, { from: OLD_ID })
+    assert.equal(meta.graph.sent.at(-1)!.to, OLD_ID)
+    assert.include(sent(-1).text!.body, 'Combinado')
+    await order.refresh()
+    assert.equal(order.whatsappWaId, OLD_ID)
+
+    const line = await OrderItem.query().where({ orderId: order.id }).firstOrFail()
+    const made = await client
+      .post(`/api/v1/stores/${store.id}/kitchen/prepare`)
+      .json({ units: [{ lineId: line.id, quantity: 1 }] })
+      .loginAs(cook)
+    made.assertStatus(200)
+    await sendQueued()
+    assert.equal(meta.graph.sent.at(-1)!.to, OLD_ID)
+    assert.include(sent(-1).text!.body, 'pronto')
+
+    // Every notice off: no button, and the message isn't taken.
+    const sentBefore = meta.graph.sent.length
+    account.notices = { preparing: false, ready: false, completed: false, cancelled: false }
+    await account.save()
+    const page = await client.get(`/api/v1/public/orders/${order.publicToken}`)
+    assert.isNull(page.body().data.whatsapp)
+    await say(client, account, FOLLOW_TEXT, { from: OLD_ID })
+    assert.lengthOf(meta.graph.sent, sentBefore)
+
+    // Notices on and a person talking to the customer: answered, and kept in their inbox.
+    account.notices = {}
+    account.attendantEnabled = true
+    await account.save()
+    const conversation = await WhatsAppConversation.create({
+      storeId: store.id,
+      phone: PHONE,
+      waId: OLD_ID,
+      state: 'human',
+      humanUntil: DateTime.now().plus({ hours: 2 }),
+      lastInboundAt: DateTime.now().minus({ minutes: 5 }),
+    })
+    await say(client, account, FOLLOW_TEXT, { from: OLD_ID })
+    assert.include(sent(-1).text!.body, 'Combinado')
+    const kept = await WhatsAppInboundMessage.query().where('conversationId', conversation.id)
+    assert.deepEqual(
+      kept.map((row) => [row.text, row.status]),
+      [[FOLLOW_TEXT, 'ignored']]
+    )
   })
 
   test('waiting for payment it can be followed; past the window nothing goes, a new message renews it, an older one never shortens it; "cancelado" is told', async ({

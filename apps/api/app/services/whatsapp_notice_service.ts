@@ -6,7 +6,6 @@ import { broadcastOrderTracking } from '#helpers/realtime'
 import { waitPhrase } from '#kitchen/wait_estimate'
 import { phoneFromWaId, phoneVariants } from '#helpers/phone'
 import type Order from '#models/order'
-import OrderItem from '#models/order_item'
 import type Store from '#models/store'
 import type WhatsAppAccount from '#models/whatsapp_account'
 import { MessageKind } from '#models/whatsapp_message'
@@ -86,11 +85,11 @@ export default class WhatsAppNoticeService {
     const next = orderNotice(order)
     if (!next) return null
     // As saved now: a message that came while this change ran counts.
-    const followedAt = await this.orders.followedAtInStore(order.storeId, order.id)
-    if (!windowOpen(followedAt)) return null
+    const followed = await this.orders.followOfInStore(order.storeId, order.id)
+    if (!windowOpen(followed.at)) return null
 
     const account = await this.accounts.forStore(order.storeId)
-    if (!account || !account.isUsable || !account.notifyOrders) return null
+    if (!account?.sendsNotices) return null
     if (!account.noticeOn(next.notice)) return null
 
     const store = await this.stores.requireById(order.storeId)
@@ -99,7 +98,8 @@ export default class WhatsAppNoticeService {
       orderId: order.id,
       kind: KIND[next.notice],
       dedupKey: next.key,
-      to: order.customerPhone,
+      // The id that wrote (it opened the window), else the order's phone.
+      to: followed.waId ?? order.customerPhone,
       content: noticeReply(next.notice, await this.facts(order, store)),
     })
   }
@@ -109,23 +109,28 @@ export default class WhatsAppNoticeService {
    * orders in progress at the store, by the number it came from, are
    * followed, each answered at once with the order laid out, then the
    * notice of where it is now (it may have moved already). None found: a
-   * reply says so. True when it was such a message: the webhook hands
-   * nothing more to the attendant. A store not sending notices leaves it to
-   * the attendant.
+   * reply says so. True when it was such a message: the webhook doesn't
+   * run the attendant on it. A store not sending notices (off, or every
+   * notice off) leaves it to the attendant.
    */
   async follow(account: WhatsAppAccount, message: InboundMessage) {
     if (message.type !== 'text' || !isFollowRequest(message.text?.body)) return false
-    if (!account.isUsable || !account.notifyOrders) return false
-    const phone = message.from ? phoneFromWaId(message.from) : null
-    if (!phone) return false
+    if (!account.sendsNotices) return false
+    const waId = message.from
+    const phone = waId ? phoneFromWaId(waId) : null
+    if (!waId || !phone) return false
 
     const at = DateTime.fromSeconds(Number(message.timestamp) || Date.now() / 1000)
     const store = await this.stores.requireById(account.storeId)
-    const orders = await this.orders.followInStore(account.storeId, phoneVariants(phone), at)
+    const orders = await this.orders.followInStore(account.storeId, phoneVariants(phone), {
+      at,
+      waId,
+    })
     if (orders.length === 0) {
       await this.reply(account, message, null, noOrderReply(store.name))
       return true
     }
+    // Read after the update: the notice below is of where each order is now.
     for (const order of orders) {
       await this.reply(account, message, order, followReply(await this.facts(order, store)))
       // The tracking page shows it followed (rule 4: a hint, after the write).
@@ -154,14 +159,15 @@ export default class WhatsAppNoticeService {
       kind: MessageKind.ORDER_FOLLOW,
       // Meta delivering the message again sends nothing twice.
       dedupKey: `follow:${message.id}:${order?.id ?? 'none'}`,
-      to: order?.customerPhone ?? phoneFromWaId(message.from!)!,
+      // The id that wrote: inside its window, whatever the order's phone.
+      to: message.from!,
       content,
     })
   }
 
   /** The order as the texts tell it. */
   private async facts(order: Order, store: Store): Promise<NoticeFacts> {
-    const lines = await OrderItem.query().where('orderId', order.id).orderBy('id')
+    const lines = await this.orders.linesInStore(order.storeId, order.id)
     const kitchen = order.status !== OrderStatus.PENDING_PAYMENT
     return {
       customer: firstName(order.customerName),

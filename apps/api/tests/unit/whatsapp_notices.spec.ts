@@ -42,6 +42,9 @@ test.group('WhatsApp order notices (followed by the customer)', () => {
       'quero fazer um pedido',
       'como acompanho?',
       'quero acompanhar meu pedido mas antes queria saber se vocês têm pastel de palmito hoje',
+      'não quero acompanhar o pedido, quero cancelar',
+      'parar de acompanhar meu pedido',
+      'quero trocar o pedido que estou acompanhar',
     ]) {
       assert.isFalse(isFollowRequest(no), String(no))
     }

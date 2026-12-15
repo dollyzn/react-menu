@@ -117,13 +117,18 @@ window, and every notice is free text inside it:
   acompanhar meu pedido" written. No code: the message finds the orders by
   the number it came from (its spellings, `phoneVariants`), in progress and
   placed in the last day, all of them when several (`followInStore`). A
-  number with none is told so; the message never reaches the attendant.
-  The checkout's checkbox and `orders.whatsapp_opt_in` are gone.
+  number with none is told so; the attendant doesn't answer it (while a
+  person has the conversation it is kept in their inbox, unanswered by the
+  bot). Saying no or asking for another change ("não", "cancelar",
+  "trocar"…) isn't following. The checkout's checkbox is gone
+  (`orders.whatsapp_opt_in`, no longer read, is dropped in a later release).
 - **The message** (a short text with "acompanhar" and "pedido",
   `isFollowRequest`) is handled after the login code and before the
   attendant (`WhatsAppNoticeService.follow`): `orders.whatsapp_followed_at`
   takes its time (a newer one renews it; an older one Meta delivers again
-  never shortens it), the answer goes at once (`sendNow`, kind
+  never shortens it) and `whatsapp_wa_id` the WhatsApp id that wrote: the
+  answer and the notices go there, inside its window (an older number's id
+  lacks the ninth digit the order's phone has); the answer goes at once (`sendNow`, kind
   `order_follow`: the order laid out, items one per line, total and pickup
   time), then the notice of where the order is now, and the tracking page
   is told (`order.updated`) so it shows "Você vai receber os avisos".

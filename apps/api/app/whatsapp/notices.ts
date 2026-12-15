@@ -67,16 +67,42 @@ const plain = (value: string) =>
     .trim()
 
 /**
+ * Words that make a message about following something else: saying no,
+ * stopping, or asking for another change ("não quero acompanhar, quero
+ * cancelar o pedido"). Those go to the attendant, or to a person.
+ */
+const NOT_FOLLOWING = new Set([
+  'nao',
+  'parar',
+  'pare',
+  'para',
+  'sair',
+  'cancelar',
+  'cancela',
+  'cancele',
+  'cancelamento',
+  'desistir',
+  'desisti',
+  'trocar',
+  'troca',
+  'mudar',
+  'alterar',
+  'tirar',
+])
+
+/**
  * A message asking to follow their order: the button's text, or the same
  * words typed by hand ("quero acompanhar o pedido", "Acompanhar pedido!").
- * Short only: a longer message is a conversation, the attendant's.
+ * Short only (a longer message is a conversation, the attendant's), and
+ * nothing that says no or asks for another change.
  */
 export function isFollowRequest(body: string | null | undefined) {
   const words = plain(body ?? '').split(' ')
   return (
     words.length <= 8 &&
     words.includes('acompanhar') &&
-    words.some((word) => word === 'pedido' || word === 'pedidos')
+    words.some((word) => word === 'pedido' || word === 'pedidos') &&
+    !words.some((word) => NOT_FOLLOWING.has(word))
   )
 }
 

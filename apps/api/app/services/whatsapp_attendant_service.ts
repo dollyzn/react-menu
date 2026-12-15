@@ -127,6 +127,24 @@ export default class WhatsAppAttendantService {
   // ─── Inbound ────────────────────────────────────────────────────────────
 
   /**
+   * A message answered elsewhere (the order notices' "Quero acompanhar meu
+   * pedido"): kept in the conversation only while a person has it, so the
+   * team talking to the customer sees it; no turn runs.
+   */
+  async receiveAnswered(
+    account: WhatsAppAccount,
+    message: InboundMessage,
+    profileName?: string | null
+  ) {
+    if (!account.attendantEnabled || !message.from) return
+    const phone = phoneFromWaId(message.from)
+    if (!phone) return
+    const conversation = await this.conversations.findByPhoneInStore(account.storeId, phone)
+    if (!conversation?.humanNow()) return
+    await this.receive(account, message, profileName)
+  }
+
+  /**
    * A customer's message from the webhook (after the history sign-in had
    * its look). Saved once per wamid; the turn runs a few seconds later.
    * Returns the conversation to run, or null (off, duplicate, a person has it).
@@ -788,7 +806,7 @@ export default class WhatsAppAttendantService {
       },
       orderKey(conversation, version),
       // The customer is talking to the store on WhatsApp: the notices go there.
-      { whatsappFollowing: true }
+      { whatsappFollowing: conversation.waId }
     )
     return placed
   }

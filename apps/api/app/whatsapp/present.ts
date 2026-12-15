@@ -24,6 +24,7 @@ type Account = Pick<
   | 'appSync'
   | 'appOnboardedAt'
   | 'notifyOrders'
+  | 'sendsNotices'
   | 'customerLogin'
   | 'attendantEnabled'
   | 'attendantAi'
@@ -56,8 +57,7 @@ export function publicFeatures(account: Account | null) {
  * one on); else null.
  */
 export function followLink(account: Account | null) {
-  if (!account?.isUsable || !account.notifyOrders) return null
-  if (!NOTICES.some((notice) => account.noticeOn(notice.kind))) return null
+  if (!account?.sendsNotices) return null
   return `https://wa.me/${account.waNumber}?text=${encodeURIComponent(FOLLOW_TEXT)}`
 }
 

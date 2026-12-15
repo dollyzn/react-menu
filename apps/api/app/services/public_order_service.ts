@@ -49,7 +49,7 @@ export default class PublicOrderService {
     input: Infer<typeof publicOrderValidator>,
     idempotencyKey: string | undefined,
     /** The WhatsApp attendant's order: followed there at once (ADR 0025). */
-    options: { whatsappFollowing?: boolean } = {}
+    options: { whatsappFollowing?: string } = {}
   ) {
     const order = await this.orders.create(
       store.id,

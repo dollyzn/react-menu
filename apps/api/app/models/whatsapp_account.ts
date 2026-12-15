@@ -3,7 +3,7 @@ import encryption from '@adonisjs/core/services/encryption'
 import { BaseModel, belongsTo, column } from '@adonisjs/lucid/orm'
 import type { BelongsTo } from '@adonisjs/lucid/types/relations'
 import Store from '#models/store'
-import { noticeOf, type NoticeKind } from '#whatsapp/notices'
+import { NOTICES, noticeOf, type NoticeKind } from '#whatsapp/notices'
 import { TEMPLATE_DEFINITIONS } from '#whatsapp/templates'
 
 const encrypt = (value: string | null) => (value ? encryption.encrypt(value) : null)
@@ -143,6 +143,13 @@ export default class WhatsAppAccount extends BaseModel {
   /** Messages can go out (the token works). */
   get isUsable() {
     return !this.brokenAt
+  }
+
+  /** The store sends order notices: on, and some notice on. */
+  get sendsNotices() {
+    return (
+      this.isUsable && this.notifyOrders && NOTICES.some((notice) => this.noticeOn(notice.kind))
+    )
   }
 
   /** The store sends this notice (its choice, else the notice's default). */
