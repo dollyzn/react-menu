@@ -3,7 +3,7 @@ import encryption from '@adonisjs/core/services/encryption'
 import { BaseModel, belongsTo, column } from '@adonisjs/lucid/orm'
 import type { BelongsTo } from '@adonisjs/lucid/types/relations'
 import Store from '#models/store'
-import { noticeOf, type NoticeKind } from '#whatsapp/templates'
+import { noticeOf, TEMPLATE_DEFINITIONS, type NoticeKind } from '#whatsapp/templates'
 
 const encrypt = (value: string | null) => (value ? encryption.encrypt(value) : null)
 const decrypt = (value: string | null) =>
@@ -149,10 +149,16 @@ export default class WhatsAppAccount extends BaseModel {
     return this.notices?.[kind] ?? noticeOf(kind).defaultOn
   }
 
-  /** Templates not read from Meta yet, or still under its review: the job keeps polling. */
+  /**
+   * Templates not read from Meta yet (a new one released since the last
+   * read, too: the sync submits it), or still under its review: the job
+   * keeps polling.
+   */
   get templatesWaiting() {
     if (!this.templatesCheckedAt) return true
-    return Object.values(this.templates ?? {}).some(
+    const templates = this.templates ?? {}
+    if (TEMPLATE_DEFINITIONS.some((definition) => !(definition.name in templates))) return true
+    return Object.values(templates).some(
       (template) => template.status === 'PENDING' || template.status === 'IN_APPEAL'
     )
   }

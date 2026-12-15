@@ -530,6 +530,55 @@ test.group('WhatsApp connection (store page)', (group) => {
     queue.assertPushed('SyncWhatsAppTemplates')
   })
 
+  test('a template released after the last read is submitted on the next resubscribe (whatsapp:webhook)', async ({
+    assert,
+  }) => {
+    const queue = fakeQueue()
+    const { store } = await setup()
+    // Read before the question template existed: every other one approved.
+    const account = await connectStore(store, {
+      webhookSubscribedAt: DateTime.now(),
+      templatesCheckedAt: DateTime.now(),
+    })
+    const read = { ...account.templates }
+    delete read[TEMPLATES.ORDER_RECEIVED_ASK]
+    account.templates = read
+    await account.save()
+    meta.graph.templates = TEMPLATE_DEFINITIONS.filter(
+      (definition) => definition.name !== TEMPLATES.ORDER_RECEIVED_ASK
+    ).map((definition, index) => ({
+      id: `tpl-${index}`,
+      name: definition.name,
+      language: 'pt_BR',
+      status: 'APPROVED',
+      category: definition.category,
+      rejected_reason: 'NONE',
+    }))
+
+    const service = await app.container.make(WhatsAppAccountService)
+    const resubscribed = await service.resubscribeInStore(store.id)
+    queue.assertPushed('SyncWhatsAppTemplates')
+    await runJob(SyncWhatsAppTemplates, {
+      accountId: account.id,
+      round: 0,
+      generation: resubscribed.webhookSubscribedAt!.toMillis(),
+    })
+
+    const created = meta.graph.called('createTemplate')
+    assert.lengthOf(created, 1)
+    assert.equal((created[0].args[2] as { name: string }).name, TEMPLATES.ORDER_RECEIVED_ASK)
+    await account.refresh()
+    assert.equal(account.templates[TEMPLATES.ORDER_RECEIVED_ASK].status, 'PENDING')
+    assert.equal(account.templates[TEMPLATES.ORDER_READY].status, 'APPROVED')
+
+    // Every template read: a resubscribe schedules nothing more.
+    meta.graph.approveAll()
+    await service.syncTemplates(account, { create: false })
+    queue.clearPushedJobs()
+    await service.resubscribeInStore(store.id)
+    queue.assertNothingPushed()
+  })
+
   test('"Atualizar" while the store is connecting in another tab waits for it', async ({
     client,
     assert,
