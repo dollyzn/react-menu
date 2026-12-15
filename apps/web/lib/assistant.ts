@@ -161,7 +161,7 @@ const BY_PAGE: Record<string, string[]> = {
     "Como está o WhatsApp da loja?",
     "Alguma mensagem falhou hoje?",
     "Quais avisos os clientes recebem?",
-    "Liga o aviso de pedido entregue",
+    "Desliga o aviso de pedido entregue",
   ],
   Parceiros: [
     "Quanto cada parceiro vendeu este mês?",
