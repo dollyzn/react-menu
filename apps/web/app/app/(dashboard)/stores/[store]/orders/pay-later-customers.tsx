@@ -16,7 +16,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import useDebouncedEffect from "@/hooks/use-debonced-effect";
+import useDebouncedEffect from "@/hooks/use-debounced-effect";
 import { useLastValue } from "@/hooks/use-last-value";
 import { linesSummary } from "@/lib/order-line";
 import { callHref, phoneDigits, whatsAppHref } from "@/lib/phone-links";

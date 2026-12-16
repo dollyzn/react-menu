@@ -24,7 +24,7 @@ import {
   useGetIngredientBadgeQuery,
   useUpdateIngredientMutation,
 } from "@/redux/features/inventory/inventoryApi";
-import useDebouncedEffect from "@/hooks/use-debonced-effect";
+import useDebouncedEffect from "@/hooks/use-debounced-effect";
 import { unitLabels } from "@/utils/units";
 import { IngredientBadgeEditor, type BadgePicks } from "./ingredient-badge-editor";
 import { useLastValue } from "@/hooks/use-last-value";

@@ -7,6 +7,7 @@ import type {
   TwoFactorStatus,
 } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
+import { notificationPreferencesTag } from "@/redux/features/notification/notificationTags";
 import { setUser } from "@/redux/slices/auth";
 
 /** Writes that answer with the updated user put it in the session right away. */
@@ -30,7 +31,7 @@ export const accountApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
     getNotificationPreferences: build.query<NotificationPreferences, void>({
       query: () => "account/notification-preferences",
-      providesTags: ["NotificationPreferences"],
+      providesTags: [notificationPreferencesTag],
     }),
     /**
      * Saves on every change; the screen shows the choice right away. Each
@@ -71,7 +72,7 @@ export const accountApi = baseApi.injectEndpoints({
           }
         } catch {
           if (save === preferenceSaveCount) patch.undo();
-          else dispatch(accountApi.util.invalidateTags(["NotificationPreferences"]));
+          else dispatch(accountApi.util.invalidateTags([notificationPreferencesTag]));
         }
       },
     }),

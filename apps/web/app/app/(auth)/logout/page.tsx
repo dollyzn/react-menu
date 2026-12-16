@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AnimatePresence, delay, motion } from "motion/react";
 import { LayoutDashboard, LogOut } from "lucide-react";
 import { useSession } from "@/contexts/session-provider";
-import useDebouncedEffect from "@/hooks/use-debonced-effect";
+import useDebouncedEffect from "@/hooks/use-debounced-effect";
 import { redirectToLogin } from "@/utils/navigation";
 import { Icons } from "@/components/app/icons";
 import { StatusScreen } from "@/components/app/status-screen";

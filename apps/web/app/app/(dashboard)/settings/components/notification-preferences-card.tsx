@@ -1,24 +1,19 @@
 "use client";
 
-import { Bell, BellOff, BellRing, Mail, Megaphone, RotateCw, ShoppingBag, Smartphone, Store as StoreIcon, Sunrise } from "lucide-react";
-import type { NotificationCategory, NotificationPreferences, NotificationPreferencesInput } from "@react-menu/contracts";
+import { Bell, BellOff, BellRing, Mail, RotateCw, Smartphone, Store as StoreIcon, Sunrise } from "lucide-react";
+import type { NotificationPreferences, NotificationPreferencesInput } from "@react-menu/contracts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { useNotification } from "@/contexts/notification-provider";
+import { CATEGORY_ORDER, NOTIFICATION_CATEGORIES } from "@/components/app/notifications/categories";
+import { usePush } from "@/contexts/push-provider";
 import {
   useGetNotificationPreferencesQuery,
   useUpdateNotificationPreferencesMutation,
 } from "@/redux/features/account/accountApi";
 import { cn } from "@/lib/utils";
-
-const CATEGORIES: Record<NotificationCategory, { label: string; icon: typeof Bell }> = {
-  order: { label: "Pedidos", icon: ShoppingBag },
-  store: { label: "Lojas", icon: StoreIcon },
-  system: { label: "Sistema", icon: Megaphone },
-};
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => ({
   value: String(hour),
@@ -40,7 +35,7 @@ function toInput(preferences: NotificationPreferences): NotificationPreferencesI
  * the daily summary. Every change saves at once.
  */
 export function NotificationPreferencesCard() {
-  const push = useNotification();
+  const push = usePush();
   const { data, isLoading, isError, refetch } = useGetNotificationPreferencesQuery();
   const [save] = useUpdateNotificationPreferencesMutation();
 
@@ -51,7 +46,7 @@ export function NotificationPreferencesCard() {
     void save(input);
   };
 
-  const byCategory = (Object.keys(CATEGORIES) as NotificationCategory[])
+  const byCategory = CATEGORY_ORDER
     .map((category) => ({ category, types: data?.types.filter((type) => type.category === category) ?? [] }))
     .filter((group) => group.types.length > 0);
 
@@ -110,7 +105,7 @@ export function NotificationPreferencesCard() {
             <Skeleton className="h-40 w-full" />
           ) : (
             byCategory.map(({ category, types }) => {
-              const { label, icon: Icon } = CATEGORIES[category];
+              const { label, icon: Icon } = NOTIFICATION_CATEGORIES[category];
               return (
                 <section key={category} aria-label={label} className="flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-3 px-1 text-xs font-medium text-muted-foreground">

@@ -20,6 +20,7 @@ import logger from '@adonisjs/core/services/logger'
 import SendDailySummaries from '#jobs/send_daily_summaries'
 import PruneAssistantFeedback from '#jobs/prune_assistant_feedback'
 import PruneWhatsAppMedia from '#jobs/prune_whatsapp_media'
+import PruneNotifications from '#jobs/prune_notifications'
 import AnnouncePromotionWindows from '#jobs/announce_promotion_windows'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import UpdateGeoIpDatabase from '#jobs/update_geoip_database'
@@ -49,6 +50,14 @@ await PruneWhatsAppMedia.schedule({})
   .timezone(BUSINESS_TIMEZONE)
   .run()
   .catch((error) => logger.error({ err: error }, 'could not schedule the WhatsApp media pruning'))
+
+// The bell keeps notifications 90 days, read or not.
+await PruneNotifications.schedule({})
+  .id('prune-notifications')
+  .cron('45 3 * * *')
+  .timezone(BUSINESS_TIMEZONE)
+  .run()
+  .catch((error) => logger.error({ err: error }, 'could not schedule the notifications pruning'))
 
 // Promotions start and stop by the clock (ADR 0029): screens hear it within a minute.
 await AnnouncePromotionWindows.schedule({})

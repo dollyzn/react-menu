@@ -1,26 +1,32 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
-import {
-  getMessaging,
-  isSupported as isMessagingSupported,
-  register,
-  unregister,
-} from "firebase/messaging";
-import type {
-  NotificationContextType,
-  NotificationProviderProps,
-} from "@/types/notification";
-import useDebouncedEffect from "@/hooks/use-debonced-effect";
-import { env } from "@/lib/env";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { getMessaging, unregister } from "firebase/messaging";
+import useDebouncedEffect from "@/hooks/use-debounced-effect";
 import { getFirebaseApp, isPushConfigured } from "@/lib/firebase";
-import { currentFid, listenForFid, pushErrorMessage, withTimeout } from "@/lib/web-push";
+import { currentFid, enableWebPush, listenForFid, pushErrorMessage, webPushAvailable, withTimeout } from "@/lib/web-push";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { notificationApi } from "@/redux/features/notification/notificationApi";
 
-const NotificationContext = createContext<NotificationContextType | null>(null);
+/** This device's staff push: whether it works here, whether it's on, and the switch. */
+export type PushContextValue = {
+  isSupported: boolean;
+  isSubscribed: boolean;
+  loading: boolean;
+  error: string | null;
+  subscribe: () => Promise<void>;
+  /** Also runs on logout: never hangs or throws. */
+  unsubscribe: () => Promise<void>;
+};
 
-export function NotificationProvider({ children }: NotificationProviderProps) {
+const PushContext = createContext<PushContextValue | null>(null);
+
+/**
+ * The panel's web push on this device (the bell's notifications on the
+ * lock screen). The customer's "Avisar quando ficar pronto" uses the same
+ * `lib/web-push` helpers, keyed by the order instead of the account.
+ */
+export function PushProvider({ children }: { children: ReactNode }) {
   const [isSupported, setIsSupported] = useState(false);
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -60,8 +66,7 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
       setIsSupported(false);
       return;
     }
-
-    if (!("serviceWorker" in navigator) || !(await isMessagingSupported())) {
+    if (!(await webPushAvailable())) {
       setError("Seu navegador não suporta notificações push.");
       setIsSupported(false);
       return;
@@ -95,37 +100,21 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
   async function subscribe() {
     if (!isSupported) return;
 
+    // First thing in the tap: Safari only prompts during the user's gesture.
     const permission = await Notification.requestPermission();
-
     if (permission === "denied") {
       setError("Permissão negada. Ative nas configurações do navegador.");
       return;
     }
-
     if (permission !== "granted") return;
 
     setLoading(true);
     setError(null);
     subscribing.current = true;
-
     try {
-      const serviceWorkerRegistration =
-        await navigator.serviceWorker.getRegistration("/");
-
-      // Firebase refuses register() until an onRegistered handler exists
-      // (messaging/invalid-on-registered-handler).
       listenForNewInstallations();
-      await withTimeout(
-        register(getMessaging(getFirebaseApp()), {
-          vapidKey: env.NEXT_PUBLIC_FIREBASE_VAPID_KEY,
-          serviceWorkerRegistration,
-        })
-      );
-
-      await dispatch(
-        notificationApi.endpoints.registerPush.initiate({ fid: await currentFid() })
-      ).unwrap();
-
+      const fid = await enableWebPush();
+      await dispatch(notificationApi.endpoints.registerPush.initiate({ fid })).unwrap();
       setIsSubscribed(true);
     } catch (error) {
       // Logged for support: the reasons are in the browser, not the API.
@@ -137,7 +126,6 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
     }
   }
 
-  /** Also runs on logout, so it must never hang or throw. */
   async function unsubscribe() {
     if (!isPushConfigured() || !isSubscribed) {
       setIsSubscribed(false);
@@ -147,12 +135,9 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
     setLoading(true);
     stopListening.current?.();
     stopListening.current = null;
-
     try {
       const fid = await currentFid();
-      await dispatch(
-        notificationApi.endpoints.unregisterPush.initiate({ fid })
-      ).unwrap();
+      await dispatch(notificationApi.endpoints.unregisterPush.initiate({ fid })).unwrap();
       await withTimeout(unregister(getMessaging(getFirebaseApp())));
     } catch {
       // The server prunes installations FCM reports as unregistered.
@@ -163,26 +148,14 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
   }
 
   return (
-    <NotificationContext.Provider
-      value={{
-        isSupported,
-        isSubscribed,
-        subscribe,
-        unsubscribe,
-        loading,
-        error,
-      }}
-    >
+    <PushContext.Provider value={{ isSupported, isSubscribed, subscribe, unsubscribe, loading, error }}>
       {children}
-    </NotificationContext.Provider>
+    </PushContext.Provider>
   );
 }
 
-export function useNotification() {
-  const ctx = useContext(NotificationContext);
-  if (!ctx)
-    throw new Error(
-      "useNotification must be used within an NotificationProvider"
-    );
-  return ctx;
+export function usePush() {
+  const context = useContext(PushContext);
+  if (!context) throw new Error("usePush must be used within a PushProvider");
+  return context;
 }

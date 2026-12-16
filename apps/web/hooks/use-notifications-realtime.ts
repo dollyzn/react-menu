@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import { useAppDispatch } from "@/redux/hooks";
 import { baseApi } from "@/redux/api/baseApi";
 import { getTransmit } from "@/lib/transmit";
-import type { UserEvent } from "@/types/notification";
+import type { UserEvent } from "@react-menu/contracts";
+import { notificationsTag } from "@/redux/features/notification/notificationTags";
 
 /**
  * Listens to the signed-in user's notification channel: refreshes the list
@@ -25,7 +26,7 @@ export function useNotificationsRealtime(userId: string | undefined) {
 
     const refresh = () =>
       dispatch(
-        baseApi.util.invalidateTags([{ type: "Notification", id: "LIST" }])
+        baseApi.util.invalidateTags([notificationsTag])
       );
 
     const stopListening = subscription.onMessage<UserEvent>((event) => {

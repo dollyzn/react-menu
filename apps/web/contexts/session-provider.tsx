@@ -6,7 +6,7 @@ import type { LoginProps, SessionContextType, SessionProviderProps, TwoFactorInp
 import { createContext, useCallback, useContext, useRef, useState } from "react";
 import { forgetReturnPath } from "@/lib/return-to";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
-import useDebouncedEffect from "@/hooks/use-debonced-effect";
+import useDebouncedEffect from "@/hooks/use-debounced-effect";
 
 import { setIsSessionExpired, setUser } from "@/redux/slices/auth";
 
@@ -21,7 +21,7 @@ import { persistor } from "./redux-provider";
 import { authApi } from "@/redux/features/auth/authApi";
 import { getErrorMessage } from "@/utils/get-error-message";
 import { ptBR } from "date-fns/locale";
-import { useNotification } from "./notification-provider";
+import { usePush } from "./push-provider";
 import { clearSessionCookie } from "@/app/app/(auth)/actions";
 import { closeTransmit } from "@/lib/transmit";
 import { endLogout, startLogout } from "@/lib/logout-state";
@@ -35,7 +35,7 @@ const SessionContext = createContext<SessionContextType | null>(null);
 
 export function SessionProvider({ children }: SessionProviderProps) {
   const dispatch = useAppDispatch();
-  const { unsubscribe } = useNotification();
+  const { unsubscribe } = usePush();
 
   const user = useAppSelector((state) => state.auth.user);
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);

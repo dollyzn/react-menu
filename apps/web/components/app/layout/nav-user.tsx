@@ -1,8 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ChevronsUpDown, ExternalLink, Gauge, LogOutIcon, Palette, Settings } from "lucide-react";
+import { ChevronsUpDown, ExternalLink, Gauge, LogOutIcon, Megaphone, Palette, Settings } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,6 +25,7 @@ import { useSession } from "@/contexts/session-provider";
 import { useRouter } from "next/navigation";
 import { redirectToLogout } from "@/utils/navigation";
 import { UserAvatar } from "@/components/app/photo-avatar";
+import { AnnouncementDialog } from "@/components/app/notifications/announcement-dialog";
 
 /** The only account menu: settings, public menu, theme, install, sign out. */
 export function NavUser() {
@@ -32,6 +34,7 @@ export function NavUser() {
   const { store: storeId } = useParams<{ store?: string }>();
   const install = useInstallFlow("staff");
   const router = useRouter();
+  const [announcing, setAnnouncing] = useState(false);
 
   if (!user) return null;
   const currentStore = user.stores.find((store) => store.id === storeId);
@@ -78,9 +81,14 @@ export function NavUser() {
               </DropdownMenuItem>
               {/* The platform's own screen (the API refuses anyone else). */}
               {user.superUser && (
-                <DropdownMenuItem render={<Link href="/app/admin/pipo" />}>
-                  <Gauge className="text-muted-foreground" /> Qualidade do Pipo
-                </DropdownMenuItem>
+                <>
+                  <DropdownMenuItem render={<Link href="/app/admin/pipo" />}>
+                    <Gauge className="text-muted-foreground" /> Qualidade do Pipo
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setAnnouncing(true)}>
+                    <Megaphone className="text-muted-foreground" /> Enviar aviso
+                  </DropdownMenuItem>
+                </>
               )}
               {currentStore && (
                 <DropdownMenuItem render={<a href={`/${currentStore.slug}`} target="_blank" rel="noreferrer" />}>
@@ -112,6 +120,7 @@ export function NavUser() {
           </DropdownMenuContent>
         </DropdownMenu>
         {install.steps}
+        {user.superUser && <AnnouncementDialog open={announcing} onOpenChange={setAnnouncing} />}
       </SidebarMenuItem>
     </SidebarMenu>
   );

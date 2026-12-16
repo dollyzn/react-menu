@@ -1,7 +1,6 @@
 import { DateTime } from 'luxon'
 import { BaseModel, column } from '@adonisjs/lucid/orm'
-
-export type ChannelChoices = Record<string, { push?: boolean; email?: boolean }>
+import type { ChannelChoices } from '#notifications/preferences'
 
 /** A person's notification choices (one row, created on first save). */
 export default class NotificationPreference extends BaseModel {

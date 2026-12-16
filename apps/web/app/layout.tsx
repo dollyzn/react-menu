@@ -6,7 +6,7 @@ import { headers } from "next/headers";
 import { ThemeProvider } from "@wrksz/themes/next";
 import { ReduxProvider } from "@/contexts/redux-provider";
 import { SessionProvider } from "@/contexts/session-provider";
-import { NotificationProvider } from "@/contexts/notification-provider";
+import { PushProvider } from "@/contexts/push-provider";
 
 import { Toaster } from "@/components/ui/sonner";
 import { fontEmoji, fontMono, fontSans } from "@/lib/fonts";
@@ -128,7 +128,7 @@ export default async function RootLayout({ children }: RootLayoutProps) {
         >
           <HeadScripts nonce={nonce} />
           <ReduxProvider>
-            <NotificationProvider>
+            <PushProvider>
               <SessionProvider>
                 <TooltipProvider>{children}</TooltipProvider>
                 {/* On phones toasts sit above the fixed bottom bars ("Ver sacola",
@@ -139,7 +139,7 @@ export default async function RootLayout({ children }: RootLayoutProps) {
                 <ThemeColorSync />
                 <KeyboardWatcher />
               </SessionProvider>
-            </NotificationProvider>
+            </PushProvider>
           </ReduxProvider>
         </ThemeProvider>
       </body>
