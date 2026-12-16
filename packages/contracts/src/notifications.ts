@@ -52,3 +52,14 @@ export type NotificationPreferencesInput = {
   mutedStoreIds: string[];
   dailySummary: { enabled: boolean; hour: number };
 };
+
+/** POST /admin/announcements (super users): a platform announcement to everyone who works in a store. */
+export type AnnouncementInput = {
+  title: string;
+  body: string;
+  /** A path inside the app ("/app/…") the notification opens. */
+  url?: string;
+};
+
+/** GET /admin/announcements/audience and the answer of POST /admin/announcements. */
+export type AnnouncementAudience = { recipients: number };

@@ -1,8 +1,7 @@
-import db from '@adonisjs/lucid/services/db'
 import type { BatchResponse } from 'firebase-admin/messaging'
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
-import PushRegistration from '#models/push_registration'
+import PushRepository from '#repositories/push_repository'
 import FcmClient from '#notifications/fcm_client'
 
 export type PushMessage = {
@@ -35,106 +34,72 @@ export function unregisteredFids(fids: string[], response: BatchResponse) {
  */
 @inject()
 export default class PushService {
-  constructor(private fcm: FcmClient) {}
+  constructor(
+    private fcm: FcmClient,
+    private registrations: PushRepository
+  ) {}
 
   get isEnabled() {
     return this.fcm.isConfigured
   }
 
-  /**
-   * An installation belongs to one browser; registering it again from another
-   * account moves it to the current user.
-   */
-  /**
-   * One row per FID, owned by the last user who registered it. An atomic
-   * upsert: the browser may send the same FID twice at once (the explicit
-   * call and Firebase's onRegistered), and find-then-insert raced into a
-   * unique violation.
-   */
+  /** This browser gets the person's push (an installation moves to the last account that registers it). */
   async register(userId: string, fid: string) {
-    const now = new Date()
-    await db
-      .knexQuery()
-      .table('push_registrations')
-      .insert({ user_id: userId, fid, created_at: now, updated_at: now })
-      .onConflict('fid')
-      .merge({ user_id: userId, updated_at: now })
-    return await PushRegistration.findByOrFail('fid', fid)
+    await this.registrations.registerForUser(userId, fid)
   }
 
   async unregister(userId: string, fid: string) {
-    await PushRegistration.query().where({ userId, fid }).delete()
+    await this.registrations.unregisterForUser(userId, fid)
   }
 
   async isRegistered(userId: string, fid: string) {
-    const registration = await PushRegistration.query().where({ userId, fid }).first()
-    return Boolean(registration)
+    return await this.registrations.isRegisteredForUser(userId, fid)
   }
 
   async sendToUser(userId: string, message: PushMessage) {
     if (!this.isEnabled) return
-
-    const registrations = await PushRegistration.query().where('userId', userId)
-    if (registrations.length === 0) return
-
-    const fids = registrations.map((registration) => registration.fid)
+    const fids = await this.registrations.fidsOfUser(userId)
+    if (fids.length === 0) return
     const { gone } = await this.send(fids, message, { userId })
-    if (gone.length > 0) {
-      await PushRegistration.query().whereIn('fid', gone).delete()
-    }
+    await this.registrations.forgetFids(gone)
   }
 
-  /** A customer's browser asks to be told when the order is ready. Repeating it is harmless. */
+  /**
+   * A customer's browser asks to be told when the order is ready (the order
+   * found by its public token). Repeating it is harmless.
+   */
   async subscribeToOrder(orderId: string, fid: string) {
-    await db
-      .knexQuery()
-      .table('order_push_subscriptions')
-      .insert({ order_id: orderId, fid, created_at: new Date() })
-      .onConflict(['order_id', 'fid'])
-      .ignore()
+    await this.registrations.subscribeToOrder(orderId, fid)
   }
 
   async unsubscribeFromOrder(orderId: string, fid: string) {
-    await db.from('order_push_subscriptions').where({ order_id: orderId, fid }).delete()
+    await this.registrations.unsubscribeFromOrder(orderId, fid)
   }
 
   async hasOrderSubscriptions(orderId: string) {
-    const row = await db
-      .from('order_push_subscriptions')
-      .where('order_id', orderId)
-      .select('id')
-      .first()
-    return Boolean(row)
+    const fids = await this.registrations.fidsOfOrder(orderId)
+    return fids.length > 0
   }
 
   /** The order is over (delivered, cancelled): nothing more to tell these browsers. */
   async forgetOrder(orderId: string) {
-    await db.from('order_push_subscriptions').where('order_id', orderId).delete()
+    await this.registrations.forgetOrderFids(orderId)
   }
 
   /** A customer's browsers waiting for news of their order (no account). */
   async sendToOrder(orderId: string, message: PushMessage) {
     if (!this.isEnabled) return
+    const fids = await this.registrations.fidsOfOrder(orderId)
+    if (fids.length === 0) return
 
-    const rows = await db.from('order_push_subscriptions').where('order_id', orderId).select('fid')
-    if (rows.length === 0) return
-
-    const fids = rows.map((row) => row.fid as string)
     const { gone, delivered } = await this.send(fids, message, { orderId })
     // Nothing got through, and not because the browsers are gone: throw so the
     // job retries (it is the customer's one notice).
     if (delivered === 0 && gone.length < fids.length) {
       throw new Error('FCM delivered the order notice to no installation')
     }
-    if (gone.length > 0) {
-      await db
-        .from('order_push_subscriptions')
-        .where('order_id', orderId)
-        .whereIn('fid', gone)
-        .delete()
-    }
+    if (gone.length > 0) await this.registrations.forgetOrderFids(orderId, gone)
   }
-
   /** Sends to the installations; answers the ones FCM no longer knows and how many got it. */
   private async send(fids: string[], message: PushMessage, context: Record<string, string>) {
     // Data-only message: public/sw.js renders it, so the app controls the

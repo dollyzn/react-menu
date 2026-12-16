@@ -9,7 +9,12 @@ import SendPushNotification from '#jobs/send_push_notification'
 import { fakeQueue, runJob } from '#tests/helpers/queue'
 import type { BatchResponse } from 'firebase-admin/messaging'
 import NotificationService from '#services/notification_service'
-import { createStore, createUser } from '#tests/helpers/fixtures'
+import { createStore, createUser, linkUser } from '#tests/helpers/fixtures'
+import db from '@adonisjs/lucid/services/db'
+import { DateTime } from 'luxon'
+import StoreRole from '#enums/store_role'
+import { UserStatusEnum } from '#enums/user_status'
+import PruneNotifications, { NOTIFICATION_RETENTION_DAYS } from '#jobs/prune_notifications'
 import { openStream } from '#tests/helpers/transmit'
 import { emptyDatabase } from '#tests/helpers/database'
 
@@ -249,6 +254,96 @@ test.group('Web push delivery (FCM)', (group) => {
     assert.deepEqual(
       left.map((row) => row.fid),
       ['fid_alive']
+    )
+  })
+})
+
+test.group('Announcements and retention', (group) => {
+  group.each.setup(() => emptyDatabase)
+
+  const url = '/api/v1/admin/announcements'
+
+  test('a super user announces to everyone who works in a store; nobody else may', async ({
+    client,
+    assert,
+  }) => {
+    const admin = await createUser({ superUser: true })
+    const store = await createStore()
+    const [manager, cook, switchedOff, outsider, inactive] = [
+      await createUser(),
+      await createUser(),
+      await createUser(),
+      await createUser(),
+      await createUser({ status: UserStatusEnum.INACTIVE }),
+    ]
+    await linkUser(store, manager, StoreRole.MANAGER)
+    await linkUser(store, cook, StoreRole.KITCHEN)
+    await linkUser(store, switchedOff, StoreRole.ATTENDANT)
+    await linkUser(store, inactive, StoreRole.ATTENDANT)
+    await db
+      .from('store_user')
+      .where({ store_id: store.id, user_id: switchedOff.id })
+      .update({ disabled_at: new Date() })
+
+    const audience = await client.get(`${url}/audience`).loginAs(admin)
+    audience.assertStatus(200)
+    // The admin, the manager and the cook.
+    assert.deepEqual(audience.body().data, { recipients: 3 })
+
+    const sent = await client
+      .post(url)
+      .json({ title: 'Novidade', body: 'Agora dá para dividir o pedido.', url: '/app/settings' })
+      .loginAs(admin)
+    sent.assertStatus(200)
+    assert.deepEqual(sent.body().data, { recipients: 3 })
+    const reached = await Notification.query().where('type', 'system.announcement')
+    assert.sameMembers(
+      reached.map((row) => row.userId),
+      [admin.id, manager.id, cook.id]
+    )
+    assert.equal(reached[0].url, '/app/settings')
+    assert.notInclude(
+      reached.map((row) => row.userId),
+      outsider.id
+    )
+
+    const refused = await client.post(url).json({ title: 'Oi', body: 'Olá' }).loginAs(manager)
+    refused.assertStatus(403)
+    const counted = await client.get(`${url}/audience`).loginAs(manager)
+    counted.assertStatus(403)
+  })
+
+  test('the link stays inside the app; title and text are required', async ({ client }) => {
+    const admin = await createUser({ superUser: true })
+    for (const link of ['https://example.com', '//example.com', '/\\example.com', 'app/x']) {
+      const response = await client
+        .post(url)
+        .json({ title: 'Novidade', body: 'Texto do aviso', url: link })
+        .loginAs(admin)
+      response.assertStatus(422)
+    }
+    const empty = await client.post(url).json({ title: ' ', body: '' }).loginAs(admin)
+    empty.assertStatus(422)
+  })
+
+  test('notifications older than 90 days are deleted, read or not', async ({ assert }) => {
+    const user = await createUser()
+    const [old] = await announce([user.id])
+    const [recent] = await announce([user.id])
+    await Notification.query()
+      .where('id', old.id)
+      .update({
+        createdAt: DateTime.now()
+          .minus({ days: NOTIFICATION_RETENTION_DAYS + 1 })
+          .toJSDate(),
+      })
+
+    await runJob(PruneNotifications, {})
+
+    const left = await Notification.query().where('userId', user.id)
+    assert.deepEqual(
+      left.map((row) => row.id),
+      [recent.id]
     )
   })
 })

@@ -85,3 +85,30 @@ test("the popover filters and marks as read; preferences save per type and store
   await expect(page).toHaveURL(/\/app\/settings#notificacoes$/);
   await expect(page.getByRole("dialog")).toBeHidden();
 });
+
+test("a super user sends an announcement from the account menu", async ({ page }) => {
+  const store = await createStoreViaApi(page, "Avisos");
+  await page.goto(`/app/stores/${store.id}`);
+  await page.getByRole("button", { name: "Menu do usuário" }).click();
+  await page.getByRole("menuitem", { name: "Enviar aviso" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Enviar aviso" });
+  const title = `Novidade ${Date.now()}`;
+  await dialog.getByLabel("Título").fill(title);
+  await dialog.getByLabel("Texto").fill("O painel ganhou avisos da plataforma.");
+  // Only links inside the app.
+  await dialog.getByLabel("Link no painel (opcional)").fill("https://example.com");
+  await dialog.getByRole("button", { name: /^Enviar para \d+ pessoas?$/ }).click();
+  await expect(dialog.getByText("Use um caminho do painel, como /app/settings.")).toBeVisible();
+  await dialog.getByLabel("Link no painel (opcional)").fill("/app/settings");
+  // The preview shows it as the bell will.
+  await expect(dialog.getByText(title)).toBeVisible();
+  await dialog.getByRole("button", { name: /^Enviar para \d+ pessoas?$/ }).click();
+  await expect(page.getByText(/^Aviso enviado para \d+ pessoas?\.$/)).toBeVisible();
+  await expect(dialog).toBeHidden();
+
+  // The sender is in the audience: the bell has it, and it opens the link.
+  await page.getByRole("button", { name: /Notificações/ }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: new RegExp(title) }).click();
+  await expect(page).toHaveURL(/\/app\/settings/);
+});

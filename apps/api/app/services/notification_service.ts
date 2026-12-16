@@ -1,16 +1,15 @@
 import { inject } from '@adonisjs/core'
-import db from '@adonisjs/lucid/services/db'
 import logger from '@adonisjs/core/services/logger'
-import { DateTime } from 'luxon'
 import type { Notification as NotificationDto } from '@react-menu/contracts'
-import Notification from '#models/notification'
 import PushService from '#services/push_service'
 import NotificationPreferenceService from '#services/notification_preference_service'
 import mail from '@adonisjs/mail/services/main'
 import NotificationMail from '#mails/notification_mail'
 import { storeBrand } from '#mails/layout'
-import Store from '#models/store'
-import User from '#models/user'
+import NotificationRepository from '#repositories/notification_repository'
+import StoreMemberRepository from '#repositories/store_member_repository'
+import StoreRepository from '#repositories/store_repository'
+import UserRepository from '#repositories/user_repository'
 import type StoreRole from '#enums/store_role'
 import type PartnerMemberRole from '#enums/partner_member_role'
 import SendPushNotification from '#jobs/send_push_notification'
@@ -39,11 +38,18 @@ type ListOptions = {
   unreadOnly?: boolean
 }
 
+/** The bell's page at most (the popover asks for 30). */
+const MAX_PER_PAGE = 100
+
 @inject()
 export default class NotificationService {
   constructor(
     private push: PushService,
-    private preferences: NotificationPreferenceService
+    private preferences: NotificationPreferenceService,
+    private notifications: NotificationRepository,
+    private members: StoreMemberRepository,
+    private stores: StoreRepository,
+    private users: UserRepository
   ) {}
 
   /**
@@ -62,7 +68,7 @@ export default class NotificationService {
 
     const rendered = renderNotification(type, data)
 
-    const notifications = await Notification.createMany(
+    const notifications = await this.notifications.createMany(
       userIds.map((userId) => ({
         userId,
         storeId: recipients.storeId ?? null,
@@ -123,11 +129,12 @@ export default class NotificationService {
     userIds: string[]
   ) {
     if (userIds.length === 0) return
-    // In sequence: notify may run inside a caller's transaction (one connection).
-    const users = await User.query().whereIn('id', userIds).select('id', 'email', 'name')
-    const store = storeId ? await Store.find(storeId) : null
+    const users = await this.users.findMany(userIds)
+    // A store deleted meanwhile: the platform's look.
+    const stores = storeId ? await this.stores.findMany([storeId]) : null
+    const store = (storeId && stores?.get(storeId)) || null
     await Promise.all(
-      users.map((user) =>
+      [...users.values()].map((user) =>
         mail
           .sendLater(
             new NotificationMail(
@@ -156,22 +163,8 @@ export default class NotificationService {
     data: NotificationData<Type>,
     options: { exceptUserId?: string; roles?: StoreRole[] } = {}
   ) {
-    const members = await db
-      .from('store_user')
-      .where('store_id', storeId)
-      .whereNull('disabled_at')
-      .if(options.exceptUserId, (query) => query.whereNot('user_id', options.exceptUserId!))
-      .if(
-        options.roles?.length,
-        (query) => query.whereIn('role', options.roles!),
-        (query) => query.whereNot('role', 'partner')
-      )
-      .select('user_id')
-
-    return await this.notify(type, data, {
-      userIds: members.map((member) => member.user_id),
-      storeId,
-    })
+    const userIds = await this.members.memberIdsInStore(storeId, options)
+    return await this.notify(type, data, { userIds, storeId })
   }
 
   /** Notifies the people of one partner (ADR 0024). */
@@ -182,18 +175,8 @@ export default class NotificationService {
     data: NotificationData<Type>,
     options: { exceptUserId?: string; partnerRole?: PartnerMemberRole } = {}
   ) {
-    const members = await db
-      .from('store_user')
-      .where({ store_id: storeId, partner_id: partnerId })
-      .whereNull('disabled_at')
-      .if(options.exceptUserId, (query) => query.whereNot('user_id', options.exceptUserId!))
-      .if(options.partnerRole, (query) => query.where('partner_role', options.partnerRole!))
-      .select('user_id')
-
-    return await this.notify(type, data, {
-      userIds: members.map((member) => member.user_id),
-      storeId,
-    })
+    const userIds = await this.members.partnerMemberIdsInStore(storeId, partnerId, options)
+    return await this.notify(type, data, { userIds, storeId })
   }
 
   /** Platform admins (super users), e.g. for background job failures. */
@@ -202,47 +185,50 @@ export default class NotificationService {
     data: NotificationData<Type>,
     options: { email?: boolean } = {}
   ) {
-    const admins = await db.from('users').where('super_user', true).select('id')
-    return await this.notify(type, data, { userIds: admins.map((admin) => admin.id), ...options })
+    const userIds = await this.members.superUserIds()
+    return await this.notify(type, data, { userIds, ...options })
+  }
+
+  /**
+   * A platform announcement from a super user (the panel's "Enviar aviso"):
+   * everyone who works in a store, by their preferences. How many it reached.
+   */
+  async announce(data: NotificationData<'system.announcement'>) {
+    const userIds = await this.members.announcementAudience()
+    await this.notify('system.announcement', data, { userIds })
+    return userIds.length
+  }
+
+  /** How many people an announcement would reach now. */
+  async announcementAudience() {
+    const audience = await this.members.announcementAudience()
+    return audience.length
   }
 
   async list(userId: string, { page = 1, perPage = 20, unreadOnly = false }: ListOptions = {}) {
-    const notifications = await Notification.query()
-      .where('userId', userId)
-      .if(unreadOnly, (query) => query.whereNull('readAt'))
-      .orderBy('createdAt', 'desc')
-      .paginate(page, perPage)
-
-    const [unread] = await Notification.query()
-      .where('userId', userId)
-      .whereNull('readAt')
-      .count('* as total')
-
-    return { notifications, unreadCount: Number(unread.$extras.total) }
+    const notifications = await this.notifications.paginateForUser(
+      userId,
+      page,
+      Math.min(perPage, MAX_PER_PAGE),
+      unreadOnly
+    )
+    const unreadCount = await this.notifications.unreadCountForUser(userId)
+    return { notifications, unreadCount }
   }
 
   async markAsRead(userId: string, id: string) {
-    const notification = await Notification.query().where({ id, userId }).firstOrFail()
-    if (!notification.readAt) {
-      notification.readAt = DateTime.now()
-      await notification.save()
-    }
-    return notification
+    return await this.notifications.markReadForUser(userId, id)
   }
 
   async markAllAsRead(userId: string) {
-    await Notification.query()
-      .where('userId', userId)
-      .whereNull('readAt')
-      .update({ readAt: DateTime.now().toSQL() })
+    await this.notifications.markAllReadForUser(userId)
   }
 
   async remove(userId: string, id: string) {
-    const notification = await Notification.query().where({ id, userId }).firstOrFail()
-    await notification.delete()
+    await this.notifications.deleteForUser(userId, id)
   }
 
   async clear(userId: string) {
-    await Notification.query().where('userId', userId).delete()
+    await this.notifications.clearForUser(userId)
   }
 }

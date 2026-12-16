@@ -8,7 +8,7 @@ import FcmClient from '#notifications/fcm_client'
 import NotificationService from '#services/notification_service'
 import NotificationMail from '#mails/notification_mail'
 import DailySummaryMail from '#mails/daily_summary_mail'
-import { sendDailySummaries } from '#jobs/send_daily_summaries'
+import DailySummaryService from '#services/daily_summary_service'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { createMenuStore, createStore, createUser, linkUser } from '#tests/helpers/fixtures'
 import { failJob, fakeQueue } from '#tests/helpers/queue'
@@ -155,11 +155,12 @@ test.group('Notification preferences', (group) => {
       .json({ channels: {}, mutedStoreIds: [], dailySummary: { enabled: true, hour: 7 } })
       .loginAs(manager)
     const at = (hour: number) => DateTime.now().setZone(BUSINESS_TIMEZONE).set({ hour, minute: 0 })
+    const summaries = await app.container.make(DailySummaryService)
 
-    const early = await sendDailySummaries(at(6))
+    const early = await summaries.sendDue(at(6))
     // 07:00 was missed (API down, a failed run): the next run catches up.
-    const late = await sendDailySummaries(at(9))
-    const again = await sendDailySummaries(at(10))
+    const late = await summaries.sendDue(at(9))
+    const again = await summaries.sendDue(at(10))
 
     assert.equal(early, 0)
     assert.equal(late, 1)

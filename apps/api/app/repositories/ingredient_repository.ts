@@ -84,6 +84,18 @@ export default class IngredientRepository {
     return await this.query().where('storeId', storeId).orderBy('name')
   }
 
+  /** The store's ingredients at or below their minimum (a minimum set), by name. */
+  async lowStockNamesInStore(storeId: string, limit: number) {
+    const rows = await this.query()
+      .where('storeId', storeId)
+      .where('minStock', '>', 0)
+      .whereRaw('stock_quantity <= min_stock')
+      .orderBy('name')
+      .limit(limit)
+      .select('name')
+    return rows.map((row) => ({ name: row.name }))
+  }
+
   /** Another ingredient of the store with this name, in any case (`exceptId`: the one renamed). */
   async nameTakenInStore(
     storeId: string,
