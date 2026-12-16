@@ -60,7 +60,11 @@ export default class StoreMemberRepository {
 
   /** The platform's admins (super users). */
   async superUserIds(): Promise<string[]> {
-    const rows = await db.from('users').where('super_user', true).select('id')
+    const rows = await db
+      .from('users')
+      .where('super_user', true)
+      .where('status', UserStatusEnum.ACTIVE)
+      .select('id')
     return rows.map((row) => row.id)
   }
 

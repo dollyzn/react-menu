@@ -57,6 +57,15 @@ export default class PushRepository {
     await db.from('order_push_subscriptions').where({ order_id: orderId, fid }).delete()
   }
 
+  async orderHasSubscriptions(orderId: string) {
+    const row = await db
+      .from('order_push_subscriptions')
+      .where('order_id', orderId)
+      .select('id')
+      .first()
+    return Boolean(row)
+  }
+
   async fidsOfOrder(orderId: string): Promise<string[]> {
     const rows = await db.from('order_push_subscriptions').where('order_id', orderId).select('fid')
     return rows.map((row) => row.fid as string)

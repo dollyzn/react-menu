@@ -1,4 +1,5 @@
 import type { AnnouncementAudience, AnnouncementInput, Notification, NotificationListMeta, PaginationMeta } from "@react-menu/contracts";
+import { IDEMPOTENCY_HEADER } from "@/lib/idempotency";
 import { baseApi } from "@/redux/api/baseApi";
 import { notificationsTag } from "./notificationTags";
 
@@ -59,8 +60,13 @@ export const notificationApi = baseApi.injectEndpoints({
     }),
 
     /** Super users: a platform announcement (the sender's own bell gets it too). */
-    sendAnnouncement: build.mutation<AnnouncementAudience, AnnouncementInput>({
-      query: (body) => ({ url: "admin/announcements", method: "POST", body }),
+    sendAnnouncement: build.mutation<AnnouncementAudience, { input: AnnouncementInput; idempotencyKey: string }>({
+      query: ({ input, idempotencyKey }) => ({
+        url: "admin/announcements",
+        method: "POST",
+        body: input,
+        headers: { [IDEMPOTENCY_HEADER]: idempotencyKey },
+      }),
       invalidatesTags: [notificationsTag],
     }),
   }),

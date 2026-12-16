@@ -77,8 +77,7 @@ export default class PushService {
   }
 
   async hasOrderSubscriptions(orderId: string) {
-    const fids = await this.registrations.fidsOfOrder(orderId)
-    return fids.length > 0
+    return this.registrations.orderHasSubscriptions(orderId)
   }
 
   /** The order is over (delivered, cancelled): nothing more to tell these browsers. */

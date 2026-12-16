@@ -22,10 +22,13 @@ import {
   useGetAnnouncementAudienceQuery,
   useSendAnnouncementMutation,
 } from "@/redux/features/notification/notificationApi";
+import { useLastValue } from "@/hooks/use-last-value";
+import { releaseIdempotencyKey, stableIdempotencyKey } from "@/lib/idempotency";
 import { getErrorMessage } from "@/utils/get-error-message";
 import { cn } from "@/lib/utils";
 import { NOTIFICATION_CATEGORIES } from "./categories";
 
+const KEY_SCOPE = "announcement";
 const TITLE_MAX = 80;
 const BODY_MAX = 300;
 
@@ -49,7 +52,8 @@ export function AnnouncementDialog({ open, onOpenChange }: { open: boolean; onOp
   const [send, { isLoading }] = useSendAnnouncementMutation();
   const audience = useGetAnnouncementAudienceQuery(undefined, { skip: !open });
   const [title, body] = useWatch({ control: form.control, name: ["title", "body"] });
-  const recipients = audience.data?.recipients;
+  // Kept while the dialog animates closed (the query is skipped then).
+  const recipients = useLastValue(audience.data?.recipients);
   const busy = isLoading || form.formState.isSubmitting;
 
   const handleOpenChange = (next: boolean) => {
@@ -59,11 +63,10 @@ export function AnnouncementDialog({ open, onOpenChange }: { open: boolean; onOp
 
   const submit = async (values: Values) => {
     try {
-      const result = await send({
-        title: values.title,
-        body: values.body,
-        ...(values.url && { url: values.url }),
-      }).unwrap();
+      const input = { title: values.title, body: values.body, ...(values.url && { url: values.url }) };
+      // Sent again after a lost answer, the same notice must not go out twice.
+      const result = await send({ input, idempotencyKey: stableIdempotencyKey(KEY_SCOPE, input) }).unwrap();
+      releaseIdempotencyKey(KEY_SCOPE);
       toast.success(`Aviso enviado para ${peopleLabel(result.recipients)}.`);
       onOpenChange(false);
     } catch (error) {

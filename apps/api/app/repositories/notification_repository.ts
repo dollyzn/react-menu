@@ -59,8 +59,18 @@ export default class NotificationRepository {
   }
 
   /** Everyone's notifications created before `before` (the retention); how many went. */
-  async deleteOlderThan(before: DateTime) {
-    const deleted = await Notification.query().where('createdAt', '<', before.toJSDate()).delete()
-    return Number(Array.isArray(deleted) ? deleted[0] : deleted) || 0
+  /** In batches, so a large backlog never holds one long delete. */
+  async deleteOlderThan(before: DateTime, batchSize = 5000) {
+    let total = 0
+    for (;;) {
+      const batch = Notification.query()
+        .where('createdAt', '<', before.toJSDate())
+        .select('id')
+        .limit(batchSize)
+      const deleted = await Notification.query().whereIn('id', batch).delete()
+      const count = Number(Array.isArray(deleted) ? deleted[0] : deleted) || 0
+      total += count
+      if (count < batchSize) return total
+    }
   }
 }
