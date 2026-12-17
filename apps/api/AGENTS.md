@@ -78,7 +78,8 @@ Imports use subpath aliases (`#services/*`, `#models/*`, ...) declared in
   share one connection).
 - Rate limiting: `throttle` must run after `middleware.auth()` or the
   request is limited as a guest (per client IP, `PUBLIC_RATE_LIMIT`, default
-  120/min). `request.ip()` is the client's: X-Forwarded-For is trusted from
+  120/min); signed-in users are limited by id (`USER_RATE_LIMIT`, default
+  300/min; the e2e raises it, since its tests share one admin). `request.ip()` is the client's: X-Forwarded-For is trusted from
   local/private proxies only (`#helpers/trusted_proxy`: Caddy, the web's
   SSR), so customers behind the same proxy don't share one bucket. Public order creation has its own
   `orderThrottle` (`PUBLIC_ORDER_RATE_LIMIT`).

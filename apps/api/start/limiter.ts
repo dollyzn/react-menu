@@ -20,7 +20,10 @@ export const throttle = limiter.define('global', (ctx) => {
    * is counted as a guest.
    */
   if (ctx.auth.user) {
-    return limiter.allowRequests(300).every('1 minute').usingKey(`user_${ctx.auth.user.id}`)
+    return limiter
+      .allowRequests(env.get('USER_RATE_LIMIT', 300))
+      .every('1 minute')
+      .usingKey(`user_${ctx.auth.user.id}`)
   }
 
   /**
