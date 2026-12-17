@@ -120,6 +120,10 @@ export default class AssistantChatService {
     }
 
     const effort = input.effort ?? 'fast'
+    // The lease being extended: an answer stopped meanwhile is saved only
+    // after it, and once the answer ended the lease isn't extended again.
+    let extending = Promise.resolve()
+    let ended = false
     return createUIMessageStream({
       originalMessages: messages,
       execute: async ({ writer }) => {
@@ -167,7 +171,9 @@ export default class AssistantChatService {
               cacheReadTokens: spent.cachedInput,
               cacheWriteTokens: spent.cacheWrite,
             })
-            await this.conversations.extend(conversation.id, lease, BUSY_SECONDS)
+            if (ended) return
+            extending = this.conversations.extend(conversation.id, lease, BUSY_SECONDS)
+            await extending
           },
         })
         // Usage of this answer, and the input of its last call: how full the context is.
@@ -202,7 +208,9 @@ export default class AssistantChatService {
         return failureText(error)
       },
       onEnd: async ({ messages: ui }) => {
+        ended = true
         try {
+          await extending.catch(() => {})
           // A request that failed before its first word leaves nothing to keep.
           const kept = await this.conversations.saveMessages(
             conversation.id,

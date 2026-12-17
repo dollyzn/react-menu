@@ -4,6 +4,7 @@ import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import AppException from '#exceptions/app_exception'
 import { whereLikeAnyColumn } from '#helpers/list_filter_query'
 import { containing } from '#helpers/like'
+import { lockForEdit } from '#helpers/row_lock'
 import { applyOrder } from '#helpers/reorder'
 import type {
   ItemFindOptions,
@@ -56,7 +57,7 @@ export default class ItemRepository {
 
   /** The item locked for the transaction: whoever edits it next waits and reads what this one saved. */
   async lockByIdInStore(id: string, storeId: string, trx: TransactionClientContract) {
-    const item = await this.inStore(storeId, trx).where('id', id).forUpdate().first()
+    const item = await lockForEdit(this.inStore(storeId, trx).where('id', id)).first()
     if (!item) throw new AppException('Item não encontrado', 404)
     return item
   }
@@ -148,7 +149,7 @@ export default class ItemRepository {
 
   /** Those of `ids` in the store, locked for the transaction in id order (a bulk edit). */
   async lockManyInStore(storeId: string, ids: string[], trx: TransactionClientContract) {
-    return await this.inStore(storeId, trx).whereIn('id', ids).orderBy('id').forUpdate()
+    return await lockForEdit(this.inStore(storeId, trx).whereIn('id', ids).orderBy('id'))
   }
 
   /**
@@ -158,7 +159,7 @@ export default class ItemRepository {
   async findManyWithExtrasInStore(storeId: string, ids: string[], trx?: TransactionClientContract) {
     if (ids.length === 0) return []
     const query = this.inStore(storeId, trx).whereIn('id', ids).orderBy('id')
-    if (trx) query.forUpdate()
+    if (trx) lockForEdit(query)
     applyItemPreloads(query, ['optionGroups', 'addons'])
     return await query
   }
@@ -199,7 +200,7 @@ export default class ItemRepository {
   async findManyWithRecipeInStore(storeId: string, ids: string[], trx?: TransactionClientContract) {
     if (ids.length === 0) return []
     const query = this.inStore(storeId, trx).whereIn('id', ids).orderBy('id')
-    if (trx) query.forUpdate()
+    if (trx) lockForEdit(query)
     return await query.preload('category').preload('ingredients')
   }
 

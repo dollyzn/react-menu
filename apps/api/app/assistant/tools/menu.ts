@@ -464,24 +464,33 @@ export const updateItemDetails: ToolDefinition = {
             description: input.description === undefined ? item.description : input.description,
           },
         },
-        // What the card read: refused if the item changed since.
-        state: { updatedAt: item.updatedAt.toISO()! },
+        // The texts the card read: refused if one it changes isn't the same anymore.
+        state: { name: item.name, description: item.description },
       }
     },
-    async apply(input: Infer<typeof itemDetailsInput>, ctx, state: { updatedAt: string } | null) {
+    async apply(
+      input: Infer<typeof itemDetailsInput>,
+      ctx,
+      state: { name: string; description: string | null } | null
+    ) {
       if (!state) throw new ToolError(CHANGED_SINCE)
-      const items = await app.container.make(ItemService)
-      await staleAsChanged(() =>
-        items.bulkUpdateForStore(ctx.store.id, [
-          {
-            id: input.itemId,
-            updatedAt: state.updatedAt,
-            name: input.name,
-            description: input.description === undefined ? undefined : input.description || null,
-          },
-        ])
-      )
-      const item = await items.getInStore(ctx.store.id, input.itemId, { preload: false })
+      const repo = await app.container.make(ItemRepository)
+      const service = await app.container.make(ItemService)
+      const after = {
+        ...(input.name !== undefined && { name: input.name }),
+        ...(input.description !== undefined && { description: input.description || null }),
+      }
+      // Only the texts this card changes: another card of the same answer may
+      // have changed the price meanwhile.
+      const item = await db.transaction(async (trx) => {
+        const current = await repo.lockByIdInStore(input.itemId, ctx.store.id, trx)
+        const stale = (Object.keys(after) as (keyof typeof after)[]).some(
+          (field) => (current[field] || null) !== (state[field] || null)
+        )
+        if (stale) throw new ToolError(CHANGED_SINCE)
+        return await service.update(ctx.store.id, current.id, after, trx)
+      })
+      broadcastMenuChanged(ctx.store.id)
       return { name: item.name, description: item.description }
     },
   },

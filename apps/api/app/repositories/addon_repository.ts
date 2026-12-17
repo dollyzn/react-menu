@@ -2,6 +2,7 @@ import Addon from '#models/addon'
 import type { ModelAdapterOptions, ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import AppException from '#exceptions/app_exception'
+import { lockForEdit } from '#helpers/row_lock'
 import { whereLikeAnyColumn } from '#helpers/list_filter_query'
 import type {
   AddonFindOptions,
@@ -85,11 +86,9 @@ export default class AddonRepository {
 
   /** Those of `ids` in the store, locked for the transaction (a bulk edit). */
   async lockManyInStore(storeId: string, ids: string[], trx: TransactionClientContract) {
-    return await this.query({ client: trx })
-      .where('store_id', storeId)
-      .whereIn('id', ids)
-      .orderBy('id')
-      .forUpdate()
+    return await lockForEdit(
+      this.query({ client: trx }).where('store_id', storeId).whereIn('id', ids).orderBy('id')
+    )
   }
 
   /** The store's add-ons by name (up to `limit`, when given). */
@@ -115,7 +114,7 @@ export default class AddonRepository {
       .where('store_id', storeId)
       .whereIn('id', ids)
       .orderBy('id')
-    if (trx) query.forUpdate()
+    if (trx) lockForEdit(query)
     return await query.preload('ingredients')
   }
 

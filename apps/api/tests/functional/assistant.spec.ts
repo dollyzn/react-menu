@@ -10,7 +10,12 @@ import Order from '#models/order'
 import StorePartner from '#models/store_partner'
 import OrderService from '#services/order_service'
 import AssistantConversation from '#models/assistant_conversation'
-import AssistantConversationRepository from '#repositories/assistant_conversation_repository'
+import AssistantConversationRepository, {
+  type Lease,
+} from '#repositories/assistant_conversation_repository'
+import ItemRepository from '#repositories/item_repository'
+import AssistantChatService from '#services/assistant_chat_service'
+import type { IncomingMessage } from '#assistant/messages'
 import Ingredient from '#models/ingredient'
 import Addon from '#models/addon'
 import Item from '#models/item'
@@ -624,6 +629,95 @@ test.group('Store assistant', (group) => {
       again.find((chunk) => chunk.type === 'tool-output-available')!.output.description,
       'Do Pipo.'
     )
+  })
+
+  test('price and description of one item in two cards of the same answer both apply', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, carne, turns } = await setup()
+    const url = `/api/v1/stores/${store.id}/assistant/chat`
+    turns.push([
+      ...say.tool('update_items', {
+        changes: [{ itemId: carne.id, price: 12 }],
+        summary: 'Novo preço',
+      }),
+      ...say.tool('update_item_details', { itemId: carne.id, description: 'Bem temperada.' }),
+    ])
+    const body = ask('Sobe o preço e escreve a descrição')
+    const first = await streamOf(client.post(url).json(body).loginAs(manager))
+    const done = await streamOf(
+      client
+        .post(url)
+        .json(answer(body.id, first, true))
+        .loginAs(manager)
+    )
+    assert.isUndefined(done.find((chunk) => chunk.type === 'tool-output-error'))
+    await carne.refresh()
+    assert.equal(carne.price, 12)
+    assert.equal(carne.description, 'Bem temperada.')
+  })
+
+  test("locking items to edit waits for other edits, not for an order's lines", async ({
+    assert,
+  }) => {
+    const { store, carne } = await setup()
+    const repo = await app.container.make(ItemRepository)
+    const lockWhile = (held: string) =>
+      db.transaction(async (other) => {
+        await other.rawQuery(`select id from items where id = ? ${held}`, [carne.id])
+        return await db.transaction(async (trx) => {
+          await trx.rawQuery("set local lock_timeout = '300ms'")
+          const rows = await repo.findManyWithExtrasInStore(store.id, [carne.id], trx)
+          return rows.length
+        })
+      })
+    // What the foreign-key check of an order's line takes.
+    assert.equal(await lockWhile('for key share'), 1)
+    await assert.rejects(() => lockWhile('for no key update'), /lock timeout/)
+  })
+
+  test('an answer stopped while its lease is being extended is still saved', async ({
+    assert,
+    cleanup,
+  }) => {
+    const { store, manager, turns } = await setup()
+    let extended = () => {}
+    const reached = new Promise<void>((resolve) => (extended = resolve))
+    // The database has the new lease a moment before the request knows it.
+    class SlowLease extends AssistantConversationRepository {
+      async extend(id: string, lease: Lease, seconds: number) {
+        const next = { ...lease }
+        await super.extend(id, next, seconds)
+        extended()
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        lease.until = next.until
+      }
+    }
+    app.container.swap(AssistantConversationRepository, () => new SlowLease())
+    cleanup(() => app.container.restore(AssistantConversationRepository))
+
+    const chat = await app.container.make(AssistantChatService)
+    turns.push([...say.tool('store_status', {})])
+    const id = randomUUID()
+    const ctx = { store, user: manager, role: StoreRole.MANAGER }
+    const message = ask('Está aberta?').message as IncomingMessage
+    const stream = await chat.chat(ctx, { id, message }, new AbortController().signal)
+    const reader = stream.getReader()
+    const reading = (async () => {
+      for (;;) {
+        const { done } = await reader.read()
+        if (done) return
+      }
+    })()
+    await reached
+    await reader.cancel()
+    await reading
+    await new Promise((resolve) => setTimeout(resolve, 500))
+
+    const row = await AssistantConversation.findOrFail(id)
+    assert.equal(row.uiMessages.at(-1)?.role, 'assistant')
+    assert.isNull(row.busyUntil)
   })
 
   test('two cards over the same item approved at once: one applies, the other is refused', async ({
