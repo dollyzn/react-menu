@@ -75,6 +75,13 @@ export default class CategoryRepository {
       .orderBy('order', 'asc')
   }
 
+  /** The store's categories in menu order; with `trx`, locked until it ends. */
+  async allInStore(storeId: string, trx?: TransactionClientContract) {
+    const query = this.query({ client: trx }).where('store_id', storeId).orderBy('order', 'asc')
+    if (trx) query.forUpdate()
+    return await query
+  }
+
   /** Puts the store's categories in the order of `ids` (all of them, once each). */
   async reorderInStore(storeId: string, ids: number[], trx: TransactionClientContract) {
     await applyOrder(this.query().where('store_id', storeId), ids, trx)

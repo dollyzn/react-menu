@@ -10,6 +10,7 @@ import Order from '#models/order'
 import StorePartner from '#models/store_partner'
 import OrderService from '#services/order_service'
 import AssistantConversation from '#models/assistant_conversation'
+import AssistantConversationRepository from '#repositories/assistant_conversation_repository'
 import Ingredient from '#models/ingredient'
 import Addon from '#models/addon'
 import Item from '#models/item'
@@ -20,7 +21,7 @@ import AssistantModels from '#assistant/models'
 import type { AssistantProvider } from '@react-menu/contracts'
 import { say, type ModelCall } from '#assistant/scripted_model'
 import { chunks, testModel } from '#tests/helpers/assistant'
-import { DENIED_REASON, SKIPPED_REASON } from '#services/assistant_service'
+import { DENIED_REASON, SKIPPED_REASON } from '#assistant/messages'
 import { createMenuStore, createUser, linkUser } from '#tests/helpers/fixtures'
 import { emptyDatabase } from '#tests/helpers/database'
 import { connectStore } from '#tests/helpers/fake_whatsapp'
@@ -586,6 +587,98 @@ test.group('Store assistant', (group) => {
     assert.equal(outputs.get('pay_later_open').count, 0)
     assert.lengthOf(outputs.get('menu_items').items, 3)
     assert.lengthOf(toolResults(calls[1]), 7)
+  })
+
+  test('an item edited on the panel after its card keeps the edit', async ({ client, assert }) => {
+    const { store, manager, carne, turns } = await setup()
+    const url = `/api/v1/stores/${store.id}/assistant/chat`
+    const propose = async () => {
+      turns.push([
+        ...say.tool('update_item_details', { itemId: carne.id, description: 'Do Pipo.' }),
+      ])
+      const body = ask('Escreve a descrição')
+      return { body, first: await streamOf(client.post(url).json(body).loginAs(manager)) }
+    }
+    const approve = ({ body, first }: Awaited<ReturnType<typeof propose>>) =>
+      streamOf(
+        client
+          .post(url)
+          .json(answer(body.id, first, true))
+          .loginAs(manager)
+      )
+
+    const late = await propose()
+    await Item.query()
+      .where('id', carne.id)
+      .update({ description: 'Da equipe.', updated_at: new Date(Date.now() + 1000) })
+    const refused = await approve(late)
+    assert.include(
+      refused.find((chunk) => chunk.type === 'tool-output-error')!.errorText,
+      'mudou depois do cartão'
+    )
+    assert.equal(await field(Item.findOrFail(carne.id), 'description'), 'Da equipe.')
+
+    // Proposed again over what is there now: applied.
+    const again = await approve(await propose())
+    assert.equal(
+      again.find((chunk) => chunk.type === 'tool-output-available')!.output.description,
+      'Do Pipo.'
+    )
+  })
+
+  test('two cards over the same item approved at once: one applies, the other is refused', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, carne, turns } = await setup()
+    const url = `/api/v1/stores/${store.id}/assistant/chat`
+    const extras = await Addon.createMany(
+      ['Orégano', 'Alho'].map((name) => ({ storeId: store.id, name, price: 1 }))
+    )
+    const cards: { body: ReturnType<typeof ask>; first: Chunk[] }[] = []
+    for (const addon of extras) {
+      turns.push([
+        ...say.tool('update_item_extras', { itemIds: [carne.id], addAddonIds: [addon.id] }),
+      ])
+      const body = ask(`Coloca ${addon.name}`)
+      cards.push({ body, first: await streamOf(client.post(url).json(body).loginAs(manager)) })
+    }
+    const before = await db.from('addon_item').where('item_id', carne.id).select('addon_id')
+    const answers = await Promise.all(
+      cards.map(({ body, first }) =>
+        streamOf(
+          client
+            .post(url)
+            .json(answer(body.id, first, true))
+            .loginAs(manager)
+        )
+      )
+    )
+    const refused = answers.filter((chunks_) =>
+      chunks_.some((chunk) => chunk.type === 'tool-output-error')
+    )
+    assert.lengthOf(refused, 1)
+    const after = await db.from('addon_item').where('item_id', carne.id).select('addon_id')
+    assert.lengthOf(after, before.length + 1)
+  })
+
+  test('an answer that outlived its lease never overwrites a newer one', async ({ assert }) => {
+    const { store, manager } = await setup()
+    const repo = await app.container.make(AssistantConversationRepository)
+    const id = randomUUID()
+    await repo.createOnce(id, { storeId: store.id, userId: manager.id })
+    const old = await repo.claim(id, -1)
+    const newer = await repo.claim(id, 180)
+    assert.isNull(await repo.claim(id, 180))
+    const said = (text: string) => [
+      { id: text, role: 'assistant' as const, parts: [{ type: 'text' as const, text }] },
+    ]
+    assert.isTrue(await repo.saveMessages(id, newer!, said('nova')))
+    assert.isFalse(await repo.saveMessages(id, old!, said('velha')))
+    await repo.release(id, old!)
+    const row = await AssistantConversation.findOrFail(id)
+    assert.equal(row.uiMessages[0].id, 'nova')
+    assert.isNotNull(row.busyUntil)
   })
 
   test('stock entries and new menu items wait for approval too', async ({ client, assert }) => {

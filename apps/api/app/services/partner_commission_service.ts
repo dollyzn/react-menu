@@ -353,6 +353,23 @@ export default class PartnerCommissionService {
     return { rows, meta: { ...page.getMeta(), commissionTotal: money(sum?.total) } }
   }
 
+  /**
+   * The sales whose commission is to be paid up to a business day, all of
+   * them (what `settle` takes by `orderIds`), and how much they add up to.
+   */
+  async toSettle(storeId: string, partnerId: string, until: string) {
+    const rows = await this.salesQuery(storeId, partnerId, {
+      createdAt: `~${until}`,
+      settlement: 'to_pay',
+    })
+      .orderBy('o.created_at')
+      .select('o.id', 'o.commission_amount')
+    return {
+      orderIds: rows.map((row) => row.id as string),
+      total: money(rows.reduce((sum, row) => sum + Number(row.commission_amount ?? 0), 0)),
+    }
+  }
+
   /** How many sales each "Comissão" option would show (the table's counts). */
   async salesFacets(storeId: string, partnerId: string, filters: SalesFilters) {
     const rows = await this.salesQuery(storeId, partnerId, filters, 'settlement')

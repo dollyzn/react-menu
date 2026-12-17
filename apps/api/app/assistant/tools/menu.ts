@@ -4,23 +4,26 @@ import vine from '@vinejs/vine'
 import type { Infer } from '@vinejs/vine/types'
 import type { AssistantMenuItems } from '@react-menu/contracts'
 import { broadcastMenuChanged } from '#helpers/realtime'
-import Category from '#models/category'
-import Item from '#models/item'
+import type Item from '#models/item'
+import CategoryRepository from '#repositories/category_repository'
+import ItemRepository from '#repositories/item_repository'
+import StoreRepository from '#repositories/store_repository'
 import InventoryService from '#services/inventory_service'
 import RecipeRepository from '#repositories/recipe_repository'
 import IngredientRepository from '#repositories/ingredient_repository'
 import { missingIngredients, optionBlock, soldOutReasons, type ItemStock } from '#menu/availability'
 import ItemService from '#services/item_service'
 import {
+  CHANGED_SINCE,
   type ToolDefinition,
   ToolError,
   everyone,
   managers,
   money,
   object,
+  sameName,
   staleAsChanged,
 } from '#assistant/tools/shared'
-import { containing } from '#helpers/like'
 
 /** The menu: listing items, prices and availability, new items, an item's details. */
 
@@ -42,22 +45,12 @@ export const menuItems: ToolDefinition = {
   validate: (input) => menuItemsInput.validate(input),
   roles: everyone,
   async run(input: Infer<typeof menuItemsInput>, ctx): Promise<AssistantMenuItems> {
-    const items = await Item.query()
-      .whereHas('category', (category) => {
-        category.where('store_id', ctx.store.id)
-        if (input.category) category.whereILike('name', containing(input.category))
-      })
-      .if(input.search, (query) => query.whereILike('name', containing(input.search ?? '')))
-      .preload('category')
-      .preload('optionGroups', (groups) =>
-        groups
-          .orderBy('item_option_groups.order', 'asc')
-          .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
-      )
-      .preload('addons')
-      .orderBy('category_id')
-      .orderBy('order')
-      .limit(80)
+    const repo = await app.container.make(ItemRepository)
+    const items = await repo.searchInStore(
+      ctx.store.id,
+      { name: input.search, category: input.category },
+      80
+    )
     const inventory = await app.container.make(InventoryService)
     const capacity = await inventory.capacities(ctx.store)
     const stockOf = (item: Item): ItemStock => ({
@@ -225,12 +218,11 @@ export const updateItems: ToolDefinition = {
   roles: managers,
   approval: {
     async preview(input: Infer<typeof updateItemsInput>, ctx, toolCallId) {
-      const items = await Item.query()
-        .whereIn(
-          'id',
-          input.changes.map((change) => change.itemId)
-        )
-        .whereHas('category', (category) => category.where('store_id', ctx.store.id))
+      const repo = await app.container.make(ItemRepository)
+      const items = await repo.findManyInStore(
+        ctx.store.id,
+        input.changes.map((change) => change.itemId)
+      )
       const byId = new Map(items.map((item) => [item.id, item]))
       const missing = input.changes.filter((change) => !byId.has(change.itemId))
       if (missing.length)
@@ -314,9 +306,6 @@ const createMenuItemsInput = vine.create(
   })
 )
 
-const sameName = (a: string, b: string) =>
-  a.trim().toLocaleLowerCase('pt-BR') === b.trim().toLocaleLowerCase('pt-BR')
-
 export const createMenuItems: ToolDefinition = {
   name: 'create_menu_items',
   description:
@@ -356,7 +345,8 @@ export const createMenuItems: ToolDefinition = {
   roles: managers,
   approval: {
     async preview(input: Infer<typeof createMenuItemsInput>, ctx, toolCallId) {
-      const existing = await Category.query().where('storeId', ctx.store.id)
+      const repo = await app.container.make(CategoryRepository)
+      const existing = await repo.allInStore(ctx.store.id)
       return {
         preview: {
           kind: 'create_menu_items',
@@ -375,34 +365,37 @@ export const createMenuItems: ToolDefinition = {
       }
     },
     async apply(input: Infer<typeof createMenuItemsInput>, ctx) {
+      const stores = await app.container.make(StoreRepository)
+      const categoryRepo = await app.container.make(CategoryRepository)
+      const itemRepo = await app.container.make(ItemRepository)
       const created = await db.transaction(async (trx) => {
+        // Two approvals at once would both create a category neither sees yet.
+        await stores.lock(ctx.store.id, trx)
         let categories = 0
         let items = 0
-        const existing = await Category.query({ client: trx })
-          .where('storeId', ctx.store.id)
-          .forUpdate()
+        const existing = await categoryRepo.allInStore(ctx.store.id, trx)
         let nextCategoryOrder = Math.max(0, ...existing.map((row) => row.order)) + 1
         for (const draft of input.categories) {
           let category = existing.find((row) => sameName(row.name, draft.name))
           if (!category) {
-            category = await Category.create(
+            category = await categoryRepo.create(
               {
                 storeId: ctx.store.id,
                 name: draft.name,
                 order: nextCategoryOrder++,
                 requiresPreparation: true,
               },
-              { client: trx }
+              trx
             )
             existing.push(category)
             categories++
           }
-          const current = await Item.query({ client: trx }).where('categoryId', category.id)
+          const current = await itemRepo.inCategory(category.id, trx)
           let nextOrder = Math.max(0, ...current.map((row) => row.order)) + 1
           for (const item of draft.items) {
             // Already there (a repeated approval, or the same name): left alone.
             if (current.some((row) => sameName(row.name, item.name))) continue
-            const row = await Item.create(
+            const row = await itemRepo.create(
               {
                 categoryId: category.id,
                 name: item.name,
@@ -411,7 +404,7 @@ export const createMenuItems: ToolDefinition = {
                 isAvailable: false,
                 order: nextOrder++,
               },
-              { client: trx }
+              trx
             )
             current.push(row)
             items++
@@ -458,10 +451,8 @@ export const updateItemDetails: ToolDefinition = {
   roles: managers,
   approval: {
     async preview(input: Infer<typeof itemDetailsInput>, ctx, toolCallId) {
-      const item = await Item.query()
-        .where('id', input.itemId)
-        .whereHas('category', (category) => category.where('store_id', ctx.store.id))
-        .first()
+      const repo = await app.container.make(ItemRepository)
+      const [item] = await repo.findManyInStore(ctx.store.id, [input.itemId])
       if (!item) throw new ToolError('Item não encontrado nesta loja.')
       return {
         preview: {
@@ -473,15 +464,24 @@ export const updateItemDetails: ToolDefinition = {
             description: input.description === undefined ? item.description : input.description,
           },
         },
-        state: null,
+        // What the card read: refused if the item changed since.
+        state: { updatedAt: item.updatedAt.toISO()! },
       }
     },
-    async apply(input: Infer<typeof itemDetailsInput>, ctx) {
+    async apply(input: Infer<typeof itemDetailsInput>, ctx, state: { updatedAt: string } | null) {
+      if (!state) throw new ToolError(CHANGED_SINCE)
       const items = await app.container.make(ItemService)
-      const item = await items.update(ctx.store.id, input.itemId, {
-        ...(input.name !== undefined && { name: input.name }),
-        ...(input.description !== undefined && { description: input.description }),
-      })
+      await staleAsChanged(() =>
+        items.bulkUpdateForStore(ctx.store.id, [
+          {
+            id: input.itemId,
+            updatedAt: state.updatedAt,
+            name: input.name,
+            description: input.description === undefined ? undefined : input.description || null,
+          },
+        ])
+      )
+      const item = await items.getInStore(ctx.store.id, input.itemId, { preload: false })
       return { name: item.name, description: item.description }
     },
   },

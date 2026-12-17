@@ -15,6 +15,7 @@ import { broadcastPartnerEvent } from '#helpers/realtime'
 import StorePartner from '#models/store_partner'
 import type User from '#models/user'
 import NotificationService from '#services/notification_service'
+import { containing } from '#helpers/like'
 import { money } from '#helpers/money'
 import { endSessionsIfNoStore } from '#helpers/membership'
 import { type PartnerCatalog } from '#partners/catalog'
@@ -36,6 +37,14 @@ export default class PartnerService {
   async show(storeId: string, partnerId: string) {
     const [partner] = await this.present(storeId, [await this.findInStore(storeId, partnerId)])
     return partner
+  }
+
+  /** The store's partners with this in the name, by name. */
+  async searchInStore(storeId: string, name: string) {
+    return await StorePartner.query()
+      .where('storeId', storeId)
+      .whereILike('name', containing(name.trim()))
+      .orderBy('name')
   }
 
   async findInStore(

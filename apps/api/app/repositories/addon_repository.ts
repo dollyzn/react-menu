@@ -88,7 +88,35 @@ export default class AddonRepository {
     return await this.query({ client: trx })
       .where('store_id', storeId)
       .whereIn('id', ids)
+      .orderBy('id')
       .forUpdate()
+  }
+
+  /** The store's add-ons by name (up to `limit`, when given). */
+  async allInStore(
+    storeId: string,
+    options: { limit?: number } = {},
+    trx?: TransactionClientContract
+  ) {
+    const query = this.query({ client: trx }).where('store_id', storeId).orderBy('name')
+    if (options.limit) query.limit(options.limit)
+    return await query
+  }
+
+  /** Every add-on of the store with its recipe (`ingredients`). */
+  async allWithRecipeInStore(storeId: string) {
+    return await this.query().where('store_id', storeId).preload('ingredients')
+  }
+
+  /** Those of `ids` with their recipe; with `trx`, locked in id order until it ends. */
+  async findManyWithRecipeInStore(storeId: string, ids: string[], trx?: TransactionClientContract) {
+    if (ids.length === 0) return []
+    const query = this.query({ client: trx })
+      .where('store_id', storeId)
+      .whereIn('id', ids)
+      .orderBy('id')
+    if (trx) query.forUpdate()
+    return await query.preload('ingredients')
   }
 
   async create(data: Partial<Addon>, trx?: TransactionClientContract) {

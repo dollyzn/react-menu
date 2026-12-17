@@ -93,6 +93,7 @@ const PAGES: Record<string, string> = {
   orders: "Pedidos",
   pos: "PDV",
   kitchen: "Cozinha",
+  conversations: "Conversas",
   categories: "Categorias",
   items: "Itens",
   addons: "Adicionais",
@@ -117,8 +118,8 @@ const STORE_TABS: Record<string, string> = {
 export function pageOf(pathname: string, tab?: string | null) {
   const match = pathname.match(/\/app\/stores\/[^/]+\/?([^/?#]*)/);
   if (!match) return null;
-  const page = PAGES[match[1]] ?? null;
-  // Own keys only: "?aba=constructor" isn't a tab.
+  // Own keys only: "/constructor" isn't a screen, nor "?aba=constructor" a tab.
+  const page = Object.hasOwn(PAGES, match[1]) ? PAGES[match[1]] : null;
   return page === "Loja" && tab && Object.hasOwn(STORE_TABS, tab) ? `Loja · ${STORE_TABS[tab]}` : page;
 }
 

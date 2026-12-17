@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { inject } from '@adonisjs/core'
-import app from '@adonisjs/core/services/app'
 import logger from '@adonisjs/core/services/logger'
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
@@ -45,6 +44,7 @@ import WhatsAppBotUsageRepository from '#repositories/whatsapp_bot_usage_reposit
 import WhatsAppConversationRepository, {
   type ConversationFilter,
 } from '#repositories/whatsapp_conversation_repository'
+import AssistantUsageService from '#services/assistant_usage_service'
 import WhatsAppAttendantService, { HUMAN_HOURS } from '#services/whatsapp_attendant_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
 import env from '#start/env'
@@ -104,7 +104,8 @@ export default class WhatsAppConversationService {
     private customers: CustomerRepository,
     private orders: OrderRepository,
     private media: WhatsAppMediaService,
-    private usage: WhatsAppBotUsageRepository
+    private usage: WhatsAppBotUsageRepository,
+    private assistantUsage: AssistantUsageService
   ) {}
 
   summary(conversation: WhatsAppConversation): WhatsAppConversationSummary {
@@ -289,9 +290,7 @@ export default class WhatsAppConversationService {
         'E_ASSISTANT_DISABLED'
       )
     }
-    const { default: AssistantService } = await import('#services/assistant_service')
-    const assistant = await app.container.make(AssistantService)
-    const usage = await assistant.usage(store.id)
+    const usage = await this.assistantUsage.today(store.id)
     if (usage.used >= usage.limit) {
       throw new AppException(
         `A loja usou as ${usage.limit} mensagens de hoje do assistente. Amanhã libera de novo.`,

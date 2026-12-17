@@ -1,3 +1,4 @@
+import db from '@adonisjs/lucid/services/db'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import AppException from '#exceptions/app_exception'
 import OptionGroup from '#models/option_group'
@@ -36,6 +37,52 @@ export default class OptionGroupRepository {
       .first()
     if (!group) throw new AppException('Grupo de escolha não encontrado.', 404)
     return group
+  }
+
+  /** `findInStore`, locked for the transaction: whoever edits the group next waits for it. */
+  async lockInStore(storeId: string, id: string, trx: TransactionClientContract) {
+    const group = await OptionGroup.query({ client: trx })
+      .where({ id, storeId })
+      .forUpdate()
+      .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
+      .first()
+    if (!group) throw new AppException('Grupo de escolha não encontrado.', 404)
+    return group
+  }
+
+  /** Those of `ids` in the store, with their options in order (others are left out). */
+  async findManyInStore(storeId: string, ids: string[]) {
+    if (ids.length === 0) return []
+    return await OptionGroup.query()
+      .where('storeId', storeId)
+      .whereIn('id', ids)
+      .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
+  }
+
+  /** The store's groups by name (or part of it), with their options in order. */
+  async searchInStore(storeId: string, name: string | undefined, limit: number) {
+    return await OptionGroup.query()
+      .where('storeId', storeId)
+      .if(name, (query) => query.whereILike('name', containing(name!)))
+      .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
+      .orderBy('name')
+      .limit(limit)
+  }
+
+  /** The names of the store's items that offer each group, by group id. */
+  async itemNamesInStore(storeId: string, groupIds: string[]) {
+    const names = new Map<string, string[]>(groupIds.map((id) => [id, []]))
+    if (groupIds.length === 0) return names
+    const rows = await db
+      .from('item_option_groups')
+      .join('option_groups', 'option_groups.id', 'item_option_groups.option_group_id')
+      .join('items', 'items.id', 'item_option_groups.item_id')
+      .where('option_groups.store_id', storeId)
+      .whereIn('option_groups.id', groupIds)
+      .orderBy('items.name')
+      .select('option_groups.id as group_id', 'items.name')
+    for (const row of rows) names.get(row.group_id)!.push(row.name)
+    return names
   }
 
   /** Ids of `ids` that are the store's groups. */

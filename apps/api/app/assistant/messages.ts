@@ -6,7 +6,7 @@ import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TEXT } from '#validators/
 /**
  * The assistant's conversation as AI SDK UI messages: reading what the
  * panel sends, answering the writes that wait for approval, and what the
- * model reads. Pure (no database, no model): `AssistantService` loads the
+ * model reads. Pure (no database, no model): `AssistantChatService` loads the
  * conversation, calls these, streams and saves.
  */
 

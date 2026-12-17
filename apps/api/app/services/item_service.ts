@@ -80,7 +80,9 @@ export default class ItemService {
     outer?: TransactionClientContract
   ) {
     const run = async (trx: TransactionClientContract) => {
-      const current = await this.repo.findByIdInStore(id, storeId, { preload: false }, trx)
+      // Locked: its groups and add-ons live in other tables, so an edit of
+      // only those would never wait for another one.
+      const current = await this.repo.lockByIdInStore(id, storeId, trx)
       const { addonIds, optionGroupIds, ...itemData } = data
       if (itemData.categoryId !== undefined && itemData.categoryId !== current.categoryId) {
         await this.categoryRepo.findByIdInStore(

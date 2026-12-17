@@ -75,7 +75,7 @@ export default class OptionGroupService {
     outer?: TransactionClientContract
   ) {
     const run = async (trx: TransactionClientContract) => {
-      const group = await this.find(storeId, id, trx)
+      const group = await this.repo.lockInStore(storeId, id, trx)
       await this.assertValid(storeId, input, trx)
       group.merge({
         name: input.name,
