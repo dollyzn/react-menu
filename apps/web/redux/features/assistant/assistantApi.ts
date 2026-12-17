@@ -13,18 +13,8 @@ import type {
   AssistantStatus,
 } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
-import { couponsTag, promotionsTag } from "@/redux/features/discount/discountApi";
-import { kitchenTag, ordersTag } from "@/redux/features/order/orderTags";
-import { requestsTag, salesTag } from "@/redux/features/partner/partnersApi";
+import { insightsTag, listTag, statusTag } from "./assistantTags";
 import { storeApi } from "@/redux/features/store/storeApi";
-import { catalogTags } from "@/redux/features/catalog/catalogTags";
-import { attendantTag, whatsappTag } from "@/redux/features/whatsapp/whatsappTags";
-import { ingredientsTag, recipesTag } from "@/redux/features/inventory/inventoryTags";
-
-const statusTag = (storeId: string) => ({ type: "Assistant" as const, id: `status-${storeId}` });
-const listTag = (storeId: string) => ({ type: "Assistant" as const, id: `list-${storeId}` });
-/** The store's ratings and usage per person (managers' insights). */
-const insightsTag = (storeId: string) => ({ type: "Assistant" as const, id: `insights-${storeId}` });
 
 type AnswerRef = { storeId: string; conversationId: string; messageId: string };
 const feedbackUrl = ({ storeId, conversationId, messageId }: AnswerRef) =>
@@ -116,33 +106,6 @@ export const assistantApi = baseApi.injectEndpoints({
     }),
   }),
 });
-
-/** After an answer: today's count and the conversation list changed. */
-export const assistantTagsAfterAnswer = (storeId: string) => [statusTag(storeId), listTag(storeId)];
-
-/**
- * What an approved change can touch (prices, items, stock, the store, an
- * order): the panel's lists refetch, as after their own forms.
- */
-export const panelTagsAfterWrite = (storeId: string) => [
-  { type: "Store" as const, id: storeId },
-  // Prices, items, add-ons and choice groups, the menu included.
-  ...catalogTags(storeId),
-  ingredientsTag(storeId),
-  // Recipes (Pipo's set_recipe): every item's and add-on's.
-  recipesTag(storeId),
-  ordersTag(storeId),
-  // Partners (ADR 0024): a settlement, a cancellation answered.
-  salesTag(storeId),
-  requestsTag(storeId),
-  kitchenTag(storeId),
-  // WhatsApp (ADR 0025, 0030): the notices and the attendant turned on or off, as the tab shows them.
-  whatsappTag(storeId),
-  attendantTag(storeId),
-  // Promotions and coupons (ADR 0029): created, paused or resumed.
-  promotionsTag(storeId),
-  couponsTag(storeId),
-];
 
 export const {
   useGetAssistantStatusQuery,

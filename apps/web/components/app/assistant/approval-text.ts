@@ -1,0 +1,143 @@
+import type { AssistantApprovalPreview } from "@react-menu/contracts";
+import { STOCK_TYPE, stockKinds, stockRows } from "./stock-entries";
+import { formatCurrencyBRL } from "@/utils/string";
+import { formatDay } from "@/lib/report-period";
+
+/** What the approval card asks, by kind of change. */
+export function approvalTitle(preview: AssistantApprovalPreview) {
+  switch (preview.kind) {
+    case "update_items":
+      return preview.rows.length === 1 ? `Alterar ${preview.rows[0].name}` : `Alterar ${preview.rows.length} itens`;
+    case "record_stock": {
+      const rows = stockRows(preview);
+      return rows.length === 1 ? `${STOCK_TYPE[rows[0].type]} de ${rows[0].name}` : `${stockKinds(rows)} de ${rows.length} insumos`;
+    }
+    case "create_menu_items": {
+      const items = preview.categories.reduce((sum, category) => sum + category.items.length, 0);
+      return `Criar ${items} ${items === 1 ? "item" : "itens"} no cardápio`;
+    }
+    case "update_addons":
+      return preview.rows.length === 1 ? `Alterar o adicional ${preview.rows[0].name}` : `Alterar ${preview.rows.length} adicionais`;
+    case "recipes":
+      return preview.rows.length === 1 ? `Ajustar a receita de ${preview.rows[0].name}` : `Ajustar ${preview.rows.length} receitas`;
+    case "create_addons":
+      return preview.addons.length === 1
+        ? `Cadastrar o adicional "${preview.addons[0].name}"`
+        : `Cadastrar ${preview.addons.length} adicionais`;
+    case "store_status":
+      return preview.status === "open" ? "Abrir a loja" : preview.status === "closed" ? "Fechar a loja" : "Colocar a loja em manutenção";
+    case "pickup_time":
+      return `Tempo de retirada: ${preview.after} min`;
+    case "cancel_order":
+      return `Cancelar o pedido #${preview.number} (${preview.customerName})`;
+    case "settle_partner":
+      return `Marcar ${formatCurrencyBRL(preview.total)} de comissão de ${preview.partnerName} como pago`;
+    case "cancel_request":
+      return preview.approve
+        ? `Cancelar o pedido #${preview.number} (${preview.customerName})`
+        : `Recusar o cancelamento do pedido #${preview.number}`;
+    case "item_details":
+      return `Alterar ${preview.before.name}`;
+    case "option_group":
+      return `Alterar o grupo "${preview.before.name}"`;
+    case "new_option_group":
+      return `Criar o grupo "${preview.group.name}"`;
+    case "item_extras":
+      return preview.rows.length === 1
+        ? `Mudar os grupos e adicionais de ${preview.rows[0].name}`
+        : `Mudar os grupos e adicionais de ${preview.rows.length} itens`;
+    case "new_promotion":
+      return `Criar a promoção "${preview.name}" (${preview.label})`;
+    case "new_coupon":
+      return `Criar o cupom ${preview.code}`;
+    case "pause_discount":
+      return `${preview.paused ? "Pausar" : "Retomar"} ${preview.target === "coupon" ? "o cupom" : "a promoção"} ${preview.target === "coupon" ? preview.name : `"${preview.name}"`}`;
+    case "whatsapp_settings":
+      return preview.rows.length === 1
+        ? `${preview.rows[0].after ? "Ligar" : "Desligar"} no WhatsApp: ${preview.rows[0].label}`
+        : `Mudar ${preview.rows.length} configurações do WhatsApp`;
+  }
+}
+
+/** What approving does, in a sentence. */
+export function approvalDescription(preview: AssistantApprovalPreview) {
+  switch (preview.kind) {
+    case "update_items":
+      return `${preview.summary}. O cardápio online e o PDV mudam na hora.`;
+    case "record_stock": {
+      const rows = stockRows(preview);
+      if (rows.length === 1) return rows[0].note ?? "Entra no histórico do insumo.";
+      return "Tudo ou nada: entram juntos no histórico de cada insumo.";
+    }
+    case "create_menu_items":
+      return "Os itens entram pausados e sem foto: revise e ative em Itens.";
+    case "update_addons":
+      return `${preview.summary}. Vale em todos os grupos e itens que usam ${preview.rows.length === 1 ? "o adicional" : "esses adicionais"}; o preço definido num grupo continua o do grupo.`;
+    case "recipes":
+      return "Por unidade vendida, na unidade de cada insumo. Vale para os próximos pedidos e para o que o cardápio mostra como disponível.";
+    case "create_addons":
+      return preview.addons.some((addon) => addon.existed)
+        ? "Os que já existem com o mesmo nome e preço são reaproveitados. Entram sem receita: não baixam estoque até você cadastrar uma."
+        : "Ficam prontos para usar em grupos de escolha e itens. Entram sem receita: não baixam estoque até você cadastrar uma.";
+    case "store_status":
+      if (preview.status === "open") return "Volta a receber pedidos online" + (preview.scheduleEnabled ? ", seguindo o horário de funcionamento." : ".");
+      return preview.scheduleEnabled
+        ? "Para os pedidos online até o fim do horário de hoje; depois volta a seguir o horário. O PDV continua."
+        : "Para os pedidos online até alguém abrir de novo. O PDV continua.";
+    case "pickup_time":
+      return "É o tempo que o cardápio mostra aos clientes e que marca um pedido como atrasado.";
+    case "settle_partner":
+      return `${preview.orders === 1 ? "1 venda já entregue" : `${preview.orders} vendas já entregues`} até ${formatDay(preview.until)}. O pagamento em si é feito por fora; o parceiro vê o acerto na tela dele.`;
+    case "cancel_request":
+      return preview.approve
+        ? preview.amountPaid > 0
+          ? `${preview.partnerName ?? "O parceiro"} pediu: “${preview.reason}”. O que foi pago na maquininha volta sozinho.`
+          : `${preview.partnerName ?? "O parceiro"} pediu: “${preview.reason}”.`
+        : `${preview.partnerName ?? "O parceiro"} pediu: “${preview.reason}”. O pedido segue e o parceiro é avisado.`;
+    case "cancel_order":
+      return preview.amountPaid > 0
+        ? `Já foram pagos ${formatCurrencyBRL(preview.amountPaid)}: o que entrou online ou na maquininha volta sozinho; dinheiro do balcão se devolve à mão.`
+        : "O estoque dos itens volta. Não dá para desfazer.";
+    case "item_details":
+      return "Muda no cardápio online e no PDV.";
+    case "option_group": {
+      const { count, names } = preview.items;
+      if (count === 0) return "Nenhum item usa este grupo agora.";
+      const list = names.slice(0, 3).join(", ") + (count > 3 ? ` e mais ${count - 3}` : "");
+      return count === 1 ? `Muda no único item que o usa: ${list}.` : `Muda nos ${count} itens que o usam: ${list}.`;
+    }
+    case "new_option_group": {
+      const base = preview.copyOf ? `Uma cópia de "${preview.copyOf}" com a regra abaixo.` : "Um grupo de escolha novo.";
+      if (preview.items.length === 0) return `${base} Ainda sem itens.`;
+      const where = `${preview.items.length} ${preview.items.length === 1 ? "item" : "itens"}`;
+      return preview.replaces
+        ? `${base} Entra no lugar de "${preview.replaces}" em ${where}; os outros itens continuam como estão.`
+        : `${base} Entra em ${where}.`;
+    }
+    case "item_extras":
+      return "Muda no cardápio online e no PDV.";
+    case "new_promotion":
+      return `${preview.when}. O cardápio online e o PDV aplicam sozinhos nesses horários; não vale para parceiros.`;
+    case "new_coupon":
+      return "Vale no checkout e no PDV a partir de agora. Dá para pausar em Promoções e cupons.";
+    case "pause_discount":
+      if (preview.target === "coupon") {
+        return preview.paused ? "Deixa de ser aceito até ser retomado; os pedidos que já usaram continuam." : "Volta a ser aceito no checkout e no PDV.";
+      }
+      return preview.paused ? "Os preços voltam ao normal no cardápio e no PDV até ser retomada." : "Volta a baixar os preços nos dias e horários dela.";
+    case "whatsapp_settings": {
+      const login = preview.rows.find((row) => row.key === "customerLogin");
+      const notices = preview.rows.some((row) => row.key !== "customerLogin");
+      return [
+        notices && "Os avisos valem para os próximos pedidos dos clientes que pediram.",
+        login &&
+          (login.after
+            ? "Os clientes voltam a abrir o histórico provando o celular pelo WhatsApp."
+            : "Os clientes deixam de abrir o histórico pelo WhatsApp."),
+        "Dá para mudar de novo em Loja › WhatsApp.",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    }
+  }
+}

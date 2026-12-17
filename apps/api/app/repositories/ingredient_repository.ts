@@ -3,7 +3,7 @@ import db from '@adonisjs/lucid/services/db'
 import type { ModelAdapterOptions, ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import AppException from '#exceptions/app_exception'
-import { sameText } from '#helpers/like'
+import { containing, sameText } from '#helpers/like'
 import { whereEqOrInColumn, whereLikeAnyColumn } from '#helpers/list_filter_query'
 import type { SortSpec } from '#helpers/query_string_parser'
 
@@ -159,6 +159,15 @@ export default class IngredientRepository {
   async findManyInStore(storeId: string, ids: number[]) {
     if (ids.length === 0) return []
     return await this.query().where('storeId', storeId).whereIn('id', ids)
+  }
+
+  /** The store's ingredients by part of their name. */
+  async searchInStore(storeId: string, name: string, limit: number) {
+    return await this.query()
+      .where('storeId', storeId)
+      .whereILike('name', containing(name))
+      .orderBy('name')
+      .limit(limit)
   }
 
   /**

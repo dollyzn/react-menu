@@ -4,7 +4,10 @@ import type { HttpContext } from '@adonisjs/core/http'
 import { inject } from '@adonisjs/core'
 import { JsonToSseTransformStream } from 'ai'
 import { ok, messageOnly } from '#helpers/api_response'
-import AssistantService from '#services/assistant_service'
+import AssistantChatService from '#services/assistant_chat_service'
+import AssistantConversationService from '#services/assistant_conversation_service'
+import AssistantSettingsService from '#services/assistant_settings_service'
+import AssistantUsageService from '#services/assistant_usage_service'
 import {
   assistantChatValidator,
   assistantModelsValidator,
@@ -17,51 +20,56 @@ import { toolContextOf } from '#assistant/context'
 /** The store assistant (front of house: managers and attendants, see the routes). */
 @inject()
 export default class AssistantController {
-  constructor(private assistant: AssistantService) {}
+  constructor(
+    private settings: AssistantSettingsService,
+    private usage: AssistantUsageService,
+    private history: AssistantConversationService,
+    private assistant: AssistantChatService
+  ) {}
 
   async status(ctx: HttpContext) {
     const { store } = await toolContextOf(ctx)
-    return ok(await this.assistant.status(store))
+    return ok(await this.settings.status(store))
   }
 
   /** Estimated US$ today and this month (managers, the settings). */
   async costs(ctx: HttpContext) {
     const { store } = await toolContextOf(ctx)
-    return ok(await this.assistant.costs(store))
+    return ok(await this.usage.costs(store))
   }
 
   /** The chat models a key can use (managers, the settings' list). */
   async models(ctx: HttpContext) {
     const data = await ctx.request.validateUsing(assistantModelsValidator)
     const { store } = await toolContextOf(ctx)
-    return ok(await this.assistant.availableModels(store, data))
+    return ok(await this.settings.availableModels(store, data))
   }
 
   /** Managers set or clear the store's model and API key (see the routes). */
   async updateSettings(ctx: HttpContext) {
     const data = await ctx.request.validateUsing(assistantSettingsValidator)
     const { store } = await toolContextOf(ctx)
-    return ok(await this.assistant.updateSettings(store, data))
+    return ok(await this.settings.update(store, data))
   }
 
   async conversations(ctx: HttpContext) {
-    return ok(await this.assistant.list(await toolContextOf(ctx)))
+    return ok(await this.history.list(await toolContextOf(ctx)))
   }
 
   async show(ctx: HttpContext) {
     const id = await uuidValidator.validate(ctx.params.conversationId)
-    return ok(await this.assistant.find(await toolContextOf(ctx), id))
+    return ok(await this.history.find(await toolContextOf(ctx), id))
   }
 
   async suggestions(ctx: HttpContext) {
     const id = await uuidValidator.validate(ctx.params.conversationId)
     const { model } = await ctx.request.validateUsing(assistantSuggestionsValidator)
-    return ok(await this.assistant.suggestions(await toolContextOf(ctx), id, model))
+    return ok(await this.history.suggestions(await toolContextOf(ctx), id, model))
   }
 
   async destroy(ctx: HttpContext) {
     const id = await uuidValidator.validate(ctx.params.conversationId)
-    await this.assistant.remove(await toolContextOf(ctx), id)
+    await this.history.remove(await toolContextOf(ctx), id)
     return messageOnly('Conversa apagada.')
   }
 

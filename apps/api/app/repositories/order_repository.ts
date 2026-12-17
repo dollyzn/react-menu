@@ -72,6 +72,30 @@ export default class OrderRepository {
     return order
   }
 
+  /** The order of this number on a business day (numbers start again each day), or null. */
+  async findByNumberInStore(storeId: string, number: number, businessDate: string) {
+    return await Order.query()
+      .where({ storeId, number })
+      .where('business_date', businessDate)
+      .preload('items', (items) => items.preload('addons').orderBy('id'))
+      .preload('history', (history) => history.orderBy('id'))
+      .preload('partner')
+      .preload('cancelRequests', (requests) =>
+        requests.where('status', CancelRequestStatus.PENDING)
+      )
+      .first()
+  }
+
+  /** The business day (YYYY-MM-DD) of each of the store's orders, by order id. */
+  async businessDatesInStore(storeId: string, orderIds: string[]) {
+    if (orderIds.length === 0) return new Map<string, string>()
+    const rows = await Order.query()
+      .where('storeId', storeId)
+      .whereIn('id', orderIds)
+      .select('id', 'businessDate')
+    return new Map(rows.map((order) => [order.id, order.businessDate.toISODate()!]))
+  }
+
   /**
    * "Quero acompanhar meu pedido" (ADR 0025): the orders in progress of
    * the phone it came from (any of its spellings) at the store, placed in

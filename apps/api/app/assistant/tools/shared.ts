@@ -1,13 +1,14 @@
+import app from '@adonisjs/core/services/app'
 import vine from '@vinejs/vine'
 import type { JSONSchema7 } from 'ai'
 import { DateTime } from 'luxon'
 import type { AssistantApprovalPreview } from '@react-menu/contracts'
 import OrderStatus from '#enums/order_status'
-import CancelRequestStatus from '#enums/cancel_request_status'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import AppException from '#exceptions/app_exception'
-import Order from '#models/order'
+import type Order from '#models/order'
+import OrderRepository from '#repositories/order_repository'
 import type { ToolContext } from '#assistant/types'
 
 /** Helpers every tool module shares: the definition type, periods, roles, schema builders. */
@@ -101,17 +102,15 @@ export const orderRef = {
 /** A store's order by its number on a business day (numbers start again each day). */
 export async function orderByNumber(ctx: ToolContext, number: number, date?: string) {
   const day = date ?? DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()!
-  const order = await Order.query()
-    .where({ storeId: ctx.store.id, number })
-    .where('business_date', day)
-    .preload('items', (items) => items.preload('addons').orderBy('id'))
-    .preload('history', (history) => history.orderBy('id'))
-    .preload('partner')
-    .preload('cancelRequests', (requests) => requests.where('status', CancelRequestStatus.PENDING))
-    .first()
+  const orders = await app.container.make(OrderRepository)
+  const order = await orders.findByNumberInStore(ctx.store.id, number, day)
   if (!order) throw new ToolError(`Não achei o pedido #${number} de ${day}.`)
   return order
 }
+
+/** The same name to a person: case and the spaces around it don't count. */
+export const sameName = (a: string, b: string) =>
+  a.trim().toLocaleLowerCase('pt-BR') === b.trim().toLocaleLowerCase('pt-BR')
 
 export const CHANGED_SINCE =
   'Isso mudou depois do cartão de aprovação (alguém editou no painel). Consulte de novo e proponha outra vez.'

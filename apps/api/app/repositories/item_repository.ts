@@ -3,6 +3,8 @@ import type { ModelAdapterOptions, ModelQueryBuilderContract } from '@adonisjs/l
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import AppException from '#exceptions/app_exception'
 import { whereLikeAnyColumn } from '#helpers/list_filter_query'
+import { containing } from '#helpers/like'
+import { lockForEdit } from '#helpers/row_lock'
 import { applyOrder } from '#helpers/reorder'
 import type {
   ItemFindOptions,
@@ -49,6 +51,13 @@ export default class ItemRepository {
     const query = this.inStore(storeId, trx).where('id', id)
     applyItemPreloads(query, keys)
     const item = await query.first()
+    if (!item) throw new AppException('Item não encontrado', 404)
+    return item
+  }
+
+  /** The item locked for the transaction: whoever edits it next waits and reads what this one saved. */
+  async lockByIdInStore(id: string, storeId: string, trx: TransactionClientContract) {
+    const item = await lockForEdit(this.inStore(storeId, trx).where('id', id)).first()
     if (!item) throw new AppException('Item não encontrado', 404)
     return item
   }
@@ -138,9 +147,66 @@ export default class ItemRepository {
     return await this.inStore(storeId, trx).whereIn('id', ids)
   }
 
-  /** Those of `ids` in the store, locked for the transaction (a bulk edit). */
+  /** Those of `ids` in the store, locked for the transaction in id order (a bulk edit). */
   async lockManyInStore(storeId: string, ids: string[], trx: TransactionClientContract) {
-    return await this.inStore(storeId, trx).whereIn('id', ids).forUpdate()
+    return await lockForEdit(this.inStore(storeId, trx).whereIn('id', ids).orderBy('id'))
+  }
+
+  /**
+   * Those of `ids` in the store with their choice groups (in order) and
+   * add-ons; with `trx`, locked in id order until it ends.
+   */
+  async findManyWithExtrasInStore(storeId: string, ids: string[], trx?: TransactionClientContract) {
+    if (ids.length === 0) return []
+    const query = this.inStore(storeId, trx).whereIn('id', ids).orderBy('id')
+    if (trx) lockForEdit(query)
+    applyItemPreloads(query, ['optionGroups', 'addons'])
+    return await query
+  }
+
+  /**
+   * The items Pipo lists, in menu order: by parts of the item's and the
+   * category's names, with their groups' options (why an item is sold out).
+   */
+  async searchInStore(
+    storeId: string,
+    search: { name?: string; category?: string },
+    limit: number
+  ) {
+    return await this.query()
+      .whereHas('category', (category) => {
+        category.where('store_id', storeId)
+        if (search.category) category.whereILike('name', containing(search.category))
+      })
+      .if(search.name, (query) => query.whereILike('name', containing(search.name!)))
+      .preload('category')
+      .preload('optionGroups', (groups) =>
+        groups
+          .orderBy('item_option_groups.order', 'asc')
+          .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
+      )
+      .preload('addons')
+      .orderBy('category_id')
+      .orderBy('order')
+      .limit(limit)
+  }
+
+  /** Every item of the store with its category and recipe (`ingredients`). */
+  async allWithRecipeInStore(storeId: string) {
+    return await this.inStore(storeId).preload('category').preload('ingredients')
+  }
+
+  /** Those of `ids` with their category and recipe; with `trx`, locked in id order until it ends. */
+  async findManyWithRecipeInStore(storeId: string, ids: string[], trx?: TransactionClientContract) {
+    if (ids.length === 0) return []
+    const query = this.inStore(storeId, trx).whereIn('id', ids).orderBy('id')
+    if (trx) lockForEdit(query)
+    return await query.preload('category').preload('ingredients')
+  }
+
+  /** A category's items, inside the transaction that changes it. */
+  async inCategory(categoryId: number, trx: TransactionClientContract) {
+    return await this.query({ client: trx }).where('category_id', categoryId)
   }
 
   /** Puts a category's items in the order of `ids` (all of them, once each). */

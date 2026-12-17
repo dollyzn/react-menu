@@ -1,5 +1,6 @@
 import db from '@adonisjs/lucid/services/db'
 import type { DateTime } from 'luxon'
+import AssistantUsage from '#models/assistant_usage'
 import type { Period } from '#assistant/insights'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 
@@ -38,6 +39,39 @@ export const sumsOf = (row: any): UsageSums => ({
  * (`...InStore`); the unscoped reads are the super users' view of every store.
  */
 export default class AssistantUsageRepository {
+  /** Records a model request; its tokens come now or step by step, on the row. */
+  async record(row: {
+    storeId: string
+    userId: string
+    conversationId: string
+    model: string
+    /** A new question (counts in the daily limit); an approval or the suggestions aren't. */
+    question: boolean
+    tokens?: UsageSums['tokens'] & { cacheWrite: number }
+  }) {
+    const { tokens, ...rest } = row
+    return await AssistantUsage.create({
+      ...rest,
+      ...(tokens && {
+        inputTokens: tokens.input,
+        outputTokens: tokens.output,
+        reasoningTokens: tokens.reasoning,
+        cacheReadTokens: tokens.cachedInput,
+        cacheWriteTokens: tokens.cacheWrite,
+      }),
+    })
+  }
+
+  /** The store's totals since a moment (today against the daily limit). */
+  async sumsInStore(storeId: string, since: DateTime) {
+    const [row] = await db
+      .from('assistant_usages')
+      .where('store_id', storeId)
+      .where('created_at', '>=', since.toJSDate())
+      .select(...tokenColumns())
+    return sumsOf(row)
+  }
+
   /** Answers given (new questions) in a period. */
   async questionsInStore(storeId: string, period: Period) {
     return await this.#questions(period, storeId)

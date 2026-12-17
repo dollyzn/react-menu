@@ -1,14 +1,20 @@
 import app from '@adonisjs/core/services/app'
 import db from '@adonisjs/lucid/services/db'
+import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import vine from '@vinejs/vine'
 import type { Infer } from '@vinejs/vine/types'
 import type { JSONSchema7 } from 'ai'
 import type { AssistantGroupRule, AssistantOptionGroups } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
 import { broadcastMenuChanged } from '#helpers/realtime'
-import Addon from '#models/addon'
-import Item from '#models/item'
-import OptionGroup, { optionPrice } from '#models/option_group'
+import type Addon from '#models/addon'
+import type Item from '#models/item'
+import { optionPrice } from '#models/option_group'
+import type OptionGroup from '#models/option_group'
+import AddonRepository from '#repositories/addon_repository'
+import ItemRepository from '#repositories/item_repository'
+import OptionGroupRepository from '#repositories/option_group_repository'
+import StoreRepository from '#repositories/store_repository'
 import OptionGroupService from '#services/option_group_service'
 import ItemService from '#services/item_service'
 import AddonService from '#services/addon_service'
@@ -19,9 +25,9 @@ import {
   managers,
   money,
   object,
+  sameName,
   staleAsChanged,
 } from '#assistant/tools/shared'
-import { containing } from '#helpers/like'
 
 /** Choice groups and add-ons ("Escolha o queijo", "Recheio extra"), and which items offer them. */
 
@@ -73,11 +79,8 @@ const NAME_RULE_FIELDS: Record<string, JSONSchema7> = {
 }
 
 async function groupsInStore(storeId: string, ids: string[]) {
-  if (ids.length === 0) return []
-  const rows = await OptionGroup.query()
-    .where('storeId', storeId)
-    .whereIn('id', ids)
-    .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
+  const repo = await app.container.make(OptionGroupRepository)
+  const rows = await repo.findManyInStore(storeId, ids)
   if (rows.length !== new Set(ids).size) {
     throw new ToolError('Um dos grupos de escolha não existe nesta loja. Consulte option_groups.')
   }
@@ -85,20 +88,18 @@ async function groupsInStore(storeId: string, ids: string[]) {
 }
 
 async function addonsInStore(storeId: string, ids: string[]) {
-  if (ids.length === 0) return []
-  const rows = await Addon.query().where('storeId', storeId).whereIn('id', ids)
+  const repo = await app.container.make(AddonRepository)
+  const rows = await repo.findManyInStore(storeId, ids)
   if (rows.length !== new Set(ids).size) {
     throw new ToolError('Um dos adicionais não existe nesta loja. Consulte option_groups.')
   }
   return rows
 }
 
-async function itemsInStore(storeId: string, ids: string[]) {
-  const rows = await Item.query()
-    .whereIn('id', ids)
-    .whereHas('category', (category) => category.where('store_id', storeId))
-    .preload('optionGroups', (groups) => groups.orderBy('item_option_groups.order', 'asc'))
-    .preload('addons')
+/** The items with their groups and add-ons, in the order of `ids`; with `trx`, locked until it ends. */
+async function itemsInStore(storeId: string, ids: string[], trx?: TransactionClientContract) {
+  const repo = await app.container.make(ItemRepository)
+  const rows = await repo.findManyWithExtrasInStore(storeId, ids, trx)
   if (rows.length !== new Set(ids).size) {
     throw new ToolError('Um dos itens não existe nesta loja. Consulte menu_items.')
   }
@@ -111,6 +112,8 @@ const groupSnapshot = (group: OptionGroup) =>
     name: group.name,
     min: group.minChoices,
     max: group.maxChoices,
+    repeat: group.allowRepeat,
+    picks: group.pickPrices,
     replaces: group.replacesInName,
     appends: group.appendsToName,
     options: group.options.map((option) => [option.id, option.$extras.pivot_price ?? null]),
@@ -127,16 +130,22 @@ async function validGroup(storeId: string, input: Parameters<OptionGroupService[
   }
 }
 
-/** Who offers a group: how many items, and the first names. */
-async function itemsOfGroup(groupId: string) {
-  const rows = await db
-    .from('item_option_groups')
-    .join('items', 'items.id', 'item_option_groups.item_id')
-    .where('item_option_groups.option_group_id', groupId)
-    .orderBy('items.name')
-    .select('items.name')
-  return { count: rows.length, names: rows.slice(0, 12).map((row) => row.name as string) }
+/** Who offers each group: how many items, and the first names. */
+async function itemsOfGroups(storeId: string, groupIds: string[]) {
+  const repo = await app.container.make(OptionGroupRepository)
+  const names = await repo.itemNamesInStore(storeId, groupIds)
+  return (groupId: string) => {
+    const items = names.get(groupId) ?? []
+    return { count: items.length, names: items.slice(0, 12) }
+  }
 }
+
+/** A group's options as OptionGroupService takes them (price null = the add-on's own). */
+const optionsInput = (group: OptionGroup) =>
+  group.options.map((option) => {
+    const price = option.$extras.pivot_price ?? null
+    return { addonId: option.id, price: price === null ? null : Number(price) }
+  })
 
 const optionGroupsInput = vine.create(
   vine.object({ search: vine.string().trim().maxLength(80).optional() })
@@ -152,16 +161,16 @@ export const optionGroups: ToolDefinition = {
   validate: (input) => optionGroupsInput.validate(input),
   roles: managers,
   async run(input: Infer<typeof optionGroupsInput>, ctx): Promise<AssistantOptionGroups> {
-    const groups = await OptionGroup.query()
-      .where('storeId', ctx.store.id)
-      .if(input.search, (query) => query.whereILike('name', containing(input.search ?? '')))
-      .preload('options', (options) => options.orderBy('option_group_addons.order', 'asc'))
-      .orderBy('name')
-      .limit(40)
-    const result: AssistantOptionGroups['groups'] = []
-    // One after the other (inside a transaction they share one connection).
-    for (const group of groups) {
-      result.push({
+    const repo = await app.container.make(OptionGroupRepository)
+    const addonRepo = await app.container.make(AddonRepository)
+    const groups = await repo.searchInStore(ctx.store.id, input.search, 40)
+    const itemsOf = await itemsOfGroups(
+      ctx.store.id,
+      groups.map((group) => group.id)
+    )
+    const addons = await addonRepo.allInStore(ctx.store.id, { limit: 150 })
+    return {
+      groups: groups.map((group) => ({
         id: group.id,
         name: group.name,
         minChoices: group.minChoices,
@@ -175,12 +184,8 @@ export const optionGroups: ToolDefinition = {
           name: option.name,
           price: optionPrice(option),
         })),
-        items: await itemsOfGroup(group.id),
-      })
-    }
-    const addons = await Addon.query().where('storeId', ctx.store.id).orderBy('name').limit(150)
-    return {
-      groups: result,
+        items: itemsOf(group.id),
+      })),
       addons: addons.map((addon) => ({ id: addon.id, name: addon.name, price: addon.price })),
     }
   },
@@ -201,12 +206,9 @@ const createAddonsInput = vine.create(
   })
 )
 
-const sameText = (a: string, b: string) =>
-  a.trim().toLocaleLowerCase('pt-BR') === b.trim().toLocaleLowerCase('pt-BR')
-
 /** The store's add-on of this name and price, if any (the same name may differ in price: "Escarola" filling and mini flavor). */
 const existingAddon = (addons: Addon[], draft: { name: string; price: number }) =>
-  addons.find((addon) => sameText(addon.name, draft.name) && addon.price === money(draft.price))
+  addons.find((addon) => sameName(addon.name, draft.name) && addon.price === money(draft.price))
 
 export const createAddons: ToolDefinition = {
   name: 'create_addons',
@@ -240,7 +242,8 @@ export const createAddons: ToolDefinition = {
   roles: managers,
   approval: {
     async preview(input: Infer<typeof createAddonsInput>, ctx, toolCallId) {
-      const addons = await Addon.query().where('storeId', ctx.store.id)
+      const repo = await app.container.make(AddonRepository)
+      const addons = await repo.allInStore(ctx.store.id)
       return {
         preview: {
           kind: 'create_addons',
@@ -257,9 +260,11 @@ export const createAddons: ToolDefinition = {
     },
     async apply(input: Infer<typeof createAddonsInput>, ctx) {
       // Already there (a repeated approval, or the same name and price): used as is.
+      const repo = await app.container.make(AddonRepository)
+      const stores = await app.container.make(StoreRepository)
       const created = await db.transaction(async (trx) => {
-        await trx.from('stores').where('id', ctx.store.id).forUpdate().select('id')
-        const addons = await Addon.query({ client: trx }).where('storeId', ctx.store.id)
+        await stores.lock(ctx.store.id, trx)
+        const addons = await repo.allInStore(ctx.store.id, {}, trx)
         const result: { id: string; name: string; price: number; existed: boolean }[] = []
         for (const draft of input.addons) {
           const found = existingAddon(addons, draft)
@@ -267,14 +272,14 @@ export const createAddons: ToolDefinition = {
             result.push({ id: found.id, name: found.name, price: found.price, existed: true })
             continue
           }
-          const addon = await Addon.create(
+          const addon = await repo.create(
             {
               storeId: ctx.store.id,
               name: draft.name,
               price: money(draft.price),
               description: draft.description ?? null,
             },
-            { client: trx }
+            trx
           )
           addons.push(addon)
           result.push({ id: addon.id, name: addon.name, price: addon.price, existed: false })
@@ -435,15 +440,7 @@ const updateOptionGroupInput = vine.create(
 /** The group's input for OptionGroupService with the changes applied. */
 function changedGroup(group: OptionGroup, input: Infer<typeof updateOptionGroupInput>) {
   const removed = new Set(input.removeOptions ?? [])
-  const kept = group.options
-    .filter((option) => !removed.has(option.id))
-    .map((option) => ({
-      addonId: option.id,
-      price:
-        option.$extras.pivot_price === null || option.$extras.pivot_price === undefined
-          ? null
-          : Number(option.$extras.pivot_price),
-    }))
+  const kept = optionsInput(group).filter((option) => !removed.has(option.addonId))
   const added = (input.addOptions ?? [])
     .filter((option) => !kept.some((row) => row.addonId === option.addonId))
     .map((option) => ({ addonId: option.addonId, price: option.price ?? null }))
@@ -498,11 +495,12 @@ export const updateOptionGroup: ToolDefinition = {
         ctx.store.id,
         next.options.map((option) => option.addonId)
       )
+      const itemsOf = await itemsOfGroups(ctx.store.id, [group.id])
       return {
         preview: {
           kind: 'option_group',
           toolCallId,
-          items: await itemsOfGroup(group.id),
+          items: itemsOf(group.id),
           before: ruleOf(group),
           after: {
             name: next.name,
@@ -525,10 +523,16 @@ export const updateOptionGroup: ToolDefinition = {
       ctx,
       state: { before: string; next: ReturnType<typeof changedGroup> } | null
     ) {
-      const [group] = await groupsInStore(ctx.store.id, [input.groupId])
-      if (!state || groupSnapshot(group) !== state.before) throw new ToolError(CHANGED_SINCE)
+      if (!state) throw new ToolError(CHANGED_SINCE)
+      const repo = await app.container.make(OptionGroupRepository)
       const service = await app.container.make(OptionGroupService)
-      const saved = await service.update(ctx.store.id, group.id, state.next)
+      // Compared under the group's lock: a save on the panel waits, or is seen here.
+      const saved = await db.transaction(async (trx) => {
+        const group = await repo.lockInStore(ctx.store.id, input.groupId, trx)
+        if (groupSnapshot(group) !== state.before) throw new ToolError(CHANGED_SINCE)
+        return await service.update(ctx.store.id, group.id, state.next, trx)
+      })
+      broadcastMenuChanged(ctx.store.id)
       return {
         name: saved.name,
         minChoices: saved.minChoices,
@@ -564,13 +568,7 @@ async function newGroup(storeId: string, input: Infer<typeof createOptionGroupIn
   // An empty list (models fill optional arrays) copies the source's options too.
   const options = input.options?.length
     ? input.options.map((option) => ({ addonId: option.addonId, price: option.price ?? null }))
-    : source?.options.map((option) => ({
-        addonId: option.id,
-        price:
-          option.$extras.pivot_price === null || option.$extras.pivot_price === undefined
-            ? null
-            : Number(option.$extras.pivot_price),
-      }))
+    : source && optionsInput(source)
   if (!options?.length)
     throw new ToolError('Diga as opções do grupo (options) ou copie um (copyFrom).')
   const data = {
@@ -637,7 +635,7 @@ export const createOptionGroup: ToolDefinition = {
         ctx.store.id,
         data.options.map((option) => option.addonId)
       )
-      const items = input.itemIds?.length ? await itemsInStore(ctx.store.id, input.itemIds) : []
+      const items = await itemsInStore(ctx.store.id, input.itemIds ?? [])
       const [replaced] = input.replaceGroupId
         ? await groupsInStore(ctx.store.id, [input.replaceGroupId])
         : []
@@ -676,12 +674,11 @@ export const createOptionGroup: ToolDefinition = {
       const itemService = await app.container.make(ItemService)
       // All or nothing: the group and every item that takes it.
       const group = await db.transaction(async (trx) => {
-        const items = state.items.length
-          ? await itemsInStore(
-              ctx.store.id,
-              state.items.map((row) => row.id)
-            )
-          : []
+        const items = await itemsInStore(
+          ctx.store.id,
+          state.items.map((row) => row.id),
+          trx
+        )
         for (const item of items) {
           const read = state.items.find((row) => row.id === item.id)!.groups
           if (JSON.stringify(item.optionGroups.map((row) => row.id)) !== JSON.stringify(read)) {
@@ -818,7 +815,7 @@ export const updateItemExtras: ToolDefinition = {
       if (!state) throw new ToolError(CHANGED_SINCE)
       const service = await app.container.make(ItemService)
       await db.transaction(async (trx) => {
-        const items = await itemsInStore(ctx.store.id, input.itemIds)
+        const items = await itemsInStore(ctx.store.id, input.itemIds, trx)
         for (const item of items) {
           const row = state.find((saved) => saved.id === item.id)
           if (!row || !sameExtras(extrasOf(item), row.before)) {

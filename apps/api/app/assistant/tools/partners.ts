@@ -4,11 +4,11 @@ import type { Infer } from '@vinejs/vine/types'
 import { DateTime } from 'luxon'
 import type { AssistantPartners, AssistantCancelRequests } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
-import StorePartner from '#models/store_partner'
 import CancelRequestService from '#services/cancel_request_service'
 import PartnerCommissionService from '#services/partner_commission_service'
+import PartnerService from '#services/partner_service'
+import OrderRepository from '#repositories/order_repository'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
-import Order from '#models/order'
 import type { ToolContext } from '#assistant/types'
 import {
   CHANGED_SINCE,
@@ -17,14 +17,13 @@ import {
   dateField,
   isoDate,
   managers,
-  money,
   noInput,
   object,
   orderByNumber,
   orderRef,
   period,
+  sameName,
 } from '#assistant/tools/shared'
-import { containing } from '#helpers/like'
 
 /** Partners (ADR 0024): their rules, cancellation requests and settling commissions. */
 
@@ -88,17 +87,15 @@ export const cancelRequestsTool: ToolDefinition = {
   async run(_input, ctx): Promise<AssistantCancelRequests> {
     const service = await app.container.make(CancelRequestService)
     const pending = await service.listPending(ctx.store.id)
-    const orders = await Order.query()
-      .where('storeId', ctx.store.id)
-      .whereIn(
-        'id',
-        pending.map((request) => request.order.id)
-      )
-      .select('id', 'businessDate')
+    const orders = await app.container.make(OrderRepository)
+    const dates = await orders.businessDatesInStore(
+      ctx.store.id,
+      pending.map((request) => request.order.id)
+    )
     return {
       requests: pending.map((request) => ({
         number: request.order.number,
-        date: orders.find((order) => order.id === request.order.id)?.businessDate.toISODate() ?? '',
+        date: dates.get(request.order.id) ?? '',
         customerName: request.order.customerName,
         partnerName: request.order.partner?.name ?? null,
         reason: request.reason,
@@ -112,12 +109,10 @@ export const cancelRequestsTool: ToolDefinition = {
 
 /** A partner by its name (or part of it), in this store. */
 async function partnerByName(ctx: ToolContext, name: string) {
-  const found = await StorePartner.query()
-    .where('storeId', ctx.store.id)
-    .whereILike('name', containing(name.trim()))
-    .orderBy('name')
+  const partners = await app.container.make(PartnerService)
+  const found = await partners.searchInStore(ctx.store.id, name)
   if (found.length === 0) throw new ToolError(`Não achei um parceiro "${name}".`)
-  const exact = found.find((partner) => partner.name.toLowerCase() === name.trim().toLowerCase())
+  const exact = found.find((partner) => sameName(partner.name, name))
   if (!exact && found.length > 1) {
     throw new ToolError(
       `Mais de um parceiro parecido: ${found.map((p) => p.name).join(', ')}. Qual?`
@@ -152,28 +147,22 @@ export const settlePartnerCommission: ToolDefinition = {
     async preview(input: Infer<typeof settleInput>, ctx, toolCallId) {
       const partner = await partnerByName(ctx, input.partner)
       const commissions = await app.container.make(PartnerCommissionService)
-      const { rows } = await commissions.sales(ctx.store.id, partner.id, {
-        page: 1,
-        perPage: 500,
-        sort: [],
-        filters: { createdAt: `~${input.until}`, settlement: 'to_pay' },
-      })
-      if (rows.length === 0) {
+      const { orderIds, total } = await commissions.toSettle(ctx.store.id, partner.id, input.until)
+      if (orderIds.length === 0) {
         throw new ToolError(`${partner.name} não tem comissão a pagar até ${input.until}.`)
       }
-      const total = money(rows.reduce((sum, row) => sum + row.commissionAmount, 0))
       return {
         preview: {
           kind: 'settle_partner',
           toolCallId,
           partnerName: partner.name,
           until: input.until,
-          orders: rows.length,
+          orders: orderIds.length,
           total,
           note: input.note ?? null,
         },
         // Exactly the sales the card counted (a sale handed over meanwhile isn't in it).
-        state: { partnerId: partner.id, orderIds: rows.map((row) => row.id), total },
+        state: { partnerId: partner.id, orderIds, total },
       }
     },
     async apply(
@@ -183,6 +172,7 @@ export const settlePartnerCommission: ToolDefinition = {
     ) {
       if (!state) throw new ToolError(CHANGED_SINCE)
       const commissions = await app.container.make(PartnerCommissionService)
+      const partners = await app.container.make(PartnerService)
       try {
         const settlement = await commissions.settle(
           ctx.store.id,
@@ -190,7 +180,7 @@ export const settlePartnerCommission: ToolDefinition = {
           { orderIds: state.orderIds, note: input.note ?? null },
           ctx.user
         )
-        const partner = await StorePartner.findOrFail(state.partnerId)
+        const partner = await partners.findInStore(ctx.store.id, state.partnerId)
         return {
           partnerName: partner.name,
           orders: settlement.ordersCount,

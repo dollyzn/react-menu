@@ -3,11 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
-import { ChevronLeft, ChevronRight, RotateCw, Sparkles, TriangleAlert, X } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Spinner } from "@/components/ui/spinner";
-import { useHorizontalScroll } from "@/hooks/use-horizontal-scroll";
+import { lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
+import { RotateCw, TriangleAlert, X } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import type {
   AssistantEffort,
   AssistantMessageFeedback,
@@ -26,17 +24,19 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
-import { getApiBaseUrl } from "@/lib/api-base-url";
 import { type AssistantUIMessage, chatErrorText, isToolPart, suggestionsFor } from "@/lib/assistant";
 import { baseApi } from "@/redux/api/baseApi";
-import { assistantTagsAfterAnswer, panelTagsAfterWrite, useSuggestAssistantQuestionsMutation } from "@/redux/features/assistant/assistantApi";
+import { useSuggestAssistantQuestionsMutation } from "@/redux/features/assistant/assistantApi";
+import { assistantTagsAfterAnswer, panelTagsAfterWrite } from "@/redux/features/assistant/assistantTags";
 import { useAppDispatch } from "@/redux/hooks";
 import { AnswerFeedback } from "./answer-feedback";
 import { AssistantMessage, changedData, UserMessage } from "./assistant-message";
-import { PromptInput, type PromptPhoto, type SessionContext } from "./prompt-input";
+import { PromptInput, type PromptPhoto } from "./prompt-input";
 import { PIPO_CORNER, PIPO_STAGE, PipoFigure } from "./pipo-avatar";
 import { usePipoMood } from "./use-pipo-mood";
 import { ASSISTANT_NAME, type PipoMood } from "@/lib/pipo";
+import { AssistantTransport, sessionOf } from "./assistant-transport";
+import { Suggestions } from "./suggestions";
 
 /** The stage's entrances: a long, soft ease-out. */
 const EASE = [0.16, 1, 0.3, 1] as const;
@@ -53,171 +53,6 @@ const answerText = (message: AssistantUIMessage) =>
     .map((part) => part.text)
     .join(" ")
     .trim();
-
-/**
- * The chat's connection to the API. The API keeps the conversation, so only
- * the newest message goes, with how hard to think and the screen the person
- * is on (also on the request the chat sends by itself after approvals).
- */
-type Settings = { effort: AssistantEffort; page: string | null; model: string | null };
-
-class AssistantTransport extends DefaultChatTransport<AssistantUIMessage> {
-  #settings: Settings = { effort: "fast", page: null, model: null };
-
-  constructor(storeId: string) {
-    super({
-      api: `${getApiBaseUrl()}stores/${storeId}/assistant/chat`,
-      credentials: "include",
-      prepareSendMessagesRequest: ({ id, messages }) => ({
-        body: {
-          id,
-          message: messages.at(-1),
-          effort: this.#settings.effort,
-          page: this.#settings.page ?? undefined,
-          model: this.#settings.model ?? undefined,
-        },
-      }),
-    });
-  }
-
-  configure(settings: Settings) {
-    this.#settings = settings;
-  }
-}
-
-/**
- * This conversation's tokens (every answer's, summed) and how full the
- * context is (the last answer's last call), against its model's window.
- */
-function sessionOf(messages: AssistantUIMessage[], models: AssistantModelChoice[], chosen: string | null): SessionContext {
-  const tokens = { input: 0, output: 0, reasoning: 0, cachedInput: 0 };
-  let contextTokens = 0;
-  let lastModel: string | undefined;
-  for (const message of messages) {
-    const metadata = message.metadata;
-    if (message.role !== "assistant" || !metadata?.tokens) continue;
-    tokens.input += metadata.tokens.input;
-    tokens.output += metadata.tokens.output;
-    tokens.reasoning += metadata.tokens.reasoning;
-    tokens.cachedInput += metadata.tokens.cachedInput;
-    contextTokens = metadata.contextTokens ?? contextTokens;
-    lastModel = metadata.model ?? lastModel;
-  }
-  const window = models.find((item) => item.id === (lastModel ?? chosen))?.contextWindow ?? null;
-  return { tokens, contextTokens, contextWindow: window };
-}
-
-/** The strip's edges fade where there is more to scroll. */
-function edgeMask(start: boolean, end: boolean) {
-  if (!start && !end) return undefined;
-  const from = start ? "transparent, black 32px" : "black";
-  const to = end ? "black calc(100% - 32px), transparent" : "black";
-  return `linear-gradient(to right, ${from}, ${to})`;
-}
-
-/**
- * One-tap questions (Suggestion pattern): outline pills that scroll
- * sideways, with a mouse too (wheel, drag, arrows on the edges). While the
- * assistant writes the next questions for its answer, the strip says so and
- * the screen's questions wait dimmed; the written ones come in one by one.
- */
-function Suggestions({
-  items,
-  listKey,
-  onPick,
-  disabled,
-  fromAnswer,
-  loading,
-}: {
-  items: string[];
-  /** Changes when the list is another one (the screen's, or an answer's): it starts over at the left. */
-  listKey: string;
-  onPick: (text: string) => void;
-  disabled?: boolean;
-  /** Written by the assistant for its last answer (marked with a sparkle). */
-  fromAnswer?: boolean;
-  /** The assistant is writing the next questions. */
-  loading?: boolean;
-}) {
-  const strip = useHorizontalScroll<HTMLDivElement>();
-  const reduce = useReducedMotion();
-  const { ref, measure } = strip;
-  useEffect(() => {
-    ref.current?.scrollTo({ left: 0 });
-    measure();
-  }, [listKey, ref, measure]);
-  const mask = edgeMask(strip.start, strip.end);
-
-  return (
-    <div className="relative -mx-4" aria-busy={loading || undefined}>
-      <div
-        ref={ref}
-        className="flex gap-2 overflow-x-auto px-4 pb-1 select-none [scrollbar-width:none] data-dragging:cursor-grabbing data-dragging:*:pointer-events-none"
-        style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}
-        role="list"
-        aria-label={fromAnswer ? "Sugestões para continuar" : "Sugestões"}
-      >
-        {/* Outside the presence: it goes the moment the questions arrive. */}
-        {loading && (
-          <span
-            role="listitem"
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-dashed border-primary/40 px-3 text-xs text-muted-foreground animate-in fade-in-0 zoom-in-95 duration-200 motion-reduce:animate-none"
-          >
-            <Spinner className="text-primary" /> Pensando em sugestões…
-          </span>
-        )}
-        <AnimatePresence initial={false} mode="popLayout">
-          {items.map((text, index) => (
-            <motion.div
-              key={`${listKey}:${text}`}
-              role="listitem"
-              layout={!reduce}
-              initial={reduce ? false : { opacity: 0, y: 6 }}
-              animate={{ opacity: loading ? 0.5 : 1, y: 0 }}
-              exit={reduce ? undefined : { opacity: 0, y: -6 }}
-              transition={{ duration: 0.22, delay: reduce ? 0 : index * 0.05 }}
-              className="shrink-0"
-            >
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-full font-normal"
-                disabled={disabled}
-                onClick={() => onPick(text)}
-              >
-                {fromAnswer && <Sparkles data-icon="inline-start" className="text-primary" />}
-                {text}
-              </Button>
-            </motion.div>
-          ))}
-        </AnimatePresence>
-      </div>
-      {/* Mice and trackpads (touch swipes): more on each side. */}
-      {strip.start && (
-        <Button
-          variant="outline"
-          size="icon-xs"
-          aria-label="Ver as sugestões anteriores"
-          className="absolute inset-y-0 left-2 my-auto hidden rounded-full bg-background shadow-sm [@media(pointer:fine)]:inline-flex"
-          onClick={() => strip.scrollBy(-1)}
-        >
-          <ChevronLeft />
-        </Button>
-      )}
-      {strip.end && (
-        <Button
-          variant="outline"
-          size="icon-xs"
-          aria-label="Ver mais sugestões"
-          className="absolute inset-y-0 right-2 my-auto hidden rounded-full bg-background shadow-sm [@media(pointer:fine)]:inline-flex"
-          onClick={() => strip.scrollBy(1)}
-        >
-          <ChevronRight />
-        </Button>
-      )}
-    </div>
-  );
-}
 
 /**
  * A conversation with the store assistant: the thread (Chat pattern, on

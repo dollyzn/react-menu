@@ -5,10 +5,11 @@ import type { Infer } from '@vinejs/vine/types'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { AssistantRecipe, AssistantRecipes } from '@react-menu/contracts'
 import { broadcastStoreEvent } from '#helpers/realtime'
-import { containing } from '#helpers/like'
-import Addon from '#models/addon'
-import Ingredient from '#models/ingredient'
+import type Addon from '#models/addon'
 import Item from '#models/item'
+import AddonRepository from '#repositories/addon_repository'
+import IngredientRepository from '#repositories/ingredient_repository'
+import ItemRepository from '#repositories/item_repository'
 import InventoryService from '#services/inventory_service'
 import { roundQuantity } from '#inventory/movements'
 import {
@@ -51,13 +52,6 @@ const recipeSnapshot = (owner: Owner) =>
     .sort()
     .join(',')
 
-async function itemsInStore(storeId: string, trx?: TransactionClientContract) {
-  return Item.query({ client: trx })
-    .whereHas('category', (category) => category.where('store_id', storeId))
-    .preload('category')
-    .preload('ingredients')
-}
-
 const recipesInput = vine.create(
   vine.object({
     ingredient: vine.string().trim().maxLength(60).optional(),
@@ -76,8 +70,11 @@ export const recipes: ToolDefinition = {
   validate: (input) => recipesInput.validate(input),
   roles: managers,
   async run(input: Infer<typeof recipesInput>, ctx): Promise<AssistantRecipes> {
-    const items = await itemsInStore(ctx.store.id)
-    const addons = await Addon.query().where('storeId', ctx.store.id).preload('ingredients')
+    const itemRepo = await app.container.make(ItemRepository)
+    const addonRepo = await app.container.make(AddonRepository)
+    const ingredientRepo = await app.container.make(IngredientRepository)
+    const items = await itemRepo.allWithRecipeInStore(ctx.store.id)
+    const addons = await addonRepo.allWithRecipeInStore(ctx.store.id)
     const word = (text: string) => text.toLocaleLowerCase('pt-BR')
     const matches = (owner: Owner) => {
       if (input.search && !word(owner.name).includes(word(input.search))) return false
@@ -91,11 +88,7 @@ export const recipes: ToolDefinition = {
     }
     const found = [...items, ...addons].filter(matches)
     const ingredients = input.ingredient
-      ? await Ingredient.query()
-          .where('storeId', ctx.store.id)
-          .whereILike('name', containing(input.ingredient))
-          .orderBy('name')
-          .limit(20)
+      ? await ingredientRepo.searchInStore(ctx.store.id, input.ingredient, 20)
       : []
     return {
       inventory: ctx.store.inventoryEnabled,
@@ -141,22 +134,11 @@ const ownerKey = (change: Change) =>
 async function ownersOf(storeId: string, changes: Change[], trx?: TransactionClientContract) {
   const itemIds = changes.flatMap((change) => (change.itemId ? [change.itemId] : []))
   const addonIds = changes.flatMap((change) => (change.addonId ? [change.addonId] : []))
-  const items = itemIds.length
-    ? await Item.query({ client: trx })
-        .whereIn('id', itemIds)
-        // Locked while a card is applied: two approvals of one recipe can't both pass the check.
-        .if(trx, (query) => query.forUpdate())
-        .whereHas('category', (category) => category.where('store_id', storeId))
-        .preload('category')
-        .preload('ingredients')
-    : []
-  const addons = addonIds.length
-    ? await Addon.query({ client: trx })
-        .where('storeId', storeId)
-        .whereIn('id', addonIds)
-        .if(trx, (query) => query.forUpdate())
-        .preload('ingredients')
-    : []
+  const itemRepo = await app.container.make(ItemRepository)
+  const addonRepo = await app.container.make(AddonRepository)
+  // Locked while a card is applied (`trx`): two approvals of one recipe can't both pass the check.
+  const items = await itemRepo.findManyWithRecipeInStore(storeId, itemIds, trx)
+  const addons = await addonRepo.findManyWithRecipeInStore(storeId, addonIds, trx)
   const owners = new Map<string, Owner>([
     ...items.map((item) => [`item:${item.id}`, item] as const),
     ...addons.map((addon) => [`addon:${addon.id}`, addon] as const),
@@ -238,9 +220,8 @@ export const setRecipe: ToolDefinition = {
           input.changes.flatMap((change) => (change.set ?? []).map((l) => l.ingredientId))
         ),
       ]
-      const ingredients = ids.length
-        ? await Ingredient.query().where('storeId', ctx.store.id).whereIn('id', ids)
-        : []
+      const repo = await app.container.make(IngredientRepository)
+      const ingredients = await repo.findManyInStore(ctx.store.id, ids)
       if (ingredients.length !== ids.length) {
         throw new ToolError(
           'Um dos insumos não existe nesta loja. Consulte recipes ou stock_forecast.'

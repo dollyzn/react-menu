@@ -123,4 +123,4 @@ product's own name is still open; `react-menu` stays the code name.
   VineJS validator, roles, and `approval` for writes; shared helpers in
   `tools/shared.ts`), are added to `TOOLS` in `#assistant/tools` (the order
   is part of the cached prefix: add at the end) and get a card in the panel
-  (`components/app/assistant/tool-cards.tsx`).
+  (`components/app/assistant/tool-cards/`).

@@ -78,7 +78,8 @@ export const whatsappStatus: ToolDefinition = {
     const { shown } = await connectionOf(ctx.store.id)
     const log = await app.container.make(WhatsAppMessageService)
     const { today, messages } = await log.recent(ctx.store.id)
-    const counts = await new WhatsAppConversationRepository().countsInStore(ctx.store.id)
+    const conversations = await app.container.make(WhatsAppConversationRepository)
+    const counts = await conversations.countsInStore(ctx.store.id)
     return {
       number: shown.displayPhoneNumber,
       name: shown.verifiedName,

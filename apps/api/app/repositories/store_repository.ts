@@ -66,6 +66,11 @@ export default class StoreRepository {
     return store
   }
 
+  /** Serializes the writers of something of this store until the transaction ends. */
+  async lock(id: string, trx: TransactionClientContract) {
+    await trx.from('stores').where('id', id).forUpdate().select('id')
+  }
+
   async create(data: Partial<Store>, trx?: TransactionClientContract) {
     return await Store.create(data, trx ? { client: trx } : undefined)
   }
