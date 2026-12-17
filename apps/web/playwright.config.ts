@@ -52,6 +52,8 @@ export default defineConfig({
         // Every e2e request comes from localhost.
         PUBLIC_ORDER_RATE_LIMIT: "10000",
         PUBLIC_RATE_LIMIT: "10000",
+        // Nearly every test is the same admin: 300 a minute ran out on fast runs.
+        USER_RATE_LIMIT: "10000",
         // Local Pix gateway: the checkout runs without Mercado Pago credentials.
         PAYMENTS_FAKE_GATEWAY: "true",
         // The store assistant answers with the scripted model (no provider key).

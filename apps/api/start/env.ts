@@ -69,6 +69,8 @@ export default await Env.create(new URL('../', import.meta.url), {
   MERCADO_PAGO_POINT_SANDBOX: Env.schema.boolean.optional(),
   /** Guest requests per client IP per minute (default 120). */
   PUBLIC_RATE_LIMIT: Env.schema.number.optional(),
+  /** Requests per signed-in user per minute (default 300). */
+  USER_RATE_LIMIT: Env.schema.number.optional(),
   /** Public orders per IP every 10 minutes (default 10). */
   PUBLIC_ORDER_RATE_LIMIT: Env.schema.number.optional(),
   /** Customer history sign-ins started per IP every 10 minutes (default 30). */
