@@ -2,7 +2,7 @@
 
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup as RadioGroupPrimitive } from "@base-ui/react/radio-group";
-import { motion } from "motion/react";
+import { motion } from "motion/react-sync";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { useThemeTransition, type ThemeChoice } from "@/hooks/use-theme-transition";

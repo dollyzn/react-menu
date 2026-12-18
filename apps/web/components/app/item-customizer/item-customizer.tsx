@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { motion } from "motion/react";
+import { motion } from "motion/react-sync";
 import Image from "@/components/app/image";
 import { Check, Minus, Plus, TriangleAlert } from "lucide-react";
 import type { PublicMenuItem } from "@react-menu/contracts";

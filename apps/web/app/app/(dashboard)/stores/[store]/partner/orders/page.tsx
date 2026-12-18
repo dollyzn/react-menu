@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { useParams } from "next/navigation";
 import { toast } from "sonner";
 import { Ban, Check, CircleCheck, Clock, CreditCard, SmartphoneNfc, Undo2, X } from "lucide-react";

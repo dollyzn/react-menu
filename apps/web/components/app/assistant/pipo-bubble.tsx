@@ -2,7 +2,7 @@
 
 import { type ReactNode, type Ref, useEffect, useState } from "react";
 import { X } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { Button } from "@/components/ui/button";
 import type { PipoMood } from "@/lib/pipo";
 import { PipoAvatar } from "./pipo-avatar";

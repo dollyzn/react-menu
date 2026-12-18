@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react-sync";
 import { QRCodeSVG } from "qrcode.react";
 import { Check } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";

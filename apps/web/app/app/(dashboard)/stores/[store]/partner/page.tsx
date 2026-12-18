@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { toast } from "sonner";
 import { Minus, Pause, Phone, Plus, ReceiptText, SearchX, SmartphoneNfc, Store, Trash2, User } from "lucide-react";
 import type { PointCharge, PublicMenuItem } from "@react-menu/contracts";

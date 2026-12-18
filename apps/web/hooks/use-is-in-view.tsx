@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useInView, type UseInViewOptions } from 'motion/react';
+import { useInView, type UseInViewOptions } from 'motion/react-sync';
 
 interface UseIsInViewOptions {
   inView?: boolean;

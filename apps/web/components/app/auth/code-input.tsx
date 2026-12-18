@@ -1,7 +1,7 @@
 "use client";
 
 import { useContext } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { OTPInputContext, REGEXP_ONLY_DIGITS } from "input-otp";
 import { InputOTP, InputOTPGroup } from "@/components/ui/input-otp";
 import { cn } from "@/lib/utils";

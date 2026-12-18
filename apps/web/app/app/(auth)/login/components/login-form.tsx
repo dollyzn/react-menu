@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import * as z from "zod";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import type { SocialProvider } from "@react-menu/contracts";
 import { SocialLogin, type SocialLoginStatus } from "./social-login";
 import { TwoFactorStep } from "./two-factor-step";

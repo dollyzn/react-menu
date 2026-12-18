@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { toast } from "sonner";
 import { ReceiptText } from "lucide-react";
 import type { Order, PointCharge, PublicMenuItem } from "@react-menu/contracts";

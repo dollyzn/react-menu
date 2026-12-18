@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { ArrowUp, Brain, ChevronDown, Gauge, ImagePlus, Square, Zap, type LucideIcon } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { toast } from "sonner";
 import type {
   AssistantEffort,

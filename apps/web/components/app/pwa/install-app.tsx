@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Image from "@/components/app/image";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { Download, Share, SquarePlus } from "lucide-react";
 import { toast } from "sonner";
 import { ResponsiveModal } from "@/components/app/responsive-modal";

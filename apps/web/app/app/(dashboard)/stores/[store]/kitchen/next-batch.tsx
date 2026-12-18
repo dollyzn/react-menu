@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "motion/react";
+import { motion } from "motion/react-sync";
 import type { ProductionBatch } from "@react-menu/contracts";
 import { IngredientBadge } from "@/components/app/ingredient-badge";
 import { cn } from "@/lib/utils";

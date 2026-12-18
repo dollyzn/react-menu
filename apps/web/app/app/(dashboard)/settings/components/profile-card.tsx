@@ -5,7 +5,7 @@ import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { Camera, Lock, Trash2, UserRound } from "lucide-react";
 import type { StoreRole } from "@react-menu/contracts";
 import { Badge } from "@/components/ui/badge";

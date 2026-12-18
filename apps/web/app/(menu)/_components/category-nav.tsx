@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { motion } from "motion/react";
+import { motion } from "motion/react-sync";
 import { cn } from "@/lib/utils";
 
 export const categoryAnchor = (id: number) => `categoria-${id}`;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { ImageOff, ImagePlus, RefreshCw, Trash2, Undo2, Upload } from "lucide-react";
 import Image from "@/components/app/image";
 import { Badge } from "@/components/ui/badge";

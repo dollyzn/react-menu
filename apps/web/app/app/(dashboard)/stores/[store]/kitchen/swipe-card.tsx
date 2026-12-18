@@ -9,7 +9,7 @@ import {
   useMotionValueEvent,
   useTransform,
   type PanInfo,
-} from "motion/react";
+} from "motion/react-sync";
 import { Check, CheckCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react-sync";
 import { RobotHead } from "robot-heads";
 import type { PipoMood } from "@/lib/pipo";
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { Info } from "lucide-react";
 import type { DiscountType, ManualDiscountInput } from "@react-menu/contracts";
 import { ResponsiveModal } from "@/components/app/responsive-modal";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { motion } from "motion/react";
+import { motion } from "motion/react-sync";
 import { toast } from "sonner";
 import { Check, Copy, Download, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";

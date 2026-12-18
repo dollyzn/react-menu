@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { ArrowRight, CornerDownLeft, Lightbulb, RefreshCw, ScrollText, Sparkles } from "lucide-react";
 import type { WhatsAppConversationDetail } from "@react-menu/contracts";
 import { PipoAvatar } from "@/components/app/assistant/pipo-avatar";

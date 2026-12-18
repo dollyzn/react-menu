@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useChat } from "@ai-sdk/react";
 import { lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
 import { RotateCw, TriangleAlert, X } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react-sync";
 import type {
   AssistantEffort,
   AssistantMessageFeedback,

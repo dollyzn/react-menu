@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useMotionValue, useSpring } from "motion/react";
+import { useMotionValue, useSpring } from "motion/react-sync";
 import { formatCurrencyBRL } from "@/utils/string";
 import { cn } from "@/lib/utils";
 

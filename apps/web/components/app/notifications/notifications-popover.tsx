@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { Bell, CheckCheck, MoreHorizontal, RotateCw, Settings2, Trash2 } from "lucide-react";
 import type { Notification, NotificationCategory } from "@react-menu/contracts";
 

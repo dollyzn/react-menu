@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { useParams } from "next/navigation";
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react-sync";
 import { toast } from "sonner";
 import { Bell, BellOff, ChefHat, Expand, Layers, Shrink } from "lucide-react";
 import type { ProductionBatch } from "@react-menu/contracts";

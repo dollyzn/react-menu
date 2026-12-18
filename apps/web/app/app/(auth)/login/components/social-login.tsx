@@ -3,7 +3,7 @@
 import { markGoogleSignInStarted } from "@/lib/pending-sign-in";
 import { Suspense, useEffect, useEffectEvent, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { ShieldAlert } from "lucide-react";
 import type { SocialProvider } from "@react-menu/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";

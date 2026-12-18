@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { BadgePercent, CirclePlus, Clock, Gift, ListPlus, Minus, Pencil, Phone, Plus, ReceiptText, SmartphoneNfc, Trash2, X } from "lucide-react";
 import type { CounterPaymentMethod, Order } from "@react-menu/contracts";
 import { COUNTER_METHOD_ORDER, COUNTER_METHODS } from "@/components/app/payments/counter-methods";

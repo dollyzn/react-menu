@@ -2,7 +2,7 @@
 
 import type { RefObject } from "react";
 import { Radio } from "@base-ui/react/radio";
-import { motion } from "motion/react";
+import { motion } from "motion/react-sync";
 import {
   Check,
   CircleCheck,

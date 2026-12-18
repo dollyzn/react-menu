@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "@/components/app/image";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { Plus, SlidersHorizontal, UtensilsCrossed } from "lucide-react";
 import type { PublicMenuItem } from "@react-menu/contracts";
 import { stockHint } from "@/lib/stock";

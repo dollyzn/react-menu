@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { motion } from "motion/react";
+import { motion } from "motion/react-sync";
 import type { SocialProvider } from "@react-menu/contracts";
 import { useSession } from "@/contexts/session-provider";
 import { Icons } from "@/components/app/icons";

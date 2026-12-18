@@ -68,6 +68,11 @@ Read the root `AGENTS.md` first. This file only covers the web app.
   passes a `stableIdempotencyKey(scope, payload)` and releases it on success
   (`lib/idempotency.ts`). Use `randomId()`, not `crypto.randomUUID()` (it
   fails on plain-http LAN testing).
+- Animations: import from `motion/react-sync` (lint-enforced), never
+  `motion/react`. Since motion 15, `motion/react` fetches its layout and drag
+  code the first time a component uses `layout`, `layoutId` or `drag`; a
+  board or kitchen that goes offline before then keeps the failed fetch
+  until a reload (no layout animations, no swipes, and a console warning).
 - Images: import `Image` from `@/components/app/image` (lint-enforced), never
   `next/image`. Files from the API's `/uploads` skip the optimizer, the rest is
   optimized. Don't set a custom `images.loader`: it disables `/_next/image`.
