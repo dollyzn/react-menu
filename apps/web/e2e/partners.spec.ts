@@ -44,11 +44,14 @@ test("partner: sells on the lent machine, the store hands it over, the partner d
     await expect(charging.getByText("Pagamento aprovado")).toBeVisible();
     await charging.getByRole("button", { name: "Concluir" }).click();
 
-    // A drink skips the kitchen: ready at the store at once.
+    // A drink skips the kitchen: ready at the store at once. Its first visit
+    // compiles the route on the dev server (slow on CI) before the list loads.
     await page.getByRole("link", { name: "Meus pedidos" }).click();
-    const ready = page.getByRole("region", { name: /Pronto na loja/ });
-    const card = page.getByRole("article", { name: `Pedido ${number} de Cliente da Praça` });
-    await expect(ready.getByRole("article", { name: `Pedido ${number} de Cliente da Praça` })).toBeVisible();
+    await expect(page).toHaveURL(/\/partner\/orders$/, { timeout: 30_000 });
+    const name = `Pedido ${number} de Cliente da Praça`;
+    const ready = page.getByRole("region", { name: "Pronto na loja" });
+    const withYou = page.getByRole("region", { name: "Com você" });
+    await expect(ready.getByRole("article", { name })).toBeVisible({ timeout: 15_000 });
 
     // The store's board knows whose it is; the counter hands it over.
     const board = (await (await request.get(store("/orders"))).json()).data as { id: string; number: number; partner: { name: string } | null }[];
@@ -56,11 +59,14 @@ test("partner: sells on the lent machine, the store hands it over, the partner d
     expect(order.partner?.name).toBe("Açaí da Praça");
     expect((await request.post(store(`/orders/${order.id}/complete`))).ok()).toBeTruthy();
 
-    // With the partner now (live): they hand it to the customer.
+    // With the partner now (live): they hand it to the customer. The card
+    // moves columns: the old one stays (inert) while it animates out.
+    const card = withYou.getByRole("article", { name });
     await expect(card.getByRole("button", { name: "Entreguei ao cliente" })).toBeVisible();
+    await expect(ready.getByRole("article", { name })).toHaveCount(0);
     await card.getByRole("button", { name: "Entreguei ao cliente" }).click();
     // Over: it leaves the columns for today's finished list.
-    await expect(card).toBeHidden();
+    await expect(page.getByRole("article", { name })).toHaveCount(0);
     await expect(page.getByText("Entregues e cancelados hoje")).toBeVisible();
 
     await page.getByRole("link", { name: "Comissão" }).click();
