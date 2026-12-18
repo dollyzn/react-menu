@@ -6,7 +6,6 @@ import limiter from '@adonisjs/limiter/services/main'
 import string from '@adonisjs/core/helpers/string'
 import User, { SESSION_TTL } from '#models/user'
 import env from '#start/env'
-import db from '@adonisjs/lucid/services/db'
 import { inject } from '@adonisjs/core'
 import TwoFactorService, { type FirstFactor } from '#services/two_factor_service'
 import SecurityAlertService from '#services/security_alert_service'
@@ -16,6 +15,9 @@ import StoreRole from '#enums/store_role'
 import { UserStatusEnum } from '#enums/user_status'
 import { hasActiveStore } from '#helpers/membership'
 import { errors as authErrors } from '@adonisjs/auth'
+
+/** A claimed renewal leaves the old token this long, should the new one fail. */
+const RENEWAL_GRACE_SECONDS = 60
 
 type LoginPayload = {
   email: string
@@ -52,12 +54,18 @@ export default class AuthService {
     // For "Sessões ativas": where it came from, and since when (a renewal
     // keeps the original sign-in time). Ending this session ends the trust
     // it was opened with.
-    await this.sessions.stamp(accessToken.identifier, {
-      userAgent: ctx.request.header('user-agent')?.slice(0, 512) ?? null,
-      ip: ctx.request.ip(),
-      signedInAt: options.signedInAt ?? new Date(),
-      trustedDeviceId: options.trustedDeviceId ?? null,
-    })
+    try {
+      await this.sessions.stamp(accessToken.identifier, {
+        userAgent: ctx.request.header('user-agent')?.slice(0, 512) ?? null,
+        ip: ctx.request.ip(),
+        signedInAt: options.signedInAt ?? new Date(),
+        trustedDeviceId: options.trustedDeviceId ?? null,
+      })
+    } catch (error) {
+      // Nobody got this token: it must not stay as a session.
+      await User.accessTokens.delete(user, accessToken.identifier)
+      throw error
+    }
 
     if (!options.renewal) await this.alerts.signedIn(user, ctx.request)
 
@@ -190,7 +198,7 @@ export default class AuthService {
     }
     const expiresAt = current?.expiresAt
     if (this.sendCookie && current && expiresAt && this.shouldRenew(expiresAt)) {
-      const renewed = await this.renew(user, current, ctx)
+      const renewed = await this.renew(user, Object.assign(current, { expiresAt }), ctx)
       if (renewed) return await this.sessionUser(user, renewed.expiresAt)
     }
     return await this.sessionUser(user, expiresAt)
@@ -199,26 +207,30 @@ export default class AuthService {
   /**
    * A fresh token in place of `current`, by one request only: two tabs
    * loading at once would otherwise both renew it, and one of the new
-   * sessions would linger in "Sessões ativas". The old token is locked and
-   * deleted in one transaction; a request that finds it locked keeps its
-   * session as it is (the other one's cookie takes over). Null then.
+   * sessions would linger in "Sessões ativas". The request that claims the
+   * old token renews it and deletes it; the others keep their session as it
+   * is (the winner's cookie takes over). Null then.
    */
   private async renew(
     user: User,
-    current: AccessToken,
+    current: AccessToken & { expiresAt: Date },
     ctx: Pick<HttpContext, 'request' | 'response' | 'auth'>
   ) {
-    return await db.transaction(async (trx) => {
-      const origin = await this.sessions.lockForRenewal(current.identifier, trx)
-      if (!origin) return null
-      const renewed = await this.createSession(user, ctx, {
+    const origin = await this.sessions.claimRenewal(current.identifier, RENEWAL_GRACE_SECONDS)
+    if (!origin) return null
+    let renewed
+    try {
+      renewed = await this.createSession(user, ctx, {
         signedInAt: origin.signed_in_at,
         trustedDeviceId: origin.trusted_device_id,
         renewal: true,
       })
-      await this.sessions.deleteToken(current.identifier, trx)
-      return renewed
-    })
+    } catch (error) {
+      await this.sessions.restoreExpiry(current.identifier, current.expiresAt)
+      throw error
+    }
+    await this.sessions.deleteToken(current.identifier)
+    return renewed
   }
 
   private shouldRenew(expiresAt: Date) {

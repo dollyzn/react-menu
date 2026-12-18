@@ -33,22 +33,34 @@ export default class SessionRepository {
   }
 
   /**
-   * The session's origin, locked for its renewal; null when another request
-   * is renewing it right now (or already did): only one of them renews.
+   * Claims the session's renewal: its token is cut to a short grace (the
+   * renewal deletes it once the new one exists; should the process die in
+   * between, it ends by itself instead of lingering) and its origin is
+   * returned. Null when another request claimed it first: one conditional
+   * UPDATE, so only one of them renews, and no transaction is held while the
+   * new token is created.
    */
-  async lockForRenewal(tokenId: TokenId, trx: Client): Promise<SessionOrigin | null> {
-    const row = await trx
+  async claimRenewal(tokenId: TokenId, graceSeconds: number): Promise<SessionOrigin | null> {
+    const graceEnd = new Date(Date.now() + graceSeconds * 1000)
+    const [row] = await db
       .from('auth_access_tokens')
       .where('id', String(tokenId))
-      .select('signed_in_at', 'trusted_device_id')
-      .forUpdate()
-      .skipLocked()
-      .first()
+      .where('expires_at', '>', graceEnd)
+      .update({ expires_at: graceEnd })
+      .returning(['signed_in_at', 'trusted_device_id'])
     return row ?? null
   }
 
-  async deleteToken(tokenId: TokenId, trx: Client) {
-    await trx.from('auth_access_tokens').where('id', String(tokenId)).delete()
+  /** A renewal that failed gives the token its life back. */
+  async restoreExpiry(tokenId: TokenId, expiresAt: Date) {
+    await db
+      .from('auth_access_tokens')
+      .where('id', String(tokenId))
+      .update({ expires_at: expiresAt })
+  }
+
+  async deleteToken(tokenId: TokenId) {
+    await db.from('auth_access_tokens').where('id', String(tokenId)).delete()
   }
 
   /** The user's sessions still valid. */
