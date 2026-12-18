@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { History, ThumbsDown, ThumbsUp } from "lucide-react";
 import { toast } from "sonner";
 import type { AssistantFeedbackReason, AssistantMessageFeedback } from "@react-menu/contracts";

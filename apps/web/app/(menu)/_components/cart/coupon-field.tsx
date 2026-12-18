@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { ChevronRight, TicketPercent, X } from "lucide-react";
 import type { OrderQuote } from "@react-menu/contracts";
 import { Button } from "@/components/ui/button";

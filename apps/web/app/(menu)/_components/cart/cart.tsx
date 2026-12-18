@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { ArrowLeft, CircleCheck, ShoppingBag } from "lucide-react";
 import type { PublicMenu, PublicMenuItem } from "@react-menu/contracts";
 import { ResponsiveModal } from "@/components/app/responsive-modal";

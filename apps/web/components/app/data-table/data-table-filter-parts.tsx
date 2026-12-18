@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, ChevronsUpDown, ListFilter, Minus } from "lucide-react";
-import { animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
+import { animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react-sync";
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { CommandItem } from "@/components/ui/command";

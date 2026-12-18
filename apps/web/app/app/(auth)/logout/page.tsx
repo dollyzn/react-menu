@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AnimatePresence, delay, motion } from "motion/react";
+import { AnimatePresence, delay, motion } from "motion/react-sync";
 import { LayoutDashboard, LogOut } from "lucide-react";
 import { useSession } from "@/contexts/session-provider";
 import useDebouncedEffect from "@/hooks/use-debounced-effect";

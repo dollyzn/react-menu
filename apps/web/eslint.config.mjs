@@ -23,6 +23,11 @@ export default defineConfig([
               message:
                 "Use @/components/app/image: API uploads must skip the optimizer.",
             },
+            {
+              name: "motion/react",
+              message:
+                "Use motion/react-sync: motion/react fetches its layout and drag code on first use, and a fetch that fails offline is kept until a reload.",
+            },
           ],
         },
       ],

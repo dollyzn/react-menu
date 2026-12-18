@@ -2,7 +2,7 @@
 
 import type { RowData } from "@tanstack/react-table";
 import { useEffect, useId, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { ArrowDown, ArrowUp, Check, ChevronDown, LayoutGrid, ListFilter, Table2, X } from "lucide-react";
 import { ptBR } from "date-fns/locale";
 import type { DateRange } from "react-day-picker";

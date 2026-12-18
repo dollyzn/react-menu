@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import Link from "next/link";
 import { AlertCircle, ArrowLeft, ChevronRight, ImageOff, ListOrdered, MousePointerClick } from "lucide-react";
 import { toast } from "sonner";

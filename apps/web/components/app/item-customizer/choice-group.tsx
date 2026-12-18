@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import Image from "@/components/app/image";
 import { Check, ChevronDown, Minus, Plus } from "lucide-react";
 import type { PublicOptionGroup } from "@react-menu/contracts";

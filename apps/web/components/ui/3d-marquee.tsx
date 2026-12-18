@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "motion/react";
+import { motion } from "motion/react-sync";
 import { cn } from "@/lib/utils";
 export const ThreeDMarquee = ({
   images,

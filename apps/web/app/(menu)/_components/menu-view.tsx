@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatWhen } from "@/lib/opening-hours";
 import Link from "next/link";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { Info, SearchX, Sparkles, Store as StoreIcon, UtensilsCrossed } from "lucide-react";
 import type { PublicMenu, PublicMenuItem } from "@react-menu/contracts";
 import { searchMenu } from "@/lib/menu-search";

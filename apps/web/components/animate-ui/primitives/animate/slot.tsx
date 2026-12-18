@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { type HTMLMotionProps } from "motion/react";
+import { type HTMLMotionProps } from "motion/react-sync";
 import { cn } from "@/lib/utils";
 
 type AnyProps = Record<string, unknown>;

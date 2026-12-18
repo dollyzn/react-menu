@@ -1,6 +1,6 @@
 "use client";
 
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { Bot, Mic, ShoppingBag, UserRound } from "lucide-react";
 import type { WhatsAppConversationSummary, WhatsAppConversationsMeta } from "@react-menu/contracts";
 import { Icons } from "@/components/app/icons";

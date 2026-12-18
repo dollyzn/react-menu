@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, Copy, ShieldCheck, Smartphone } from "lucide-react";
 import { CodeInput } from "@/components/app/auth/code-input";

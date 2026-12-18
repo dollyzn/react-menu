@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ComponentType, type PointerEvent } from "react";
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useHorizontalScroll } from "@/hooks/use-horizontal-scroll";
 

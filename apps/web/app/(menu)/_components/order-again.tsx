@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { usePathname } from "next/navigation";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { format, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { UtensilsCrossed } from "lucide-react";

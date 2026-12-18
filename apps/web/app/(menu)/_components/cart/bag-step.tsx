@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Image from "@/components/app/image";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { BadgePercent, Minus, Plus, Trash2 } from "lucide-react";
 import { AnimatedPrice } from "@/components/app/animated-price";
 import { Button } from "@/components/ui/button";

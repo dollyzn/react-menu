@@ -1,7 +1,7 @@
 "use client";
 
 import { ChefHat, Check, CheckCheck, MessageSquareWarning } from "lucide-react";
-import { motion } from "motion/react";
+import { motion } from "motion/react-sync";
 import type { ProductionBatch } from "@react-menu/contracts";
 import { IngredientBadge } from "@/components/app/ingredient-badge";
 import { Button } from "@/components/ui/button";

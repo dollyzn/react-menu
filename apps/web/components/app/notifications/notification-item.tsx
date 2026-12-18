@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { parseISO } from "date-fns";
-import { motion } from "motion/react";
+import { motion } from "motion/react-sync";
 import { Check, Trash2 } from "lucide-react";
 import type { Notification } from "@react-menu/contracts";
 import { Button } from "@/components/ui/button";

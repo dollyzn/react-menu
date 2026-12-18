@@ -1,6 +1,6 @@
 "use client";
 
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { SmartphoneNfc } from "lucide-react";
 import type { PointCharge } from "@react-menu/contracts";
 import { Button } from "@/components/ui/button";

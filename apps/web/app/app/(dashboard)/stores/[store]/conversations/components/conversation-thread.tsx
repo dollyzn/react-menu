@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { toast } from "sonner";
 import { ArrowDown, ArrowLeft, Bot, UserRound } from "lucide-react";
 import type { WhatsAppConversationDetail, WhatsAppConversationMessage } from "@react-menu/contracts";

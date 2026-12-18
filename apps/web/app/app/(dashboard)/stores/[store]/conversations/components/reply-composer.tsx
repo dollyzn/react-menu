@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react-sync";
 import { BookOpenText, Clock3, FileText, Paperclip, Reply, SendHorizontal, X } from "lucide-react";
 import type { WhatsAppConversationMessage } from "@react-menu/contracts";
 import { toast } from "sonner";

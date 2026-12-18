@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react-sync";
 import { UserRound } from "lucide-react";
 import { PipoGlyph } from "@/components/app/assistant/pipo-glyph";
 import { Toggle } from "@/components/ui/toggle";

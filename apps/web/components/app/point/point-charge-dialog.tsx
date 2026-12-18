@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { SmartphoneNfc } from "lucide-react";
 import type { OrderStatus, PointCharge } from "@react-menu/contracts";
 import { ResponsiveModal } from "@/components/app/responsive-modal";

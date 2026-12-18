@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "@/components/app/image";
-import { motion } from "motion/react";
+import { motion } from "motion/react-sync";
 import { Flame, ImageOff, Plus, Sparkles } from "lucide-react";
 import type { PublicMenuItem } from "@react-menu/contracts";
 import { formatCurrencyBRL } from "@/utils/string";

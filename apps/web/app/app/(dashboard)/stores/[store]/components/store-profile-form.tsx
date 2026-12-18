@@ -4,7 +4,7 @@ import { Controller, useForm, useWatch, type Control } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
-import { motion } from "motion/react";
+import { motion } from "motion/react-sync";
 import { Clock, Eye, Link2, MapPin, Phone, Star, Store as StoreIcon } from "lucide-react";
 import Image from "@/components/app/image";
 import { Icons } from "@/components/app/icons";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { toast } from "sonner";
 import { LogOut, MonitorSmartphone, Monitor, ShieldCheck, Smartphone, Tablet } from "lucide-react";
 import type { AccountSession } from "@react-menu/contracts";

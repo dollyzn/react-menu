@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react-sync";
 import { ArrowLeft, KeyRound, MailCheck, ShieldCheck, Smartphone } from "lucide-react";
 import type { TwoFactorChallenge } from "@react-menu/contracts";
 import { CodeInput } from "@/components/app/auth/code-input";

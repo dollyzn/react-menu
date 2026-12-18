@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { Spinner } from "@/components/ui/spinner";
 import { useHorizontalScroll } from "@/hooks/use-horizontal-scroll";
 import { Button } from "@/components/ui/button";
