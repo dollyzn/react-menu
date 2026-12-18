@@ -9,6 +9,7 @@ import type {
 import { baseApi } from "@/redux/api/baseApi";
 import { notificationPreferencesTag } from "@/redux/features/notification/notificationTags";
 import { setUser } from "@/redux/slices/auth";
+import { sessionsTag, twoFactorTag } from "@/redux/features/account/accountTags";
 
 /** Writes that answer with the updated user put it in the session right away. */
 const updatesSessionUser = {
@@ -22,11 +23,11 @@ const updatesSessionUser = {
   },
 };
 
-/** The signed-in user's own account: sessions, profile, photo and password. */
 /** Preference saves in flight, in order, and how many were started. */
 let preferenceSaves: Promise<unknown> = Promise.resolve();
 let preferenceSaveCount = 0;
 
+/** The signed-in user's own account: notification preferences, sessions, profile, photo, password and authenticator app. */
 export const accountApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
     getNotificationPreferences: build.query<NotificationPreferences, void>({
@@ -78,15 +79,15 @@ export const accountApi = baseApi.injectEndpoints({
     }),
     getSessions: build.query<AccountSession[], void>({
       query: () => "account/sessions",
-      providesTags: [{ type: "AccountSession", id: "LIST" }],
+      providesTags: [sessionsTag],
     }),
     revokeSession: build.mutation<void, number>({
       query: (id) => ({ url: `account/sessions/${id}`, method: "DELETE" }),
-      invalidatesTags: [{ type: "AccountSession", id: "LIST" }],
+      invalidatesTags: [sessionsTag],
     }),
     revokeOtherSessions: build.mutation<void, void>({
       query: () => ({ url: "account/sessions", method: "DELETE" }),
-      invalidatesTags: [{ type: "AccountSession", id: "LIST" }],
+      invalidatesTags: [sessionsTag],
     }),
     updateProfile: build.mutation<SessionUser, { name: string }>({
       query: (body) => ({ url: "account/profile", method: "PUT", body }),
@@ -111,14 +112,17 @@ export const accountApi = baseApi.injectEndpoints({
     changePassword: build.mutation<void, { currentPassword: string; password: string; passwordConfirmation: string }>({
       query: (body) => ({ url: "account/password", method: "PUT", body }),
       extraOptions: { quiet: true },
-      invalidatesTags: [{ type: "AccountSession", id: "LIST" }],
+      invalidatesTags: [sessionsTag],
     }),
     twoFactorStatus: build.query<TwoFactorStatus, void>({
       query: () => "account/two-factor",
-      providesTags: ["TwoFactor"],
+      providesTags: [twoFactorTag],
     }),
-    /** A new secret to scan; nothing changes until `enableTwoFactor` gets a code from it. */
-    /** Needs the password: a session alone can't tie the account to another phone. */
+    /**
+     * A new secret to scan; nothing changes until `enableTwoFactor` gets a
+     * code from it. Needs the password: a session alone can't tie the
+     * account to another phone.
+     */
     setupTwoFactor: build.mutation<{ secret: string; uri: string }, { password: string }>({
       query: (body) => ({ url: "account/two-factor/setup", method: "POST", body }),
       extraOptions: { quiet: true },
@@ -127,17 +131,17 @@ export const accountApi = baseApi.injectEndpoints({
     enableTwoFactor: build.mutation<{ recoveryCodes: string[] }, { code: string }>({
       query: (body) => ({ url: "account/two-factor/enable", method: "POST", body }),
       extraOptions: { quiet: true },
-      invalidatesTags: ["TwoFactor", { type: "AccountSession", id: "LIST" }],
+      invalidatesTags: [twoFactorTag, sessionsTag],
     }),
     disableTwoFactor: build.mutation<void, { password: string }>({
       query: (body) => ({ url: "account/two-factor/disable", method: "POST", body }),
       extraOptions: { quiet: true },
-      invalidatesTags: ["TwoFactor", { type: "AccountSession", id: "LIST" }],
+      invalidatesTags: [twoFactorTag, sessionsTag],
     }),
     regenerateRecoveryCodes: build.mutation<{ recoveryCodes: string[] }, { code: string }>({
       query: (body) => ({ url: "account/two-factor/recovery-codes", method: "POST", body }),
       extraOptions: { quiet: true },
-      invalidatesTags: ["TwoFactor"],
+      invalidatesTags: [twoFactorTag],
     }),
   }),
 });

@@ -6,15 +6,18 @@ import limiter from '@adonisjs/limiter/services/main'
 import string from '@adonisjs/core/helpers/string'
 import User, { SESSION_TTL } from '#models/user'
 import env from '#start/env'
-import db from '@adonisjs/lucid/services/db'
 import { inject } from '@adonisjs/core'
 import TwoFactorService, { type FirstFactor } from '#services/two_factor_service'
 import SecurityAlertService from '#services/security_alert_service'
+import SessionRepository from '#repositories/session_repository'
 import AppException from '#exceptions/app_exception'
 import StoreRole from '#enums/store_role'
 import { UserStatusEnum } from '#enums/user_status'
 import { hasActiveStore } from '#helpers/membership'
 import { errors as authErrors } from '@adonisjs/auth'
+
+/** A claimed renewal leaves the old token this long, should the new one fail. */
+const RENEWAL_GRACE_SECONDS = 60
 
 type LoginPayload = {
   email: string
@@ -25,7 +28,8 @@ type LoginPayload = {
 export default class AuthService {
   constructor(
     private twoFactor: TwoFactorService,
-    private alerts: SecurityAlertService
+    private alerts: SecurityAlertService,
+    private sessions: SessionRepository
   ) {}
 
   private sendCookie = env.get('AUTH_COOKIE_ENABLED', false)
@@ -48,17 +52,20 @@ export default class AuthService {
     const accessToken = await ctx.auth.use('api').createToken(user)
     const serializedToken = accessToken.toJSON()
     // For "Sessões ativas": where it came from, and since when (a renewal
-    // keeps the original sign-in time).
-    await db
-      .from('auth_access_tokens')
-      .where('id', String(accessToken.identifier))
-      .update({
-        user_agent: ctx.request.header('user-agent')?.slice(0, 512) ?? null,
-        ip_address: ctx.request.ip(),
-        signed_in_at: options.signedInAt ?? new Date(),
-        // Ending this session ends the trust it was opened with.
-        trusted_device_id: options.trustedDeviceId ?? null,
+    // keeps the original sign-in time). Ending this session ends the trust
+    // it was opened with.
+    try {
+      await this.sessions.stamp(accessToken.identifier, {
+        userAgent: ctx.request.header('user-agent')?.slice(0, 512) ?? null,
+        ip: ctx.request.ip(),
+        signedInAt: options.signedInAt ?? new Date(),
+        trustedDeviceId: options.trustedDeviceId ?? null,
       })
+    } catch (error) {
+      // Nobody got this token: it must not stay as a session.
+      await User.accessTokens.delete(user, accessToken.identifier)
+      throw error
+    }
 
     if (!options.renewal) await this.alerts.signedIn(user, ctx.request)
 
@@ -191,20 +198,39 @@ export default class AuthService {
     }
     const expiresAt = current?.expiresAt
     if (this.sendCookie && current && expiresAt && this.shouldRenew(expiresAt)) {
-      const row = await db
-        .from('auth_access_tokens')
-        .where('id', String(current.identifier))
-        .select('signed_in_at', 'trusted_device_id')
-        .first()
-      const renewed = await this.createSession(user, ctx, {
-        signedInAt: row?.signed_in_at,
-        trustedDeviceId: row?.trusted_device_id,
-        renewal: true,
-      })
-      await User.accessTokens.delete(user, current.identifier)
-      return await this.sessionUser(user, renewed.expiresAt)
+      const renewed = await this.renew(user, Object.assign(current, { expiresAt }), ctx)
+      if (renewed) return await this.sessionUser(user, renewed.expiresAt)
     }
     return await this.sessionUser(user, expiresAt)
+  }
+
+  /**
+   * A fresh token in place of `current`, by one request only: two tabs
+   * loading at once would otherwise both renew it, and one of the new
+   * sessions would linger in "Sessões ativas". The request that claims the
+   * old token renews it and deletes it; the others keep their session as it
+   * is (the winner's cookie takes over). Null then.
+   */
+  private async renew(
+    user: User,
+    current: AccessToken & { expiresAt: Date },
+    ctx: Pick<HttpContext, 'request' | 'response' | 'auth'>
+  ) {
+    const origin = await this.sessions.claimRenewal(current.identifier, RENEWAL_GRACE_SECONDS)
+    if (!origin) return null
+    let renewed
+    try {
+      renewed = await this.createSession(user, ctx, {
+        signedInAt: origin.signed_in_at,
+        trustedDeviceId: origin.trusted_device_id,
+        renewal: true,
+      })
+    } catch (error) {
+      await this.sessions.restoreExpiry(current.identifier, current.expiresAt)
+      throw error
+    }
+    await this.sessions.deleteToken(current.identifier)
+    return renewed
   }
 
   private shouldRenew(expiresAt: Date) {

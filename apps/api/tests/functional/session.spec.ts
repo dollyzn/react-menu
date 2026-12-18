@@ -1,4 +1,6 @@
 import { test } from '@japa/runner'
+import app from '@adonisjs/core/services/app'
+import SessionRepository from '#repositories/session_repository'
 import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import env from '#start/env'
@@ -53,6 +55,55 @@ test.group('Session', (group) => {
     const withNew = await client.get('/api/v1/auth/me').withCookie(COOKIE, newToken!)
     withOld.assertStatus(401)
     withNew.assertStatus(200)
+  })
+  test('two tabs loading at once renew the session once', async ({ client, assert }) => {
+    const user = await createStaff({ password: 'secret123' })
+    const { session: token } = await signIn(client, { email: user.email, password: 'secret123' })
+    await db
+      .from('auth_access_tokens')
+      .where('tokenable_id', user.id)
+      .update({ expires_at: DateTime.now().plus({ days: 6 }).toJSDate() })
+
+    const answers = await Promise.all(
+      Array.from({ length: 4 }, () => client.get('/api/v1/auth/me').withCookie(COOKIE, token))
+    )
+
+    // One renewal: no second new session left behind in "Sessões ativas".
+    const renewed = answers.filter((answer) => answer.cookie(COOKIE))
+    assert.lengthOf(renewed, 1)
+    const tokens = await db.from('auth_access_tokens').where('tokenable_id', user.id)
+    assert.lengthOf(tokens, 1)
+    const withNew = await client
+      .get('/api/v1/auth/me')
+      .withCookie(COOKIE, renewed[0].cookie(COOKIE)!.value)
+    withNew.assertStatus(200)
+  })
+  test('a renewal that fails keeps the old session as it was', async ({ client, assert }) => {
+    const user = await createStaff({ password: 'secret123' })
+    const { session: token } = await signIn(client, { email: user.email, password: 'secret123' })
+    const expiresAt = DateTime.now().plus({ days: 6 }).startOf('second').toJSDate()
+    await db
+      .from('auth_access_tokens')
+      .where('tokenable_id', user.id)
+      .update({ expires_at: expiresAt })
+    class BrokenStamp extends SessionRepository {
+      async stamp(): Promise<void> {
+        throw new Error('database hiccup')
+      }
+    }
+    app.container.swap(SessionRepository, () => new BrokenStamp())
+
+    const failed = await client.get('/api/v1/auth/me').withCookie(COOKIE, token)
+    app.container.restore(SessionRepository)
+
+    failed.assertStatus(500)
+    const tokens = await db.from('auth_access_tokens').where('tokenable_id', user.id)
+    assert.lengthOf(tokens, 1, 'the token created before the failure is gone')
+    const [old] = tokens
+    assert.equal(new Date(old.expires_at).getTime(), expiresAt.getTime())
+    const again = await client.get('/api/v1/auth/me').withCookie(COOKIE, token)
+    again.assertStatus(200)
+    assert.exists(again.cookie(COOKIE), 'renewed on the next try')
   })
 })
 

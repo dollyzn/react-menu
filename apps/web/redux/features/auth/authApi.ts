@@ -4,8 +4,10 @@ import { baseApi } from "@/redux/api/baseApi";
 /** Session (login, me, logout) and password reset. The session provider drives these. */
 export const authApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
-    /** Sets the httpOnly session cookie. Errors are shown by the login form. */
-    /** Signed in, or the second step to go (its cookie is set). */
+    /**
+     * Signed in (the httpOnly session cookie is set), or the second step to
+     * go (its cookie is set). Errors are shown by the login form.
+     */
     login: build.mutation<LoginResult, { email: string; password: string }>({
       query: (body) => ({ url: "auth/login", method: "POST", body }),
       extraOptions: { quiet: true, session: true },
@@ -59,7 +61,6 @@ export const authApi = baseApi.injectEndpoints({
       query: () => "auth/social/providers",
       extraOptions: { quiet: true, session: true },
     }),
-    /** Where to send the browser to sign in with a social provider. */
     forgotPassword: build.mutation<void, { email: string }>({
       query: (body) => ({ url: "auth/forgot-password", method: "POST", body }),
     }),

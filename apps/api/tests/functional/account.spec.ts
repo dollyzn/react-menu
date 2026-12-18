@@ -5,7 +5,9 @@ import db from '@adonisjs/lucid/services/db'
 import env from '#start/env'
 import { uploadKey } from '#helpers/uploads'
 import { createStaff } from '#tests/helpers/fixtures'
-import { signIn } from '#tests/helpers/sign_in'
+import { CHALLENGE_COOKIE, signIn } from '#tests/helpers/sign_in'
+import mail from '@adonisjs/mail/services/main'
+import SignInCodeNotification from '#mails/sign_in_code_notification'
 import { emptyDatabase } from '#tests/helpers/database'
 
 const COOKIE = env.get('AUTH_COOKIE_NAME')
@@ -167,5 +169,36 @@ test.group('Account', (group) => {
       .json({ email: user.email, password: 'secret123' })
     assert.notEqual(oldLogin.status(), 200)
     await signInFrom(client, user.email, 'brand-new-1', CHROME_WINDOWS)
+  })
+  test('a sign-in started with the old password cannot finish after a change', async ({
+    client,
+  }) => {
+    const user = await createStaff({ password: 'secret123' })
+    const here = await signInFrom(client, user.email, 'secret123', CHROME_WINDOWS)
+    // Someone else typed the old password and waits for the code.
+    const mails = mail.fake()
+    const started = await client
+      .post('/api/v1/auth/login')
+      .json({ email: user.email, password: 'secret123' })
+    started.assertStatus(200)
+    const [message] = mails.mails.queued((queued) => queued instanceof SignInCodeNotification)
+    mail.restore()
+
+    const change = await client
+      .put('/api/v1/account/password')
+      .json({
+        currentPassword: 'secret123',
+        password: 'brand-new-1',
+        passwordConfirmation: 'brand-new-1',
+      })
+      .withCookie(COOKIE, here)
+    change.assertStatus(200)
+
+    const finish = await client
+      .post('/api/v1/auth/two-factor')
+      .withCookie(CHALLENGE_COOKIE, started.cookie(CHALLENGE_COOKIE)!.value)
+      .json({ code: (message as SignInCodeNotification).code })
+    finish.assertStatus(410)
+    finish.assertBodyContains({ code: 'E_TWO_FACTOR_EXPIRED' })
   })
 })
