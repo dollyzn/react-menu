@@ -173,7 +173,8 @@ export function storeApi(page: Page, storeId: string) {
  */
 export async function chooseOption(trigger: Locator, option: string) {
   await trigger.click();
-  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  // Only an open select names its list, and only once the list is mounted (aria-expanded can come first).
+  await expect(trigger).toHaveAttribute("aria-controls", /.+/);
   const list = trigger.page().locator(`[id="${await trigger.getAttribute("aria-controls")}"]`);
   await list.getByRole("option", { name: option, exact: true }).click();
 }
