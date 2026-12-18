@@ -18,15 +18,6 @@ export default class UserSocialAccount extends BaseModel {
   @column()
   declare providerUserId: string
 
-  @column({ serializeAs: null })
-  declare accessToken: string
-
-  @column({ serializeAs: null })
-  declare refreshToken: string | null
-
-  @column.dateTime()
-  declare expiresAt: DateTime | null
-
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
 

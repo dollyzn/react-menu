@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { inject } from '@adonisjs/core'
 import db from '@adonisjs/lucid/services/db'
 import limiter from '@adonisjs/limiter/services/main'
 import mail from '@adonisjs/mail/services/main'
@@ -9,6 +10,8 @@ import PasswordResetToken from '#models/password_reset_token'
 import User from '#models/user'
 import ResetPasswordNotification from '#mails/reset_password_notification'
 import { sha256 } from '#helpers/secret_hash'
+import { endSessions } from '#helpers/membership'
+import LoginChallengeRepository from '#repositories/login_challenge_repository'
 
 const TOKEN_TTL = { hours: 1 }
 
@@ -16,7 +19,10 @@ const TOKEN_TTL = { hours: 1 }
  * "Esqueci minha senha": a single-use link by e-mail (1 hour). The answer
  * never reveals whether the e-mail has an account.
  */
+@inject()
 export default class PasswordResetService {
+  constructor(private challenges: LoginChallengeRepository) {}
+
   async request(email: string, ip: string) {
     const normalized = email.trim().toLowerCase()
     const throttle = limiter.use({ requests: 5, duration: '15 min', blockDuration: '15 min' })
@@ -80,11 +86,10 @@ export default class PasswordResetService {
 
       record.usedAt = DateTime.now()
       await record.save()
-      await trx.from('auth_access_tokens').where('tokenable_id', user.id).delete()
-      // Like a password change: trusted devices ask for the code again, and a
+      // Like a password change: every session and trusted device ends, and a
       // sign-in started with the old password can't finish.
-      await trx.from('trusted_devices').where('user_id', user.id).delete()
-      await trx.from('login_challenges').where('user_id', user.id).whereNull('consumed_at').delete()
+      await endSessions(trx, user.id)
+      await this.challenges.dropPending(user.id, trx)
     })
   }
 }

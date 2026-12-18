@@ -71,6 +71,7 @@ test.group('Password reset', (group) => {
     )
     const before = await db.from('auth_access_tokens').where('tokenable_id', user.id)
     assert.lengthOf(before, 1)
+    await db.from('users').where('id', user.id).update({ last_seen_at: new Date() })
 
     const fake = mail.fake()
     await client.post('/api/v1/auth/forgot-password').json({ email: user.email })
@@ -95,6 +96,8 @@ test.group('Password reset', (group) => {
     reset.assertStatus(200)
     assert.lengthOf(sessionsLeft, 0)
     assert.lengthOf(devicesLeft, 0, 'the old trust asks for the code again')
+    const seen = await db.from('users').where('id', user.id).select('last_seen_at').first()
+    assert.isNull(seen.last_seen_at, 'no longer "online" on the team page')
     oldSession.assertStatus(401)
     reused.assertStatus(422)
     oldLogin.assertStatus(400)

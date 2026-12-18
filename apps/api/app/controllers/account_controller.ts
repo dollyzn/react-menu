@@ -2,7 +2,7 @@ import type { HttpContext } from '@adonisjs/core/http'
 import { inject } from '@adonisjs/core'
 import AccountService from '#services/account_service'
 import AuthService from '#services/auth_service'
-import TwoFactorService from '#services/two_factor_service'
+import AuthenticatorService from '#services/authenticator_service'
 import NotificationPreferenceService from '#services/notification_preference_service'
 import { messageOnly, noStore, ok, updated } from '#helpers/api_response'
 import {
@@ -21,7 +21,7 @@ export default class AccountController {
   constructor(
     private account: AccountService,
     private auth: AuthService,
-    private twoFactor: TwoFactorService,
+    private authenticator: AuthenticatorService,
     private notificationPreferences: NotificationPreferenceService
   ) {}
 
@@ -92,37 +92,35 @@ export default class AccountController {
 
   /** Second step settings: the authenticator app and its recovery codes. */
   async twoFactorStatus({ auth }: HttpContext) {
-    const user = auth.getUserOrFail()
-    return ok({
-      enabled: user.twoFactorEnabled,
-      enabledAt: user.twoFactorEnabledAt?.toISO() ?? null,
-      recoveryCodesLeft: user.twoFactorEnabled ? await this.twoFactor.recoveryCodesLeft(user) : 0,
-    })
+    return ok(await this.authenticator.status(auth.getUserOrFail()))
   }
 
   async setupTwoFactor({ auth, request, response }: HttpContext) {
     const { password } = await request.validateUsing(passwordConfirmValidator)
     noStore(response)
-    return ok(await this.twoFactor.setup(auth.getUserOrFail(), password))
+    return ok(await this.authenticator.setup(auth.getUserOrFail(), password))
   }
 
   async enableTwoFactor({ auth, request, response }: HttpContext) {
     const { code } = await request.validateUsing(totpCodeValidator)
     noStore(response)
-    const recoveryCodes = await this.twoFactor.enable(auth.getUserOrFail(), code)
+    const recoveryCodes = await this.authenticator.enable(auth.getUserOrFail(), code)
     return ok({ recoveryCodes })
   }
 
   async disableTwoFactor({ auth, request }: HttpContext) {
     const { password } = await request.validateUsing(passwordConfirmValidator)
-    await this.twoFactor.disable(auth.getUserOrFail(), password)
+    await this.authenticator.disable(auth.getUserOrFail(), password)
     return messageOnly('App autenticador desativado. Os acessos voltam a usar o código por e-mail.')
   }
 
   async regenerateRecoveryCodes({ auth, request, response }: HttpContext) {
     const { code } = await request.validateUsing(totpCodeValidator)
     noStore(response)
-    const recoveryCodes = await this.twoFactor.regenerateRecoveryCodes(auth.getUserOrFail(), code)
+    const recoveryCodes = await this.authenticator.regenerateRecoveryCodes(
+      auth.getUserOrFail(),
+      code
+    )
     return ok({ recoveryCodes })
   }
 }

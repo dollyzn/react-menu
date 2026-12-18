@@ -54,6 +54,28 @@ test.group('Session', (group) => {
     withOld.assertStatus(401)
     withNew.assertStatus(200)
   })
+  test('two tabs loading at once renew the session once', async ({ client, assert }) => {
+    const user = await createStaff({ password: 'secret123' })
+    const { session: token } = await signIn(client, { email: user.email, password: 'secret123' })
+    await db
+      .from('auth_access_tokens')
+      .where('tokenable_id', user.id)
+      .update({ expires_at: DateTime.now().plus({ days: 6 }).toJSDate() })
+
+    const answers = await Promise.all(
+      Array.from({ length: 4 }, () => client.get('/api/v1/auth/me').withCookie(COOKIE, token))
+    )
+
+    // One renewal: no second new session left behind in "Sessões ativas".
+    const renewed = answers.filter((answer) => answer.cookie(COOKIE))
+    assert.lengthOf(renewed, 1)
+    const tokens = await db.from('auth_access_tokens').where('tokenable_id', user.id)
+    assert.lengthOf(tokens, 1)
+    const withNew = await client
+      .get('/api/v1/auth/me')
+      .withCookie(COOKIE, renewed[0].cookie(COOKIE)!.value)
+    withNew.assertStatus(200)
+  })
 })
 
 test.group('Cookie writes from another origin', (group) => {

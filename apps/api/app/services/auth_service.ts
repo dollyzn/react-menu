@@ -10,6 +10,7 @@ import db from '@adonisjs/lucid/services/db'
 import { inject } from '@adonisjs/core'
 import TwoFactorService, { type FirstFactor } from '#services/two_factor_service'
 import SecurityAlertService from '#services/security_alert_service'
+import SessionRepository from '#repositories/session_repository'
 import AppException from '#exceptions/app_exception'
 import StoreRole from '#enums/store_role'
 import { UserStatusEnum } from '#enums/user_status'
@@ -25,7 +26,8 @@ type LoginPayload = {
 export default class AuthService {
   constructor(
     private twoFactor: TwoFactorService,
-    private alerts: SecurityAlertService
+    private alerts: SecurityAlertService,
+    private sessions: SessionRepository
   ) {}
 
   private sendCookie = env.get('AUTH_COOKIE_ENABLED', false)
@@ -48,17 +50,14 @@ export default class AuthService {
     const accessToken = await ctx.auth.use('api').createToken(user)
     const serializedToken = accessToken.toJSON()
     // For "Sessões ativas": where it came from, and since when (a renewal
-    // keeps the original sign-in time).
-    await db
-      .from('auth_access_tokens')
-      .where('id', String(accessToken.identifier))
-      .update({
-        user_agent: ctx.request.header('user-agent')?.slice(0, 512) ?? null,
-        ip_address: ctx.request.ip(),
-        signed_in_at: options.signedInAt ?? new Date(),
-        // Ending this session ends the trust it was opened with.
-        trusted_device_id: options.trustedDeviceId ?? null,
-      })
+    // keeps the original sign-in time). Ending this session ends the trust
+    // it was opened with.
+    await this.sessions.stamp(accessToken.identifier, {
+      userAgent: ctx.request.header('user-agent')?.slice(0, 512) ?? null,
+      ip: ctx.request.ip(),
+      signedInAt: options.signedInAt ?? new Date(),
+      trustedDeviceId: options.trustedDeviceId ?? null,
+    })
 
     if (!options.renewal) await this.alerts.signedIn(user, ctx.request)
 
@@ -191,20 +190,35 @@ export default class AuthService {
     }
     const expiresAt = current?.expiresAt
     if (this.sendCookie && current && expiresAt && this.shouldRenew(expiresAt)) {
-      const row = await db
-        .from('auth_access_tokens')
-        .where('id', String(current.identifier))
-        .select('signed_in_at', 'trusted_device_id')
-        .first()
-      const renewed = await this.createSession(user, ctx, {
-        signedInAt: row?.signed_in_at,
-        trustedDeviceId: row?.trusted_device_id,
-        renewal: true,
-      })
-      await User.accessTokens.delete(user, current.identifier)
-      return await this.sessionUser(user, renewed.expiresAt)
+      const renewed = await this.renew(user, current, ctx)
+      if (renewed) return await this.sessionUser(user, renewed.expiresAt)
     }
     return await this.sessionUser(user, expiresAt)
+  }
+
+  /**
+   * A fresh token in place of `current`, by one request only: two tabs
+   * loading at once would otherwise both renew it, and one of the new
+   * sessions would linger in "Sessões ativas". The old token is locked and
+   * deleted in one transaction; a request that finds it locked keeps its
+   * session as it is (the other one's cookie takes over). Null then.
+   */
+  private async renew(
+    user: User,
+    current: AccessToken,
+    ctx: Pick<HttpContext, 'request' | 'response' | 'auth'>
+  ) {
+    return await db.transaction(async (trx) => {
+      const origin = await this.sessions.lockForRenewal(current.identifier, trx)
+      if (!origin) return null
+      const renewed = await this.createSession(user, ctx, {
+        signedInAt: origin.signed_in_at,
+        trustedDeviceId: origin.trusted_device_id,
+        renewal: true,
+      })
+      await this.sessions.deleteToken(current.identifier, trx)
+      return renewed
+    })
   }
 
   private shouldRenew(expiresAt: Date) {

@@ -1,82 +1,53 @@
-import { randomBytes, randomInt } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { HttpContext } from '@adonisjs/core/http'
+import { inject } from '@adonisjs/core'
 import app from '@adonisjs/core/services/app'
 import db from '@adonisjs/lucid/services/db'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
+import limiter from '@adonisjs/limiter/services/main'
 import mail from '@adonisjs/mail/services/main'
 import { DateTime } from 'luxon'
-import * as OTPAuth from 'otpauth'
 import env from '#start/env'
 import AppException from '#exceptions/app_exception'
-import { assertOwnPassword } from '#helpers/own_password'
-import limiter from '@adonisjs/limiter/services/main'
 import SignInCodeNotification from '#mails/sign_in_code_notification'
 import User from '#models/user'
 import { markEmailVerified } from '#helpers/user_activity'
-import { describeDevice } from '#services/account_service'
-import SecurityAlertService from '#services/security_alert_service'
-import { inject } from '@adonisjs/core'
 import { codeHmac, sameHash, sha256 } from '#helpers/secret_hash'
+import LoginChallengeRepository, {
+  challengeState,
+  type ChallengeRow,
+} from '#repositories/login_challenge_repository'
+import SessionRepository from '#repositories/session_repository'
+import AuthenticatorService from '#services/authenticator_service'
+import SecurityAlertService from '#services/security_alert_service'
+import { deviceName } from '#security/sessions'
+import {
+  CHALLENGE_MINUTES,
+  LOCKED_CHALLENGE,
+  MAX_ATTEMPTS,
+  TRUST_DAYS,
+  codeDigits,
+  describeChallenge,
+  newEmailCode,
+  resendRefusal,
+  wrongCodeMessage,
+  type FirstFactor,
+  type TwoFactorChallenge,
+  type TwoFactorMethod,
+} from '#security/two_factor'
+
+export type { FirstFactor, TwoFactorChallenge } from '#security/two_factor'
 
 /** Cookie with the token of a sign-in waiting for its second step. */
 const CHALLENGE_COOKIE = 'two_factor_challenge'
 /** Cookie of a device trusted for TRUST_DAYS ("Confiar neste dispositivo"). */
 const TRUST_COOKIE = 'trusted_device'
-const CHALLENGE_MINUTES = 10
-const TRUST_DAYS = 30
-const MAX_ATTEMPTS = 5
-const MAX_SENDS = 5
-const RESEND_SECONDS = 60
-const RECOVERY_CODES = 10
 /** Per user, whatever the browser or IP: sign-ins that reach the second step… */
 const STARTS_PER_15_MIN = () => env.get('TWO_FACTOR_START_LIMIT', 10)
 /** …and wrong codes across all of their challenges. */
 const FAILURES_PER_HOUR = () => env.get('TWO_FACTOR_FAILURE_LIMIT', 10)
-const ISSUER = 'React Menu'
-
-export type TwoFactorMethod = 'email' | 'totp'
-/** What passed before the second step. */
-export type FirstFactor = 'password' | 'google'
-
-/** What the login page needs for the second step. */
-export type TwoFactorChallenge = {
-  method: TwoFactorMethod
-  /** "a•••@gmail.com" (e-mail codes only). */
-  emailHint: string | null
-  expiresAt: string
-  /** When "Reenviar" works again (e-mail codes only). */
-  resendAt: string | null
-}
-
-type ChallengeRow = {
-  id: string
-  user_id: string
-  method: TwoFactorMethod
-  code_hash: string | null
-  attempts: number
-  sends: number
-  last_sent_at: Date | null
-  expires_at: Date
-  consumed_at: Date | null
-  first_factor: FirstFactor
-}
 
 type Ctx = Pick<HttpContext, 'request' | 'response'>
-
-/** "XXXX-XXXX", without look-alike characters (0/O, 1/I/L). */
-const RECOVERY_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
-const normalizeRecovery = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '')
-
-export function maskEmail(email: string) {
-  const [local, domain] = email.split('@')
-  return `${local.slice(0, 1)}•••@${domain}`
-}
-
-/** "Chrome 141 em Windows 10" for the e-mail: where the sign-in came from. */
-function deviceName(userAgent: string | undefined) {
-  const { browser, os } = describeDevice(userAgent ?? null)
-  return [browser, os].filter(Boolean).join(' em ') || null
-}
 
 /**
  * E-mail codes of the e2e run, readable by the e2e hook route only when
@@ -85,30 +56,23 @@ function deviceName(userAgent: string | undefined) {
 export const e2eCodes = new Map<string, string>()
 
 /**
- * Two-factor sign-in. After the first factor (password or Google) the API
- * opens a challenge: a TOTP code when the user set up an authenticator app,
- * otherwise a 6-digit code by e-mail. A trusted device skips it.
+ * The second step of a sign-in. After the first factor (password or Google)
+ * the API opens a challenge: a TOTP code when the user set up an
+ * authenticator app (`AuthenticatorService`), otherwise a 6-digit code by
+ * e-mail. A trusted device skips it.
  */
 @inject()
 export default class TwoFactorService {
-  constructor(private alerts: SecurityAlertService) {}
-
-  private totp(secret: string, label: string) {
-    return new OTPAuth.TOTP({
-      issuer: ISSUER,
-      label,
-      algorithm: 'SHA1',
-      digits: 6,
-      period: 30,
-      secret: OTPAuth.Secret.fromBase32(secret),
-    })
-  }
-
-  // ---- Sign-in -------------------------------------------------------------
+  constructor(
+    private challenges: LoginChallengeRepository,
+    private sessions: SessionRepository,
+    private authenticator: AuthenticatorService,
+    private alerts: SecurityAlertService
+  ) {}
 
   /**
-   * After the first factor. Returns null when this device is trusted (the
-   * caller signs in right away, linked to `trustedDeviceId`), otherwise opens
+   * After the first factor. Returns the trusted device when this browser
+   * has one for the user (the caller signs in right away), otherwise opens
    * the challenge and sets its cookie.
    */
   async start(
@@ -116,7 +80,10 @@ export default class TwoFactorService {
     ctx: Ctx,
     firstFactor: FirstFactor = 'password'
   ): Promise<{ trustedDeviceId: string } | { challenge: TwoFactorChallenge }> {
-    const trusted = await this.trustedDevice(user, ctx)
+    const trustToken = ctx.request.cookie(TRUST_COOKIE)
+    const trusted = trustToken
+      ? await this.sessions.findTrustedDevice(user.id, sha256(trustToken))
+      : null
     if (trusted) return { trustedDeviceId: trusted }
 
     // A right password opens a challenge (and e-mails a code): without this,
@@ -136,18 +103,13 @@ export default class TwoFactorService {
 
     const token = randomBytes(32).toString('base64url')
     const method: TwoFactorMethod = user.twoFactorEnabled ? 'totp' : 'email'
-    const expiresAt = DateTime.now().plus({ minutes: CHALLENGE_MINUTES })
-    const [row] = await db
-      .table('login_challenges')
-      .insert({
-        user_id: user.id,
-        token_hash: sha256(token),
-        method,
-        first_factor: firstFactor,
-        expires_at: expiresAt.toJSDate(),
-        created_at: new Date(),
-      })
-      .returning(['id'])
+    let row = await this.challenges.create({
+      userId: user.id,
+      tokenHash: sha256(token),
+      method,
+      firstFactor,
+      expiresAt: DateTime.now().plus({ minutes: CHALLENGE_MINUTES }).toJSDate(),
+    })
 
     ctx.response.cookie(CHALLENGE_COOKIE, token, {
       httpOnly: true,
@@ -155,8 +117,12 @@ export default class TwoFactorService {
       secure: app.inProduction,
       maxAge: CHALLENGE_MINUTES * 60,
     })
-    if (method === 'email') await this.mailCode(user, await this.issueCode(row.id), ctx)
-    return { challenge: await this.describe(row.id) }
+    if (method === 'email') {
+      const code = newEmailCode()
+      row = await this.challenges.setCode(row.id, codeHmac(row.id, code))
+      await this.mailCode(user, code, ctx)
+    }
+    return { challenge: describeChallenge(challengeState(row), user.email) }
   }
 
   /** Who the pending second step is for (refused like `verify` when there's none). */
@@ -167,8 +133,7 @@ export default class TwoFactorService {
 
   /** The pending challenge of this browser (the login page after Google). */
   async current(ctx: Ctx) {
-    const row = await this.findChallenge(ctx)
-    return this.describe(row.id)
+    return await this.describe(await this.findChallenge(ctx))
   }
 
   /**
@@ -177,15 +142,8 @@ export default class TwoFactorService {
    */
   async pending(ctx: Ctx) {
     const token = ctx.request.cookie(CHALLENGE_COOKIE)
-    if (!token) return null
-    const row: ChallengeRow | null = await db
-      .from('login_challenges')
-      .where('token_hash', sha256(token))
-      .whereNull('consumed_at')
-      .where('expires_at', '>', new Date())
-      .where('attempts', '<', MAX_ATTEMPTS)
-      .first()
-    return row ? await this.describe(row.id) : null
+    const row = token ? await this.challenges.findUsable(sha256(token)) : null
+    return row ? await this.describe(row) : null
   }
 
   /**
@@ -213,23 +171,19 @@ export default class TwoFactorService {
         )
       }
       if (row.attempts >= MAX_ATTEMPTS) {
-        throw new AppException(
-          'Muitas tentativas com este código. Entre de novo para receber outro.',
-          429,
-          'E_TWO_FACTOR_LOCKED'
-        )
+        throw new AppException(LOCKED_CHALLENGE, 429, 'E_TWO_FACTOR_LOCKED')
       }
       const found = await User.findOrFail(row.user_id, { client: trx })
       const ok = input.recovery
-        ? await this.useRecoveryCode(found, input.code, trx)
+        ? await this.authenticator.useRecoveryCode(found, input.code, trx)
         : row.method === 'totp'
-          ? await this.checkTotp(found, input.code, trx)
+          ? await this.authenticator.checkCode(found, input.code, trx)
           : Boolean(row.code_hash) &&
-            sameHash(row.code_hash!, codeHmac(row.id, input.code.replace(/\D/g, '')))
+            sameHash(row.code_hash!, codeHmac(row.id, codeDigits(input.code)))
 
       if (!ok) {
         // Counted in the committed transaction; the error comes after it.
-        await trx.from('login_challenges').where('id', row.id).increment('attempts', 1)
+        await this.challenges.countWrongCode(row.id, trx)
         await failures.consume(failuresKey).catch(() => undefined)
         return {
           ok: false as const,
@@ -240,7 +194,7 @@ export default class TwoFactorService {
         }
       }
 
-      await trx.from('login_challenges').where('id', row.id).update({ consumed_at: new Date() })
+      await this.challenges.consume(row.id, trx)
       // A code read from the inbox proves the address.
       if (row.method === 'email' && !input.recovery) await markEmailVerified(found.id, trx)
       const trust = input.remember ? await this.trust(found, ctx, trx) : null
@@ -252,14 +206,9 @@ export default class TwoFactorService {
       if (result.firstFactor === 'password' && (result.left <= 0 || result.accountLocked)) {
         await this.alerts.passwordGuessed(result.userId, ctx.request)
       }
-      throw new AppException(
-        result.left > 0
-          ? `Código inválido. Você tem mais ${result.left} ${result.left === 1 ? 'tentativa' : 'tentativas'}.`
-          : 'Código inválido. Entre de novo para receber outro.',
-        422,
-        'E_TWO_FACTOR_INVALID',
-        { attemptsLeft: result.left }
-      )
+      throw new AppException(wrongCodeMessage(result.left), 422, 'E_TWO_FACTOR_INVALID', {
+        attemptsLeft: result.left,
+      })
     }
     ctx.response.clearCookie(CHALLENGE_COOKIE)
     return { user: result.user, trustedDeviceId: result.trustedDeviceId }
@@ -271,49 +220,19 @@ export default class TwoFactorService {
    * challenge locked by wrong codes stays locked (attempts are not reset).
    */
   async resend(ctx: Ctx) {
-    const { user, challengeId, code } = await db.transaction(async (trx) => {
-      const row = await this.findChallenge(ctx, trx)
-      if (row.method !== 'email') {
-        throw new AppException('Use o código do seu app autenticador.', 422)
-      }
-      if (row.attempts >= MAX_ATTEMPTS) {
-        throw new AppException(
-          'Muitas tentativas com este código. Entre de novo para receber outro.',
-          429,
-          'E_TWO_FACTOR_LOCKED'
-        )
-      }
-      if (row.sends >= MAX_SENDS) {
-        throw new AppException('Limite de reenvios. Entre de novo para receber outro código.', 429)
-      }
-      if (
-        row.last_sent_at &&
-        DateTime.fromJSDate(row.last_sent_at).plus({ seconds: RESEND_SECONDS }) > DateTime.now()
-      ) {
-        throw new AppException('Aguarde um pouco para pedir outro código.', 429)
-      }
+    const { user, row, code } = await db.transaction(async (trx) => {
+      const open = await this.findChallenge(ctx, trx)
+      const refusal = resendRefusal(challengeState(open))
+      if (refusal) throw new AppException(refusal.message, refusal.status, refusal.code)
+      const fresh = newEmailCode()
       return {
-        user: await User.findOrFail(row.user_id, { client: trx }),
-        challengeId: row.id,
-        code: await this.issueCode(row.id, trx),
+        user: await User.findOrFail(open.user_id, { client: trx }),
+        row: await this.challenges.setCode(open.id, codeHmac(open.id, fresh), trx),
+        code: fresh,
       }
     })
     await this.mailCode(user, code, ctx)
-    return this.describe(challengeId)
-  }
-
-  /** A new code for the challenge (the previous one stops working). */
-  private async issueCode(challengeId: string, trx?: TransactionClientContract) {
-    const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
-    await (trx ?? db)
-      .from('login_challenges')
-      .where('id', challengeId)
-      .update({
-        code_hash: codeHmac(challengeId, code),
-        last_sent_at: new Date(),
-        sends: db.raw('sends + 1'),
-      })
-    return code
+    return describeChallenge(challengeState(row), user.email)
   }
 
   private async mailCode(user: User, code: string, ctx: Ctx) {
@@ -329,15 +248,7 @@ export default class TwoFactorService {
 
   private async findChallenge(ctx: Ctx, trx?: TransactionClientContract) {
     const token = ctx.request.cookie(CHALLENGE_COOKIE)
-    const row: ChallengeRow | null = token
-      ? await (trx ?? db)
-          .from('login_challenges')
-          .where('token_hash', sha256(token))
-          .whereNull('consumed_at')
-          .where('expires_at', '>', new Date())
-          .if(Boolean(trx), (query) => query.forUpdate())
-          .first()
-      : null
+    const row = token ? await this.challenges.findOpen(sha256(token), trx) : null
     if (!row) {
       throw new AppException(
         'Este acesso expirou. Entre de novo com seu e-mail e senha.',
@@ -348,199 +259,29 @@ export default class TwoFactorService {
     return row
   }
 
-  private async describe(challengeId: string): Promise<TwoFactorChallenge> {
-    const row = await db.from('login_challenges').where('id', challengeId).firstOrFail()
+  private async describe(row: ChallengeRow) {
     const user = await User.findOrFail(row.user_id)
-    return {
-      method: row.method,
-      emailHint: row.method === 'email' ? maskEmail(user.email) : null,
-      expiresAt: new Date(row.expires_at).toISOString(),
-      resendAt:
-        row.method === 'email' && row.last_sent_at
-          ? new Date(new Date(row.last_sent_at).getTime() + RESEND_SECONDS * 1000).toISOString()
-          : null,
-    }
+    return describeChallenge(challengeState(row), user.email)
   }
 
-  // ---- Trusted devices -----------------------------------------------------
-
-  /** The trusted device of this browser for this user, if any (renews nothing). */
-  private async trustedDevice(user: User, ctx: Ctx) {
-    const token = ctx.request.cookie(TRUST_COOKIE)
-    if (!token) return null
-    const row = await db
-      .from('trusted_devices')
-      .where({ token_hash: sha256(token), user_id: user.id })
-      .where('expires_at', '>', new Date())
-      .first()
-    return (row?.id as string | undefined) ?? null
-  }
-
+  /** "Confiar neste dispositivo": a trusted device and its 30-day cookie. */
   private async trust(user: User, ctx: Ctx, trx: TransactionClientContract) {
     const token = randomBytes(32).toString('base64url')
-    const [row] = await trx
-      .table('trusted_devices')
-      .insert({
-        user_id: user.id,
-        token_hash: sha256(token),
-        user_agent: ctx.request.header('user-agent')?.slice(0, 512) ?? null,
-        expires_at: DateTime.now().plus({ days: TRUST_DAYS }).toJSDate(),
-        created_at: new Date(),
-      })
-      .returning(['id'])
+    const id = await this.sessions.trustDevice(
+      {
+        userId: user.id,
+        tokenHash: sha256(token),
+        userAgent: ctx.request.header('user-agent')?.slice(0, 512) ?? null,
+        expiresAt: DateTime.now().plus({ days: TRUST_DAYS }).toJSDate(),
+      },
+      trx
+    )
     ctx.response.cookie(TRUST_COOKIE, token, {
       httpOnly: true,
       sameSite: 'lax',
       secure: app.inProduction,
       maxAge: `${TRUST_DAYS} days`,
     })
-    return row.id as string
-  }
-
-  /** Ends the trust of every device of the user, but `keep` (e.g. the current one). */
-  async forgetDevices(
-    user: User,
-    options: { keep?: string | null } = {},
-    trx?: TransactionClientContract
-  ) {
-    await (trx ?? db)
-      .from('trusted_devices')
-      .where('user_id', user.id)
-      .if(Boolean(options.keep), (query) => query.whereNot('id', options.keep!))
-      .delete()
-  }
-
-  // ---- Authenticator app (TOTP) ------------------------------------------
-
-  /** A new secret to scan; it only takes effect once `enable` gets a code from it. */
-  async setup(user: User, password: string) {
-    // A session left open must not be enough to tie the account to someone
-    // else's phone (and lock the owner out).
-    await assertOwnPassword(user, password)
-    if (user.twoFactorEnabled) {
-      throw new AppException('O app autenticador já está configurado.', 409)
-    }
-    const secret = new OTPAuth.Secret({ size: 20 }).base32
-    user.twoFactorPendingSecret = secret
-    await user.save()
-    return { secret, uri: this.totp(secret, user.email).toString() }
-  }
-
-  /** Turns TOTP on with the first code; returns the recovery codes (shown once). */
-  async enable(user: User, code: string) {
-    const secret = user.twoFactorPendingSecret
-    if (!secret) throw new AppException('Comece a configuração de novo.', 409)
-    const step = this.matchStep(secret, user.email, code)
-    if (step === null) {
-      throw new AppException(
-        'Código inválido. Confira o horário do celular e tente de novo.',
-        422,
-        'E_TWO_FACTOR_INVALID'
-      )
-    }
-    return await db.transaction(async (trx) => {
-      user.useTransaction(trx)
-      user.merge({
-        twoFactorSecret: secret,
-        twoFactorPendingSecret: null,
-        twoFactorEnabledAt: DateTime.now(),
-        twoFactorLastStep: step,
-      })
-      await user.save()
-      return await this.newRecoveryCodes(user, trx)
-    })
-  }
-
-  /** Back to e-mail codes. Needs the password; trusted devices are forgotten. */
-  async disable(user: User, password: string) {
-    await assertOwnPassword(user, password)
-    await db.transaction(async (trx) => {
-      user.useTransaction(trx)
-      user.merge({
-        twoFactorSecret: null,
-        twoFactorPendingSecret: null,
-        twoFactorEnabledAt: null,
-        twoFactorLastStep: null,
-      })
-      await user.save()
-      await trx.from('user_recovery_codes').where('user_id', user.id).delete()
-      await this.forgetDevices(user, {}, trx)
-    })
-  }
-
-  /** New recovery codes (the old ones stop working); needs a current TOTP code. */
-  async regenerateRecoveryCodes(user: User, code: string) {
-    if (!user.twoFactorEnabled) throw new AppException('O app autenticador não está ativo.', 409)
-    return await db.transaction(async (trx) => {
-      if (!(await this.checkTotp(user, code, trx))) {
-        throw new AppException('Código inválido.', 422, 'E_TWO_FACTOR_INVALID')
-      }
-      return await this.newRecoveryCodes(user, trx)
-    })
-  }
-
-  async recoveryCodesLeft(user: User) {
-    const row = await db
-      .from('user_recovery_codes')
-      .where('user_id', user.id)
-      .whereNull('used_at')
-      .count('* as total')
-      .first()
-    return Number(row?.total ?? 0)
-  }
-
-  private async newRecoveryCodes(user: User, trx: TransactionClientContract) {
-    const codes = Array.from({ length: RECOVERY_CODES }, () => {
-      const chars = Array.from(
-        { length: 8 },
-        () => RECOVERY_ALPHABET[randomInt(RECOVERY_ALPHABET.length)]
-      )
-      return `${chars.slice(0, 4).join('')}-${chars.slice(4).join('')}`
-    })
-    await trx.from('user_recovery_codes').where('user_id', user.id).delete()
-    await trx.table('user_recovery_codes').multiInsert(
-      codes.map((code) => ({
-        user_id: user.id,
-        code_hash: sha256(normalizeRecovery(code)),
-        created_at: new Date(),
-      }))
-    )
-    return codes
-  }
-
-  /** The time step the code belongs to (±1 step of clock drift), or null. */
-  private matchStep(secret: string, label: string, code: string) {
-    const totp = this.totp(secret, label)
-    const delta = totp.validate({ token: code.replace(/\D/g, ''), window: 1 })
-    if (delta === null) return null
-    return Math.floor(Date.now() / 1000 / 30) + delta
-  }
-
-  /** A TOTP code of the user's app, used once (a replayed code fails). */
-  private async checkTotp(user: User, code: string, trx: TransactionClientContract) {
-    if (!user.twoFactorSecret) return false
-    const step = this.matchStep(user.twoFactorSecret, user.email, code)
-    if (step === null) return false
-    // Atomic: two sign-ins racing with the same code can't both win.
-    const updated = await trx
-      .from('users')
-      .where('id', user.id)
-      .where((query) =>
-        query.whereNull('two_factor_last_step').orWhere('two_factor_last_step', '<', step)
-      )
-      .update({ two_factor_last_step: step })
-    if (Number(Array.isArray(updated) ? updated[0] : updated) === 0) return false
-    user.twoFactorLastStep = step
-    return true
-  }
-
-  private async useRecoveryCode(user: User, code: string, trx: TransactionClientContract) {
-    if (!user.twoFactorEnabled) return false
-    const updated = await trx
-      .from('user_recovery_codes')
-      .where({ user_id: user.id, code_hash: sha256(normalizeRecovery(code)) })
-      .whereNull('used_at')
-      .update({ used_at: new Date() })
-    return Number(Array.isArray(updated) ? updated[0] : updated) > 0
+    return id
   }
 }
