@@ -1,4 +1,4 @@
-import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi, chooseOption } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 const ZONE = "America/Sao_Paulo";
@@ -34,10 +34,9 @@ test("a store on a schedule opens and closes by itself; 'Fechar agora' pauses it
   await page.goto(`/app/stores/${store.id}?aba=funcionamento`, { timeout: 30_000 });
   await page.getByText("Abrir e fechar sozinha pelo horário").click();
   await page.getByRole("checkbox", { name: `Abre ${day}` }).click();
-  await page.getByRole("combobox", { name: `Abre às (${day})` }).click();
-  await page.getByRole("option", { name: hhmm(start), exact: true }).click();
-  await page.getByRole("combobox", { name: `Fecha às (${day})` }).click();
-  await page.getByRole("option", { name: hhmm(end), exact: true }).click();
+  // Both lists offer the same times: each pick comes from its own list (chooseOption).
+  await chooseOption(page.getByRole("combobox", { name: `Abre às (${day})` }), hhmm(start));
+  await chooseOption(page.getByRole("combobox", { name: `Fecha às (${day})` }), hhmm(end));
   await expect(page.getByRole("table", { name: "Horários da semana" })).toContainText("1h");
   await page.getByRole("button", { name: "Salvar horário" }).click();
   await expect(page.getByText("Horário de funcionamento salvo")).toBeVisible();

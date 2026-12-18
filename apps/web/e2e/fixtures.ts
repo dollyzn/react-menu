@@ -164,6 +164,21 @@ export function storeApi(page: Page, storeId: string) {
   };
 }
 
+/**
+ * Picks an option from the list this select trigger opens. A select just
+ * closed keeps its list mounted (hidden) and in the accessibility tree while
+ * it animates out; another select with the same options (opening and closing
+ * hours) must not have its option taken from that list before its own opens,
+ * nor after: the option it resolved to would stay hidden for good.
+ */
+export async function chooseOption(trigger: Locator, option: string) {
+  await trigger.click();
+  // Only an open select names its list, and only once the list is mounted (aria-expanded can come first).
+  await expect(trigger).toHaveAttribute("aria-controls", /.+/);
+  const list = trigger.page().locator(`[id="${await trigger.getAttribute("aria-controls")}"]`);
+  await list.getByRole("option", { name: option, exact: true }).click();
+}
+
 /** A finger-speed click: press at a point of the element, hold, release (a press effect gets to run). */
 export async function slowClick(locator: Locator, position: { x: number; y: number }) {
   const box = (await locator.boundingBox())!;
