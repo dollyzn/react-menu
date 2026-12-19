@@ -49,6 +49,17 @@ export function timeLeft(iso: string, now: number) {
   return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
 }
 
+/** How long since a moment, short: "agora", "5 min", "2 h", "3 dias" (the customer waiting). */
+export function waitingFor(iso: string, now: number) {
+  const minutes = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60_000));
+  if (minutes < 1) return "menos de 1 min";
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "1 dia" : `${days} dias`;
+}
+
 const MONTH_YEAR = new Intl.DateTimeFormat("pt-BR", { timeZone: BUSINESS_TIMEZONE, month: "long", year: "numeric" });
 
 /** "dezembro de 2026", for "Cliente desde". */

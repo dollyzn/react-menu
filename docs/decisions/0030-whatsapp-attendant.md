@@ -391,3 +391,29 @@ showed that message. An edit or
   team is still notified. Taking over or answering never shortens a longer
   pause (`takeOverUntil`), and the panel says the day the bot comes back
   ("amanhã às 10:00").
+
+## Addendum (2026-12-19): archive, unread again, and "Esperando" as unanswered
+
+- **Archive.** The team takes a conversation off the inbox
+  (`POST /conversations/:id/archive`, `unarchive`; `whatsapp_conversations.archived_at`,
+  repeating keeps the first time; a conditional update that leaves it in
+  the inbox when the customer wrote after what the team saw): it leaves every filter and counter and
+  shows under "Arquivadas" (`filter=archived`, `meta.archived`). The
+  customer's next message brings it back (`receivedInStore` clears it), so
+  nobody misses a customer who writes again.
+- **Unread again** (`POST /conversations/:id/unread`): `seen_at` cleared,
+  like WhatsApp's "Marcar como não lida".
+- **"Esperando" means unanswered.** It counted every conversation a person
+  had (12 hours), so one already answered kept "Esperando alguém". Now
+  `whatsapp_conversations.waiting_since` is the customer's first message
+  nobody of the team answered: set by the bot's hand-over (from the message
+  that asked) and by any message the customer sends while a person has it
+  (a location or a document too); cleared by a person's reply that went
+  (sent or queued for Meta's retries, never a failed or skipped one, nor
+  when the customer wrote after what it read), by a person answering on
+  the store's phone (not the app's greeting or away message), and by giving
+  it back to the bot. Taking over a quiet conversation ("Assumir") sets
+  nothing. `waiting` is a person having it with `waiting_since` set; the
+  summary carries `waiting`, `waitingSince` and `archived`, and the filter
+  and its counter follow `waiting`. The migration sets it for those a
+  person had whose last message wasn't the team's.

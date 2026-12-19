@@ -928,6 +928,145 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(next.body().data[0].phone, '(11) •••••-0000')
   })
 
+  test('the inbox: waiting means unanswered, archived ones leave it until the customer writes, unread again on demand', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const cashier = await createStaff({ name: 'Bia' })
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    const url = `/api/v1/stores/${store.id}/conversations`
+    const inbox = async (filter = 'all') => {
+      const response = await client.get(`${url}?filter=${filter}`).loginAs(cashier)
+      response.assertStatus(200)
+      return response.body() as { data: any[]; meta: any }
+    }
+
+    // Asking for a person: waiting.
+    await customerSays(client, account, says('quero falar com um atendente'))
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    let list = await inbox()
+    assert.isTrue(list.data[0].waiting)
+    assert.deepInclude(list.meta, { waiting: 1, unread: 1, archived: 0 })
+    const waitingOnly = await inbox('human')
+    assert.lengthOf(waitingOnly.data, 1)
+
+    // A reply that didn't go answers nobody: still waiting, since the message that asked.
+    const handedOver = await WhatsAppConversation.findOrFail(conversation.id)
+    const asked = handedOver.waitingSince!
+    meta.graph.failNextSend = new WhatsAppApiError('Message undeliverable', 400, 131026)
+    const failed = await client
+      .post(`${url}/${conversation.id}/messages`)
+      .header('Idempotency-Key', randomUUID())
+      .json({ text: 'Oi?' })
+      .loginAs(cashier)
+    assert.equal(failed.body().data.status, 'failed')
+    list = await inbox()
+    assert.isTrue(list.data[0].waiting)
+    assert.equal(list.data[0].waitingSince, asked.toISO())
+
+    // A person answers: still theirs, no longer waiting; the customer writes again: waiting.
+    const answered = await client
+      .post(`${url}/${conversation.id}/messages`)
+      .header('Idempotency-Key', randomUUID())
+      .json({ text: 'Oi, Ana! Sou a Bia.' })
+      .loginAs(cashier)
+    answered.assertStatus(200)
+    list = await inbox()
+    assert.equal(list.data[0].state, 'human')
+    assert.isFalse(list.data[0].waiting)
+    assert.equal(list.meta.waiting, 0)
+    const stillWaiting = await inbox('human')
+    assert.lengthOf(stillWaiting.data, 0)
+    // Anything the customer sends counts, a location too.
+    await customerSays(client, account, {
+      type: 'location',
+      location: { latitude: -23.5, longitude: -46.6 },
+    })
+    const located = await inbox()
+    assert.isTrue(located.data[0].waiting)
+    assert.equal(located.data[0].lastText, '📎 Mensagem')
+    await client
+      .post(`${url}/${conversation.id}/messages`)
+      .header('Idempotency-Key', randomUUID())
+      .json({ text: 'Recebi!' })
+      .loginAs(cashier)
+    await customerSays(client, account, says('obrigada!'))
+    const wroteAgain = await inbox()
+    assert.isTrue(wroteAgain.data[0].waiting)
+
+    // Given back to the bot, then taken over while quiet: nobody waits for anything.
+    await client.post(`${url}/${conversation.id}/resume`).loginAs(cashier)
+    await client.post(`${url}/${conversation.id}/pause`).loginAs(cashier)
+    const takenOver = await inbox()
+    assert.equal(takenOver.data[0].state, 'human')
+    assert.isFalse(takenOver.data[0].waiting)
+    assert.isNull(takenOver.data[0].waitingSince)
+    await customerSays(client, account, says('oi'))
+
+    // Read, then unread again on demand (repeating it is harmless).
+    await client.post(`${url}/${conversation.id}/seen`).loginAs(cashier)
+    const readAll = await inbox()
+    assert.equal(readAll.meta.unread, 0)
+    for (let i = 0; i < 2; i++) {
+      const unread = await client.post(`${url}/${conversation.id}/unread`).loginAs(cashier)
+      unread.assertStatus(200)
+      assert.isTrue(unread.body().data.unread)
+    }
+    const unreadAgain = await inbox()
+    assert.equal(unreadAgain.meta.unread, 1)
+
+    // Archived: out of the inbox and its counters, in "Arquivadas".
+    const archived = await client.post(`${url}/${conversation.id}/archive`).loginAs(cashier)
+    archived.assertStatus(200)
+    assert.isTrue(archived.body().data.archived)
+    list = await inbox()
+    assert.lengthOf(list.data, 0)
+    assert.deepInclude(list.meta, { waiting: 0, unread: 0, archived: 1 })
+    const unreadList = await inbox('unread')
+    assert.lengthOf(unreadList.data, 0)
+    const archivedList = await inbox('archived')
+    assert.lengthOf(archivedList.data, 1)
+    // Repeating it keeps the first time.
+    const archivedRow = await WhatsAppConversation.findOrFail(conversation.id)
+    const first = archivedRow.archivedAt!
+    await client.post(`${url}/${conversation.id}/archive`).loginAs(cashier)
+    const archivedAgain = await WhatsAppConversation.findOrFail(conversation.id)
+    assert.equal(archivedAgain.archivedAt!.toMillis(), first.toMillis())
+
+    // The customer's next message brings it back.
+    await customerSays(client, account, says('oi de novo'))
+    list = await inbox()
+    assert.lengthOf(list.data, 1)
+    assert.isFalse(list.data[0].archived)
+    assert.equal(list.meta.archived, 0)
+
+    // Or the team does.
+    await client.post(`${url}/${conversation.id}/archive`).loginAs(cashier)
+    const back = await client.post(`${url}/${conversation.id}/unarchive`).loginAs(cashier)
+    back.assertStatus(200)
+    assert.isFalse(back.body().data.archived)
+
+    // Another store's member can't touch it, through either store; the kitchen isn't front of house.
+    const outsider = await createStaff()
+    const elsewhere = await createMenuStore()
+    await linkUser(elsewhere.store, outsider, StoreRole.MANAGER)
+    for (const action of ['archive', 'unarchive', 'unread']) {
+      const theirs = await client
+        .post(`/api/v1/stores/${elsewhere.store.id}/conversations/${conversation.id}/${action}`)
+        .loginAs(outsider)
+      theirs.assertStatus(404)
+      const ours = await client.post(`${url}/${conversation.id}/${action}`).loginAs(outsider)
+      ours.assertStatus(403)
+    }
+    const cook = await createStaff()
+    await linkUser(store, cook, StoreRole.KITCHEN)
+    const kitchen = await client.post(`${url}/${conversation.id}/archive`).loginAs(cook)
+    kitchen.assertStatus(403)
+    const untouched = await WhatsAppConversation.findOrFail(conversation.id)
+    assert.isNull(untouched.archivedAt)
+  })
+
   test('a person answers from the panel: the bot steps aside, the reply is sent once, the window is kept', async ({
     client,
     assert,

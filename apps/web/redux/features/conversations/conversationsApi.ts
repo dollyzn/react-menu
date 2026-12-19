@@ -10,7 +10,44 @@ import type {
 } from "@react-menu/contracts";
 import { conversationTag, conversationsTag } from "./conversationTags";
 
-export type ConversationFilter = "all" | "human" | "unread";
+export type ConversationFilter = "all" | "human" | "unread" | "archived";
+
+type ListArgs = { storeId: string; filter?: ConversationFilter; search?: string; perPage?: number };
+type ListData = { data: WhatsAppConversationSummary[]; meta: WhatsAppConversationsMeta };
+
+/**
+ * A row's change seen at once in every list of the store on screen (each
+ * filter and search is its own cache entry): `change` edits the row and the
+ * counters, or answers false to take the row out of that list. The API's
+ * answer comes back with the refetch.
+ */
+function patchLists(
+  dispatch: (action: unknown) => unknown,
+  getState: () => unknown,
+  storeId: string,
+  id: string,
+  change: (row: WhatsAppConversationSummary, list: ListData, filter: ConversationFilter) => boolean
+) {
+  const patches: { undo: () => void }[] = [];
+  const entries = conversationsApi.util.selectInvalidatedBy(getState() as never, [conversationsTag(storeId)]);
+  for (const entry of entries) {
+    if (entry.endpointName !== "getConversations") continue;
+    const args = entry.originalArgs as ListArgs;
+    patches.push(
+      dispatch(
+        conversationsApi.util.updateQueryData("getConversations", args, (draft) => {
+          const index = draft.data.findIndex((row) => row.id === id);
+          if (index < 0) return;
+          if (!change(draft.data[index], draft, args.filter ?? "all")) {
+            draft.data.splice(index, 1);
+            draft.meta.total = Math.max(0, draft.meta.total - 1);
+          }
+        })
+      ) as { undo: () => void }
+    );
+  }
+  return () => patches.forEach((patch) => patch.undo());
+}
 
 /** The store's WhatsApp conversations with the attendant (ADR 0030): front of house. */
 /** A sent photo's preview is freed at the latest this long after sending (the poll reads it in 60 s). */
@@ -196,6 +233,54 @@ export const conversationsApi = baseApi.injectEndpoints({
       invalidatesTags: (_res, _err, { storeId }) => [conversationsTag(storeId)],
       extraOptions: { background: true },
     }),
+    /**
+     * Unread again for the team ("Marcar como não lida"): the dot shows at
+     * once; the page closes the conversation first, or opening it would read it.
+     */
+    markConversationUnread: build.mutation<WhatsAppConversationSummary, { storeId: string; id: string }>({
+      query: ({ storeId, id }) => ({ url: `stores/${storeId}/conversations/${id}/unread`, method: "POST" }),
+      async onQueryStarted({ storeId, id }, { dispatch, getState, queryFulfilled }) {
+        const undo = patchLists(dispatch, getState, storeId, id, (row, list) => {
+          if (!row.unread && !row.archived) list.meta.unread += 1;
+          row.unread = true;
+          return true;
+        });
+        await queryFulfilled.catch(undo);
+      },
+      invalidatesTags: (_res, _err, { storeId }) => [conversationsTag(storeId)],
+    }),
+    /**
+     * Off the inbox into "Arquivadas" (`archive`), or back (`unarchive`): the
+     * row leaves the list on screen at once, the counters follow.
+     */
+    setConversationArchived: build.mutation<
+      WhatsAppConversationSummary,
+      { storeId: string; id: string; action: "archive" | "unarchive" }
+    >({
+      query: ({ storeId, id, action }) => ({ url: `stores/${storeId}/conversations/${id}/${action}`, method: "POST" }),
+      async onQueryStarted({ storeId, id, action }, { dispatch, getState, queryFulfilled }) {
+        const archive = action === "archive";
+        const undoLists = patchLists(dispatch, getState, storeId, id, (row, list, filter) => {
+          if (row.archived === archive) return true;
+          const step = archive ? -1 : 1;
+          if (row.waiting) list.meta.waiting += step;
+          if (row.unread) list.meta.unread += step;
+          list.meta.archived -= step;
+          row.archived = archive;
+          return (filter === "archived") === archive;
+        });
+        const detail = dispatch(
+          conversationsApi.util.updateQueryData("getConversation", { storeId, id }, (draft) => {
+            draft.archived = archive;
+          })
+        );
+        await queryFulfilled.catch(() => {
+          undoLists();
+          detail.undo();
+        });
+      },
+      invalidatesTags: (_res, _err, { storeId, id }) => [conversationsTag(storeId), conversationTag(id)],
+    }),
     /** A person takes it (`pause`) or gives it back to the bot (`resume`). */
     setConversationBot: build.mutation<
       WhatsAppConversationSummary,
@@ -264,5 +349,7 @@ export const {
   useReplyToConversationMutation,
   useSendConversationAttachmentMutation,
   useMarkConversationSeenMutation,
+  useMarkConversationUnreadMutation,
+  useSetConversationArchivedMutation,
   useSetConversationBotMutation,
 } = conversationsApi;

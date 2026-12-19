@@ -279,6 +279,10 @@ export default class WhatsAppAttendantService {
         }
       }
       if (input.at > conversation.lastInboundAt) conversation.lastInboundAt = input.at
+      // Writing to a person: waiting from their first message nobody answered.
+      // With the bot, nobody waits (a pause that ran out leaves nothing behind).
+      if (conversation.humanNow(now)) conversation.waitingSince ??= input.at
+      else conversation.waitingSince = null
       conversation.waId = waId
       if (input.profileName) conversation.profileName = input.profileName
       if (input.lastText) {
@@ -879,6 +883,9 @@ export default class WhatsAppAttendantService {
       isOpen: facts.isOpen,
       opensAt: facts.opensAtIso ? DateTime.fromISO(facts.opensAtIso) : null,
     })
+    // The customer waits from the message that asked (or earlier, already waiting).
+    conversation.waitingSince =
+      (conversation.humanNow() ? conversation.waitingSince : null) ?? conversation.lastInboundAt
     conversation.state = ConversationState.HUMAN
     conversation.humanUntil = takeOverUntil(
       DateTime.now(),

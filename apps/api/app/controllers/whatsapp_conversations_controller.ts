@@ -36,7 +36,7 @@ function extensionOf(mimeType: string) {
 export default class WhatsAppConversationsController {
   constructor(private conversations: WhatsAppConversationService) {}
 
-  /** By their last message, paginated; `filter` human/unread, `search` by name or phone. */
+  /** By their last message, paginated; `filter` human/unread/archived, `search` by name or phone. */
   async index({ params, request }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
     const query = await conversationListValidator.validate(request.qs())
@@ -164,6 +164,26 @@ export default class WhatsAppConversationsController {
     const id = await uuidValidator.validate(params.conversationId)
     await this.conversations.seen(storeId, id)
     return messageOnly('Conversa vista.')
+  }
+
+  /** Unread again for the team. */
+  async unread({ params }: HttpContext) {
+    const storeId = await storeExistValidator.validate(params.storeId)
+    const id = await uuidValidator.validate(params.conversationId)
+    return updated(await this.conversations.unread(storeId, id), 'Marcada como não lida.')
+  }
+
+  /** Off the inbox until the customer writes again. */
+  async archive({ params }: HttpContext) {
+    const storeId = await storeExistValidator.validate(params.storeId)
+    const id = await uuidValidator.validate(params.conversationId)
+    return updated(await this.conversations.archive(storeId, id), 'Conversa arquivada.')
+  }
+
+  async unarchive({ params }: HttpContext) {
+    const storeId = await storeExistValidator.validate(params.storeId)
+    const id = await uuidValidator.validate(params.conversationId)
+    return updated(await this.conversations.unarchive(storeId, id), 'Conversa desarquivada.')
   }
 
   /** A person takes the conversation: the bot keeps quiet. */

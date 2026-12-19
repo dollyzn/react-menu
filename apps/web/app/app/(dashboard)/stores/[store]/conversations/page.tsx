@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { MessagesSquare, X } from "lucide-react";
+import { toast } from "sonner";
 import type { WhatsAppConversationDetail, WhatsAppConversationSummary } from "@react-menu/contracts";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -18,9 +19,12 @@ import {
   useGetConversationQuery,
   useGetConversationsQuery,
   useMarkConversationSeenMutation,
+  useMarkConversationUnreadMutation,
+  useSetConversationArchivedMutation,
 } from "@/redux/features/conversations/conversationsApi";
+import { getErrorMessage } from "@/utils/get-error-message";
 import { ConversationDetails } from "./components/conversation-details";
-import { ConversationList } from "./components/conversation-list";
+import { type ConversationAction, ConversationList } from "./components/conversation-list";
 import { type ConversationPanel, ConversationRail } from "./components/conversation-rail";
 import { ConversationThread } from "./components/conversation-thread";
 import { CopilotPanel } from "./components/copilot-panel";
@@ -31,7 +35,11 @@ const SEARCH_DEBOUNCE_MS = 350;
 /** Conversations per "Carregar mais". */
 const PAGE = 30;
 
-const FILTERS: Record<string, ConversationFilter> = { esperando: "human", "nao-lidas": "unread" };
+const FILTERS: Record<string, ConversationFilter> = {
+  esperando: "human",
+  "nao-lidas": "unread",
+  arquivadas: "archived",
+};
 const filterParam = (filter: ConversationFilter) =>
   Object.entries(FILTERS).find(([, value]) => value === filter)?.[0] ?? null;
 
@@ -51,8 +59,9 @@ function narrowed(rows: WhatsAppConversationSummary[], filter: ConversationFilte
   const digits = search.replace(/\D/g, "");
   return rows.filter(
     (row) =>
+      row.archived === (filter === "archived") &&
       (filter !== "unread" || row.unread) &&
-      (filter !== "human" || row.state === "human") &&
+      (filter !== "human" || row.waiting) &&
       (!search ||
         plain(row.name ?? "").includes(words) ||
         (digits.length > 0 && row.phone.replace(/\D/g, "").includes(digits)))
@@ -132,9 +141,39 @@ export default function ConversationsPage() {
   const [markSeen] = useMarkConversationSeenMutation();
   const unread = list.currentData?.data.find((row) => row.id === selected)?.unread ?? false;
   const ready = Boolean(selected && conversation?.id === selected);
+  // Marked unread from its own header: closing it goes through the URL (a transition),
+  // so a render may still have it open with the dot on. It isn't read until opened again.
+  const keptUnread = useRef<string | null>(null);
   useEffect(() => {
-    if (ready && unread && selected) void markSeen({ storeId, id: selected });
+    if (ready && unread && selected && keptUnread.current !== selected) void markSeen({ storeId, id: selected });
   }, [storeId, selected, ready, unread, markSeen]);
+
+  // A row's menu or the open conversation's: archiving or marking unread the one open
+  // closes it first (open, it would be read again at once), like WhatsApp.
+  const [markUnread] = useMarkConversationUnreadMutation();
+  const [setArchived] = useSetConversationArchivedMutation();
+  const act = (id: string, action: ConversationAction) => {
+    if (id === selected && (action === "archive" || action === "unread")) setSelected(null);
+    if (action === "unread") keptUnread.current = id;
+    const failed = (error: unknown) => toast.error(getErrorMessage(error, "Não consegui mudar a conversa."));
+    if (action === "read") void markSeen({ storeId, id });
+    else if (action === "unread") void markUnread({ storeId, id }).unwrap().catch(failed);
+    else {
+      void setArchived({ storeId, id, action })
+        .unwrap()
+        .then(() => {
+          if (action !== "archive") return toast.success("Conversa de volta à lista");
+          toast.success("Conversa arquivada", {
+            description: "Ela volta para a lista quando o cliente escrever.",
+            action: {
+              label: "Desfazer",
+              onClick: () => void setArchived({ storeId, id, action: "unarchive" }).unwrap().catch(failed),
+            },
+          });
+        })
+        .catch(failed);
+    }
+  };
 
   // Undefined until someone picks: the contact is open on wide screens, nothing on the others.
   const wide = useMediaQuery(WIDE);
@@ -183,7 +222,11 @@ export default function ConversationsPage() {
           search={search}
           onSearch={setSearch}
           selected={selected}
-          onSelect={(id) => setSelected(id)}
+          onSelect={(id) => {
+            keptUnread.current = null;
+            setSelected(id);
+          }}
+          onAction={act}
         />
       </aside>
 
@@ -198,6 +241,7 @@ export default function ConversationsPage() {
             onBack={() => setSelected(null)}
             // What is shown, not only chosen: nothing open while the conversation loads or failed.
             rail={<ConversationRail panel={open} onPanel={setChosen} />}
+            onAction={(action) => act(selected, action)}
             draft={drafts[selected] ?? ""}
             onDraft={(text) => setDrafts((current) => ({ ...current, [selected]: text }))}
             focusSignal={focusSignal}
