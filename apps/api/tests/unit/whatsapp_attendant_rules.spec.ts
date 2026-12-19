@@ -129,6 +129,17 @@ test.group('WhatsApp attendant: buttons and words', () => {
     assert.equal(ruleIntent('me manda o cardápio'), 'menu')
     assert.equal(ruleIntent('Vocês estão abertos?'), 'hours')
     assert.equal(ruleIntent('cadê meu pedido?'), 'orders')
+    // Saying which order they placed, or asking for the notice, is about an order too.
+    for (const message of [
+      'Pedido #70 agora! 🙏',
+      'fiz o pedido nº 12',
+      'pedido número 7',
+      'Ok! Você me avisa por favor?',
+      'me avise quando ficar pronto',
+      'me chama quando estiver pronto',
+    ]) {
+      assert.equal(ruleIntent(message), 'orders', message)
+    }
     assert.equal(ruleIntent('quanto tempo demora?'), 'wait')
     assert.equal(ruleIntent('quero falar com um atendente sobre meu pedido'), 'human')
     assert.isTrue(asksForPerson('Quero falar com uma PESSOA'))

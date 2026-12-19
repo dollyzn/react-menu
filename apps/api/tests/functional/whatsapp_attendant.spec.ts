@@ -707,6 +707,32 @@ test.group('WhatsApp attendant', (group) => {
     assert.isNull(second.whatsappFollowedAt)
   })
 
+  test('with the AI: saying which order they placed, or asking for the notice, follows it', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+      paymentMethod: 'counter',
+      lines: [{ itemId: carne.id, quantity: 1 }],
+    })
+    placed.assertStatus(200)
+    const order = await Order.findByOrFail('publicToken', placed.body().data.publicToken)
+
+    // The model only looked it up (acompanhar false): the customer talked about their order,
+    // so it is followed anyway, and the answer may promise the notice.
+    turns.push(say.tool('meus_pedidos', { acompanhar: false }))
+    turns.push(
+      say.text(`Combinado! O pedido #${order.number} fica pronto já já, te aviso por aqui.`)
+    )
+    const answer = await customerSays(client, account, says(`Pedido #${order.number} agora! 🙏`))
+    assert.include(answer.at(-1)!.text, 'te aviso por aqui')
+    await order.refresh()
+    assert.isNotNull(order.whatsappFollowedAt)
+  })
+
   test('with the AI: the menu card before the answer, and quick replies read back as words', async ({
     client,
     assert,

@@ -68,7 +68,8 @@ const RULES: [RuleIntent, RegExp][] = [
   ],
   [
     'orders',
-    /\b(meu pedido|meus pedidos|cade (o )?(meu )?pedido|status|acompanhar|pedido \d+|ja (esta|ta) pronto)\b/,
+    // Also "Pedido #70 agora!" (they just placed it) and "me avisa quando ficar pronto?".
+    /\b(meu pedido|meus pedidos|cade (o )?(meu )?pedido|status|acompanhar|pedido (de )?(numero |num |n[or\u00ba\u00b0]?\.? ?|#)?\d+|ja (esta|ta) pronto|me avis(a|e|em|ar)|avisa(r)? (quando|qnd|qdo)|me (fala|chama|manda mensagem) quando|quando (ficar|estiver|tiver) pronto)\b/,
   ],
   ['wait', /\b(quanto tempo|demora|demorando|tempo de espera|fica pronto|previsao)\b/],
   [
