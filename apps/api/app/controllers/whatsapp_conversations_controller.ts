@@ -1,6 +1,7 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import { readFile } from 'node:fs/promises'
 import { inject } from '@adonisjs/core'
+import { DateTime } from 'luxon'
 import { created, messageOnly, ok, updated } from '#helpers/api_response'
 import { parsePagination } from '#helpers/query_string_parser'
 import { CONVERSATIONS_MAX_PER_PAGE } from '#repositories/whatsapp_conversation_repository'
@@ -8,6 +9,7 @@ import Store from '#models/store'
 import WhatsAppConversationService from '#services/whatsapp_conversation_service'
 import { storeExistValidator, uuidValidator } from '#validators/common'
 import {
+  conversationArchiveValidator,
   conversationAttachmentValidator,
   conversationCopilotValidator,
   conversationListValidator,
@@ -174,10 +176,18 @@ export default class WhatsAppConversationsController {
   }
 
   /** Off the inbox until the customer writes again. */
-  async archive({ params }: HttpContext) {
+  async archive({ params, request }: HttpContext) {
     const storeId = await storeExistValidator.validate(params.storeId)
     const id = await uuidValidator.validate(params.conversationId)
-    return updated(await this.conversations.archive(storeId, id), 'Conversa arquivada.')
+    const { seenUpTo } = await conversationArchiveValidator.validate(request.all())
+    const seen = seenUpTo ? DateTime.fromISO(seenUpTo) : null
+    const summary = await this.conversations.archive(storeId, id, seen?.isValid ? seen : null)
+    return updated(
+      summary,
+      summary.archived
+        ? 'Conversa arquivada.'
+        : 'O cliente escreveu agora: a conversa ficou na lista.'
+    )
   }
 
   async unarchive({ params }: HttpContext) {

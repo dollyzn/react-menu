@@ -978,6 +978,19 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(list.meta.waiting, 0)
     const stillWaiting = await inbox('human')
     assert.lengthOf(stillWaiting.data, 0)
+    // A message written before the answer that only arrives now, and Meta delivering it
+    // again: the team's answer came after it, so nobody waits.
+    const late = String(Math.floor(Date.now() / 1000) - 60)
+    for (let i = 0; i < 2; i++) {
+      await customerSays(
+        client,
+        account,
+        { ...says('alô?'), timestamp: late },
+        { id: 'wamid.LATE' }
+      )
+    }
+    const lateList = await inbox()
+    assert.isFalse(lateList.data[0].waiting)
     // Anything the customer sends counts, a location too.
     await customerSays(client, account, {
       type: 'location',
@@ -991,6 +1004,18 @@ test.group('WhatsApp attendant', (group) => {
       .header('Idempotency-Key', randomUUID())
       .json({ text: 'Recebi!' })
       .loginAs(cashier)
+    const received = await inbox()
+    assert.isFalse(received.data[0].waiting)
+    // Meta reports later that it didn't go: waiting again, from the location.
+    const sentReply = await WhatsAppMessage.query()
+      .where({ conversationId: conversation.id, kind: 'staff_reply' })
+      .orderBy('createdAt', 'desc')
+      .firstOrFail()
+    const told = await metaTells(client, account, sentReply.wamid!, 'failed')
+    told.assertStatus(200)
+    const undelivered = await inbox()
+    assert.isTrue(undelivered.data[0].waiting)
+    assert.equal(undelivered.data[0].waitingSince, located.data[0].waitingSince)
     await customerSays(client, account, says('obrigada!'))
     const wroteAgain = await inbox()
     assert.isTrue(wroteAgain.data[0].waiting)
@@ -1002,6 +1027,16 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(takenOver.data[0].state, 'human')
     assert.isFalse(takenOver.data[0].waiting)
     assert.isNull(takenOver.data[0].waitingSince)
+    await customerSays(client, account, says('oi'))
+    // A pause that ran out while the customer waited, taken again: it doesn't say they waited all along.
+    const waitedLong = await inbox()
+    assert.isTrue(waitedLong.data[0].waiting)
+    await WhatsAppConversation.query()
+      .where('id', conversation.id)
+      .update({ humanUntil: DateTime.now().minus({ minutes: 1 }).toJSDate() })
+    await client.post(`${url}/${conversation.id}/pause`).loginAs(cashier)
+    const pausedAgain = await inbox()
+    assert.isFalse(pausedAgain.data[0].waiting)
     await customerSays(client, account, says('oi'))
 
     // Read, then unread again on demand (repeating it is harmless).
@@ -1016,6 +1051,14 @@ test.group('WhatsApp attendant', (group) => {
     const unreadAgain = await inbox()
     assert.equal(unreadAgain.meta.unread, 1)
 
+    // The customer wrote after what the panel showed: it stays in the inbox.
+    const stale = await client
+      .post(`${url}/${conversation.id}/archive`)
+      .json({ seenUpTo: DateTime.now().minus({ hours: 1 }).toISO() })
+      .loginAs(cashier)
+    stale.assertStatus(200)
+    assert.isFalse(stale.body().data.archived)
+
     // Archived: out of the inbox and its counters, in "Arquivadas".
     const archived = await client.post(`${url}/${conversation.id}/archive`).loginAs(cashier)
     archived.assertStatus(200)
@@ -1027,6 +1070,10 @@ test.group('WhatsApp attendant', (group) => {
     assert.lengthOf(unreadList.data, 0)
     const archivedList = await inbox('archived')
     assert.lengthOf(archivedList.data, 1)
+    // A search finds it anyway, marked archived.
+    const searched = await client.get(`${url}?search=Ana`).loginAs(cashier)
+    assert.lengthOf(searched.body().data, 1)
+    assert.isTrue(searched.body().data[0].archived)
     // Repeating it keeps the first time.
     const archivedRow = await WhatsAppConversation.findOrFail(conversation.id)
     const first = archivedRow.archivedAt!

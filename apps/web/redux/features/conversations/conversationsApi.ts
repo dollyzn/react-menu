@@ -255,9 +255,14 @@ export const conversationsApi = baseApi.injectEndpoints({
      */
     setConversationArchived: build.mutation<
       WhatsAppConversationSummary,
-      { storeId: string; id: string; action: "archive" | "unarchive" }
+      /** `seenUpTo`: the customer's last message on screen (a newer one keeps it in the inbox). */
+      { storeId: string; id: string; action: "archive" | "unarchive"; seenUpTo?: string }
     >({
-      query: ({ storeId, id, action }) => ({ url: `stores/${storeId}/conversations/${id}/${action}`, method: "POST" }),
+      query: ({ storeId, id, action, seenUpTo }) => ({
+        url: `stores/${storeId}/conversations/${id}/${action}`,
+        method: "POST",
+        body: action === "archive" && seenUpTo ? { seenUpTo } : undefined,
+      }),
       async onQueryStarted({ storeId, id, action }, { dispatch, getState, queryFulfilled }) {
         const archive = action === "archive";
         const undoLists = patchLists(dispatch, getState, storeId, id, (row, list, filter) => {

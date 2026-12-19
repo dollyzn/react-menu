@@ -73,6 +73,11 @@ export const conversationReplyValidator = vine.create(
 )
 
 /** POST /conversations/:id/copilot: `refresh` reads it again even with nothing new. */
+/** Archive: the customer's last message the panel showed (ISO), so a newer one keeps it. */
+export const conversationArchiveValidator = vine.create(
+  vine.object({ seenUpTo: vine.string().trim().maxLength(40).optional() })
+)
+
 export const conversationCopilotValidator = vine.create(
   vine.object({ refresh: vine.boolean().optional() })
 )

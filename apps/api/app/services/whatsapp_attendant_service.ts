@@ -184,6 +184,11 @@ export default class WhatsAppAttendantService {
       sentAt: at,
     })
     if (id) {
+      // Writing to a person: waiting from their first message nobody answered
+      // (not one answered elsewhere, nor one older than the team's answer).
+      if (!answered && conversation.humanNow()) {
+        await this.conversations.waitingFromInStore(storeId, conversation.id, at)
+      }
       // A new message (not Meta delivering one again): unread from now, our clock.
       await this.conversations.receivedInStore(storeId, conversation.id)
       changedConversation(conversation)
@@ -279,10 +284,9 @@ export default class WhatsAppAttendantService {
         }
       }
       if (input.at > conversation.lastInboundAt) conversation.lastInboundAt = input.at
-      // Writing to a person: waiting from their first message nobody answered.
-      // With the bot, nobody waits (a pause that ran out leaves nothing behind).
-      if (conversation.humanNow(now)) conversation.waitingSince ??= input.at
-      else conversation.waitingSince = null
+      // With the bot, nobody waits (a pause that ran out leaves nothing behind);
+      // with a person, `receive` decides once the message is known to be new.
+      if (!conversation.humanNow(now)) conversation.waitingSince = null
       conversation.waId = waId
       if (input.profileName) conversation.profileName = input.profileName
       if (input.lastText) {
@@ -883,9 +887,16 @@ export default class WhatsAppAttendantService {
       isOpen: facts.isOpen,
       opensAt: facts.opensAtIso ? DateTime.fromISO(facts.opensAtIso) : null,
     })
-    // The customer waits from the message that asked (or earlier, already waiting).
-    conversation.waitingSince =
-      (conversation.humanNow() ? conversation.waitingSince : null) ?? conversation.lastInboundAt
+    // The customer waits from the message that asked (or earlier, already
+    // waiting). Read again: a person may have answered while the turn ran.
+    const now = await this.conversations.findInStore(conversation.storeId, conversation.id)
+    if (now.humanNow()) {
+      conversation.state = now.state
+      conversation.humanUntil = now.humanUntil
+      conversation.waitingSince = now.waitingSince
+    } else {
+      conversation.waitingSince = conversation.lastInboundAt
+    }
     conversation.state = ConversationState.HUMAN
     conversation.humanUntil = takeOverUntil(
       DateTime.now(),

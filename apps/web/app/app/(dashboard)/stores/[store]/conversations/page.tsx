@@ -59,7 +59,8 @@ function narrowed(rows: WhatsAppConversationSummary[], filter: ConversationFilte
   const digits = search.replace(/\D/g, "");
   return rows.filter(
     (row) =>
-      row.archived === (filter === "archived") &&
+      // A search finds archived ones too (the API's rule).
+      (filter === "archived" ? row.archived : search !== "" || !row.archived) &&
       (filter !== "unread" || row.unread) &&
       (filter !== "human" || row.waiting) &&
       (!search ||
@@ -137,16 +138,26 @@ export default function ConversationsPage() {
   );
   const conversation = detail.currentData;
 
-  // An unread conversation on screen is read (also when the customer writes while it is open).
+  // An unread conversation on screen is read when opened, and when the customer writes
+  // while it is open. Not when it turns unread otherwise (marked so here, or by someone
+  // else while it is open here): `seenFor` is the last message it was read up to.
   const [markSeen] = useMarkConversationSeenMutation();
-  const unread = list.currentData?.data.find((row) => row.id === selected)?.unread ?? false;
+  const openRow = list.currentData?.data.find((row) => row.id === selected);
+  const unread = openRow?.unread ?? false;
+  const lastMessage = openRow?.lastMessageAt;
   const ready = Boolean(selected && conversation?.id === selected);
-  // Marked unread from its own header: closing it goes through the URL (a transition),
-  // so a render may still have it open with the dot on. It isn't read until opened again.
-  const keptUnread = useRef<string | null>(null);
+  const seenFor = useRef<{ id: string; last: string | undefined } | null>(null);
   useEffect(() => {
-    if (ready && unread && selected && keptUnread.current !== selected) void markSeen({ storeId, id: selected });
-  }, [storeId, selected, ready, unread, markSeen]);
+    // Opened (again): read once more.
+    seenFor.current = null;
+  }, [selected]);
+  useEffect(() => {
+    if (!ready || !selected) return;
+    const seen = seenFor.current;
+    if (seen?.id === selected && seen.last === lastMessage) return;
+    seenFor.current = { id: selected, last: lastMessage };
+    if (unread) void markSeen({ storeId, id: selected });
+  }, [storeId, selected, ready, unread, lastMessage, markSeen]);
 
   // A row's menu or the open conversation's: archiving or marking unread the one open
   // closes it first (open, it would be read again at once), like WhatsApp.
@@ -154,15 +165,23 @@ export default function ConversationsPage() {
   const [setArchived] = useSetConversationArchivedMutation();
   const act = (id: string, action: ConversationAction) => {
     if (id === selected && (action === "archive" || action === "unread")) setSelected(null);
-    if (action === "unread") keptUnread.current = id;
     const failed = (error: unknown) => toast.error(getErrorMessage(error, "Não consegui mudar a conversa."));
     if (action === "read") void markSeen({ storeId, id });
     else if (action === "unread") void markUnread({ storeId, id }).unwrap().catch(failed);
     else {
-      void setArchived({ storeId, id, action })
+      // What the panel showed: a message newer than that keeps it in the inbox.
+      const seenUpTo =
+        (id === conversation?.id ? conversation.lastInboundAt : undefined) ??
+        rows?.find((row) => row.id === id)?.lastInboundAt;
+      void setArchived({ storeId, id, action, seenUpTo })
         .unwrap()
-        .then(() => {
+        .then((summary) => {
           if (action !== "archive") return toast.success("Conversa de volta à lista");
+          if (!summary.archived) {
+            return toast.info("O cliente acabou de escrever", {
+              description: "A conversa ficou na lista.",
+            });
+          }
           toast.success("Conversa arquivada", {
             description: "Ela volta para a lista quando o cliente escrever.",
             action: {
@@ -222,10 +241,7 @@ export default function ConversationsPage() {
           search={search}
           onSearch={setSearch}
           selected={selected}
-          onSelect={(id) => {
-            keptUnread.current = null;
-            setSelected(id);
-          }}
+          onSelect={setSelected}
           onAction={act}
         />
       </aside>

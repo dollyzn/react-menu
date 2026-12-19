@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Mail,
   MailOpen,
+  MessageSquare,
   Mic,
   ShoppingBag,
   UserRound,
@@ -18,6 +19,7 @@ import { Icons } from "@/components/app/icons";
 import { SearchInput } from "@/components/app/search-input";
 import { plainWhatsApp } from "@/components/app/whatsapp/whatsapp-text";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,6 +39,18 @@ import { listTime, waitingFor } from "./chat-time";
 
 /** What a row's menu does (the page runs it: the open conversation closes first). */
 export type ConversationAction = "archive" | "unarchive" | "unread" | "read";
+
+/** A row's actions, the same in its chevron's menu and on a right click. */
+function rowActions(conversation: WhatsAppConversationSummary) {
+  return [
+    conversation.unread
+      ? { action: "read" as const, icon: MailOpen, label: "Marcar como lida" }
+      : { action: "unread" as const, icon: Mail, label: "Marcar como não lida" },
+    conversation.archived
+      ? { action: "unarchive" as const, icon: ArchiveRestore, label: "Desarquivar" }
+      : { action: "archive" as const, icon: Archive, label: "Arquivar" },
+  ];
+}
 
 const FILTERS: { value: ConversationFilter; label: string; count?: keyof WhatsAppConversationsMeta }[] = [
   { value: "all", label: "Todas" },
@@ -294,127 +308,137 @@ function ConversationRow({
   const unread = conversation.unread && !active;
   const who = conversation.name ?? conversation.phone;
   const audio = conversation.lastFrom === "customer" && conversation.lastText?.startsWith("🎤");
+  const actions = rowActions(conversation);
   return (
     // The row and its menu are siblings (a button can't hold another); the menu shows on
-    // hover or focus, and always on touch screens, like WhatsApp's chevron.
-    <div className="group/row relative">
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-current={active || undefined}
-        className={cn(
-          "relative flex w-full items-center gap-3 overflow-hidden rounded-2xl px-2.5 py-2.5 text-left pointer-coarse:pr-10 transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
-          active && "bg-muted hover:bg-muted"
-        )}
-      >
-        {/* The open one: a bar in WhatsApp's green on its edge. */}
-        <span
-          aria-hidden
+    // hover or focus, and always on touch screens, like WhatsApp's chevron. A right click
+    // anywhere on the row opens the same actions.
+    <ContextMenu>
+      <ContextMenuTrigger className="group/row relative select-auto">
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-current={active || undefined}
           className={cn(
-            // The row's whole height, cut by its rounded corners (like an embed's edge).
-            "absolute inset-y-0 left-0 w-1 bg-whatsapp transition-[opacity,transform] duration-200 motion-reduce:transition-none",
-            active ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"
+            "relative flex w-full items-center gap-3 overflow-hidden rounded-2xl px-2.5 py-2.5 text-left pointer-coarse:pr-10 transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+            active && "bg-muted hover:bg-muted"
           )}
-        />
-        <ConversationAvatar name={conversation.name} waiting={waiting} className="size-12" />
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex items-baseline justify-between gap-2">
-            <span className={cn("truncate", unread ? "font-semibold" : "font-medium")}>
-              {conversation.name ?? conversation.phone}
-            </span>
-            <span
-              className={cn(
-                "shrink-0 text-xs tabular-nums",
-                unread ? "font-semibold text-whatsapp" : "text-muted-foreground"
-              )}
-            >
-              {hydrated ? listTime(conversation.lastMessageAt, now) : null}
-            </span>
-          </span>
-          <span className="flex items-center gap-2">
-            <span
-              className={cn(
-                "flex min-w-0 flex-1 items-center gap-1 text-sm",
-                unread ? "text-foreground" : "text-muted-foreground"
-              )}
-            >
-              {conversation.lastFrom === "bot" && (
-                <>
-                  <Bot className="size-3.5 shrink-0 opacity-70" aria-hidden />
-                  <span className="sr-only">Bot: </span>
-                </>
-              )}
-              {audio && <Mic className="size-3.5 shrink-0" aria-hidden />}
-              <span className="truncate">
-                {conversation.lastText
-                  ? `${author}${plainWhatsApp(audio ? conversation.lastText.slice(2) : conversation.lastText)}`
-                  : "…"}
+        >
+          {/* The open one: a bar in WhatsApp's green on its edge. */}
+          <span
+            aria-hidden
+            className={cn(
+              // The row's whole height, cut by its rounded corners (like an embed's edge).
+              "absolute inset-y-0 left-0 w-1 bg-whatsapp transition-[opacity,transform] duration-200 motion-reduce:transition-none",
+              active ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"
+            )}
+          />
+          <ConversationAvatar name={conversation.name} waiting={waiting} className="size-12" />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex items-baseline justify-between gap-2">
+              <span className={cn("truncate", unread ? "font-semibold" : "font-medium")}>
+                {conversation.name ?? conversation.phone}
+              </span>
+              <span
+                className={cn(
+                  "shrink-0 text-xs tabular-nums",
+                  unread ? "font-semibold text-whatsapp" : "text-muted-foreground"
+                )}
+              >
+                {hydrated ? listTime(conversation.lastMessageAt, now) : null}
               </span>
             </span>
-            {unread && (
-              // The menu's chevron takes its place while the pointer is on the row.
-              <span className="size-2.5 shrink-0 rounded-full bg-whatsapp shadow-[0_0_0_3px] shadow-whatsapp/15 transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0">
-                <span className="sr-only">Não lida</span>
+            <span className="flex items-center gap-2">
+              <span
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-1 text-sm",
+                  unread ? "text-foreground" : "text-muted-foreground"
+                )}
+              >
+                {conversation.lastFrom === "bot" && (
+                  <>
+                    <Bot className="size-3.5 shrink-0 opacity-70" aria-hidden />
+                    <span className="sr-only">Bot: </span>
+                  </>
+                )}
+                {audio && <Mic className="size-3.5 shrink-0" aria-hidden />}
+                <span className="truncate">
+                  {conversation.lastText
+                    ? `${author}${plainWhatsApp(audio ? conversation.lastText.slice(2) : conversation.lastText)}`
+                    : "…"}
+                </span>
+              </span>
+              {unread && (
+                // The menu's chevron takes its place while the pointer is on the row.
+                // Only while the chevron shows: focus left on it after its menu closed keeps the dot.
+                <span className="size-2.5 shrink-0 rounded-full bg-whatsapp shadow-[0_0_0_3px] shadow-whatsapp/15 transition-[opacity,scale] duration-200 ease-out group-hover/row:scale-50 group-hover/row:opacity-0 group-has-[[data-row-menu]:focus-visible]/row:scale-50 group-has-[[data-row-menu]:focus-visible]/row:opacity-0 group-has-[[data-row-menu][data-popup-open]]/row:scale-50 group-has-[[data-row-menu][data-popup-open]]/row:opacity-0 motion-reduce:transition-none">
+                  <span className="sr-only">Não lida</span>
+                </span>
+              )}
+            </span>
+            {(waiting || withTeam || conversation.cartUnits > 0 || conversation.archived) && (
+              <span className="mt-1 flex flex-wrap items-center gap-1">
+                {conversation.archived && (
+                  // Found by a search: it is still in the archive.
+                  <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                    <Archive className="size-3" aria-hidden /> Arquivada
+                  </span>
+                )}
+                {waiting && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-warning/12 px-2 py-0.5 text-xs font-medium text-warning">
+                    <UserRound className="size-3" aria-hidden /> Esperando
+                    {hydrated && conversation.waitingSince ? ` há ${waitingFor(conversation.waitingSince, now)}` : " alguém"}
+                  </span>
+                )}
+                {withTeam && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                    <UserRound className="size-3" aria-hidden /> Com a equipe
+                  </span>
+                )}
+                {conversation.cartUnits > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                    <ShoppingBag className="size-3" aria-hidden /> {conversation.cartUnits}{" "}
+                    {conversation.cartUnits === 1 ? "item" : "itens"} no carrinho
+                  </span>
+                )}
               </span>
             )}
           </span>
-          {(waiting || withTeam || conversation.cartUnits > 0) && (
-            <span className="mt-1 flex flex-wrap items-center gap-1">
-              {waiting && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-warning/12 px-2 py-0.5 text-xs font-medium text-warning">
-                  <UserRound className="size-3" aria-hidden /> Esperando
-                  {hydrated && conversation.waitingSince ? ` há ${waitingFor(conversation.waitingSince, now)}` : " alguém"}
-                </span>
-              )}
-              {withTeam && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                  <UserRound className="size-3" aria-hidden /> Com a equipe
-                </span>
-              )}
-              {conversation.cartUnits > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                  <ShoppingBag className="size-3" aria-hidden /> {conversation.cartUnits}{" "}
-                  {conversation.cartUnits === 1 ? "item" : "itens"} no carrinho
-                </span>
-              )}
-            </span>
-          )}
-        </span>
-      </button>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="absolute top-8 right-2.5 rounded-full bg-background opacity-0 shadow-xs transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 pointer-coarse:opacity-100"
-            />
-          }
-          aria-label={`Ações da conversa com ${who}`}
-        >
-          <ChevronDown />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-48">
-          {conversation.unread ? (
-            <DropdownMenuItem onClick={() => onAction("read")}>
-              <MailOpen /> Marcar como lida
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem onClick={() => onAction("unread")}>
-              <Mail /> Marcar como não lida
-            </DropdownMenuItem>
-          )}
-          {conversation.archived ? (
-            <DropdownMenuItem onClick={() => onAction("unarchive")}>
-              <ArchiveRestore /> Desarquivar
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem onClick={() => onAction("archive")}>
-              <Archive /> Arquivar
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                data-row-menu
+                // Slides in from the side and fades, like WhatsApp's chevron; out the same way.
+                className="absolute top-8 right-2.5 translate-x-2 scale-90 rounded-full bg-background opacity-0 shadow-xs transition-[opacity,translate,scale] duration-200 ease-out group-hover/row:translate-x-0 group-hover/row:scale-100 group-hover/row:opacity-100 focus-visible:translate-x-0 focus-visible:scale-100 focus-visible:opacity-100 data-popup-open:translate-x-0 data-popup-open:scale-100 data-popup-open:opacity-100 motion-reduce:transition-none pointer-coarse:translate-x-0 pointer-coarse:scale-100 pointer-coarse:opacity-100"
+              />
+            }
+            aria-label={`Ações da conversa com ${who}`}
+          >
+            <ChevronDown className="transition-transform duration-200 group-data-popup-open/button:rotate-180" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-48">
+            {actions.map(({ action, icon: Icon, label }) => (
+              <DropdownMenuItem key={action} onClick={() => onAction(action)}>
+                <Icon /> {label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="min-w-48">
+        <ContextMenuItem onClick={onOpen}>
+          <MessageSquare /> Abrir conversa
+        </ContextMenuItem>
+        {actions.map(({ action, icon: Icon, label }) => (
+          <ContextMenuItem key={action} onClick={() => onAction(action)}>
+            <Icon /> {label}
+          </ContextMenuItem>
+        ))}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

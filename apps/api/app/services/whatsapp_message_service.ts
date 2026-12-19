@@ -127,6 +127,7 @@ export default class WhatsAppMessageService {
     })
     // Conversas shows "Não enviada" and "Tentar de novo" at once (rule 4: after the write).
     const message = await this.repo.find(messageId)
+    if (message?.status === MessageStatus.FAILED) await this.#unanswered(message)
     if (message?.conversationId) {
       broadcastStoreEvent({
         type: 'conversation.changed',
@@ -395,6 +396,7 @@ export default class WhatsAppMessageService {
     // Only forward, in one conditional update: "delivered" and "read" handled
     // at once never put a read message back.
     if (!(await this.repo.advanceStatus(message.id, next, failure))) return
+    if (next === MessageStatus.FAILED) await this.#unanswered(message)
 
     if (failure?.code === 131042 && !account.paymentIssueAt) {
       account.paymentIssueAt = DateTime.now()
@@ -414,6 +416,16 @@ export default class WhatsAppMessageService {
       account.paymentIssueAt = null
       await account.save()
     }
+  }
+
+  /** A person's reply that failed after all: the customer waits again (ADR 0030). */
+  async #unanswered(message: WhatsAppMessage) {
+    if (message.kind !== MessageKind.STAFF_REPLY || !message.conversationId) return
+    await new WhatsAppConversationRepository().waitingAgainInStore(
+      message.storeId,
+      message.conversationId,
+      message.createdAt
+    )
   }
 
   private async skip(message: WhatsAppMessage, reason: string) {

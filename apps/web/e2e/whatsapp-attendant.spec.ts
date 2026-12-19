@@ -205,8 +205,12 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   await inbox.getByRole("button", { name: "Voltar para as conversas" }).click();
   await expect(zap).toHaveCount(1);
   await expect(zap).not.toContainText("Não lida");
-  await zap.hover();
-  await zap.getByRole("button", { name: "Ações da conversa com Cliente Zap" }).click();
+  // A right click on the row opens the same actions.
+  await zap.getByRole("button").first().click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Abrir conversa" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Marcar como não lida" }).click();
+  await expect(zap).toContainText("Não lida");
+  // It stays unread: nothing open marks it read again.
+  await page.waitForTimeout(1000);
   await expect(zap).toContainText("Não lida");
 });

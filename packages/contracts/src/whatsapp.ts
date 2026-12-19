@@ -236,7 +236,12 @@ export type WhatsAppConversationSummary = {
    */
   waiting: boolean;
   waitingSince: string | null;
-  /** Taken off the inbox by the team, until the customer writes again. */
+  /**
+   * Taken off the inbox by the team, until the customer writes again (only a
+   * search lists them with the others). POST .../archive takes `seenUpTo`
+   * (the customer's last message the panel showed) and answers `false` when
+   * a newer one kept it in the inbox.
+   */
   archived: boolean;
 };
 

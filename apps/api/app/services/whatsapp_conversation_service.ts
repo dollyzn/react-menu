@@ -448,6 +448,8 @@ export default class WhatsAppConversationService {
     const repeated = await this.conversations.replyByKey(store.id, dedupKey)
     if (repeated) {
       await this.messages.resumeStuck(repeated)
+      // The first request may have failed after sending: it still answered.
+      await this.#answeredAgain(store.id, id, repeated)
       return await this.#present(repeated)
     }
 
@@ -514,6 +516,8 @@ export default class WhatsAppConversationService {
     const repeated = await this.conversations.replyByKey(store.id, dedupKey)
     if (repeated) {
       await this.messages.resumeStuck(repeated)
+      // The first request may have failed after sending: it still answered.
+      await this.#answeredAgain(store.id, id, repeated)
       return await this.#present(repeated)
     }
 
@@ -606,6 +610,8 @@ export default class WhatsAppConversationService {
     if (!conversation.humanNow()) {
       conversation.state = ConversationState.HUMAN
       conversation.handoffReason = `${user.name ?? 'Alguém da equipe'} respondeu pelo painel.`
+      // Taking a quiet one: nobody waits (an old pause's mark stays behind).
+      conversation.waitingSince = null
     }
     // Never shortens a longer pause (the store closed until it opens).
     conversation.humanUntil = takeOverUntil(
@@ -660,7 +666,8 @@ export default class WhatsAppConversationService {
         // A person's reply that went answers the customer (the bot's doesn't).
         if (row.kind === MessageKind.STAFF_REPLY) {
           const again = await this.conversations.replyInConversationInStore(store.id, id, messageId)
-          await this.#answered(store.id, conversation, again)
+          // It answers what came before it was written, not what came since.
+          await this.#answered(store.id, conversation, again, row.createdAt)
         }
         changed(conversation)
       }
@@ -762,6 +769,7 @@ export default class WhatsAppConversationService {
             locked.state = ConversationState.HUMAN
             locked.handoffReason = PHONE_HANDOFF
             locked.humanUntil = until
+            locked.waitingSince = null
           }
         } else if (locked.humanUntil && locked.humanUntil < until) {
           locked.humanUntil = until
@@ -857,11 +865,17 @@ export default class WhatsAppConversationService {
 
   /**
    * Off the inbox (and its counters), into "Arquivadas"; the customer's
-   * next message brings it back. Repeating it keeps the first time.
+   * next message brings it back. Repeating it keeps the first time. With
+   * `seenUpTo` (the customer's last message the panel showed), a newer one
+   * keeps it in the inbox: the summary answers `archived: false`.
    */
-  async archive(storeId: string, id: string) {
+  async archive(storeId: string, id: string, seenUpTo: DateTime | null = null) {
     const read = await this.conversations.findInStore(storeId, id)
-    await this.conversations.archiveInStore(storeId, id, read.lastReceivedAt ?? read.lastInboundAt)
+    await this.conversations.archiveInStore(
+      storeId,
+      id,
+      seenUpTo ? { inbound: seenUpTo } : { received: read.lastReceivedAt ?? read.lastInboundAt }
+    )
     const conversation = await this.conversations.findInStore(storeId, id)
     changed(conversation)
     return this.summary(conversation)
@@ -884,13 +898,22 @@ export default class WhatsAppConversationService {
   async #answered(
     storeId: string,
     conversation: WhatsAppConversation,
-    reply: WhatsAppMessage | null | undefined
+    reply: WhatsAppMessage | null | undefined,
+    upTo: DateTime = conversation.lastInboundAt
   ) {
     if (!reply || reply.status === MessageStatus.FAILED || reply.status === MessageStatus.SKIPPED) {
       return
     }
-    await this.conversations.answeredInStore(storeId, conversation.id, conversation.lastInboundAt)
+    await this.conversations.answeredInStore(storeId, conversation.id, upTo)
     await conversation.refresh()
+  }
+
+  /** A repeated request's reply: answered as the first request would have (if it went). */
+  async #answeredAgain(storeId: string, id: string, reply: WhatsAppMessage) {
+    const conversation = await this.conversations.findInStore(storeId, id)
+    if (!conversation.waitingSince) return
+    await this.#answered(storeId, conversation, reply, reply.createdAt)
+    if (!conversation.waitingSince) changed(conversation)
   }
 
   /** A person takes it: the bot keeps quiet for a while. Repeating it is harmless. */
@@ -899,6 +922,8 @@ export default class WhatsAppConversationService {
     if (!conversation.humanNow()) {
       conversation.state = ConversationState.HUMAN
       conversation.handoffReason = 'Pausado pela equipe.'
+      // Taking a quiet one: nobody waits (an old pause's mark stays behind).
+      conversation.waitingSince = null
     }
     conversation.humanUntil = takeOverUntil(
       DateTime.now(),
