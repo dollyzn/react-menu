@@ -121,6 +121,8 @@ export type StoreFacts = {
   /** "hoje às 18:00", "sábado às 10:00"; null when unknown. */
   closesAt: string | null
   opensAt: string | null
+  /** The opening as an ISO time (`opensAt` is its words), for the hand-over's pause. */
+  opensAtIso?: string | null
   openingHours: OpeningInterval[] | null
   address: string | null
   menuUrl: string
@@ -342,6 +344,8 @@ export function categoryItems(category: MenuCategory, store: StoreFacts, ai: boo
 }
 
 export type OrderFacts = {
+  /** The order's id (numbers start again every day). */
+  id?: string
   number: number
   status: string
   total: number
@@ -352,6 +356,8 @@ export type OrderFacts = {
   awaitingPayment: boolean
   /** Already paid (online, or at the counter or on the card machine since). */
   paid?: boolean
+  /** Its notices come to this chat (the customer asked about it here, ADR 0025). */
+  following?: boolean
 }
 
 const STATUS: Record<string, string> = {
@@ -386,6 +392,9 @@ export function orderStatus(order: OrderFacts | null, store: StoreFacts, ai: boo
   }
   lines.push(`Total: ${brl(order.total)}`)
   if (order.awaitingPayment) lines.push('', 'Falta só o pagamento: toque no botão para pagar.')
+  else if (order.following && (order.status === 'received' || order.status === 'preparing')) {
+    lines.push('', '🔔 Te aviso por aqui quando ficar pronto.')
+  }
   return linkButton(
     lines.join('\n'),
     order.awaitingPayment ? 'Pagar pedido' : 'Acompanhar pedido',
@@ -475,10 +484,20 @@ export const replies = {
     text(
       'Esse botão é de uma versão anterior do pedido. Confira o resumo mais recente, logo acima. 👆'
     ),
-  handoff: (storeName: string) =>
-    text(
-      `Certo! Já chamei alguém da equipe da *${storeName}* para continuar com você por aqui. Pode deixar sua mensagem que já te respondem. 🙂`
-    ),
+  /** `atOpening`: closed, and someone has the conversation from the opening (inside the window). */
+  handoff: (store: StoreFacts, atOpening = false) => {
+    if (store.isOpen) {
+      return text(
+        `Certo! Já chamei alguém da equipe da *${store.name}* para continuar com você por aqui. Pode deixar sua mensagem que já te respondem. 🙂`
+      )
+    }
+    const when = store.opensAt ? ` (abrimos ${store.opensAt})` : ''
+    return text(
+      atOpening
+        ? `Certo! Deixei avisada a equipe da *${store.name}*. Estamos fechados agora${when}: assim que abrirmos, alguém continua com você por aqui. Pode deixar sua mensagem. 🙂`
+        : `Certo! Deixei avisada a equipe da *${store.name}*. Estamos fechados agora${when}. Quando abrirmos, é só mandar uma mensagem por aqui que alguém da equipe te responde. 🙂`
+    )
+  },
   audioUnavailable: () =>
     text('Ainda não consigo ouvir áudios por aqui. 🙏 Pode me escrever o que precisa?'),
   audioLimit: () =>

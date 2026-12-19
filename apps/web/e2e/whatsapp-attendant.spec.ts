@@ -25,6 +25,8 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   const store = await createStoreViaApi(page, "Zap Atendimento");
   // Something on the menu: its picture is the cover and a page of items.
   const api = storeApi(page, store.id);
+  // Open: asking for a person then says someone was called (closed, it says when they answer).
+  await page.request.patch(`${API_URL}/api/v1/stores/${store.id}/status`, { data: { status: "open" } });
   const category = await api.post("/categories", { name: "Pastéis" });
   await api.post(`/categories/${category.id}/items`, { name: "Pastel de carne", price: 12 });
 

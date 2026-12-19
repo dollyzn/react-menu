@@ -17,7 +17,8 @@ export interface AttendantSession {
   clearCart(): Promise<unknown>
   /** The summary with its buttons goes out after the model's answer. */
   showSummary(): Promise<unknown>
-  myOrders(): Promise<unknown>
+  /** `follow`: the customer asked how an order is going; its notices come to the chat. */
+  myOrders(follow: boolean): Promise<unknown>
   callPerson(reason: string): Promise<unknown>
   /** The menu's card (picture, prices of now, link) goes out with the answer. */
   sendMenu(): Promise<unknown>
@@ -108,9 +109,13 @@ export function attendantTools(session: AttendantSession): ToolSet {
     }),
     meus_pedidos: tool({
       description:
-        'Os últimos pedidos deste número nesta loja: número, status, total, previsão e link.',
-      inputSchema: z.object({}),
-      execute: run(() => session.myOrders()),
+        'Os últimos pedidos deste número nesta loja: número, status, total, previsão e link. Com acompanhar true, os pedidos em andamento passam a ter os avisos (pronto, retirado) enviados nesta conversa: use true só quando o cliente perguntar do andamento de um pedido ("cadê meu pedido", "já está pronto?"), nunca só para consultar o histórico.',
+      inputSchema: z.object({
+        acompanhar: z
+          .boolean()
+          .describe('true quando o cliente pergunta do andamento de um pedido feito.'),
+      }),
+      execute: run((input: { acompanhar: boolean }) => session.myOrders(input.acompanhar)),
     }),
     enviar_cardapio: tool({
       description:

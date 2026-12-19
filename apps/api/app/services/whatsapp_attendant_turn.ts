@@ -162,8 +162,24 @@ export default class WhatsAppAttendantTurn {
   }
 
   private async orderStatus() {
-    const [latest] = await this.service.ordersOf(this.store, this.conversation.phone, 1)
+    const [latest] = await this.followedOrders(1)
     return orderStatus(latest ?? null, await this.facts(), Boolean(this.ai))
+  }
+
+  /**
+   * The phone's latest orders. Asking how they are going (`follow`) follows
+   * those in progress: their notices come here.
+   */
+  private async followedOrders(limit?: number, follow = true) {
+    const followed = follow
+      ? await this.service.followOrders(this.store, this.account, this.conversation)
+      : null
+    const orders = await this.service.ordersOf(this.store, this.conversation.phone, limit)
+    // Promised only when "pronto" will come.
+    return orders.map((order) => ({
+      ...order,
+      following: Boolean(followed?.readyNotice && order.id && followed.ids.has(order.id)),
+    }))
   }
 
   private async withAi(choice: AttendantModel, words: string): Promise<Reply[]> {
@@ -238,14 +254,15 @@ export default class WhatsAppAttendantTurn {
           summary = true
           return { enviado: true, total: current.total }
         }),
-      myOrders: async () => {
-        const orders = await this.service.ordersOf(this.store, conversation.phone)
+      myOrders: async (follow) => {
+        const orders = await this.followedOrders(undefined, follow)
         return orders.map((order) => ({
           numero: order.number,
           status: order.status,
           total: order.total,
           previsao: order.waitPhrase,
           aguardandoPagamento: order.awaitingPayment,
+          avisaPeloWhatsApp: order.following,
           link: order.url,
         }))
       },
@@ -294,8 +311,11 @@ export default class WhatsAppAttendantTurn {
 
     const out: Reply[] = []
     if (handoff) {
-      await this.service.handOver(conversation, handoff)
-      out.push(said ? text(said) : replies.handoff(this.store.name))
+      // Read first: a failure after the pause would leave the customer unanswered for good.
+      const facts = await this.facts()
+      const { atOpening } = await this.service.handOver(conversation, handoff, facts)
+      // Closed, what the team can do depends on the window: our words, not the model's.
+      out.push(said && facts.isOpen ? text(said) : replies.handoff(facts, atOpening))
       return out
     }
     // The menu's card first: the answer below it talks about it.
@@ -331,8 +351,10 @@ export default class WhatsAppAttendantTurn {
   }
 
   private async handOver(reason: string): Promise<Reply[]> {
-    await this.service.handOver(this.conversation, reason)
-    return [replies.handoff(this.store.name)]
+    // Read first: a failure after the pause would leave the customer unanswered for good.
+    const facts = await this.facts()
+    const { atOpening } = await this.service.handOver(this.conversation, reason, facts)
+    return [replies.handoff(facts, atOpening)]
   }
 
   /** A tap on one of our buttons: handled by code, never by the model. */

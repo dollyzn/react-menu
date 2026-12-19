@@ -8,7 +8,7 @@ import PaymentMethod from '#enums/payment_method'
 import PaymentStatus from '#enums/payment_status'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
-import { phoneFromWaId } from '#helpers/phone'
+import { phoneFromWaId, phoneVariants } from '#helpers/phone'
 import { looksAutomatic } from '#attendant/echo'
 import Store from '#models/store'
 import WhatsAppAccount from '#models/whatsapp_account'
@@ -29,7 +29,7 @@ import WhatsAppMenuImageService from '#services/whatsapp_menu_image_service'
 import WhatsAppMediaService from '#services/whatsapp_media_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
 import WhatsAppAttendantTurn, { PHONE_DAILY_LIMIT } from '#services/whatsapp_attendant_turn'
-import { broadcastStoreEvent } from '#helpers/realtime'
+import { broadcastOrderTracking, broadcastStoreEvent } from '#helpers/realtime'
 import env from '#start/env'
 import type { AssistantModelChoice } from '@react-menu/contracts'
 import { waitPhrase } from '#kitchen/wait_estimate'
@@ -48,6 +48,7 @@ import {
   type StoreFacts,
 } from '#attendant/replies'
 import { attendantTools, type AttendantSession } from '#attendant/tools'
+import { HUMAN_HOURS, handOverUntil, takeOverUntil } from '#attendant/handoff'
 import Transcriber from '#attendant/transcriber'
 import {
   customerName,
@@ -64,7 +65,7 @@ import type { InboundMessage } from '#whatsapp/webhook'
 /** How long a turn may hold its conversation (a crashed one frees it after this). */
 const BUSY_SECONDS = 240
 /** A person who takes over (or is called) has the conversation this long. */
-export const HUMAN_HOURS = 12
+export { HUMAN_HOURS }
 /** A conversation quiet this long starts over (cart and AI history). */
 const FRESH_AFTER_HOURS = 12
 const DEFAULT_DAILY_LIMIT = 300
@@ -680,6 +681,7 @@ export default class WhatsAppAttendantService {
       isOpen: store.isOpen,
       closesAt: when(store.closesAt),
       opensAt: when(store.opensAt),
+      opensAtIso: store.opensAt,
       openingHours: store.scheduleEnabled ? store.openingHours : null,
       address: store.address,
       menuUrl: this.menuUrl(store),
@@ -698,6 +700,7 @@ export default class WhatsAppAttendantService {
     for (const order of orders) {
       const estimate = await this.waits.forOrder(order, store)
       facts.push({
+        id: order.id,
         number: order.number,
         status: order.status,
         total: order.total,
@@ -710,6 +713,36 @@ export default class WhatsAppAttendantService {
       })
     }
     return facts
+  }
+
+  /**
+   * A customer asking about their order ("cadê meu pedido", the "Meu pedido"
+   * button, the AI's meus_pedidos) follows their orders in progress, as
+   * "Quero acompanhar meu pedido" does (ADR 0025): the next notices (pronto,
+   * retirado) go to this chat while the window their message opened lasts.
+   * The ids of the orders followed (none when the store sends no notices) and
+   * whether the ready notice is one of them.
+   */
+  async followOrders(store: Store, account: WhatsAppAccount, conversation: WhatsAppConversation) {
+    if (!account.sendsNotices) return { ids: new Set<string>(), readyNotice: false }
+    const followed = await this.orderRepo.followInStore(
+      store.id,
+      phoneVariants(conversation.phone),
+      { at: conversation.lastInboundAt, waId: conversation.waId }
+    )
+    for (const order of followed) {
+      // The tracking page shows it followed (rule 4: a hint, after the write).
+      broadcastOrderTracking(order.publicToken, {
+        type: 'order.updated',
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+      })
+    }
+    return {
+      ids: new Set(followed.map((order) => order.id)),
+      /** "Pronto" is one of the notices sent: the answer may promise it. */
+      readyNotice: account.noticeOn('ready'),
+    }
   }
 
   /** The categories with something on sale now, their items in the menu's order. */
@@ -833,10 +866,25 @@ export default class WhatsAppAttendantService {
 
   // ─── Hand-over ──────────────────────────────────────────────────────────
 
-  /** The bot steps aside for a person and tells the front of house. */
-  async handOver(conversation: WhatsAppConversation, reason: string) {
+  /**
+   * The bot steps aside for a person and tells the front of house. With the
+   * store closed and opening inside the customer's window, the person has it
+   * from the opening (`handOverUntil`); `atOpening` says the reply may promise
+   * someone then.
+   */
+  async handOver(conversation: WhatsAppConversation, reason: string, facts: StoreFacts) {
+    const { until, atOpening } = handOverUntil({
+      now: DateTime.now(),
+      lastInboundAt: conversation.lastInboundAt,
+      isOpen: facts.isOpen,
+      opensAt: facts.opensAtIso ? DateTime.fromISO(facts.opensAtIso) : null,
+    })
     conversation.state = ConversationState.HUMAN
-    conversation.humanUntil = DateTime.now().plus({ hours: HUMAN_HOURS })
+    conversation.humanUntil = takeOverUntil(
+      DateTime.now(),
+      conversation.humanNow() ? conversation.humanUntil : null
+    )
+    if (until > conversation.humanUntil) conversation.humanUntil = until
     conversation.handoffReason = reason.slice(0, 300)
     await conversation.save()
     try {
@@ -855,6 +903,7 @@ export default class WhatsAppAttendantService {
       logger.error({ err: error, storeId: conversation.storeId }, 'could not tell the hand-over')
     }
     changedConversation(conversation)
+    return { atOpening }
   }
 
   // ─── AI ─────────────────────────────────────────────────────────────────

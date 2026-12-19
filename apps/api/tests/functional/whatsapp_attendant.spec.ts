@@ -3,6 +3,8 @@ import { test } from '@japa/runner'
 import app from '@adonisjs/core/services/app'
 import type { ApiClient } from '@japa/api-client'
 import StoreRole from '#enums/store_role'
+import StoreStatus from '#enums/store_status'
+import SendWhatsAppMessage from '#jobs/send_whatsapp_message'
 import RunAttendantTurn from '#jobs/run_attendant_turn'
 import { WhatsAppApiError } from '#whatsapp/client'
 import SaveWhatsAppMedia from '#jobs/save_whatsapp_media'
@@ -170,6 +172,12 @@ test.group('WhatsApp attendant', (group) => {
     type: 'interactive',
     interactive: { type: 'list_reply', list_reply: { id, title } },
   })
+
+  async function managerOf(store: Store) {
+    const manager = await createStaff()
+    await linkUser(store, manager, StoreRole.MANAGER)
+    return manager
+  }
 
   async function setup(attendant: Partial<WhatsAppAccount> = {}) {
     fakeQueue()
@@ -568,6 +576,135 @@ test.group('WhatsApp attendant', (group) => {
     // The usage is the managers' (the kitchen isn't even front of house).
     const kitchenStatus = await client.get(`${ours}/whatsapp/attendant`).loginAs(cook)
     kitchenStatus.assertStatus(403)
+  })
+
+  test('with the store closed, asking for a person says when someone will answer', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    store.status = StoreStatus.CLOSED
+    await store.save()
+    // Closed by hand, the opening unknown: the team was told, write again once it opens; 12 hours.
+    const handed = await customerSays(client, account, says('quero falar com um atendente'))
+    assert.include(handed[0].text, 'Estamos fechados agora.')
+    assert.include(handed[0].text, 'Quando abrirmos, é só mandar uma mensagem')
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    assert.equal(conversation.state, 'human')
+    assert.isBelow(
+      conversation.humanUntil!.toMillis(),
+      DateTime.now().plus({ hours: 12, minutes: 1 }).toMillis()
+    )
+
+    // Closed for two days on a schedule: past the 24-hour window nobody could write to them
+    // then, so the same (with when it opens), and no longer pause.
+    await store
+      .merge({
+        status: StoreStatus.OPEN,
+        scheduleEnabled: true,
+        openingHours: [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+          day,
+          opens: '00:00',
+          closes: '23:59',
+        })),
+        closedUntil: DateTime.now().plus({ days: 2 }),
+      })
+      .save()
+    await client
+      .post(`/api/v1/stores/${store.id}/conversations/${conversation.id}/resume`)
+      .loginAs(await managerOf(store))
+    const later = await customerSays(client, account, says('falar com atendente'))
+    assert.include(later[0].text, '(abrimos ')
+    assert.include(later[0].text, 'Quando abrirmos, é só mandar uma mensagem')
+    await conversation.refresh()
+    assert.isBelow(
+      conversation.humanUntil!.toMillis(),
+      DateTime.now().plus({ hours: 12, minutes: 1 }).toMillis()
+    )
+
+    // A longer pause (closed until it opens) isn't cut short by someone answering or taking it.
+    const longer = DateTime.now().plus({ hours: 20 })
+    conversation.humanUntil = longer
+    await conversation.save()
+    const manager = await managerOf(store)
+    const reply = await client
+      .post(`/api/v1/stores/${store.id}/conversations/${conversation.id}/messages`)
+      .header('Idempotency-Key', randomUUID())
+      .json({ text: 'Te respondo quando abrirmos!' })
+      .loginAs(manager)
+    reply.assertStatus(200)
+    await client
+      .post(`/api/v1/stores/${store.id}/conversations/${conversation.id}/pause`)
+      .loginAs(manager)
+    await conversation.refresh()
+    assert.equal(conversation.humanUntil!.toMillis(), longer.toMillis())
+  })
+
+  test('asking about an order follows it: its next notices come to the chat, once', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, account } = await setup()
+    const cook = await createStaff()
+    await linkUser(store, cook, StoreRole.KITCHEN)
+    const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+      paymentMethod: 'counter',
+      lines: [{ itemId: carne.id, quantity: 1 }],
+    })
+    placed.assertStatus(200)
+    const order = await Order.findByOrFail('publicToken', placed.body().data.publicToken)
+    assert.isNull(order.whatsappFollowedAt)
+
+    // "Cadê meu pedido" (rules): its status, and the promise of the notice.
+    const status = await customerSays(client, account, says('cadê meu pedido?'))
+    assert.include(status[0].text, `Pedido #${order.number}`)
+    assert.include(status[0].text, 'Te aviso por aqui quando ficar pronto')
+    await order.refresh()
+    assert.isNotNull(order.whatsappFollowedAt)
+    assert.equal(order.whatsappWaId, FROM)
+
+    // The kitchen finishes it: "pronto" comes to the chat, once.
+    const [line] = await order.related('items').query()
+    const before = meta.graph.sent.length
+    const done = await client
+      .post(`/api/v1/stores/${store.id}/kitchen/prepare`)
+      .json({ units: [{ lineId: line.id, quantity: 1 }] })
+      .loginAs(cook)
+    done.assertStatus(200)
+    const queued = await WhatsAppMessage.query().where({ orderId: order.id, status: 'queued' })
+    assert.lengthOf(queued, 1)
+    for (const message of queued) await runJob(SendWhatsAppMessage, { messageId: message.id })
+    const ready = meta.graph.sent.slice(before).map((sent) => shown(sent as Sent))
+    assert.lengthOf(ready, 1)
+    assert.include(ready[0].text, 'pronto para retirar')
+
+    // "Pronto" turned off: still followed (the other notices go), but nothing promised.
+    account.notices = { ready: false }
+    await account.save()
+    const third = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+      paymentMethod: 'counter',
+      lines: [{ itemId: carne.id, quantity: 1 }],
+    })
+    third.assertStatus(200)
+    const noReady = await customerSays(client, account, says('meu pedido'))
+    assert.notInclude(noReady[0].text, 'Te aviso')
+
+    // A store without notices: the status, no promise, nothing followed.
+    account.notifyOrders = false
+    await account.save()
+    const other = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+      paymentMethod: 'counter',
+      lines: [{ itemId: carne.id, quantity: 1 }],
+    })
+    const second = await Order.findByOrFail('publicToken', other.body().data.publicToken)
+    const quiet = await customerSays(client, account, says('meu pedido'))
+    assert.include(quiet[0].text, `Pedido #${second.number}`)
+    assert.notInclude(quiet[0].text, 'Te aviso')
+    await second.refresh()
+    assert.isNull(second.whatsappFollowedAt)
   })
 
   test('with the AI: the menu card before the answer, and quick replies read back as words', async ({

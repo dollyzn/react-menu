@@ -22,6 +22,7 @@ import {
   withQuickReplies,
 } from '#attendant/replies'
 import { trimHistory } from '#attendant/history'
+import { handOverUntil, takeOverUntil } from '#attendant/handoff'
 import { quietFor, turnWait } from '#attendant/turn_timing'
 import {
   customerName,
@@ -873,5 +874,55 @@ test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
     assert.isTrue(looksAutomatic(customer.plus({ seconds: 3 }), customer))
     assert.isFalse(looksAutomatic(customer.plus({ seconds: 4 }), customer))
     assert.isFalse(looksAutomatic(customer.minus({ seconds: 1 }), customer))
+  })
+})
+
+test.group('WhatsApp attendant: how long a hand-over lasts (pure)', () => {
+  const now = DateTime.fromISO('2026-12-19T22:00:00-03:00')
+  const at = (hours: number) => now.plus({ hours })
+
+  test('open, or the opening unknown: 12 hours', ({ assert }) => {
+    const open = handOverUntil({ now, lastInboundAt: now, isOpen: true, opensAt: at(3) })
+    assert.deepEqual(open, { until: at(12), atOpening: false })
+    const unknown = handOverUntil({ now, lastInboundAt: now, isOpen: false, opensAt: null })
+    assert.deepEqual(unknown, { until: at(12), atOpening: false })
+  })
+
+  test('closed, opening inside the window: from the opening, capped at the window', ({
+    assert,
+  }) => {
+    // Opens in 10 hours: 12 hours from then, but the window ends 24 hours after the message.
+    const soon = handOverUntil({ now, lastInboundAt: now, isOpen: false, opensAt: at(10) })
+    assert.isTrue(soon.atOpening)
+    assert.equal(soon.until.toMillis(), at(22).toMillis())
+    const late = handOverUntil({ now, lastInboundAt: now, isOpen: false, opensAt: at(20) })
+    assert.isTrue(late.atOpening)
+    assert.equal(late.until.toMillis(), at(24).toMillis())
+    // Never shorter than the usual 12 hours.
+    const shortly = handOverUntil({ now, lastInboundAt: now, isOpen: false, opensAt: at(1) })
+    assert.equal(shortly.until.toMillis(), at(13).toMillis())
+  })
+
+  test('closed, opening past the window (less an hour to answer): 12 hours, no promise', ({
+    assert,
+  }) => {
+    for (const hours of [23.5, 36, 60]) {
+      const far = handOverUntil({ now, lastInboundAt: now, isOpen: false, opensAt: at(hours) })
+      assert.deepEqual(far, { until: at(12), atOpening: false })
+    }
+    // The window runs from the customer's last message, not from now.
+    const older = handOverUntil({
+      now,
+      lastInboundAt: at(-10),
+      isOpen: false,
+      opensAt: at(15),
+    })
+    assert.isFalse(older.atOpening)
+  })
+
+  test('taking over never shortens a longer pause', ({ assert }) => {
+    assert.equal(takeOverUntil(now, null).toMillis(), at(12).toMillis())
+    assert.equal(takeOverUntil(now, at(5)).toMillis(), at(12).toMillis())
+    assert.equal(takeOverUntil(now, at(20)).toMillis(), at(20).toMillis())
   })
 })

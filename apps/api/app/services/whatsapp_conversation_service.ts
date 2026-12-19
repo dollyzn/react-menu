@@ -46,6 +46,7 @@ import WhatsAppConversationRepository, {
 } from '#repositories/whatsapp_conversation_repository'
 import AssistantUsageService from '#services/assistant_usage_service'
 import WhatsAppAttendantService, { HUMAN_HOURS } from '#services/whatsapp_attendant_service'
+import { takeOverUntil } from '#attendant/handoff'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
 import env from '#start/env'
 import AssistantModels from '#assistant/models'
@@ -601,7 +602,11 @@ export default class WhatsAppConversationService {
       conversation.state = ConversationState.HUMAN
       conversation.handoffReason = `${user.name ?? 'Alguém da equipe'} respondeu pelo painel.`
     }
-    conversation.humanUntil = now.plus({ hours: HUMAN_HOURS })
+    // Never shortens a longer pause (the store closed until it opens).
+    conversation.humanUntil = takeOverUntil(
+      now,
+      conversation.humanNow(now) ? conversation.humanUntil : null
+    )
     conversation.seenAt = now
   }
 
@@ -831,7 +836,10 @@ export default class WhatsAppConversationService {
       conversation.state = ConversationState.HUMAN
       conversation.handoffReason = 'Pausado pela equipe.'
     }
-    conversation.humanUntil = DateTime.now().plus({ hours: HUMAN_HOURS })
+    conversation.humanUntil = takeOverUntil(
+      DateTime.now(),
+      conversation.humanNow() ? conversation.humanUntil : null
+    )
     await conversation.save()
     changed(conversation)
     return this.summary(conversation)
