@@ -358,6 +358,10 @@ export type OrderFacts = {
   paid?: boolean
   /** Its notices come to this chat (the customer asked about it here, ADR 0025). */
   following?: boolean
+  /** Followed from this chat (saved: `whatsapp_wa_id`). */
+  followedHere?: boolean
+  /** Of today's business day (numbers start again every day). */
+  today?: boolean
 }
 
 const STATUS: Record<string, string> = {

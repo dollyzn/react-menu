@@ -17,8 +17,11 @@ export interface AttendantSession {
   clearCart(): Promise<unknown>
   /** The summary with its buttons goes out after the model's answer. */
   showSummary(): Promise<unknown>
-  /** `follow`: the customer asked how an order is going; its notices come to the chat. */
-  myOrders(follow: boolean): Promise<unknown>
+  /**
+   * `follow`: the customer talks about an order in progress; its notices come
+   * to the chat. `number`: the order they named.
+   */
+  myOrders(follow: boolean, number?: number): Promise<unknown>
   callPerson(reason: string): Promise<unknown>
   /** The menu's card (picture, prices of now, link) goes out with the answer. */
   sendMenu(): Promise<unknown>
@@ -109,13 +112,21 @@ export function attendantTools(session: AttendantSession): ToolSet {
     }),
     meus_pedidos: tool({
       description:
-        'Os últimos pedidos deste número nesta loja: número, status, total, previsão e link. Com acompanhar true, os pedidos em andamento passam a ter os avisos (pronto, retirado) enviados nesta conversa: use true só quando o cliente perguntar do andamento de um pedido ("cadê meu pedido", "já está pronto?"), nunca só para consultar o histórico.',
+        'Os últimos pedidos deste número nesta loja: número, status, total, previsão. Com acompanhar true, os pedidos em andamento passam a ter os avisos (pronto, retirado) enviados nesta conversa: use true quando o cliente falar de um pedido em andamento ("cadê meu pedido", "já está pronto?", "fiz o pedido #70", "me avisa quando ficar pronto?", "você me avisa?"); false para só consultar o histórico (pedir o mesmo de novo). numero: o pedido que o cliente citou. citado true marca o pedido de que se trata (fale dele); hoje diz se é de hoje (os números recomeçam a cada dia). avisaPeloWhatsApp true: o aviso de pronto vem por aqui. semAvisoPorque diz por que não vem; o botão da página do pedido vai junto da sua resposta.',
       inputSchema: z.object({
         acompanhar: z
           .boolean()
-          .describe('true quando o cliente pergunta do andamento de um pedido feito.'),
+          .describe('true quando o cliente fala de um pedido em andamento ou pede o aviso.'),
+        numero: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('O número do pedido que o cliente citou ("pedido #70" → 70).'),
       }),
-      execute: run((input: { acompanhar: boolean }) => session.myOrders(input.acompanhar)),
+      execute: run((input: { acompanhar: boolean; numero?: number }) =>
+        session.myOrders(input.acompanhar, input.numero)
+      ),
     }),
     enviar_cardapio: tool({
       description:

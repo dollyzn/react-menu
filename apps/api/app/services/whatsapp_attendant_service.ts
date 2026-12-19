@@ -8,6 +8,7 @@ import PaymentMethod from '#enums/payment_method'
 import PaymentStatus from '#enums/payment_status'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import { windowOpen } from '#whatsapp/notices'
 import { phoneFromWaId, phoneVariants } from '#helpers/phone'
 import { looksAutomatic } from '#attendant/echo'
 import Store from '#models/store'
@@ -698,7 +699,13 @@ export default class WhatsAppAttendantService {
   }
 
   /** The phone's latest orders in the store, newest first. */
-  async ordersOf(store: Store, phone: string, limit = 3): Promise<OrderFacts[]> {
+  async ordersOf(
+    store: Store,
+    phone: string,
+    limit = 3,
+    waId: string | null = null
+  ): Promise<OrderFacts[]> {
+    const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()
     const orders = await this.orderRepo.findByCustomersInStore(
       store.id,
       this.customers.idsByPhoneInStore(store.id, phone),
@@ -718,6 +725,11 @@ export default class WhatsAppAttendantService {
           order.status === OrderStatus.PENDING_PAYMENT &&
           order.paymentMethod !== PaymentMethod.COUNTER,
         paid: order.paymentStatus === PaymentStatus.PAID,
+        // Followed from this chat, while its notices still go (the window it opened).
+        followedHere: Boolean(
+          waId && order.whatsappWaId === waId && windowOpen(order.whatsappFollowedAt)
+        ),
+        today: order.businessDate.toISODate() === today,
       })
     }
     return facts
@@ -731,12 +743,19 @@ export default class WhatsAppAttendantService {
    * The ids of the orders followed (none when the store sends no notices) and
    * whether the ready notice is one of them.
    */
-  async followOrders(store: Store, account: WhatsAppAccount, conversation: WhatsAppConversation) {
+  async followOrders(
+    store: Store,
+    account: WhatsAppAccount,
+    conversation: WhatsAppConversation,
+    /** The order the customer named, followed too (even past the latest few). */
+    named: string | null = null
+  ) {
     if (!account.sendsNotices) return { ids: new Set<string>(), readyNotice: false }
     const followed = await this.orderRepo.followInStore(
       store.id,
       phoneVariants(conversation.phone),
-      { at: conversation.lastInboundAt, waId: conversation.waId }
+      { at: conversation.lastInboundAt, waId: conversation.waId },
+      named
     )
     for (const order of followed) {
       // The tracking page shows it followed (rule 4: a hint, after the write).

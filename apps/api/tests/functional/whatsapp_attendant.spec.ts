@@ -707,6 +707,126 @@ test.group('WhatsApp attendant', (group) => {
     assert.isNull(second.whatsappFollowedAt)
   })
 
+  test('with the AI: the order they name is followed, and without a "pronto" its page goes as a button', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    const place = async () => {
+      const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+        customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+        paymentMethod: 'counter',
+        lines: [{ itemId: carne.id, quantity: 1 }],
+      })
+      placed.assertStatus(200)
+      return await Order.findByOrFail('publicToken', placed.body().data.publicToken)
+    }
+    const first = await place()
+    const second = await place()
+
+    // Only looking (a re-order): nothing followed, no button.
+    turns.push(say.tool('meus_pedidos', { acompanhar: false }))
+    turns.push(say.text('Seu último pedido foi um Pastel de Carne. Quer repetir?'))
+    const looked = await customerSays(client, account, says('quero o mesmo do último'))
+    assert.deepEqual(looked.at(-1)!.ids, [])
+    await second.refresh()
+    assert.isNull(second.whatsappFollowedAt)
+
+    // "Pedido #N agora! … me avisa?": followed, and the answer may promise it.
+    turns.push(say.tool('meus_pedidos', { acompanhar: true, numero: first.number }))
+    turns.push(say.text(`Combinado! Te aviso por aqui quando o #${first.number} ficar pronto.`))
+    const followed = await customerSays(client, account, says(`Pedido #${first.number}, me avisa?`))
+    assert.include(followed.at(-1)!.text, 'Te aviso por aqui')
+    assert.deepEqual(followed.at(-1)!.ids, [])
+    await first.refresh()
+    assert.isNotNull(first.whatsappFollowedAt)
+
+    // The store sends no "pronto": the answer goes with the named order's page (not the latest).
+    account.notices = { ready: false }
+    await account.save()
+    turns.push(say.tool('meus_pedidos', { acompanhar: true, numero: first.number }))
+    turns.push(
+      say.text('A loja não manda o aviso de pronto por aqui, mas no botão abaixo dá para pedir.')
+    )
+    const noReady = await customerSays(client, account, says('me avisa quando ficar pronto?'))
+    const card = noReady.at(-1)!
+    assert.include(card.text, 'no botão abaixo')
+    assert.lengthOf(card.ids, 1)
+    assert.include(card.ids[0], `/pedido/${first.publicToken}`)
+
+    // An old order with the same number (numbers start again every day): today's is the one.
+    const old = await place()
+    await Order.query()
+      .where('id', old.id)
+      .update({
+        number: second.number,
+        businessDate: DateTime.now().minus({ days: 3 }).toISODate(),
+        status: 'completed',
+      })
+    turns.push(say.tool('meus_pedidos', { acompanhar: true, numero: second.number }))
+    turns.push(say.text('Toque no botão abaixo para pedir o aviso.'))
+    const sameNumber = await customerSays(client, account, says(`pedido #${second.number}?`))
+    assert.include(sameNumber.at(-1)!.ids[0], `/pedido/${second.publicToken}`)
+
+    // With quick replies too, the button goes on its own after them.
+    turns.push([
+      ...say.tool('meus_pedidos', { acompanhar: true }),
+      ...say.tool('sugerir_respostas', { opcoes: ['Ver cardápio'] }),
+    ])
+    turns.push(say.text('Toque no botão para pedir o aviso na página do pedido.'))
+    const both = await customerSays(client, account, says('cadê meu pedido?'))
+    assert.include(both.at(-1)!.text, 'Avisar quando ficar pronto')
+    assert.lengthOf(both.at(-1)!.ids, 1)
+    assert.include(both.at(-1)!.ids[0], second.publicToken)
+    assert.isTrue(both.some((message) => message.text.includes('Toque no botão')))
+  })
+
+  test('with the AI: an order named past the latest few is followed too', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    const placed: Order[] = []
+    for (let i = 0; i < 4; i++) {
+      const response = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+        customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+        paymentMethod: 'counter',
+        lines: [{ itemId: carne.id, quantity: 1 }],
+      })
+      placed.push(await Order.findByOrFail('publicToken', response.body().data.publicToken))
+    }
+    const [oldest] = placed
+    turns.push(say.tool('meus_pedidos', { acompanhar: true, numero: oldest.number }))
+    turns.push(say.text(`Combinado! Te aviso quando o #${oldest.number} ficar pronto.`))
+    const answer = await customerSays(client, account, says(`pedido #${oldest.number}, me avisa?`))
+    assert.deepEqual(answer.at(-1)!.ids, [])
+    await oldest.refresh()
+    assert.isNotNull(oldest.whatsappFollowedAt)
+  })
+
+  test('with the AI: a number not found still follows the order going, and says so', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    const response = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+      paymentMethod: 'counter',
+      lines: [{ itemId: carne.id, quantity: 1 }],
+    })
+    const order = await Order.findByOrFail('publicToken', response.body().data.publicToken)
+    turns.push(say.tool('meus_pedidos', { acompanhar: true, numero: order.number + 50 }))
+    turns.push(say.text('Não achei esse número, mas o seu pedido de agora está sendo acompanhado.'))
+    await customerSays(client, account, says(`pedido #${order.number + 50}, me avisa?`))
+    await order.refresh()
+    assert.isNotNull(order.whatsappFollowedAt)
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', account.storeId)
+    assert.include(JSON.stringify(conversation.aiMessages), `Nenhum pedido #${order.number + 50}`)
+  })
+
   test('with the AI: the menu card before the answer, and quick replies read back as words', async ({
     client,
     assert,

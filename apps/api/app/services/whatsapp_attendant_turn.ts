@@ -15,6 +15,7 @@ import {
   hours,
   categoryItems,
   categoryList,
+  linkButton,
   menuCard,
   menuMessage,
   type OrderFacts,
@@ -174,16 +175,28 @@ export default class WhatsAppAttendantTurn {
     const followed = follow
       ? await this.service.followOrders(this.store, this.account, this.conversation)
       : null
-    const orders = await this.service.ordersOf(this.store, this.conversation.phone, limit)
-    // Promised only when "pronto" will come.
+    const orders = await this.service.ordersOf(
+      this.store,
+      this.conversation.phone,
+      limit,
+      this.conversation.waId
+    )
+    // "Pronto" comes here: the store sends it, and the order is followed from this chat
+    // (now, or earlier: what is saved, not only this call).
+    const readyOn = this.account.sendsNotices && this.account.noticeOn('ready')
     return orders.map((order) => ({
       ...order,
-      following: Boolean(followed?.readyNotice && order.id && followed.ids.has(order.id)),
+      following: Boolean(
+        readyOn && order.id && (order.followedHere || followed?.ids.has(order.id))
+      ),
     }))
   }
 
   private async withAi(choice: AttendantModel, words: string): Promise<Reply[]> {
     const conversation = this.conversation
+    // An order asked about that gets no "pronto" here: its page ("Avisar quando ficar
+    // pronto") goes with the answer.
+    const page: { order: { number: number; url: string } | null } = { order: null }
     let summary = false
     let sendMenu = false
     let quickReplies: string[] = []
@@ -254,17 +267,63 @@ export default class WhatsAppAttendantTurn {
           summary = true
           return { enviado: true, total: current.total }
         }),
-      myOrders: async (follow) => {
-        const orders = await this.followedOrders(undefined, follow)
-        return orders.map((order) => ({
+      myOrders: async (follow, number) => {
+        // More than the 3 of the status answer: the order they name may be older.
+        const orders = await this.service.ordersOf(
+          this.store,
+          conversation.phone,
+          10,
+          conversation.waId
+        )
+        // The one they talk about: the number they named (today's or one still going
+        // first: numbers start again every day), else the latest still going.
+        const named = number ? orders.filter((order) => order.number === number) : []
+        const asked = number
+          ? (named.find((order) => order.today || inProgress(order.status)) ?? named[0])
+          : orders.find((order) => inProgress(order.status))
+        const followed = follow
+          ? await this.service.followOrders(this.store, this.account, conversation, asked?.id)
+          : null
+        // "Pronto" comes here: the store sends it, and the order is followed from this chat
+        // (now, or earlier while its window lasts).
+        const readyOn = this.account.sendsNotices && this.account.noticeOn('ready')
+        const following = (order: OrderFacts) =>
+          Boolean(readyOn && order.id && (order.followedHere || followed?.ids.has(order.id)))
+        // Asked to follow, in the kitchen, and still no notice coming here: why, and its
+        // page as a button. This call is about `asked`: its button, or none (another order's
+        // would not match the answer); a lookup only (follow false) leaves it.
+        const noNotice =
+          follow && asked && !following(asked) && inKitchen(asked.status) ? asked : null
+        if (follow && asked) {
+          page.order = noNotice ? { number: noNotice.number, url: noNotice.url } : null
+        }
+        const rows = orders.map((order) => ({
           numero: order.number,
+          hoje: Boolean(order.today),
+          // The order the answer is about.
+          citado: order === asked,
           status: order.status,
           total: order.total,
           previsao: order.waitPhrase,
           aguardandoPagamento: order.awaitingPayment,
-          avisaPeloWhatsApp: order.following,
+          avisaPeloWhatsApp: following(order),
+          semAvisoPorque:
+            order === noNotice
+              ? readyOn
+                ? 'esse pedido não recebe avisos por esta conversa'
+                : 'a loja não envia o aviso de pronto pelo WhatsApp'
+              : null,
           link: order.url,
         }))
+        // A number not found (a typo, an old order): said, with the orders there are
+        // (the one going may be what they meant), and those going still followed.
+        if (number && !asked) {
+          return {
+            pedidos: rows,
+            observacao: `Nenhum pedido #${number} deste número nos últimos dias.`,
+          }
+        }
+        return rows
       },
       callPerson: async (reason) => {
         handoff = reason
@@ -316,6 +375,7 @@ export default class WhatsAppAttendantTurn {
       const { atOpening } = await this.service.handOver(conversation, handoff, facts)
       // Closed, what the team can do depends on the window: our words, not the model's.
       out.push(said && facts.isOpen ? text(said) : replies.handoff(facts, atOpening))
+      if (page.order) out.push(orderPageButton(page.order))
       return out
     }
     // The menu's card first: the answer below it talks about it.
@@ -323,9 +383,15 @@ export default class WhatsAppAttendantTurn {
     if (summary) {
       if (said) out.push(text(said))
       out.push(...(await this.summary()))
+    } else if (said && page.order && quickReplies.length === 0 && said.length <= LINK_BODY_MAX) {
+      // The answer and the order's button in one message.
+      out.push(linkButton(said, 'Acompanhar pedido', page.order.url))
+      page.order = null
     } else if (said) {
       out.push(...withQuickReplies(said, quickReplies))
     }
+    // Otherwise on its own: the answer told the customer about it.
+    if (page.order) out.push(orderPageButton(page.order))
     if (out.length === 0) out.push(await this.welcome(true))
     return out
   }
@@ -469,4 +535,31 @@ export default class WhatsAppAttendantTurn {
       throw error
     }
   }
+}
+
+/** What a message with a link button holds (Meta's limit for its body). */
+const LINK_BODY_MAX = 1024
+
+/** The order's page, where the customer asks for "Avisar quando ficar pronto". */
+function orderPageButton(order: { number: number; url: string }) {
+  return linkButton(
+    `Pedido #${order.number}: na página dele, toque em "Avisar quando ficar pronto".`,
+    'Acompanhar pedido',
+    order.url
+  )
+}
+
+/** Not finished: paying, in the kitchen or waiting at the counter. */
+function inProgress(status: string) {
+  return (
+    status === OrderStatus.PENDING_PAYMENT ||
+    status === OrderStatus.RECEIVED ||
+    status === OrderStatus.PREPARING ||
+    status === OrderStatus.READY
+  )
+}
+
+/** Still in the kitchen: the "pronto" notice is ahead of it. */
+function inKitchen(status: string) {
+  return status === OrderStatus.RECEIVED || status === OrderStatus.PREPARING
 }
