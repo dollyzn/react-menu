@@ -6,6 +6,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { SearchInput } from "@/components/app/search-input";
 import { cn } from "@/lib/utils";
 import type { DataTableInstance } from ".";
+import { isKeyPress } from "@/lib/key-event";
 
 /**
  * The table's searchable column as a field (desktop and phones): applies
@@ -55,8 +56,8 @@ export function DataTableSearch<TData extends RowData>({
   const [focused, setFocused] = useState(false);
   useEffect(() => {
     if (!shortcut) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+    const onKey = (event: Event) => {
+      if (!isKeyPress(event) || event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       // Not while typing somewhere, nor inside a dialog, menu or list.
       if (

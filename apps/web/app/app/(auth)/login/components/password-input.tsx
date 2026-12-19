@@ -5,15 +5,15 @@ import { ArrowBigUpDash, Eye, EyeOff, Lock } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { isKeyPress } from "@/lib/key-event";
 
 /** Whether Caps Lock is on, from the last key pressed anywhere. */
 function useCapsLock() {
   const [on, setOn] = useState(false);
   useEffect(() => {
-    // Autofill (Chrome, password managers) fires plain `Event`s named keydown/keyup,
-    // without `getModifierState`: those say nothing about Caps Lock.
-    const read = (event: KeyboardEvent) => {
-      if (typeof event.getModifierState === "function") setOn(event.getModifierState("CapsLock"));
+    // Autofill's plain keydown/keyup say nothing about Caps Lock.
+    const read = (event: Event) => {
+      if (isKeyPress(event)) setOn(event.getModifierState("CapsLock"));
     };
     window.addEventListener("keydown", read);
     window.addEventListener("keyup", read);
