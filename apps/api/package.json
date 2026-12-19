@@ -51,6 +51,7 @@
     "#whatsapp/*": "./app/whatsapp/*.js",
     "#menu/*": "./app/menu/*.js",
     "#security/*": "./app/security/*.js",
+    "#team/*": "./app/team/*.js",
     "#customers/*": "./app/customers/*.js",
     "#discounts/*": "./app/discounts/*.js",
     "#attendant/*": "./app/attendant/*.js"

@@ -42,6 +42,32 @@ test.group('Store images', (group) => {
     assert.equal(menu.body().data.store.photoBlur, saved.photoBlur)
   })
 
+  test('a new banner replaces the old file, and a logo alone keeps the banner', async ({
+    client,
+    assert,
+  }) => {
+    const { store } = await createMenuStore()
+    const manager = await createUser()
+    await linkUser(store, manager, StoreRole.MANAGER)
+    const disk = drive.use()
+    const upload = async (field: 'banner' | 'photo') => {
+      const response = await client
+        .patch(`/api/v1/stores/${store.id}/images`)
+        .file(field, PNG, { filename: `${field}.png` })
+        .loginAs(manager)
+      return response.body().data
+    }
+
+    const first = await upload('banner')
+    const second = await upload('banner')
+    await upload('photo')
+
+    const key = (url: string) => `banners/${url.split('/').pop()}`
+    assert.notEqual(second.bannerUrl, first.bannerUrl)
+    assert.isFalse(await disk.exists(key(first.bannerUrl)))
+    assert.isTrue(await disk.exists(key(second.bannerUrl)))
+  })
+
   test("another store's manager cannot change them", async ({ client }) => {
     const { store } = await createMenuStore()
     const other = await createMenuStore()
