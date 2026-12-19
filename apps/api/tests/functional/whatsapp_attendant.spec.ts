@@ -585,13 +585,19 @@ test.group('WhatsApp attendant', (group) => {
     const { store, account } = await setup()
     store.status = StoreStatus.CLOSED
     await store.save()
+    // Closed by hand, the opening unknown: the team was told, write again once it opens; 12 hours.
     const handed = await customerSays(client, account, says('quero falar com um atendente'))
-    assert.include(handed[0].text, 'Estamos fechados agora')
-    assert.include(handed[0].text, 'assim que abrirmos')
+    assert.include(handed[0].text, 'Estamos fechados agora.')
+    assert.include(handed[0].text, 'Quando abrirmos, é só mandar uma mensagem')
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     assert.equal(conversation.state, 'human')
+    assert.isBelow(
+      conversation.humanUntil!.toMillis(),
+      DateTime.now().plus({ hours: 12, minutes: 1 }).toMillis()
+    )
 
-    // Closed for two days on a schedule: the person has it from the opening, not for 12 hours from now.
+    // Closed for two days on a schedule: past the 24-hour window nobody could write to them
+    // then, so the same (with when it opens), and no longer pause.
     await store
       .merge({
         status: StoreStatus.OPEN,
@@ -609,11 +615,29 @@ test.group('WhatsApp attendant', (group) => {
       .loginAs(await managerOf(store))
     const later = await customerSays(client, account, says('falar com atendente'))
     assert.include(later[0].text, '(abrimos ')
+    assert.include(later[0].text, 'Quando abrirmos, é só mandar uma mensagem')
     await conversation.refresh()
-    assert.isAbove(
+    assert.isBelow(
       conversation.humanUntil!.toMillis(),
-      DateTime.now().plus({ days: 2, hours: 11 }).toMillis()
+      DateTime.now().plus({ hours: 12, minutes: 1 }).toMillis()
     )
+
+    // A longer pause (closed until it opens) isn't cut short by someone answering or taking it.
+    const longer = DateTime.now().plus({ hours: 20 })
+    conversation.humanUntil = longer
+    await conversation.save()
+    const manager = await managerOf(store)
+    const reply = await client
+      .post(`/api/v1/stores/${store.id}/conversations/${conversation.id}/messages`)
+      .header('Idempotency-Key', randomUUID())
+      .json({ text: 'Te respondo quando abrirmos!' })
+      .loginAs(manager)
+    reply.assertStatus(200)
+    await client
+      .post(`/api/v1/stores/${store.id}/conversations/${conversation.id}/pause`)
+      .loginAs(manager)
+    await conversation.refresh()
+    assert.equal(conversation.humanUntil!.toMillis(), longer.toMillis())
   })
 
   test('asking about an order follows it: its next notices come to the chat, once', async ({

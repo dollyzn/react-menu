@@ -121,6 +121,8 @@ export type StoreFacts = {
   /** "hoje às 18:00", "sábado às 10:00"; null when unknown. */
   closesAt: string | null
   opensAt: string | null
+  /** The opening as an ISO time (`opensAt` is its words), for the hand-over's pause. */
+  opensAtIso?: string | null
   openingHours: OpeningInterval[] | null
   address: string | null
   menuUrl: string
@@ -342,6 +344,8 @@ export function categoryItems(category: MenuCategory, store: StoreFacts, ai: boo
 }
 
 export type OrderFacts = {
+  /** The order's id (numbers start again every day). */
+  id?: string
   number: number
   status: string
   total: number
@@ -480,12 +484,20 @@ export const replies = {
     text(
       'Esse botão é de uma versão anterior do pedido. Confira o resumo mais recente, logo acima. 👆'
     ),
-  handoff: (store: StoreFacts) =>
-    text(
-      store.isOpen
-        ? `Certo! Já chamei alguém da equipe da *${store.name}* para continuar com você por aqui. Pode deixar sua mensagem que já te respondem. 🙂`
-        : `Certo! Deixei avisada a equipe da *${store.name}*. Estamos fechados agora${store.opensAt ? ` (abrimos ${store.opensAt})` : ''}: assim que abrirmos, alguém continua com você por aqui. Pode deixar sua mensagem. 🙂`
-    ),
+  /** `atOpening`: closed, and someone has the conversation from the opening (inside the window). */
+  handoff: (store: StoreFacts, atOpening = false) => {
+    if (store.isOpen) {
+      return text(
+        `Certo! Já chamei alguém da equipe da *${store.name}* para continuar com você por aqui. Pode deixar sua mensagem que já te respondem. 🙂`
+      )
+    }
+    const when = store.opensAt ? ` (abrimos ${store.opensAt})` : ''
+    return text(
+      atOpening
+        ? `Certo! Deixei avisada a equipe da *${store.name}*. Estamos fechados agora${when}: assim que abrirmos, alguém continua com você por aqui. Pode deixar sua mensagem. 🙂`
+        : `Certo! Deixei avisada a equipe da *${store.name}*. Estamos fechados agora${when}. Quando abrirmos, é só mandar uma mensagem por aqui que alguém da equipe te responde. 🙂`
+    )
+  },
   audioUnavailable: () =>
     text('Ainda não consigo ouvir áudios por aqui. 🙏 Pode me escrever o que precisa?'),
   audioLimit: () =>

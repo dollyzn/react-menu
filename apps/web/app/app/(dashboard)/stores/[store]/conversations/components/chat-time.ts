@@ -26,6 +26,14 @@ export function listTime(iso: string, now: number) {
   return SHORT_DATE.format(new Date(iso));
 }
 
+/** "às 14:05" today, "amanhã às 14:05", else "em 21/12 às 14:05" (a moment ahead). */
+export function atTime(iso: string, now: number) {
+  const day = dayOf(iso);
+  if (day === dayOf(now)) return `às ${timeOf(iso)}`;
+  if (day === dayOf(now + 86_400_000)) return `amanhã às ${timeOf(iso)}`;
+  return `em ${SHORT_DATE.format(new Date(iso))} às ${timeOf(iso)}`;
+}
+
 /** The timeline's separators: "Hoje", "Ontem", "quarta-feira, 9 de dezembro". */
 export function dayLabel(iso: string, now: number) {
   const day = dayOf(iso);

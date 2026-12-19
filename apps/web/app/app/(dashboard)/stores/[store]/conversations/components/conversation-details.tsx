@@ -32,7 +32,7 @@ import { formatCurrencyBRL } from "@/utils/string";
 import { GROW } from "../../components/whatsapp-notices";
 import { STATUS } from "../../orders/order-labels";
 import { ConversationAvatar } from "./conversation-avatar";
-import { listTime, monthYearOf, timeLeft, timeOf } from "./chat-time";
+import { atTime, listTime, monthYearOf, timeLeft } from "./chat-time";
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -183,7 +183,7 @@ export function ConversationDetails({ storeId, conversation }: { storeId: string
           <span className="font-medium">{human ? "Com a equipe" : "Atendimento automático respondendo"}</span>
           {human && conversation.handoffReason && <span className="text-muted-foreground">{conversation.handoffReason}</span>}
           {human && hydrated && conversation.humanUntil && (
-            <span className="text-xs text-muted-foreground">O automático volta sozinho às {timeOf(conversation.humanUntil)}.</span>
+            <span className="text-xs text-muted-foreground">O automático volta sozinho {atTime(conversation.humanUntil, now)}.</span>
           )}
           <Button
             variant={human ? "default" : "outline"}
