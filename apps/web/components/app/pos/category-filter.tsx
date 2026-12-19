@@ -28,15 +28,18 @@ export function CategoryFilter({
   // The wheel stays the page's (the products scroll under the strip).
   const { ref } = useHorizontalScroll<HTMLDivElement>({ verticalWheel: false });
 
-  // The chip picked in view: at once on the first render, gliding after.
+  // The chip picked in view: at once on the first render, gliding after. Only a new
+  // pick or other categories move it: the menu read again (every minute, after a
+  // sale) must not pull back a strip the attendant dragged.
   const placed = useRef(false);
+  const shape = categories.map((category) => category.id).join(",");
   useEffect(() => {
     const strip = ref.current;
     const chip = strip?.querySelector<HTMLElement>("[data-pressed]");
     if (!strip || !chip) return;
     centerInStrip(strip, chip, placed.current && !reduceMotion);
     placed.current = true;
-  }, [ref, value, categories, reduceMotion]);
+  }, [ref, value, shape, reduceMotion]);
 
   return (
     // One tab stop; arrow keys move between categories. Always one selected.
