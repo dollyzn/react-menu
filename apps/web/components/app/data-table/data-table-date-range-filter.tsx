@@ -26,6 +26,7 @@ import {
   DrawerTitle,
 } from "@/components/ui/drawer";
 import { FilterSummary, filterTriggerClassName } from "./data-table-filter-parts";
+import { isKeyPress } from "@/lib/key-event";
 
 interface DataTableDateRangeFilterProps<TData extends RowData, TValue> {
   column?: Column<TData, TValue>;
@@ -128,8 +129,8 @@ export function DateRangePicker({
   );
 
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!open) return;
+    const handleKeyDown = (e: Event) => {
+      if (!open || !isKeyPress(e)) return;
 
       const preset = presets.find((preset) => preset.shortcut === e.key);
       if (preset) {

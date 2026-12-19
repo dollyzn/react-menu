@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ProductionBatch } from "@react-menu/contracts";
+import { isKeyPress } from "@/lib/key-event";
 
 /** Short beep when a new batch shows up (opt-in: browsers block audio until a tap). */
 export function useNewBatchChime(batches: ProductionBatch[], enabled: boolean) {
@@ -37,9 +38,10 @@ export function useSpaceFinishes(
   markDone: (batch: ProductionBatch, all: boolean) => Promise<unknown>
 ) {
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
+    const onKey = (event: Event) => {
       const target = event.target as HTMLElement;
-      if (event.code !== "Space" || !current || saving || target.closest("button, input, textarea")) return;
+      if (!isKeyPress(event) || event.code !== "Space") return;
+      if (!current || saving || target.closest("button, input, textarea")) return;
       event.preventDefault();
       // A failure is told by baseApi's toast.
       markDone(current, true).catch(() => undefined);

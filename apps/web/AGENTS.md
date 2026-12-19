@@ -114,6 +114,11 @@ Read the root `AGENTS.md` first. This file only covers the web app.
   keep it when updating). Give a menu a `min-w-*`, not a fixed `w-*`, so a
   long label doesn't wrap.
 - Work pages (POS, the orders board, the kitchen, the partner's POS and board, Conversas) mark their root with `data-workspace`: the dashboard layout's container drops its max width for them (`has-[[data-workspace]]:max-w-none`), so they use the whole screen; every other page keeps the centered container. A page that stacks its own layers (`z-*`: floating rails, sticky labels) marks its root `isolate`, so they stay in its own stacking context, under the header (sticky `z-10`) and what opens from it (Pipo's notice, the bell); Conversas does.
+- Key listeners on the window or the document (shortcuts, Caps Lock) take
+  `Event` and check `isKeyPress(event)` (`lib/key-event.ts`) before reading
+  `key`, `code` or `getModifierState`: autofill fires plain `keydown`/`keyup`
+  events without them (`e2e/autofill-key-events.spec.ts`). React's
+  `onKeyDown` is safe.
 - Search fields use `components/app/search-input.tsx` (one clear button,
   Escape clears).
 - Base UI `Select` shows the raw value in the trigger unless the root gets

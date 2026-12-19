@@ -21,6 +21,7 @@ import { PipoGlyph } from "./pipo-glyph";
 import { RollingLabel } from "./rolling-label";
 import { type PipoNews, usePipoNews } from "./use-pipo-news";
 import { type Ask, AssistantSheet } from "./assistant-sheet";
+import { isKeyPress } from "@/lib/key-event";
 
 /** What the button says while an answer comes in with the sheet closed (other faces: "Pensando…"). */
 const BUSY_LABELS: Partial<Record<PipoMood, string>> = {
@@ -130,7 +131,8 @@ export function AssistantPanel() {
 
   useEffect(() => {
     if (!allowed) return;
-    const onKey = (event: KeyboardEvent) => {
+    const onKey = (event: Event) => {
+      if (!isKeyPress(event)) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "j") {
         event.preventDefault();
         setOpen((value) => !value);
