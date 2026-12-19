@@ -1,9 +1,18 @@
+"use client";
+
+import { useEffect, useRef } from "react";
 import { Toggle } from "@base-ui/react/toggle";
 import { ToggleGroup as ToggleGroupPrimitive } from "@base-ui/react/toggle-group";
+import { useReducedMotion } from "motion/react-sync";
 import type { PublicMenuCategory } from "@react-menu/contracts";
+import { centerInStrip, useHorizontalScroll } from "@/hooks/use-horizontal-scroll";
 import { cn } from "@/lib/utils";
 
-/** The POS categories as chips: "Tudo" first, each with how many products it has. */
+/**
+ * The POS categories as chips: "Tudo" first, each with how many products it
+ * has. When they don't fit, the strip centers the chip picked (the ones on
+ * both sides in view), like the pages' tabs, and takes a mouse drag.
+ */
 export function CategoryFilter({
   categories,
   totalItems,
@@ -15,15 +24,30 @@ export function CategoryFilter({
   value: number | "all";
   onChange: (value: number | "all") => void;
 }) {
+  const reduceMotion = useReducedMotion();
+  // The wheel stays the page's (the products scroll under the strip).
+  const { ref } = useHorizontalScroll<HTMLDivElement>({ verticalWheel: false });
+
+  // The chip picked in view: at once on the first render, gliding after.
+  const placed = useRef(false);
+  useEffect(() => {
+    const strip = ref.current;
+    const chip = strip?.querySelector<HTMLElement>("[data-pressed]");
+    if (!strip || !chip) return;
+    centerInStrip(strip, chip, placed.current && !reduceMotion);
+    placed.current = true;
+  }, [ref, value, categories, reduceMotion]);
+
   return (
     // One tab stop; arrow keys move between categories. Always one selected.
     <ToggleGroupPrimitive
+      ref={ref}
       aria-label="Categorias"
       value={[String(value)]}
       onValueChange={(next: string[]) => {
         if (next[0]) onChange(next[0] === "all" ? "all" : Number(next[0]));
       }}
-      className="-mx-4 flex gap-1.5 overflow-x-auto px-4 scrollbar-none scroll-fade-x scroll-fade-12"
+      className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 select-none scrollbar-none scroll-fade-x scroll-fade-12 data-dragging:cursor-grabbing data-dragging:*:pointer-events-none"
     >
       {[{ id: "all" as const, name: "Tudo", size: totalItems }, ...categories.map((c) => ({ ...c, size: c.items.length }))].map(
         (category) => {

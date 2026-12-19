@@ -104,3 +104,16 @@ export function useHorizontalScroll<T extends HTMLElement>({ verticalWheel = tru
 
   return { ref, ...edges, measure, scrollBy };
 }
+
+/**
+ * Scrolls `strip` so `item` sits in its middle (the items on both sides in
+ * view); near either end the strip stops where it ends. Only the strip
+ * moves: `scrollIntoView` would scroll the page too.
+ */
+export function centerInStrip(strip: HTMLElement, item: HTMLElement, smooth: boolean) {
+  if (strip.scrollWidth <= strip.clientWidth) return;
+  const bounds = strip.getBoundingClientRect();
+  const place = item.getBoundingClientRect();
+  const delta = place.left + place.width / 2 - (bounds.left + bounds.width / 2);
+  if (Math.abs(delta) > 1) strip.scrollBy({ left: delta, behavior: smooth ? "smooth" : "auto" });
+}

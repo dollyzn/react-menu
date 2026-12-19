@@ -4,7 +4,7 @@ import { useEffect, useState, type ComponentType, type PointerEvent } from "reac
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useHorizontalScroll } from "@/hooks/use-horizontal-scroll";
+import { centerInStrip, useHorizontalScroll } from "@/hooks/use-horizontal-scroll";
 
 /** A page's tab, its value in the URL (`?aba=`). */
 export type PageTab = { value: string; label: string; icon: ComponentType<{ className?: string }> };
@@ -21,18 +21,6 @@ const HOVER_SPRING = { type: "spring", stiffness: 500, damping: 40 } as const;
 
 /** The edges fade over this much while there are tabs out of view on that side. */
 const FADE = 24;
-
-/**
- * Scrolls the strip so `tab` sits in its middle (the tabs on both sides in
- * view); near either end the strip stops where it ends.
- */
-function reveal(strip: HTMLElement, tab: HTMLElement, smooth: boolean) {
-  if (strip.scrollWidth <= strip.clientWidth) return;
-  const bounds = strip.getBoundingClientRect();
-  const place = tab.getBoundingClientRect();
-  const delta = place.left + place.width / 2 - (bounds.left + bounds.width / 2);
-  if (Math.abs(delta) > 1) strip.scrollBy({ left: delta, behavior: smooth ? "smooth" : "auto" });
-}
 
 /**
  * The tab strip of a page with tabs (the store, a partner, promotions, Pipo's
@@ -56,10 +44,10 @@ export function PageTabsList({ tabs }: { tabs: readonly PageTab[] }) {
     if (!element) return;
     const active = () => element.querySelector<HTMLElement>('[role="tab"][data-active]');
     const first = active();
-    if (first) reveal(element, first, false);
+    if (first) centerInStrip(element, first, false);
     const observer = new MutationObserver(() => {
       const tab = active();
-      if (tab) reveal(element, tab, !reduceMotion);
+      if (tab) centerInStrip(element, tab, !reduceMotion);
     });
     observer.observe(element, { subtree: true, attributes: true, attributeFilter: ["data-active"] });
     return () => observer.disconnect();
