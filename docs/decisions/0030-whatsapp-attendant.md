@@ -363,3 +363,22 @@ showed that message. An edit or
 - The "Hand-over without echoes" point above still holds for numbers
   whose app isn't subscribed: the bot then can't see the phone's answers.
 
+
+
+## Addendum (2026-12-19): asking about an order follows it; a hand-over with the store closed
+
+- **"Cadê meu pedido" follows the order.** Until now only "Quero acompanhar
+  meu pedido" (the tracking page's button) turned on the notices of ADR 0025
+  for an order placed on the menu or at the POS. A customer who asks about
+  it in the chat (the words, the "Meu pedido" button or the AI's
+  `meus_pedidos`) is talking to the store there too, so their orders in
+  progress are followed from that message (`WhatsAppAttendantService.followOrders`,
+  the same `followInStore`, the window from `last_inbound_at`). The answer
+  promises "Te aviso por aqui quando ficar pronto" while the order is in
+  the kitchen; the AI gets `avisaPeloWhatsApp`. A store that sends no
+  notices follows nothing and promises nothing. No notice of the current
+  state goes with it: the answer already said it.
+- **A hand-over with the store closed** no longer says someone was called:
+  the reply says the team was told and answers once the store opens (with
+  when, if known). The team is still notified; the prompt asks the AI for
+  the same.

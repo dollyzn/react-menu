@@ -3,6 +3,8 @@ import { test } from '@japa/runner'
 import app from '@adonisjs/core/services/app'
 import type { ApiClient } from '@japa/api-client'
 import StoreRole from '#enums/store_role'
+import StoreStatus from '#enums/store_status'
+import SendWhatsAppMessage from '#jobs/send_whatsapp_message'
 import RunAttendantTurn from '#jobs/run_attendant_turn'
 import { WhatsAppApiError } from '#whatsapp/client'
 import SaveWhatsAppMedia from '#jobs/save_whatsapp_media'
@@ -568,6 +570,75 @@ test.group('WhatsApp attendant', (group) => {
     // The usage is the managers' (the kitchen isn't even front of house).
     const kitchenStatus = await client.get(`${ours}/whatsapp/attendant`).loginAs(cook)
     kitchenStatus.assertStatus(403)
+  })
+
+  test('with the store closed, asking for a person says when someone will answer', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    store.status = StoreStatus.CLOSED
+    await store.save()
+    const handed = await customerSays(client, account, says('quero falar com um atendente'))
+    assert.include(handed[0].text, 'Estamos fechados agora')
+    assert.include(handed[0].text, 'assim que abrirmos')
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    assert.equal(conversation.state, 'human')
+  })
+
+  test('asking about an order follows it: its next notices come to the chat, once', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, account } = await setup()
+    const cook = await createStaff()
+    await linkUser(store, cook, StoreRole.KITCHEN)
+    const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+      paymentMethod: 'counter',
+      lines: [{ itemId: carne.id, quantity: 1 }],
+    })
+    placed.assertStatus(200)
+    const order = await Order.findByOrFail('publicToken', placed.body().data.publicToken)
+    assert.isNull(order.whatsappFollowedAt)
+
+    // "Cadê meu pedido" (rules): its status, and the promise of the notice.
+    const status = await customerSays(client, account, says('cadê meu pedido?'))
+    assert.include(status[0].text, `Pedido #${order.number}`)
+    assert.include(status[0].text, 'Te aviso por aqui quando ficar pronto')
+    await order.refresh()
+    assert.isNotNull(order.whatsappFollowedAt)
+    assert.equal(order.whatsappWaId, FROM)
+
+    // The kitchen finishes it: "pronto" comes to the chat, once.
+    const [line] = await order.related('items').query()
+    const before = meta.graph.sent.length
+    const done = await client
+      .post(`/api/v1/stores/${store.id}/kitchen/prepare`)
+      .json({ units: [{ lineId: line.id, quantity: 1 }] })
+      .loginAs(cook)
+    done.assertStatus(200)
+    const queued = await WhatsAppMessage.query().where({ orderId: order.id, status: 'queued' })
+    assert.lengthOf(queued, 1)
+    for (const message of queued) await runJob(SendWhatsAppMessage, { messageId: message.id })
+    const ready = meta.graph.sent.slice(before).map((sent) => shown(sent as Sent))
+    assert.lengthOf(ready, 1)
+    assert.include(ready[0].text, 'pronto para retirar')
+
+    // A store without notices: the status, no promise, nothing followed.
+    account.notifyOrders = false
+    await account.save()
+    const other = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+      paymentMethod: 'counter',
+      lines: [{ itemId: carne.id, quantity: 1 }],
+    })
+    const second = await Order.findByOrFail('publicToken', other.body().data.publicToken)
+    const quiet = await customerSays(client, account, says('meu pedido'))
+    assert.include(quiet[0].text, `Pedido #${second.number}`)
+    assert.notInclude(quiet[0].text, 'Te aviso')
+    await second.refresh()
+    assert.isNull(second.whatsappFollowedAt)
   })
 
   test('with the AI: the menu card before the answer, and quick replies read back as words', async ({

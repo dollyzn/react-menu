@@ -8,7 +8,7 @@ import PaymentMethod from '#enums/payment_method'
 import PaymentStatus from '#enums/payment_status'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
-import { phoneFromWaId } from '#helpers/phone'
+import { phoneFromWaId, phoneVariants } from '#helpers/phone'
 import { looksAutomatic } from '#attendant/echo'
 import Store from '#models/store'
 import WhatsAppAccount from '#models/whatsapp_account'
@@ -29,7 +29,7 @@ import WhatsAppMenuImageService from '#services/whatsapp_menu_image_service'
 import WhatsAppMediaService from '#services/whatsapp_media_service'
 import WhatsAppMessageService from '#services/whatsapp_message_service'
 import WhatsAppAttendantTurn, { PHONE_DAILY_LIMIT } from '#services/whatsapp_attendant_turn'
-import { broadcastStoreEvent } from '#helpers/realtime'
+import { broadcastOrderTracking, broadcastStoreEvent } from '#helpers/realtime'
 import env from '#start/env'
 import type { AssistantModelChoice } from '@react-menu/contracts'
 import { waitPhrase } from '#kitchen/wait_estimate'
@@ -710,6 +710,31 @@ export default class WhatsAppAttendantService {
       })
     }
     return facts
+  }
+
+  /**
+   * A customer asking about their order ("cadê meu pedido", the "Meu pedido"
+   * button, the AI's meus_pedidos) follows their orders in progress, as
+   * "Quero acompanhar meu pedido" does (ADR 0025): the next notices (pronto,
+   * retirado) go to this chat while the window their message opened lasts.
+   * The numbers of the orders followed; none when the store sends no notices.
+   */
+  async followOrders(store: Store, account: WhatsAppAccount, conversation: WhatsAppConversation) {
+    if (!account.sendsNotices) return new Set<number>()
+    const followed = await this.orderRepo.followInStore(
+      store.id,
+      phoneVariants(conversation.phone),
+      { at: conversation.lastInboundAt, waId: conversation.waId }
+    )
+    for (const order of followed) {
+      // The tracking page shows it followed (rule 4: a hint, after the write).
+      broadcastOrderTracking(order.publicToken, {
+        type: 'order.updated',
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+      })
+    }
+    return new Set(followed.map((order) => order.number))
   }
 
   /** The categories with something on sale now, their items in the menu's order. */

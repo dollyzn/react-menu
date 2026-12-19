@@ -162,8 +162,15 @@ export default class WhatsAppAttendantTurn {
   }
 
   private async orderStatus() {
-    const [latest] = await this.service.ordersOf(this.store, this.conversation.phone, 1)
+    const [latest] = await this.followedOrders(1)
     return orderStatus(latest ?? null, await this.facts(), Boolean(this.ai))
+  }
+
+  /** The phone's latest orders; asking about them follows those in progress (their notices come here). */
+  private async followedOrders(limit?: number) {
+    const followed = await this.service.followOrders(this.store, this.account, this.conversation)
+    const orders = await this.service.ordersOf(this.store, this.conversation.phone, limit)
+    return orders.map((order) => ({ ...order, following: followed.has(order.number) }))
   }
 
   private async withAi(choice: AttendantModel, words: string): Promise<Reply[]> {
@@ -239,13 +246,14 @@ export default class WhatsAppAttendantTurn {
           return { enviado: true, total: current.total }
         }),
       myOrders: async () => {
-        const orders = await this.service.ordersOf(this.store, conversation.phone)
+        const orders = await this.followedOrders()
         return orders.map((order) => ({
           numero: order.number,
           status: order.status,
           total: order.total,
           previsao: order.waitPhrase,
           aguardandoPagamento: order.awaitingPayment,
+          avisaPeloWhatsApp: order.following,
           link: order.url,
         }))
       },
@@ -295,7 +303,7 @@ export default class WhatsAppAttendantTurn {
     const out: Reply[] = []
     if (handoff) {
       await this.service.handOver(conversation, handoff)
-      out.push(said ? text(said) : replies.handoff(this.store.name))
+      out.push(said ? text(said) : replies.handoff(await this.facts()))
       return out
     }
     // The menu's card first: the answer below it talks about it.
@@ -332,7 +340,7 @@ export default class WhatsAppAttendantTurn {
 
   private async handOver(reason: string): Promise<Reply[]> {
     await this.service.handOver(this.conversation, reason)
-    return [replies.handoff(this.store.name)]
+    return [replies.handoff(await this.facts())]
   }
 
   /** A tap on one of our buttons: handled by code, never by the model. */
