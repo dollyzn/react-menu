@@ -15,13 +15,16 @@ import { missingIngredients, optionBlock, soldOutReasons, type ItemStock } from 
 import ItemService from '#services/item_service'
 import {
   CHANGED_SINCE,
+  type CardRows,
   type ToolDefinition,
   ToolError,
   everyone,
   managers,
   money,
   object,
+  asRead,
   sameName,
+  seenOf,
   staleAsChanged,
 } from '#assistant/tools/shared'
 
@@ -253,15 +256,13 @@ export const updateItems: ToolDefinition = {
       })
       return {
         preview: { kind: 'update_items', toolCallId, summary: input.summary, rows },
-        state: items.map((item) => ({ id: item.id, updatedAt: item.updatedAt.toISO() })),
+        // What the card read: refused if a field it changes isn't the same anymore.
+        state: items.map((item) => ({ id: item.id, seen: seenOf(item) })),
       }
     },
-    async apply(
-      input: Infer<typeof updateItemsInput>,
-      ctx,
-      state: { id: string; updatedAt: string }[]
-    ) {
-      const seen = new Map(state.map((row) => [row.id, row.updatedAt]))
+    async apply(input: Infer<typeof updateItemsInput>, ctx, state: CardRows | null) {
+      if (!state) throw new ToolError(CHANGED_SINCE)
+      const read = new Map(state.map((row) => [row.id, row]))
       const service = await app.container.make(ItemService)
       // All or nothing; rows already at these values count as done (a repeat).
       const updated = await staleAsChanged(() =>
@@ -269,7 +270,7 @@ export const updateItems: ToolDefinition = {
           ctx.store.id,
           input.changes.map((change) => ({
             id: change.itemId,
-            updatedAt: seen.get(change.itemId)!,
+            ...asRead(read.get(change.itemId)),
             price: change.price === undefined ? undefined : money(change.price),
             isAvailable: change.isAvailable,
             name: change.name,

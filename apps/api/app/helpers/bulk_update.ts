@@ -3,20 +3,32 @@ import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 
-/**
- * One row of a bulk edit. The client sends the final values (already
- * computed from "+10%", "R$ 12,90"…) and the `updatedAt` it saw, so a
- * retry can't apply a change twice and a concurrent edit isn't overwritten.
- */
-export type BulkChange = {
-  id: string
-  updatedAt: string
+/** The fields a bulk edit can set. */
+type Fields = {
   price?: number
   isAvailable?: boolean
   /** Texts (Pipo's cards); a null description clears it. */
   name?: string
   description?: string | null
 }
+
+const FIELDS = ['price', 'isAvailable', 'name', 'description'] as const
+
+/** A field's value to compare: no description is null, as an empty one. */
+const valueOf = (value: Fields[keyof Fields]) => (value === '' ? null : (value ?? null))
+
+/**
+ * One row of a bulk edit. The client sends the final values (already
+ * computed from "+10%", "R$ 12,90"…) and what it saw of the row, so a
+ * retry can't apply a change twice and a concurrent edit isn't overwritten:
+ * - `updatedAt` (the panel): any change to the row since counts;
+ * - `seen` (Pipo's cards): only a change to a field this row sets counts,
+ *   as read. Another card of the same answer may have changed the row's
+ *   other fields meanwhile (the price, then the description).
+ */
+export type BulkChange = Fields & { id: string } & (
+    { updatedAt: string; seen?: undefined } | { seen: Fields; updatedAt?: undefined }
+  )
 
 type Editable = LucidRow & {
   id: string
@@ -37,7 +49,7 @@ const alreadyApplied = (row: Editable, change: BulkChange) =>
  * Applies the changes to rows the caller loaded and locked (FOR UPDATE)
  * in `trx`; saves go through the same transaction (another connection
  * would wait on those locks forever). All or nothing: if any row is gone or changed
- * since the client loaded it, nothing is saved and the 409 lists them. A
+ * since the client loaded it (see `BulkChange`), nothing is saved and the 409 lists them. A
  * row that already has the requested values counts as done (a repeated
  * request succeeds).
  */
@@ -52,6 +64,12 @@ export async function applyBulkChanges(
       const row = byId.get(change.id)
       if (!row) return true
       if (alreadyApplied(row, change)) return false
+      const seen = change.seen
+      if (seen) {
+        return FIELDS.some(
+          (field) => change[field] !== undefined && valueOf(row[field]) !== valueOf(seen[field])
+        )
+      }
       return row.updatedAt.toMillis() !== DateTime.fromISO(change.updatedAt).toMillis()
     })
     .map((change) => change.id)
