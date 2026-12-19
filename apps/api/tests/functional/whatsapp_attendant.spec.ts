@@ -173,6 +173,12 @@ test.group('WhatsApp attendant', (group) => {
     interactive: { type: 'list_reply', list_reply: { id, title } },
   })
 
+  async function managerOf(store: Store) {
+    const manager = await createStaff()
+    await linkUser(store, manager, StoreRole.MANAGER)
+    return manager
+  }
+
   async function setup(attendant: Partial<WhatsAppAccount> = {}) {
     fakeQueue()
     const { store, carne, coca, catupiry } = await createMenuStore()
@@ -584,6 +590,30 @@ test.group('WhatsApp attendant', (group) => {
     assert.include(handed[0].text, 'assim que abrirmos')
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     assert.equal(conversation.state, 'human')
+
+    // Closed for two days on a schedule: the person has it from the opening, not for 12 hours from now.
+    await store
+      .merge({
+        status: StoreStatus.OPEN,
+        scheduleEnabled: true,
+        openingHours: [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+          day,
+          opens: '00:00',
+          closes: '23:59',
+        })),
+        closedUntil: DateTime.now().plus({ days: 2 }),
+      })
+      .save()
+    await client
+      .post(`/api/v1/stores/${store.id}/conversations/${conversation.id}/resume`)
+      .loginAs(await managerOf(store))
+    const later = await customerSays(client, account, says('falar com atendente'))
+    assert.include(later[0].text, '(abrimos ')
+    await conversation.refresh()
+    assert.isAbove(
+      conversation.humanUntil!.toMillis(),
+      DateTime.now().plus({ days: 2, hours: 11 }).toMillis()
+    )
   })
 
   test('asking about an order follows it: its next notices come to the chat, once', async ({
@@ -624,6 +654,18 @@ test.group('WhatsApp attendant', (group) => {
     const ready = meta.graph.sent.slice(before).map((sent) => shown(sent as Sent))
     assert.lengthOf(ready, 1)
     assert.include(ready[0].text, 'pronto para retirar')
+
+    // "Pronto" turned off: still followed (the other notices go), but nothing promised.
+    account.notices = { ready: false }
+    await account.save()
+    const third = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+      paymentMethod: 'counter',
+      lines: [{ itemId: carne.id, quantity: 1 }],
+    })
+    third.assertStatus(200)
+    const noReady = await customerSays(client, account, says('meu pedido'))
+    assert.notInclude(noReady[0].text, 'Te aviso')
 
     // A store without notices: the status, no promise, nothing followed.
     account.notifyOrders = false

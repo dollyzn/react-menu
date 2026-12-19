@@ -170,7 +170,11 @@ export default class WhatsAppAttendantTurn {
   private async followedOrders(limit?: number) {
     const followed = await this.service.followOrders(this.store, this.account, this.conversation)
     const orders = await this.service.ordersOf(this.store, this.conversation.phone, limit)
-    return orders.map((order) => ({ ...order, following: followed.has(order.number) }))
+    // Promised only when "pronto" will come.
+    return orders.map((order) => ({
+      ...order,
+      following: followed.readyNotice && followed.numbers.has(order.number),
+    }))
   }
 
   private async withAi(choice: AttendantModel, words: string): Promise<Reply[]> {
@@ -302,7 +306,7 @@ export default class WhatsAppAttendantTurn {
 
     const out: Reply[] = []
     if (handoff) {
-      await this.service.handOver(conversation, handoff)
+      await this.service.handOver(conversation, handoff, this.store)
       out.push(said ? text(said) : replies.handoff(await this.facts()))
       return out
     }
@@ -339,7 +343,7 @@ export default class WhatsAppAttendantTurn {
   }
 
   private async handOver(reason: string): Promise<Reply[]> {
-    await this.service.handOver(this.conversation, reason)
+    await this.service.handOver(this.conversation, reason, this.store)
     return [replies.handoff(await this.facts())]
   }
 

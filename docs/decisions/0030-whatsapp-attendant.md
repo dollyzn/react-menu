@@ -375,10 +375,12 @@ showed that message. An edit or
   progress are followed from that message (`WhatsAppAttendantService.followOrders`,
   the same `followInStore`, the window from `last_inbound_at`). The answer
   promises "Te aviso por aqui quando ficar pronto" while the order is in
-  the kitchen; the AI gets `avisaPeloWhatsApp`. A store that sends no
+  the kitchen and the store sends the "pronto" notice; the AI gets
+  `avisaPeloWhatsApp`. A store that sends no
   notices follows nothing and promises nothing. No notice of the current
   state goes with it: the answer already said it.
 - **A hand-over with the store closed** no longer says someone was called:
   the reply says the team was told and answers once the store opens (with
-  when, if known). The team is still notified; the prompt asks the AI for
-  the same.
+  when, if known). The pause runs its 12 hours from the opening (a week at
+  most), so the bot doesn't take the conversation back before anyone came
+  in. The team is still notified; the prompt asks the AI for the same.
