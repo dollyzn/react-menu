@@ -37,7 +37,8 @@ are built for the Vercel AI SDK's UI message protocol (`useChat`).
 - **Tools over the existing services**, scoped by the session's store and
   role (`#assistant/tools`): sales, an item's sales, stock forecast, today's
   board, order history, open "Pagar depois", menu items; writes: prices and
-  availability (through the bulk edit and its `updatedAt` check), stock
+  availability (through the bulk edit, refused when a field the card changes
+  is no longer what it read), stock
   movements, new menu items (paused), choice groups (their rule and options,
   a copy for some items in the original's place, groups and add-ons put on
   or taken off items; a group is shared, so the tools say how many items
