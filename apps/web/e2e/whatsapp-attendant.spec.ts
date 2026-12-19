@@ -49,9 +49,11 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
     .poll(async () => (await sentTo(page.request)).some((body) => body.includes("chamei alguém da equipe")))
     .toBe(true);
 
-  // Conversas: the inbox lists it waiting for someone and unread.
+  // Conversas: the inbox lists it waiting for someone and unread. No other
+  // test opens it, so the dev server compiles the route on this click (over
+  // 4 s on CI) before the address changes.
   await attendant.getByRole("link", { name: "Ver conversas" }).click();
-  await expect(page).toHaveURL(/\/conversations$/);
+  await expect(page).toHaveURL(/\/conversations$/, { timeout: 30_000 });
   const inbox = page.getByRole("region", { name: "Lista de conversas" });
   await inbox.getByRole("button", { name: /^Esperando/ }).click();
   await expect(page).toHaveURL(/filtro=esperando/);
@@ -162,9 +164,11 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   const thread = conversation.getByRole("region", { name: "Mensagens da conversa" });
   const fromEnd = () => thread.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
   await expect.poll(() => thread.evaluate((el) => el.scrollHeight > el.clientHeight + 200)).toBe(true);
-  await thread.evaluate((el) => el.scrollTo({ top: 0 }));
+  // Up to the top with the wheel, as a person would: the scroller lets go of
+  // the end only on a gesture. A scrollTo() during the scroll it makes to the
+  // end after a new message (the voice note) is taken back to the end.
   await thread.hover();
-  await page.mouse.wheel(0, -200);
+  await page.mouse.wheel(0, -(await thread.evaluate((el) => el.scrollHeight)));
   await expect.poll(fromEnd).toBeGreaterThan(200);
   const field = conversation.getByRole("textbox", { name: "Resposta ao cliente" });
   await field.fill("Até já!");
