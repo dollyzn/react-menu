@@ -62,7 +62,15 @@ export async function compressImage(
     new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, QUALITY));
   // Browsers that can't encode WebP silently return PNG: fall back to JPEG then.
   const webp = options.jpeg ? null : await encode("image/webp");
-  const blob = webp?.type === "image/webp" ? webp : await encode("image/jpeg");
+  let blob = webp?.type === "image/webp" ? webp : null;
+  if (!blob) {
+    // JPEG has no transparency: a transparent logo would come out on black.
+    // White goes behind what was drawn, as on a page.
+    context.globalCompositeOperation = "destination-over";
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, width, height);
+    blob = await encode("image/jpeg");
+  }
   if (!blob) throw new ImageCompressError("Seu navegador não conseguiu processar a imagem.");
   return blob;
 }

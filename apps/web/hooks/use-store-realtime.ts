@@ -9,6 +9,7 @@ import type { StoreEvent } from "@/types/realtime";
 import { publicMenuTag } from "@/redux/features/catalog/catalogTags";
 import { ingredientsTag } from "@/redux/features/inventory/inventoryTags";
 import { conversationTag, conversationsTag } from "@/redux/features/conversations/conversationTags";
+import { storeTag } from "@/redux/features/store/storeTags";
 
 /**
  * Keeps the store's cached data fresh from server-sent events. Events are
@@ -30,7 +31,7 @@ export function useStoreRealtime(storeId: string) {
     const refresh = () =>
       dispatch(
         baseApi.util.invalidateTags([
-          { type: "Store", id: storeId },
+          storeTag(storeId),
           ordersTag(storeId),
           payLaterTag(storeId),
           kitchenTag(storeId),

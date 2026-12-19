@@ -2,6 +2,7 @@ import type { DashboardToday, SalesReport } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
 import { ordersTag } from "@/redux/features/order/orderTags";
 import { ingredientsTag } from "@/redux/features/inventory/inventoryTags";
+import { storeTag } from "@/redux/features/store/storeTags";
 
 export type ReportPeriodArg = { storeId: string; from: string; to: string };
 
@@ -18,7 +19,7 @@ export const reportApi = baseApi.injectEndpoints({
       providesTags: (_res, _err, storeId) => [
         ordersTag(storeId),
         ingredientsTag(storeId),
-        { type: "Store", id: storeId },
+        storeTag(storeId),
       ],
     }),
     // The same numbers for Pipo's news in the header (milestones, the

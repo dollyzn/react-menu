@@ -1,15 +1,15 @@
 import type { PartnerInput, PartnerMemberRole, StoreMember, StoreRole } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
 import { listTag as partnersListTag } from "@/redux/features/partner/partnersApi";
+import { membersTag } from "@/redux/features/store/storeTags";
 
-const tag = (storeId: string) => ({ type: "Member" as const, id: storeId });
 
 /** The store's team (managers only). */
 export const membersApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
     getMembers: build.query<StoreMember[], string>({
       query: (storeId) => `stores/${storeId}/members`,
-      providesTags: (_res, _err, storeId) => [tag(storeId)],
+      providesTags: (_res, _err, storeId) => [membersTag(storeId)],
     }),
     addMember: build.mutation<
       StoreMember & { invited: boolean },
@@ -27,7 +27,7 @@ export const membersApi = baseApi.injectEndpoints({
       }
     >({
       query: ({ storeId, data }) => ({ url: `stores/${storeId}/members`, method: "POST", body: data }),
-      invalidatesTags: (_res, _err, { storeId }) => [tag(storeId), partnersListTag(storeId)],
+      invalidatesTags: (_res, _err, { storeId }) => [membersTag(storeId), partnersListTag(storeId)],
     }),
     updateMemberRole: build.mutation<
       StoreMember,
@@ -38,12 +38,12 @@ export const membersApi = baseApi.injectEndpoints({
         method: "PUT",
         body: { role, partnerRole },
       }),
-      invalidatesTags: (_res, _err, { storeId }) => [tag(storeId)],
+      invalidatesTags: (_res, _err, { storeId }) => [membersTag(storeId)],
     }),
     resendInvite: build.mutation<void, { storeId: string; userId: string }>({
       query: ({ storeId, userId }) => ({ url: `stores/${storeId}/members/${userId}/invite`, method: "POST" }),
       // A new link: the list shows its new expiry.
-      invalidatesTags: (_res, _err, { storeId }) => [tag(storeId)],
+      invalidatesTags: (_res, _err, { storeId }) => [membersTag(storeId)],
     }),
     setMemberAccess: build.mutation<StoreMember, { storeId: string; userId: string; enabled: boolean }>({
       query: ({ storeId, userId, enabled }) => ({
@@ -51,15 +51,15 @@ export const membersApi = baseApi.injectEndpoints({
         method: "PUT",
         body: { enabled },
       }),
-      invalidatesTags: (_res, _err, { storeId }) => [tag(storeId)],
+      invalidatesTags: (_res, _err, { storeId }) => [membersTag(storeId)],
     }),
     revokeMemberSessions: build.mutation<{ ended: number }, { storeId: string; userId: string }>({
       query: ({ storeId, userId }) => ({ url: `stores/${storeId}/members/${userId}/sessions`, method: "DELETE" }),
-      invalidatesTags: (_res, _err, { storeId }) => [tag(storeId)],
+      invalidatesTags: (_res, _err, { storeId }) => [membersTag(storeId)],
     }),
     removeMember: build.mutation<void, { storeId: string; userId: string }>({
       query: ({ storeId, userId }) => ({ url: `stores/${storeId}/members/${userId}`, method: "DELETE" }),
-      invalidatesTags: (_res, _err, { storeId }) => [tag(storeId)],
+      invalidatesTags: (_res, _err, { storeId }) => [membersTag(storeId)],
     }),
   }),
 });

@@ -203,6 +203,57 @@ test.group('Store members', (group) => {
     leave.assertStatus(200)
   })
 
+  test('two managers removing each other at once leave one manager, never none', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager } = await storeWithManager()
+    const other = await createUser({ name: 'Outra gerente' })
+    await linkUser(store, other, StoreRole.MANAGER)
+
+    const [first, second] = await Promise.all([
+      client.delete(`/api/v1/stores/${store.id}/members/${other.id}`).loginAs(manager),
+      client
+        .put(`/api/v1/stores/${store.id}/members/${manager.id}`)
+        .json({ role: 'attendant' })
+        .loginAs(other),
+    ])
+
+    // One goes through; the other finds itself the last manager (no deadlock, no 500).
+    assert.sameMembers([first.status(), second.status()], [200, 409])
+    const managers = await db
+      .from('store_user')
+      .where({ store_id: store.id, role: StoreRole.MANAGER })
+      .whereNull('disabled_at')
+    assert.lengthOf(managers, 1)
+  })
+
+  test('an account whose invite is still pending gets the invite again from another store', async ({
+    client,
+    assert,
+  }) => {
+    const fake = mail.fake()
+    const first = await storeWithManager()
+    const second = await storeWithManager()
+    await client
+      .post(`/api/v1/stores/${first.store.id}/members`)
+      .json({ email: 'pendente@example.com', role: 'attendant' })
+      .loginAs(first.manager)
+
+    const added = await client
+      .post(`/api/v1/stores/${second.store.id}/members`)
+      .json({ email: 'pendente@example.com', role: 'kitchen' })
+      .loginAs(second.manager)
+
+    added.assertStatus(200)
+    added.assertBodyContains({ data: { invited: true, invitePending: true } })
+    // Without a password the "added" notice leads nowhere: a second invite instead.
+    fake.mails.assertQueuedCount(StaffInviteNotification, 2)
+    fake.mails.assertQueuedCount(StoreAccessNotification, 0)
+    const user = await User.findByOrFail('email', 'pendente@example.com')
+    assert.lengthOf(await Notification.query().where('userId', user.id), 0)
+  })
+
   test('removed members lose access to the store right away', async ({ client, assert }) => {
     const { store, manager } = await storeWithManager()
     const attendant = await createUser()

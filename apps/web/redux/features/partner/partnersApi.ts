@@ -14,6 +14,7 @@ import type {
   SettlePartnerInput,
   StorePartner,
 } from "@react-menu/contracts";
+import { membersTag } from "@/redux/features/store/storeTags";
 
 /** The store's partners (list and pickers). */
 export const listTag = (storeId: string) => ({ type: "Partner" as const, id: `list-${storeId}` });
@@ -62,7 +63,7 @@ export const partnersApi = baseApi.injectEndpoints({
       invalidatesTags: (_res, error, { storeId }) =>
         error
           ? [listTag(storeId)]
-          : [listTag(storeId), { type: "Member", id: storeId }, terminalsTag(storeId), configTag(storeId)],
+          : [listTag(storeId), membersTag(storeId), terminalsTag(storeId), configTag(storeId)],
     }),
     setPartnerCatalog: build.mutation<
       StorePartner,

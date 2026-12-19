@@ -15,6 +15,7 @@ import type {
 import { baseApi } from "@/redux/api/baseApi";
 import { insightsTag, listTag, statusTag } from "./assistantTags";
 import { storeApi } from "@/redux/features/store/storeApi";
+import { storeTag } from "@/redux/features/store/storeTags";
 
 type AnswerRef = { storeId: string; conversationId: string; messageId: string };
 const feedbackUrl = ({ storeId, conversationId, messageId }: AnswerRef) =>
@@ -52,7 +53,7 @@ export const assistantApi = baseApi.injectEndpoints({
       { storeId: string; data: AssistantSettingsInput }
     >({
       query: ({ storeId, data }) => ({ url: `stores/${storeId}/assistant-settings`, method: "PUT", body: data }),
-      invalidatesTags: (_res, _err, { storeId }) => [{ type: "Store", id: storeId }, statusTag(storeId)],
+      invalidatesTags: (_res, _err, { storeId }) => [storeTag(storeId), statusTag(storeId)],
       // The saved list goes into the store at once: the next change (made
       // before the refetch lands) builds on it, not on the list before.
       async onQueryStarted({ storeId }, { dispatch, queryFulfilled }) {

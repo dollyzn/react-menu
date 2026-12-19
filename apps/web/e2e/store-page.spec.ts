@@ -1,5 +1,8 @@
 import { test, expect, createStoreViaApi, storeApi } from "./fixtures";
+import path from "node:path";
 import { API_URL } from "../playwright.config";
+
+const PHOTO = path.join(__dirname, "../public/login-marquee/pos-light.webp");
 
 test("the store page: profile and operation saved from their tabs, menu order side by side", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -138,4 +141,33 @@ test("the card fee is set in the Pagamentos tab and stays saved when turned off"
   await expect(page.getByText("Taxa do cartão desligada")).toBeVisible();
   const off = await read();
   expect([off.cardFeeEnabled, off.cardCreditFeePercent]).toEqual([false, 4.99]);
+});
+
+test("the banner and the logo are shrunk, previewed and saved from the store page", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const store = await createStoreViaApi(page, "Imagens");
+  const read = async () => (await (await page.request.get(`${API_URL}/api/v1/stores/${store.id}`)).json()).data;
+
+  await page.goto(`/app/stores/${store.id}`);
+  await page.getByRole("button", { name: "Alterar banner" }).click();
+  const banner = page.getByRole("dialog", { name: "Alterar banner" });
+  await expect(banner.getByRole("button", { name: "Salvar" })).toBeDisabled();
+  await banner.getByLabel("Imagem do banner").setInputFiles(PHOTO);
+  await expect(banner.getByRole("img", { name: "Prévia da nova imagem" })).toBeVisible();
+  await banner.getByRole("button", { name: "Salvar" }).click();
+  await expect(page.getByText("Banner atualizado")).toBeVisible();
+  await expect(banner).toBeHidden();
+
+  await page.getByRole("button", { name: "Alterar logo" }).click();
+  const logo = page.getByRole("dialog", { name: "Alterar logo" });
+  await logo.getByLabel("Imagem da logo").setInputFiles(PHOTO);
+  await expect(logo.getByRole("img", { name: "Prévia da nova imagem" })).toBeVisible();
+  await logo.getByRole("button", { name: "Salvar" }).click();
+  await expect(page.getByText("Logo atualizada")).toBeVisible();
+
+  const saved = await read();
+  // Sent as WebP (or JPEG), never the original file.
+  expect(saved.bannerUrl).toMatch(/\.(webp|jpg)$/);
+  expect(saved.photoUrl).toMatch(/\.(webp|jpg)$/);
+  await expect(page.getByRole("img", { name: "Logo de Imagens" }).first()).toBeVisible();
 });

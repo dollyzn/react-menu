@@ -20,6 +20,8 @@ import NotificationService from '#services/notification_service'
 import type User from '#models/user'
 import type { StoreFindOptions, StoreListOptions } from '#types/store_query'
 import { uploadPlaceholder } from '#helpers/image_placeholder'
+import { deleteUpload } from '#helpers/uploads'
+import StoreRole from '#enums/store_role'
 
 export type StoreImagePayload = {
   banner?: MultipartFile
@@ -44,7 +46,11 @@ export default class StoreService {
   async create(data: Partial<Store>, ownerId: string) {
     return await db.transaction(async (trx) => {
       const store = await this.repo.create(data, trx)
-      await store.useTransaction(trx).related('users').attach([ownerId])
+      // The one who creates it runs it (the column's default, said here).
+      await store
+        .useTransaction(trx)
+        .related('users')
+        .attach({ [ownerId]: { role: StoreRole.MANAGER } })
       return store
     })
   }
@@ -145,17 +151,16 @@ export default class StoreService {
     return await this.repo.all(options)
   }
 
+  /**
+   * The banner and the logo: the new file is stored and saved first, and
+   * only then the previous one deleted (a failed upload keeps the old image).
+   */
   async updateImages(id: string, images: StoreImagePayload) {
     const store = await this.repo.requireById(id)
+    const previous = { banner: store.bannerUrl, photo: store.photoUrl }
     const disk = drive.use()
 
     if (images.banner) {
-      if (store.bannerUrl) {
-        const fileName = store.bannerUrl.split('/').pop()
-        const key = `banners/${fileName}`
-        if (fileName) await disk.delete(key)
-      }
-
       const key = `banners/${store.id}_${randomUUID()}.${images.banner.extname}`
       const blur = await uploadPlaceholder(images.banner)
       await images.banner.moveToDisk(key)
@@ -163,12 +168,6 @@ export default class StoreService {
     }
 
     if (images.photo) {
-      if (store.photoUrl) {
-        const fileName = store.photoUrl.split('/').pop()
-        const key = `photos/${fileName}`
-        if (fileName) await disk.delete(key)
-      }
-
       const key = `photos/${store.id}_${randomUUID()}.${images.photo.extname}`
       const blur = await uploadPlaceholder(images.photo)
       await images.photo.moveToDisk(key)
@@ -176,6 +175,8 @@ export default class StoreService {
     }
 
     await store.save()
+    if (images.banner) await deleteUpload(previous.banner, 'banners')
+    if (images.photo) await deleteUpload(previous.photo, 'photos')
     return store
   }
 }

@@ -4,6 +4,7 @@ import { requestsTag, salesTag } from "@/redux/features/partner/partnersApi";
 import { catalogTags } from "@/redux/features/catalog/catalogTags";
 import { attendantTag, whatsappTag } from "@/redux/features/whatsapp/whatsappTags";
 import { ingredientsTag, recipesTag } from "@/redux/features/inventory/inventoryTags";
+import { storeTag } from "@/redux/features/store/storeTags";
 
 /** Cache tags of Pipo in a store, and what his changes refetch. */
 
@@ -20,7 +21,7 @@ export const assistantTagsAfterAnswer = (storeId: string) => [statusTag(storeId)
  * order): the panel's lists refetch, as after their own forms.
  */
 export const panelTagsAfterWrite = (storeId: string) => [
-  { type: "Store" as const, id: storeId },
+  storeTag(storeId),
   // Prices, items, add-ons and choice groups, the menu included.
   ...catalogTags(storeId),
   ingredientsTag(storeId),

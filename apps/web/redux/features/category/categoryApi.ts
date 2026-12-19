@@ -6,6 +6,7 @@ import {
 } from "@/redux/api/listQueryParams";
 import type { PaginatedList } from "@/types/paginated-list";
 import { catalogTags, categoriesTag } from "@/redux/features/catalog/catalogTags";
+import { storeTag } from "@/redux/features/store/storeTags";
 
 export const categoryApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
@@ -31,7 +32,7 @@ export const categoryApi = baseApi.injectEndpoints({
         method: "POST",
         body: data,
       }),
-      invalidatesTags: (_res, _err, { storeId }) => [...catalogTags(storeId), { type: "Store", id: storeId }],
+      invalidatesTags: (_res, _err, { storeId }) => [...catalogTags(storeId), storeTag(storeId)],
     }),
 
     updateCategory: build.mutation<

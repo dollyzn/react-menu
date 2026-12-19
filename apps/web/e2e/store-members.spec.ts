@@ -1,4 +1,4 @@
-import { test, expect, signIn } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 test("team: invite someone, change their role, switch access off and on, remove them", async ({ page }) => {
@@ -72,4 +72,21 @@ test("team: on a phone, only the add dialog's body scrolls, picking a role doesn
   }));
   expect(popup).toEqual({ scrollTop: 0, overflow: 0 });
   await expect(dialog.getByRole("button", { name: "Adicionar" })).toBeInViewport();
+});
+
+test("team: leaving a store's team goes back to the store list", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const store = await createStoreViaApi(page, "Saida");
+  // Another manager stays, so leaving is allowed.
+  await storeApi(page, store.id).post("/members", { email: "atendente@jjpasteis.dev", role: "manager" });
+  await signIn(page);
+  await page.goto(`/app/stores/${store.id}/members`);
+
+  const me = page.getByRole("list", { name: "Membros da equipe" }).getByRole("listitem").filter({ hasText: "Você" });
+  await me.getByRole("button", { name: /^Ações de/ }).click();
+  await page.getByRole("menuitem", { name: "Sair da equipe" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Sair" }).click();
+
+  await expect(page).toHaveURL(/\/app\/stores/);
+  await expect(page).not.toHaveURL(new RegExp(store.id));
 });
