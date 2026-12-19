@@ -40,10 +40,10 @@ const KINDS = {
   },
   photo: {
     title: "Alterar logo",
-    description: "A logo aparece quadrada no cardápio, no painel e no ícone do app.",
+    description: "A logo aparece num quadrado no cardápio, no painel e no ícone do app, inteira.",
     label: "Imagem da logo",
-    // Cropped square: the logo is drawn in a square everywhere (icons up to 512px).
-    compress: { maxSide: 512, square: true },
+    // Never cropped: a wide wordmark is drawn whole inside the square (icons up to 512px).
+    compress: { maxSide: 512 },
     preview: "mx-auto aspect-square w-40",
     failed: "Não foi possível trocar a logo.",
     saved: "Logo atualizada",
@@ -54,7 +54,7 @@ type Picked = { blob: Blob; url: string };
 
 /**
  * The store's banner or logo: the picked image is shrunk in the browser
- * (`compressImage`), shown as it will be sent, and saved with
+ * (`compressImage`; the logo is never cropped), shown as it will be sent, and saved with
  * `PATCH /stores/:id/images`; the session's copy of the store follows
  * (the sidebar shows the logo).
  */

@@ -66,7 +66,13 @@ export default class StoreMemberRepository {
     return row ?? null
   }
 
-  /** Whether the store has an active manager other than `userId`. */
+  /**
+   * Whether the store has an active manager other than `userId`. The rows
+   * are locked too: the user admin (`UserService`) changes memberships
+   * without the store's lock, and a manager it removes meanwhile must not
+   * count. Team writes hold the store's lock first, so they never wait on
+   * each other here.
+   */
   async hasOtherManagerInStore(storeId: string, userId: string, trx: Client) {
     const row = await trx
       .from('store_user')
@@ -74,6 +80,7 @@ export default class StoreMemberRepository {
       .whereNull('disabled_at')
       .whereNot('user_id', userId)
       .select('user_id')
+      .forUpdate()
       .first()
     return Boolean(row)
   }
