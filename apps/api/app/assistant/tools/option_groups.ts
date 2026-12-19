@@ -20,12 +20,15 @@ import ItemService from '#services/item_service'
 import AddonService from '#services/addon_service'
 import {
   CHANGED_SINCE,
+  type CardRows,
   type ToolDefinition,
   ToolError,
   managers,
   money,
   object,
+  asRead,
   sameName,
+  seenOf,
   staleAsChanged,
 } from '#assistant/tools/shared'
 
@@ -387,17 +390,13 @@ export const updateAddons: ToolDefinition = {
       })
       return {
         preview: { kind: 'update_addons', toolCallId, summary: input.summary, rows },
-        // What the card read: refused if an add-on changed since.
-        state: addons.map((addon) => ({ id: addon.id, updatedAt: addon.updatedAt.toISO() })),
+        // What the card read: refused if a field it changes isn't the same anymore.
+        state: addons.map((addon) => ({ id: addon.id, seen: seenOf(addon) })),
       }
     },
-    async apply(
-      input: Infer<typeof updateAddonsInput>,
-      ctx,
-      state: { id: string; updatedAt: string }[] | null
-    ) {
+    async apply(input: Infer<typeof updateAddonsInput>, ctx, state: CardRows | null) {
       if (!state) throw new ToolError(CHANGED_SINCE)
-      const seen = new Map(state.map((row) => [row.id, row.updatedAt]))
+      const read = new Map(state.map((row) => [row.id, row]))
       const service = await app.container.make(AddonService)
       // All or nothing, rows locked; menu.changed after the commit (the service).
       const updated = await staleAsChanged(() =>
@@ -405,7 +404,7 @@ export const updateAddons: ToolDefinition = {
           ctx.store.id,
           input.changes.map((change) => ({
             id: change.addonId,
-            updatedAt: seen.get(change.addonId) ?? '',
+            ...asRead(read.get(change.addonId)),
             name: change.name,
             description: change.description === undefined ? undefined : change.description || null,
             price: change.price === undefined ? undefined : money(change.price),

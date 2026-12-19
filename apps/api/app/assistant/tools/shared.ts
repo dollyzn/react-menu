@@ -129,3 +129,31 @@ export async function staleAsChanged<T>(write: () => Promise<T>) {
     throw error
   }
 }
+
+/** What a bulk card read of a row: the fields it may change, as they were. */
+type Read = { price: number; isAvailable: boolean; name: string; description: string | null }
+
+/**
+ * A bulk card's state, one entry per row: what it read (`seen`). Cards
+ * shown before `seen` existed kept the row's `updatedAt` instead.
+ */
+export type CardRows = { id: string; seen?: Read; updatedAt?: string }[]
+
+/** The fields of a row a bulk card may change, as the card reads them. */
+export const seenOf = (row: Read): Read => ({
+  price: row.price,
+  isAvailable: row.isAvailable,
+  name: row.name,
+  description: row.description || null,
+})
+
+/**
+ * How a bulk card's row is checked when applied: only the fields it changes
+ * (another card of the same answer may change the others), or, for cards
+ * saved before that, the whole row since the card. No entry: refused.
+ */
+export function asRead(row: CardRows[number] | undefined) {
+  if (row?.seen) return { seen: row.seen }
+  if (row?.updatedAt) return { updatedAt: row.updatedAt }
+  throw new ToolError(CHANGED_SINCE)
+}

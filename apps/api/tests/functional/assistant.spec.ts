@@ -658,6 +658,78 @@ test.group('Store assistant', (group) => {
     assert.equal(carne.description, 'Bem temperada.')
   })
 
+  test('the description card before the price card of one answer: both apply', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, carne, turns } = await setup()
+    const url = `/api/v1/stores/${store.id}/assistant/chat`
+    turns.push([
+      ...say.tool('update_item_details', { itemId: carne.id, description: 'Bem temperada.' }),
+      ...say.tool('update_items', {
+        changes: [{ itemId: carne.id, price: 12 }],
+        summary: 'Novo preço',
+      }),
+    ])
+    const body = ask('Escreve a descrição e sobe o preço')
+    const first = await streamOf(client.post(url).json(body).loginAs(manager))
+    const done = await streamOf(
+      client
+        .post(url)
+        .json(answer(body.id, first, true))
+        .loginAs(manager)
+    )
+    assert.isUndefined(done.find((chunk) => chunk.type === 'tool-output-error'))
+    await carne.refresh()
+    assert.equal(carne.price, 12)
+    assert.equal(carne.description, 'Bem temperada.')
+  })
+
+  test('a price card is refused only when the price changed after it', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, carne, turns } = await setup()
+    const url = `/api/v1/stores/${store.id}/assistant/chat`
+    const propose = async (price: number) => {
+      turns.push([
+        ...say.tool('update_items', { changes: [{ itemId: carne.id, price }], summary: 'Preço' }),
+      ])
+      const body = ask(`Carne a ${price}`)
+      return { body, first: await streamOf(client.post(url).json(body).loginAs(manager)) }
+    }
+    const approve = ({ body, first }: Awaited<ReturnType<typeof propose>>) =>
+      streamOf(
+        client
+          .post(url)
+          .json(answer(body.id, first, true))
+          .loginAs(manager)
+      )
+
+    // The description edited on the panel meanwhile: the price still applies.
+    const card = await propose(12)
+    await Item.query()
+      .where('id', carne.id)
+      .update({ description: 'Da equipe.', updated_at: new Date(Date.now() + 1000) })
+    const applied = await approve(card)
+    assert.isUndefined(applied.find((chunk) => chunk.type === 'tool-output-error'))
+    await carne.refresh()
+    assert.equal(carne.price, 12)
+    assert.equal(carne.description, 'Da equipe.')
+
+    // The price itself changed: refused, the panel's price kept.
+    const late = await propose(13)
+    await Item.query()
+      .where('id', carne.id)
+      .update({ price: 14, updated_at: new Date(Date.now() + 2000) })
+    const refused = await approve(late)
+    assert.include(
+      refused.find((chunk) => chunk.type === 'tool-output-error')!.errorText,
+      'mudou depois do cartão'
+    )
+    assert.equal(await field(Item.findOrFail(carne.id), 'price'), 14)
+  })
+
   test("locking items to edit waits for other edits, not for an order's lines", async ({
     assert,
   }) => {
