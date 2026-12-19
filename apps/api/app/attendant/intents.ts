@@ -68,8 +68,7 @@ const RULES: [RuleIntent, RegExp][] = [
   ],
   [
     'orders',
-    // Also "Pedido #70 agora!" (they just placed it) and "me avisa quando ficar pronto?".
-    /\b(meu pedido|meus pedidos|cade (o )?(meu )?pedido|status|acompanhar|pedido (de )?(numero |num |n[or\u00ba\u00b0]?\.? ?|#)?\d+|ja (esta|ta) pronto|me avis(a|e|em|ar)|avisa(r)? (quando|qnd|qdo)|me (fala|chama|manda mensagem) quando|quando (ficar|estiver|tiver) pronto)\b/,
+    /\b(meu pedido|meus pedidos|cade (o )?(meu )?pedido|status|acompanhar|pedido (numero |num |n[or\u00ba\u00b0]?\.? ?|#)?\d+|ja (esta|ta) pronto)\b/,
   ],
   ['wait', /\b(quanto tempo|demora|demorando|tempo de espera|fica pronto|previsao)\b/],
   [
@@ -87,8 +86,73 @@ const RULES: [RuleIntent, RegExp][] = [
 export function ruleIntent(text: string): RuleIntent | null {
   const plain = normalize(text)
   if (!plain) return null
-  for (const [intent, pattern] of RULES) if (pattern.test(plain)) return intent
+  for (const [intent, pattern] of RULES) {
+    if (pattern.test(plain)) return intent
+    // After asking for a person: "me avisa quando ficar pronto" is about their order.
+    if (intent === 'human' && asksForNotice(text)) return 'orders'
+  }
   return null
+}
+
+/**
+ * Words that say no, stop, or ask for another change ("não precisa me
+ * avisar", "não quero acompanhar, quero cancelar"): never a request to
+ * follow an order.
+ */
+const DECLINING = new Set([
+  'nao',
+  'parar',
+  'pare',
+  'sair',
+  'cancelar',
+  'cancela',
+  'cancele',
+  'cancelamento',
+  'desistir',
+  'desisti',
+  'trocar',
+  'troca',
+  'mudar',
+  'alterar',
+  'tirar',
+])
+
+/** Lowercase words without accents or punctuation. */
+function wordsOf(text: string) {
+  return normalize(text)
+    .replace(/[^a-z0-9\u00ba\u00b0#]+/g, ' ')
+    .trim()
+}
+
+/** A message that says no or asks for another change (see `DECLINING`). */
+export function declines(text: string) {
+  return wordsOf(text)
+    .split(' ')
+    .some((word) => DECLINING.has(word))
+}
+
+const NOTICE = [
+  // "me avisa quando ficar pronto", "avisa assim que estiver pronto", "me chama quando sair"
+  /\b(me )?(avis(a|e|ar)|fala|chama|manda (uma )?mensagem)( me)? (quando|qnd|qdo|assim que) (ficar|estiver|tiver|sair|for) (pronto|pronta|pronto o pedido)\b/,
+  /\bme avis(a|e|ar) (do|sobre o|quando o) pedido\b/,
+  // A short ask on its own after talking about the order: "Ok! Você me avisa por favor?"
+  /^(ok |beleza |blz |certo |ta |show |entao |e )?(voce |vc )?(pode |consegue )?me avis(a|e|ar)( por favor| pfv| pf| ta| entao| ai)?$/,
+]
+
+/**
+ * The customer asks to be told when their order is ready (ADR 0025's notice),
+ * not something else ("me fala quando abre") and not saying no to it.
+ */
+export function asksForNotice(text: string) {
+  const plain = wordsOf(text)
+  return !declines(text) && NOTICE.some((pattern) => pattern.test(plain))
+}
+
+/** "Pedido #70", "pedido nº 12", "pedido número 7": they name an order (not "pedido de 2 pastéis"). */
+export function namesOrder(text: string) {
+  return (
+    !declines(text) && /\bpedido (numero |num |n[or\u00ba\u00b0]? ?|# ?)?\d+/.test(wordsOf(text))
+  )
 }
 
 /** Asking for a person, in any mode: the bot steps aside without asking the AI. */

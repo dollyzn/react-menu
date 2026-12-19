@@ -380,13 +380,18 @@ showed that message. An edit or
   notice; the AI gets `avisaPeloWhatsApp`. A store that sends no
   notices follows nothing and promises nothing. No notice of the current
   state goes with it: the answer already said it.
-- **Saying which order, or asking for the notice, follows it too**
-  (2026-12-19): "Pedido #70 agora!", "fiz o pedido nº 12" or "me avisa
-  quando ficar pronto?" are about an order (`ruleIntent` "orders"), so
-  `meus_pedidos` follows it even if the model only asked to look (an AI
-  once answered "não consigo enviar um aviso"). When no "pronto" will come,
-  the tool says why (`semAvisoPorque`) and the AI sends the order's link,
-  whose page has "Avisar quando ficar pronto"; it never says it can't.
+- **Naming the order, or asking for the notice, follows it too**
+  (2026-12-19): "Pedido #70 agora!", "pedido nº 12" (`namesOrder`) or
+  "me avisa quando ficar pronto?", "Você me avisa?" (`asksForNotice`) make
+  `meus_pedidos` follow even if the model only asked to look (an AI once
+  answered "não consigo enviar um aviso"). Only these explicit signals: not
+  "pedido de 2 pastéis", not "me fala quando abre", never with words that
+  say no ("não precisa me avisar": `declines`, shared with
+  `isFollowRequest`), and a re-order ("meu pedido de ontem") still only
+  reads. When a followed order in the kitchen still gets no "pronto" (the
+  store doesn't send it, or the order can't be followed here), the tool
+  says why (`semAvisoPorque`) and the answer goes with the order page's
+  button, which has "Avisar quando ficar pronto".
 - **A hand-over with the store closed** no longer says someone was called
   (the AI's own words aren't used then). When the store opens inside the
   customer's 24-hour window (less an hour to answer), the reply says someone

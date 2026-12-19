@@ -9,12 +9,20 @@ import type WhatsAppAccount from '#models/whatsapp_account'
 import type WhatsAppConversation from '#models/whatsapp_conversation'
 import { waitPhrase } from '#kitchen/wait_estimate'
 import { addLine, CartError, removeLine } from '#attendant/cart'
-import { asksForPerson, type Button, type PayChoice, ruleIntent } from '#attendant/intents'
+import {
+  asksForNotice,
+  asksForPerson,
+  type Button,
+  namesOrder,
+  type PayChoice,
+  ruleIntent,
+} from '#attendant/intents'
 import {
   cartSummary,
   hours,
   categoryItems,
   categoryList,
+  linkButton,
   menuCard,
   menuMessage,
   type OrderFacts,
@@ -186,7 +194,10 @@ export default class WhatsAppAttendantTurn {
 
   private async withAi(choice: AttendantModel, words: string): Promise<Reply[]> {
     const conversation = this.conversation
-    const aboutOrder = ruleIntent(words) === 'orders'
+    // Naming their order or asking for the notice asks to follow it, whatever the model chose.
+    const aboutOrder = asksForNotice(words) || namesOrder(words)
+    // An order with no notice coming: its page ("Avisar quando ficar pronto") goes as a button.
+    let orderPage: string | null = null
     let summary = false
     let sendMenu = false
     let quickReplies: string[] = []
@@ -258,25 +269,29 @@ export default class WhatsAppAttendantTurn {
           return { enviado: true, total: current.total }
         }),
       myOrders: async (follow) => {
-        // Talking about an order ("Pedido #70 agora!", "me avisa?") asks to follow it,
-        // whatever the model chose.
-        const orders = await this.followedOrders(undefined, follow || aboutOrder)
-        return orders.map((order) => ({
-          numero: order.number,
-          status: order.status,
-          total: order.total,
-          previsao: order.waitPhrase,
-          aguardandoPagamento: order.awaitingPayment,
-          avisaPeloWhatsApp: order.following,
-          // Why no notice comes here, so the answer offers the order page's instead.
-          semAvisoPorque:
-            order.following || !inKitchen(order.status)
-              ? null
-              : order.noticesOff
-                ? 'a loja não envia aviso de pronto pelo WhatsApp: a página do pedido (link) tem o botão "Avisar quando ficar pronto"'
-                : 'o cliente ainda não pediu para acompanhar: chame meus_pedidos com acompanhar true',
-          link: order.url,
-        }))
+        const following = follow || aboutOrder
+        // More than the 3 of the status answer: the order they name may be older.
+        const orders = await this.followedOrders(10, following)
+        return orders.map((order) => {
+          // Asked to follow, in the kitchen, and still no notice coming here: why, and
+          // the order's page (its button goes with the answer).
+          const noNotice = following && !order.following && inKitchen(order.status)
+          if (noNotice) orderPage ??= order.url
+          return {
+            numero: order.number,
+            status: order.status,
+            total: order.total,
+            previsao: order.waitPhrase,
+            aguardandoPagamento: order.awaitingPayment,
+            avisaPeloWhatsApp: order.following,
+            semAvisoPorque: noNotice
+              ? order.noticesOff
+                ? 'a loja não envia o aviso de pronto pelo WhatsApp'
+                : 'esse pedido não recebe avisos por esta conversa'
+              : null,
+            link: order.url,
+          }
+        })
       },
       callPerson: async (reason) => {
         handoff = reason
@@ -335,6 +350,8 @@ export default class WhatsAppAttendantTurn {
     if (summary) {
       if (said) out.push(text(said))
       out.push(...(await this.summary()))
+    } else if (said && orderPage && quickReplies.length === 0) {
+      out.push(linkButton(said, 'Acompanhar pedido', orderPage))
     } else if (said) {
       out.push(...withQuickReplies(said, quickReplies))
     }

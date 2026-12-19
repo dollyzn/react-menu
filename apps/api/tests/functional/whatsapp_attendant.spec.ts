@@ -731,6 +731,31 @@ test.group('WhatsApp attendant', (group) => {
     assert.include(answer.at(-1)!.text, 'te aviso por aqui')
     await order.refresh()
     assert.isNotNull(order.whatsappFollowedAt)
+
+    // Saying no to it follows nothing, whatever the model asked.
+    const another = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+      paymentMethod: 'counter',
+      lines: [{ itemId: carne.id, quantity: 1 }],
+    })
+    const declined = await Order.findByOrFail('publicToken', another.body().data.publicToken)
+    turns.push(say.tool('meus_pedidos', { acompanhar: false }))
+    turns.push(say.text('Tranquilo!'))
+    await customerSays(client, account, says('não precisa me avisar, eu passo aí'))
+    await declined.refresh()
+    assert.isNull(declined.whatsappFollowedAt)
+
+    // The store sends no "pronto": never "não consigo", the order's page goes as a button.
+    account.notices = { ready: false }
+    await account.save()
+    turns.push(say.tool('meus_pedidos', { acompanhar: true }))
+    turns.push(say.text('A loja não manda o aviso por aqui, mas no botão abaixo dá para pedir.'))
+    const noReady = await customerSays(client, account, says('me avisa quando ficar pronto?'))
+    const card = noReady.at(-1)!
+    assert.include(card.text, 'no botão abaixo')
+    // A link button to the order's page.
+    assert.lengthOf(card.ids, 1)
+    assert.include(card.ids[0], '/pedido/')
   })
 
   test('with the AI: the menu card before the answer, and quick replies read back as words', async ({
