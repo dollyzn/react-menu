@@ -299,6 +299,37 @@ test("POS on a phone: clearing the ticket closes its drawer", async ({ page }) =
   await expect(page.getByRole("button", { name: /Comanda \(1\)/ })).toBeVisible();
 });
 
+test("POS on a phone: the category picked slides to the middle of the strip", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, DEMO_STAFF.attendant);
+  await page.goto(page.url().replace(/\/orders$/, "/pos"));
+
+  const strip = page.getByRole("group", { name: "Categorias" });
+  const chips = strip.getByRole("button");
+  // Once the menu is in, the strip is wider than the phone: the chips past the edge are out of view.
+  await expect.poll(() => strip.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+
+  // A chip out of view that the strip can bring to its middle (not one of the last).
+  const index = await strip.evaluate((element) => {
+    const chips = Array.from(element.children) as HTMLElement[];
+    const half = element.clientWidth / 2;
+    return chips.findIndex((chip) => {
+      const middle = chip.offsetLeft + chip.offsetWidth / 2;
+      return chip.offsetLeft + chip.offsetWidth > element.clientWidth && middle + half <= element.scrollWidth;
+    });
+  });
+  expect(index).toBeGreaterThan(0);
+  const offCenter = () =>
+    chips.nth(index).evaluate((chip) => {
+      const strip = chip.parentElement!.getBoundingClientRect();
+      const place = chip.getBoundingClientRect();
+      return Math.abs(place.left + place.width / 2 - (strip.left + strip.width / 2));
+    });
+  await chips.nth(index).click();
+  await expect(chips.nth(index)).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(offCenter).toBeLessThan(4);
+});
+
 test("orders board: the order's menu fits its items on one line", async ({ page }) => {
   const api = await playwrightRequest.newContext({ baseURL: API_URL });
   const menu = (await (await api.get("/api/v1/public/menu")).json()).data;

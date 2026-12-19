@@ -53,6 +53,14 @@ export function useHorizontalScroll<T extends HTMLElement>({ verticalWheel = tru
     };
     const onPointerMove = (event: PointerEvent) => {
       if (!drag) return;
+      // Let go outside the strip before it captured the pointer: the press is over.
+      if ((event.buttons & 1) === 0) {
+        delete element.dataset.dragging;
+        drag = null;
+        return;
+      }
+      // Nothing to scroll: a click that drifts a little is still a click.
+      if (element.scrollWidth <= element.clientWidth) return;
       const distance = event.clientX - drag.x;
       if (!drag.moved && Math.abs(distance) < DRAG_THRESHOLD) return;
       if (!drag.moved) {
@@ -103,4 +111,17 @@ export function useHorizontalScroll<T extends HTMLElement>({ verticalWheel = tru
   }, []);
 
   return { ref, ...edges, measure, scrollBy };
+}
+
+/**
+ * Scrolls `strip` so `item` sits in its middle (the items on both sides in
+ * view); near either end the strip stops where it ends. Only the strip
+ * moves: `scrollIntoView` would scroll the page too.
+ */
+export function centerInStrip(strip: HTMLElement, item: HTMLElement, smooth: boolean) {
+  if (strip.scrollWidth <= strip.clientWidth) return;
+  const bounds = strip.getBoundingClientRect();
+  const place = item.getBoundingClientRect();
+  const delta = place.left + place.width / 2 - (bounds.left + bounds.width / 2);
+  if (Math.abs(delta) > 1) strip.scrollBy({ left: delta, behavior: smooth ? "smooth" : "auto" });
 }
