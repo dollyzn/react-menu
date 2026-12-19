@@ -386,11 +386,12 @@ showed that message. An edit or
   model reads the customer, not keywords: `meus_pedidos` names these cases
   ("fiz o pedido #70", "me avisa quando ficar pronto?", "você me avisa?":
   `acompanhar: true`; a re-order or "não precisa avisar": `false`) and
-  takes `numero`, the order they named (the last 10 are listed; today's or
-  one still going, since numbers start again every day; without it, the
-  first in the kitchen). `avisaPeloWhatsApp` reads what is saved (followed
-  from this chat, now or before), not only this call; there is no way to
-  turn a follow off from the chat. When the
+  takes `numero`, the order they named (the last 10 are listed; among
+  those with the number, today's or one still going first, since numbers
+  start again every day; without it, the latest still going), marked
+  `citado`, and followed too even past the latest few. `avisaPeloWhatsApp`
+  reads what is saved (followed from this chat, while its window lasts),
+  not only this call; there is no way to turn a follow off from the chat. When the
   order asked about stays in the kitchen with no "pronto" coming here (the
   store doesn't send it, or the order can't be followed here), the tool
   says why (`semAvisoPorque`) and the order's page, which has "Avisar

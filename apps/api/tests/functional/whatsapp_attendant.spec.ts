@@ -782,6 +782,30 @@ test.group('WhatsApp attendant', (group) => {
     assert.isTrue(both.some((message) => message.text.includes('Toque no botão')))
   })
 
+  test('with the AI: an order named past the latest few is followed too', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    const placed: Order[] = []
+    for (let i = 0; i < 4; i++) {
+      const response = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+        customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+        paymentMethod: 'counter',
+        lines: [{ itemId: carne.id, quantity: 1 }],
+      })
+      placed.push(await Order.findByOrFail('publicToken', response.body().data.publicToken))
+    }
+    const [oldest] = placed
+    turns.push(say.tool('meus_pedidos', { acompanhar: true, numero: oldest.number }))
+    turns.push(say.text(`Combinado! Te aviso quando o #${oldest.number} ficar pronto.`))
+    const answer = await customerSays(client, account, says(`pedido #${oldest.number}, me avisa?`))
+    assert.deepEqual(answer.at(-1)!.ids, [])
+    await oldest.refresh()
+    assert.isNotNull(oldest.whatsappFollowedAt)
+  })
+
   test('with the AI: the menu card before the answer, and quick replies read back as words', async ({
     client,
     assert,

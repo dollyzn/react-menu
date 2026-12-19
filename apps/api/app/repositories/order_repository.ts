@@ -106,18 +106,27 @@ export default class OrderRepository {
    * followed (the latest few: a number many counter orders carry doesn't
    * get dozens of messages), read again after the update.
    */
-  async followInStore(storeId: string, phones: string[], from: { at: DateTime; waId: string }) {
-    const found = await Order.query()
-      .where({ storeId })
-      .whereIn('customerPhone', phones)
-      .whereIn('status', [OrderStatus.PENDING_PAYMENT, ...ACTIVE_STATUSES])
-      .whereNot('channel', OrderChannel.PARTNER)
+  async followInStore(
+    storeId: string,
+    phones: string[],
+    from: { at: DateTime; waId: string },
+    /** One the customer named: followed too, if it is theirs and still going. */
+    named: string | null = null
+  ) {
+    const going = () =>
+      Order.query()
+        .where({ storeId })
+        .whereIn('customerPhone', phones)
+        .whereIn('status', [OrderStatus.PENDING_PAYMENT, ...ACTIVE_STATUSES])
+        .whereNot('channel', OrderChannel.PARTNER)
+        .select('id')
+    const found = await going()
       .where('createdAt', '>', from.at.minus({ days: 1 }).toJSDate())
       .orderBy('createdAt', 'desc')
       .limit(FOLLOWED_AT_ONCE)
-      .select('id')
-    if (found.length === 0) return []
-    const ids = found.map((order) => order.id)
+    const extra = named ? await going().where('id', named).first() : null
+    const ids = [...new Set([...found.map((order) => order.id), ...(extra ? [extra.id] : [])])]
+    if (ids.length === 0) return []
     await Order.query()
       .whereIn('id', ids)
       .where((query) =>
