@@ -49,6 +49,7 @@ export const isSilent = (type: string) => SILENT_TYPES.has(type)
 export function previewOf(inbound: { type: InboundType; text: string | null }) {
   if (inbound.type === 'audio') return '🎤 Áudio'
   if (inbound.type === 'image') return `📷 ${inbound.text ?? 'Foto'}`.slice(0, 300)
+  if (inbound.type === 'other') return '📎 Mensagem'
   return inbound.text?.slice(0, 300) ?? null
 }
 

@@ -55,6 +55,15 @@ export function registerStoreConversationRoutes() {
         .as('attachment')
       router.post('/:conversationId/seen', [WhatsAppConversationsController, 'seen']).as('seen')
       router
+        .post('/:conversationId/unread', [WhatsAppConversationsController, 'unread'])
+        .as('unread')
+      router
+        .post('/:conversationId/archive', [WhatsAppConversationsController, 'archive'])
+        .as('archive')
+      router
+        .post('/:conversationId/unarchive', [WhatsAppConversationsController, 'unarchive'])
+        .as('unarchive')
+      router
         .get('/:conversationId/media/:messageId', [WhatsAppConversationsController, 'media'])
         .as('media')
       router

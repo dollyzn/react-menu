@@ -3,10 +3,17 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { toast } from "sonner";
-import { ArrowDown, ArrowLeft, Bot, UserRound } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowLeft, Bot, EllipsisVertical, Mail, UserRound } from "lucide-react";
 import type { WhatsAppConversationDetail, WhatsAppConversationMessage } from "@react-menu/contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import {
   MessageScroller,
@@ -21,13 +28,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
-import { useRetryConversationMessageMutation } from "@/redux/features/conversations/conversationsApi";
+import {
+  useRetryConversationMessageMutation,
+  useSetConversationBotMutation,
+} from "@/redux/features/conversations/conversationsApi";
 import { getErrorMessage } from "@/utils/get-error-message";
 import { ConversationAvatar } from "./conversation-avatar";
 import { dayLabel, dayOf } from "./chat-time";
 import { ImageViewer, type ViewedImage } from "./image-viewer";
 import { messageAnchor, MessageBubble, TypingBubble } from "./message-bubble";
 import { useAppSelector } from "@/redux/hooks";
+import type { ConversationAction } from "./conversation-list";
 import { ReplyComposer } from "./reply-composer";
 
 /**
@@ -166,6 +177,7 @@ export function ConversationThread({
   failed,
   onRetry,
   onBack,
+  onAction,
   rail,
   draft,
   onDraft,
@@ -177,6 +189,8 @@ export function ConversationThread({
   failed: boolean;
   onRetry: () => void;
   onBack: () => void;
+  /** The header menu's "Marcar como não lida" and "Arquivar" (the page closes it first). */
+  onAction: (action: ConversationAction) => void;
   /** The floating buttons that open the contact and Pipo. */
   rail?: ReactNode;
   draft: string;
@@ -191,6 +205,7 @@ export function ConversationThread({
   // The message being answered (one thread per conversation: keyed by id, so it never leaks).
   const [quoting, setQuoting] = useState<NonNullable<WhatsAppConversationMessage["replyTo"]> | null>(null);
   const [retry] = useRetryConversationMessageMutation();
+  const [setBot] = useSetConversationBotMutation();
   // Replies written here showed at once (optimistic): the author's own aren't new when the API's copy comes.
   const me = useAppSelector((state) => state.auth.user?.name ?? "Você");
   // Messages already there when the conversation opened don't animate in (one thread per conversation: keyed by id).
@@ -235,7 +250,7 @@ export function ConversationThread({
         <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={onBack} aria-label="Voltar para as conversas">
           <ArrowLeft />
         </Button>
-        <ConversationAvatar name={conversation.name} waiting={human} className="size-10" />
+        <ConversationAvatar name={conversation.name} waiting={conversation.waiting} className="size-10" />
         <div className="flex min-w-0 flex-1 flex-col">
           <h2 className="truncate font-semibold">{conversation.name ?? conversation.fullPhone}</h2>
           <span className="truncate text-xs text-muted-foreground tabular-nums">
@@ -244,13 +259,50 @@ export function ConversationThread({
         </div>
         {human ? (
           <Badge className="bg-warning/15 text-warning max-sm:hidden">
-            <UserRound /> Com a equipe
+            <UserRound /> {conversation.waiting ? "Esperando a equipe" : "Com a equipe"}
           </Badge>
         ) : (
           <Badge variant="secondary" className="max-sm:hidden">
             <Bot /> Automático
           </Badge>
         )}
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" />} aria-label="Mais ações da conversa">
+            <EllipsisVertical />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-56">
+            <DropdownMenuItem
+              onClick={() =>
+                void setBot({ storeId, id: conversation.id, action: human ? "resume" : "pause" })
+                  .unwrap()
+                  .catch((error: unknown) => toast.error(getErrorMessage(error, "Não consegui mudar o atendimento.")))
+              }
+            >
+              {human ? (
+                <>
+                  <Bot /> Devolver ao automático
+                </>
+              ) : (
+                <>
+                  <UserRound /> Assumir a conversa
+                </>
+              )}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => onAction("unread")}>
+              <Mail /> Marcar como não lida
+            </DropdownMenuItem>
+            {conversation.archived ? (
+              <DropdownMenuItem onClick={() => onAction("unarchive")}>
+                <ArchiveRestore /> Desarquivar
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem onClick={() => onAction("archive")}>
+                <Archive /> Arquivar
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </header>
 
       {/* The field is inside too: sending goes to the end, like WhatsApp. */}

@@ -18,7 +18,15 @@ import WhatsAppMessage, {
 const touched = (result: unknown) =>
   Number(Array.isArray(result) ? result.length : (result ?? 0)) > 0
 
-export type ConversationFilter = 'all' | 'human' | 'unread'
+export type ConversationFilter = 'all' | 'human' | 'unread' | 'archived'
+
+/** Waiting for a person: a person has it and nobody of the team answered the customer yet. */
+const WAITING = "state = 'human' and human_until > now() and waiting_since is not null"
+/** A reply of the team (the panel's or the store's phone's) that didn't fail, in conversation `c`. */
+const TEAM_ANSWER = `select 1 from whatsapp_messages m
+  where m.conversation_id = c.id and m.kind in ('staff_reply', 'phone_reply')
+    and m.status not in ('failed', 'skipped')`
+const UNREAD = 'seen_at is null or coalesce(last_received_at, last_inbound_at) > seen_at'
 
 /** The inbox's first page; the panel asks for more as the list grows ("Carregar mais"). */
 export const CONVERSATIONS_PER_PAGE = 30
@@ -27,7 +35,11 @@ export const CONVERSATIONS_MAX_PER_PAGE = 300
 
 /** The store's WhatsApp conversations (ADR 0030), always through the store. */
 export default class WhatsAppConversationRepository {
-  /** The latest message first, paginated; `human`: those a person has now; `unread`: new since opened. */
+  /**
+   * The latest message first, paginated. Archived ones only under `archived`
+   * or in a search;
+   * `human`: the customer waits for a person; `unread`: new since opened.
+   */
   async listInStore(
     storeId: string,
     options: { filter?: ConversationFilter; search?: string; page?: number; perPage?: number } = {}
@@ -36,16 +48,14 @@ export default class WhatsAppConversationRepository {
     const digits = search?.replace(/\D/g, '') ?? ''
     return await WhatsAppConversation.query()
       .where('storeId', storeId)
-      .if(options.filter === 'human', (query) =>
-        query.where('state', 'human').where('humanUntil', '>', new Date())
+      .if(
+        options.filter === 'archived',
+        (query) => query.whereNotNull('archivedAt'),
+        // A search finds archived ones too (marked as such in the list).
+        (query) => query.if(!search, (inner) => inner.whereNull('archivedAt'))
       )
-      .if(options.filter === 'unread', (query) =>
-        query.where((inner) =>
-          inner
-            .whereNull('seen_at')
-            .orWhereRaw('coalesce(last_received_at, last_inbound_at) > seen_at')
-        )
-      )
+      .if(options.filter === 'human', (query) => query.whereRaw(`(${WAITING})`))
+      .if(options.filter === 'unread', (query) => query.whereRaw(`(${UNREAD})`))
       .if(search, (query) =>
         query.where((inner) => {
           inner.whereILike('profileName', containing(search!))
@@ -57,18 +67,24 @@ export default class WhatsAppConversationRepository {
       .paginate(options.page ?? 1, options.perPage ?? CONVERSATIONS_PER_PAGE)
   }
 
-  /** The inbox's counters: a person has it now; the customer wrote since opened. */
+  /**
+   * The inbox's counters, outside the archive: waiting for a person; the
+   * customer wrote since opened. And how many are archived.
+   */
   async countsInStore(storeId: string) {
     const [row] = await db
       .from('whatsapp_conversations')
       .where('store_id', storeId)
       .select(
-        db.raw("count(*) filter (where state = 'human' and human_until > now())::int as waiting"),
-        db.raw(
-          'count(*) filter (where seen_at is null or coalesce(last_received_at, last_inbound_at) > seen_at)::int as unread'
-        )
+        db.raw(`count(*) filter (where archived_at is null and (${WAITING}))::int as waiting`),
+        db.raw(`count(*) filter (where archived_at is null and (${UNREAD}))::int as unread`),
+        db.raw('count(*) filter (where archived_at is not null)::int as archived')
       )
-    return { waiting: Number(row?.waiting ?? 0), unread: Number(row?.unread ?? 0) }
+    return {
+      waiting: Number(row?.waiting ?? 0),
+      unread: Number(row?.unread ?? 0),
+      archived: Number(row?.archived ?? 0),
+    }
   }
 
   /**
@@ -114,9 +130,84 @@ export default class WhatsAppConversationRepository {
       .ignore()
   }
 
-  /** A new message of the customer arrived now (unread from here on). */
+  /** A new message of the customer arrived now: unread from here on, and out of the archive. */
   async receivedInStore(storeId: string, id: string) {
-    await WhatsAppConversation.query().where({ id, storeId }).update({ lastReceivedAt: new Date() })
+    await WhatsAppConversation.query()
+      .where({ id, storeId })
+      .update({ lastReceivedAt: new Date(), archivedAt: null })
+  }
+
+  /**
+   * A new message of the customer while a person has the conversation: they
+   * wait from it, unless already waiting, or a reply of the team (the panel's
+   * or the phone's, not failed) is from after it (it arrived late, or Meta
+   * delivered it again after the answer). Meta's times are whole seconds: an
+   * answer in the same second doesn't count.
+   */
+  async waitingFromInStore(storeId: string, id: string, at: DateTime) {
+    await db.rawQuery(
+      `update whatsapp_conversations c set waiting_since = :at
+        where c.id = :id and c.store_id = :storeId and c.waiting_since is null
+          and c.state = 'human' and c.human_until > now()
+          and not exists (${TEAM_ANSWER} and coalesce(m.sent_at, m.created_at) > cast(:at as timestamptz) + interval '1 second')`,
+      { at: at.toJSDate(), id, storeId }
+    )
+  }
+
+  /**
+   * A reply of the team that went out after all failed (the job gave up, or
+   * Meta said "failed"): the customer waits again, from their first message
+   * after the team's last answer that did go, unless one went after it.
+   */
+  async waitingAgainInStore(storeId: string, id: string, failedAt: DateTime) {
+    await db.rawQuery(
+      `update whatsapp_conversations c set waiting_since = coalesce(
+          (select min(i.sent_at) from whatsapp_inbound_messages i
+            where i.conversation_id = c.id
+              and i.sent_at > coalesce(
+                (select max(coalesce(m.sent_at, m.created_at)) from whatsapp_messages m
+                  where m.conversation_id = c.id and m.kind in ('staff_reply', 'phone_reply')
+                    and m.status not in ('failed', 'skipped') and m.created_at < :failedAt),
+                cast(:failedAt as timestamptz) - interval '24 hours')),
+          c.last_inbound_at)
+        where c.id = :id and c.store_id = :storeId and c.waiting_since is null
+          and c.state = 'human' and c.human_until > now()
+          and not exists (${TEAM_ANSWER} and m.created_at > :failedAt)`,
+      { failedAt: failedAt.toJSDate(), id, storeId }
+    )
+  }
+
+  /**
+   * The team's reply went: the customer isn't waiting any more, unless they
+   * wrote after `upTo` (the last message the reply could have read).
+   */
+  async answeredInStore(storeId: string, id: string, upTo: DateTime) {
+    await WhatsAppConversation.query()
+      .where({ id, storeId })
+      .where('lastInboundAt', '<=', upTo.toJSDate())
+      .update({ waitingSince: null })
+  }
+
+  /**
+   * Into the archive, unless the customer wrote after what the team saw (the
+   * last message the panel showed, `inbound`; else what we had, `received`):
+   * a message arriving meanwhile keeps it in the inbox.
+   */
+  async archiveInStore(
+    storeId: string,
+    id: string,
+    upTo: { received?: DateTime; inbound?: DateTime }
+  ) {
+    await WhatsAppConversation.query()
+      .where({ id, storeId })
+      .whereNull('archivedAt')
+      .if(upTo.inbound, (query) => query.where('lastInboundAt', '<=', upTo.inbound!.toJSDate()))
+      .if(upTo.received, (query) =>
+        query.whereRaw('coalesce(last_received_at, last_inbound_at) <= ?', [
+          upTo.received!.toJSDate(),
+        ])
+      )
+      .update({ archivedAt: new Date() })
   }
 
   /** The store and phone's conversation, if the customer ever wrote. */

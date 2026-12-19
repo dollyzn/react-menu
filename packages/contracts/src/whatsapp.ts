@@ -229,6 +229,20 @@ export type WhatsAppConversationSummary = {
   cartUnits: number;
   /** The customer wrote after the store last opened it. */
   unread: boolean;
+  /**
+   * The customer waits for a person: a person has it (`state` "human") and
+   * nobody of the team answered yet; since `waitingSince`, their first
+   * message left unanswered.
+   */
+  waiting: boolean;
+  waitingSince: string | null;
+  /**
+   * Taken off the inbox by the team, until the customer writes again (only a
+   * search lists them with the others). POST .../archive takes `seenUpTo`
+   * (the customer's last message the panel showed) and answers `false` when
+   * a newer one kept it in the inbox.
+   */
+  archived: boolean;
 };
 
 /** `meta` of GET /stores/:storeId/conversations. */
@@ -238,9 +252,11 @@ export type WhatsAppConversationsMeta = {
   perPage: number;
   currentPage: number;
   lastPage: number;
-  /** Conversations a person has now (the bot keeps quiet). */
+  /** Outside the archive: customers waiting for a person (`waiting`), and unread ones. */
   waiting: number;
   unread: number;
+  /** Archived conversations ("Arquivadas"). */
+  archived: number;
 };
 
 export type WhatsAppConversationMessage = {
