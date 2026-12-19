@@ -48,7 +48,7 @@ export const conversationListValidator = vine.create(
   vine.object({
     /** Legacy `?human=1`: the same as `filter=human`. */
     human: vine.boolean().optional(),
-    filter: vine.enum(['all', 'human', 'unread'] as const).optional(),
+    filter: vine.enum(['all', 'human', 'unread', 'archived'] as const).optional(),
     search: vine.string().trim().maxLength(80).optional(),
   })
 )
@@ -73,6 +73,11 @@ export const conversationReplyValidator = vine.create(
 )
 
 /** POST /conversations/:id/copilot: `refresh` reads it again even with nothing new. */
+/** Archive: the customer's last message the panel showed (ISO), so a newer one keeps it. */
+export const conversationArchiveValidator = vine.create(
+  vine.object({ seenUpTo: vine.string().trim().maxLength(40).optional() })
+)
+
 export const conversationCopilotValidator = vine.create(
   vine.object({ refresh: vine.boolean().optional() })
 )

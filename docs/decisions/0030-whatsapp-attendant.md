@@ -391,3 +391,38 @@ showed that message. An edit or
   team is still notified. Taking over or answering never shortens a longer
   pause (`takeOverUntil`), and the panel says the day the bot comes back
   ("amanhã às 10:00").
+
+## Addendum (2026-12-19): archive, unread again, and "Esperando" as unanswered
+
+- **Archive.** The team takes a conversation off the inbox
+  (`POST /conversations/:id/archive`, `unarchive`; `whatsapp_conversations.archived_at`,
+  repeating keeps the first time; a conditional update that leaves it in
+  the inbox when the customer wrote after what the panel showed, `seenUpTo`,
+  and answers `archived: false`): it leaves every filter and counter and
+  shows under "Arquivadas" (`filter=archived`, `meta.archived`); a search
+  still finds it, marked "Arquivada". The
+  customer's next message brings it back (`receivedInStore` clears it), so
+  nobody misses a customer who writes again.
+- **Unread again** (`POST /conversations/:id/unread`): `seen_at` cleared,
+  like WhatsApp's "Marcar como não lida".
+- **"Esperando" means unanswered.** It counted every conversation a person
+  had (12 hours), so one already answered kept "Esperando alguém". Now
+  `whatsapp_conversations.waiting_since` is the customer's first message
+  nobody of the team answered: set by the bot's hand-over (from the message
+  that asked, read again in case a person answered while the turn ran) and
+  by a new message the customer sends while a person has it (a location or
+  a document too; not Meta delivering one again, nor one written before
+  the team's last answer, nor one answered elsewhere such as "Quero
+  acompanhar meu pedido": a conditional update, `waitingFromInStore`);
+  cleared by a person's reply that went (sent or queued for Meta's
+  retries, never a failed or skipped one, nor when the customer wrote after
+  what it read; a repeated request counts too, and a retried reply answers
+  what came before it was written), by a person answering on the store's
+  phone (not the app's greeting or away message), and by giving it back to
+  the bot. A reply that fails later (the job gives up, or Meta reports
+  "failed") brings it back from the first message after the team's last
+  answer that went (`waitingAgainInStore`). Taking over a quiet
+  conversation ("Assumir", a reply, the phone) clears an old pause's mark. `waiting` is a person having it with `waiting_since` set; the
+  summary carries `waiting`, `waitingSince` and `archived`, and the filter
+  and its counter follow `waiting`. The migration sets it for those a
+  person had whose last message wasn't the team's.

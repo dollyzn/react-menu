@@ -59,8 +59,9 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   const inbox = page.getByRole("region", { name: "Lista de conversas" });
   await inbox.getByRole("button", { name: /^Esperando/ }).click();
   await expect(page).toHaveURL(/filtro=esperando/);
-  const row = inbox.getByRole("button", { name: /Cliente Zap/ });
-  await expect(row).toContainText("Esperando alguém");
+  // The row (its menu's button beside it names the customer too).
+  const row = inbox.getByRole("listitem").filter({ hasText: "Cliente Zap" }).getByRole("button").first();
+  await expect(row).toContainText(/Esperando há (menos de 1|\d+) min/);
   await expect(row).toContainText("Não lida");
   await row.click();
 
@@ -180,4 +181,36 @@ test("the WhatsApp attendant answers customers and hands a conversation over to 
   // A customer's message then comes in view on its own.
   await inbound(page.request, store.slug, "obrigado");
   await expect(messages.getByText("obrigado", { exact: true })).toBeInViewport();
+
+  // The header's menu archives it: it closes and leaves the inbox, "Arquivadas" keeps it.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await inbox.getByRole("button", { name: /^Todas/ }).click();
+  await conversation.getByRole("button", { name: "Mais ações da conversa" }).click();
+  await page.getByRole("menuitem", { name: "Arquivar" }).click();
+  await expect(conversation).toBeHidden();
+  await expect(page.getByText("Conversa arquivada")).toBeVisible();
+  const zap = inbox.getByRole("listitem").filter({ hasText: "Cliente Zap" });
+  await expect(zap).toHaveCount(0);
+  const archived = inbox.getByRole("button", { name: /^Arquivadas/ });
+  await expect(archived).toContainText("1");
+  await archived.click();
+  await expect(page).toHaveURL(/filtro=arquivadas/);
+  await expect(inbox.getByRole("heading", { name: "Arquivadas" })).toBeVisible();
+
+  // Its row's menu brings it back, and marks it unread.
+  await zap.hover();
+  await zap.getByRole("button", { name: "Ações da conversa com Cliente Zap" }).click();
+  await page.getByRole("menuitem", { name: "Desarquivar" }).click();
+  await expect(inbox.getByText("Nenhuma conversa arquivada")).toBeVisible();
+  await inbox.getByRole("button", { name: "Voltar para as conversas" }).click();
+  await expect(zap).toHaveCount(1);
+  await expect(zap).not.toContainText("Não lida");
+  // A right click on the row opens the same actions.
+  await zap.getByRole("button").first().click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Abrir conversa" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Marcar como não lida" }).click();
+  await expect(zap).toContainText("Não lida");
+  // It stays unread: nothing open marks it read again.
+  await page.waitForTimeout(1000);
+  await expect(zap).toContainText("Não lida");
 });

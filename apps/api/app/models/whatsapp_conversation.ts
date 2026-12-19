@@ -94,6 +94,18 @@ export default class WhatsAppConversation extends BaseModel {
   @column.dateTime()
   declare seenAt: DateTime | null
 
+  /**
+   * The customer's first message nobody of the team answered while a person
+   * has it (the bot handing over, or the customer writing to a person); a
+   * reply that went, or the store's phone answering, clears it.
+   */
+  @column.dateTime()
+  declare waitingSince: DateTime | null
+
+  /** The team took it off the inbox; the customer's next message brings it back. */
+  @column.dateTime()
+  declare archivedAt: DateTime | null
+
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
 
@@ -106,6 +118,11 @@ export default class WhatsAppConversation extends BaseModel {
   /** A person has it now (a pause past its time is over). */
   humanNow(now = DateTime.now()) {
     return this.state === ConversationState.HUMAN && (!this.humanUntil || this.humanUntil > now)
+  }
+
+  /** The customer waits for a person: a person has it and nobody of the team answered yet. */
+  waitingNow(now = DateTime.now()) {
+    return this.humanNow(now) && this.waitingSince !== null
   }
 
   /** Free replies are allowed until 24 hours after the customer's last message. */

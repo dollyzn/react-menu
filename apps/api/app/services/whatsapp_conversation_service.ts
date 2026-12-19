@@ -128,6 +128,9 @@ export default class WhatsAppConversationService {
       unread:
         !conversation.seenAt ||
         (conversation.lastReceivedAt ?? conversation.lastInboundAt) > conversation.seenAt,
+      waiting: conversation.waitingNow(),
+      waitingSince: conversation.waitingNow() ? conversation.waitingSince!.toISO() : null,
+      archived: conversation.archivedAt !== null,
     }
   }
 
@@ -445,6 +448,8 @@ export default class WhatsAppConversationService {
     const repeated = await this.conversations.replyByKey(store.id, dedupKey)
     if (repeated) {
       await this.messages.resumeStuck(repeated)
+      // The first request may have failed after sending: it still answered.
+      await this.#answeredAgain(store.id, id, repeated)
       return await this.#present(repeated)
     }
 
@@ -465,7 +470,7 @@ export default class WhatsAppConversationService {
     this.#takeOver(conversation, user)
     this.attendant.noteReply(conversation, content, 'staff', user.id)
     await conversation.save()
-    await this.messages.sendNow({
+    const reply = await this.messages.sendNow({
       storeId: store.id,
       conversationId: conversation.id,
       sentById: user.id,
@@ -474,6 +479,7 @@ export default class WhatsAppConversationService {
       to: conversation.waId,
       content,
     })
+    await this.#answered(store.id, conversation, reply)
     changed(conversation)
     // Sent now, or by a request with the same key that got there first.
     const sent = await this.conversations.replyByKey(store.id, dedupKey)
@@ -510,6 +516,8 @@ export default class WhatsAppConversationService {
     const repeated = await this.conversations.replyByKey(store.id, dedupKey)
     if (repeated) {
       await this.messages.resumeStuck(repeated)
+      // The first request may have failed after sending: it still answered.
+      await this.#answeredAgain(store.id, id, repeated)
       return await this.#present(repeated)
     }
 
@@ -560,6 +568,7 @@ export default class WhatsAppConversationService {
         ...quote,
       },
     })
+    await this.#answered(store.id, conversation, sent)
     if (sent) {
       await this.media.keepAttachment({
         storeId: store.id,
@@ -601,6 +610,8 @@ export default class WhatsAppConversationService {
     if (!conversation.humanNow()) {
       conversation.state = ConversationState.HUMAN
       conversation.handoffReason = `${user.name ?? 'Alguém da equipe'} respondeu pelo painel.`
+      // Taking a quiet one: nobody waits (an old pause's mark stays behind).
+      conversation.waitingSince = null
     }
     // Never shortens a longer pause (the store closed until it opens).
     conversation.humanUntil = takeOverUntil(
@@ -651,7 +662,15 @@ export default class WhatsAppConversationService {
           'E_WINDOW_CLOSED'
         )
       }
-      if (await this.messages.retry(row.id)) changed(conversation)
+      if (await this.messages.retry(row.id)) {
+        // A person's reply that went answers the customer (the bot's doesn't).
+        if (row.kind === MessageKind.STAFF_REPLY) {
+          const again = await this.conversations.replyInConversationInStore(store.id, id, messageId)
+          // It answers what came before it was written, not what came since.
+          await this.#answered(store.id, conversation, again, row.createdAt)
+        }
+        changed(conversation)
+      }
     }
     const now = await this.conversations.replyInConversationInStore(store.id, id, messageId)
     return await this.#present(now!)
@@ -732,6 +751,8 @@ export default class WhatsAppConversationService {
       const automatic =
         looksAutomatic(sentAt, wrote) ||
         (options.customerAt ? looksAutomatic(sentAt, options.customerAt) : false)
+      // A person on the store's phone answered the customer (not the app's greeting).
+      if (!automatic && latest) locked.waitingSince = null
       if (!automatic) {
         // A pause that ran out is the bot's already.
         const pauseBefore: PauseState = locked.humanNow()
@@ -748,6 +769,7 @@ export default class WhatsAppConversationService {
             locked.state = ConversationState.HUMAN
             locked.handoffReason = PHONE_HANDOFF
             locked.humanUntil = until
+            locked.waitingSince = null
           }
         } else if (locked.humanUntil && locked.humanUntil < until) {
           locked.humanUntil = until
@@ -829,12 +851,79 @@ export default class WhatsAppConversationService {
     if (conversationId) changed({ storeId, id: conversationId })
   }
 
+  /**
+   * Back to unread for the team (someone opens it later), like WhatsApp's
+   * "Marcar como não lida". Repeating it is harmless.
+   */
+  async unread(storeId: string, id: string) {
+    const conversation = await this.conversations.findInStore(storeId, id)
+    conversation.seenAt = null
+    await conversation.save()
+    changed(conversation)
+    return this.summary(conversation)
+  }
+
+  /**
+   * Off the inbox (and its counters), into "Arquivadas"; the customer's
+   * next message brings it back. Repeating it keeps the first time. With
+   * `seenUpTo` (the customer's last message the panel showed), a newer one
+   * keeps it in the inbox: the summary answers `archived: false`.
+   */
+  async archive(storeId: string, id: string, seenUpTo: DateTime | null = null) {
+    const read = await this.conversations.findInStore(storeId, id)
+    await this.conversations.archiveInStore(
+      storeId,
+      id,
+      seenUpTo ? { inbound: seenUpTo } : { received: read.lastReceivedAt ?? read.lastInboundAt }
+    )
+    const conversation = await this.conversations.findInStore(storeId, id)
+    changed(conversation)
+    return this.summary(conversation)
+  }
+
+  /** Back in the inbox. Repeating it is harmless. */
+  async unarchive(storeId: string, id: string) {
+    const conversation = await this.conversations.findInStore(storeId, id)
+    conversation.archivedAt = null
+    await conversation.save()
+    changed(conversation)
+    return this.summary(conversation)
+  }
+
+  /**
+   * A reply of the team that went (sent, or queued for Meta's retries)
+   * answers the customer: no longer waiting, unless they wrote after what
+   * it read.
+   */
+  async #answered(
+    storeId: string,
+    conversation: WhatsAppConversation,
+    reply: WhatsAppMessage | null | undefined,
+    upTo: DateTime = conversation.lastInboundAt
+  ) {
+    if (!reply || reply.status === MessageStatus.FAILED || reply.status === MessageStatus.SKIPPED) {
+      return
+    }
+    await this.conversations.answeredInStore(storeId, conversation.id, upTo)
+    await conversation.refresh()
+  }
+
+  /** A repeated request's reply: answered as the first request would have (if it went). */
+  async #answeredAgain(storeId: string, id: string, reply: WhatsAppMessage) {
+    const conversation = await this.conversations.findInStore(storeId, id)
+    if (!conversation.waitingSince) return
+    await this.#answered(storeId, conversation, reply, reply.createdAt)
+    if (!conversation.waitingSince) changed(conversation)
+  }
+
   /** A person takes it: the bot keeps quiet for a while. Repeating it is harmless. */
   async pause(storeId: string, id: string) {
     const conversation = await this.conversations.findInStore(storeId, id)
     if (!conversation.humanNow()) {
       conversation.state = ConversationState.HUMAN
       conversation.handoffReason = 'Pausado pela equipe.'
+      // Taking a quiet one: nobody waits (an old pause's mark stays behind).
+      conversation.waitingSince = null
     }
     conversation.humanUntil = takeOverUntil(
       DateTime.now(),
@@ -851,6 +940,7 @@ export default class WhatsAppConversationService {
     conversation.state = ConversationState.BOT
     conversation.humanUntil = null
     conversation.handoffReason = null
+    conversation.waitingSince = null
     await conversation.save()
     changed(conversation)
     return this.summary(conversation)
