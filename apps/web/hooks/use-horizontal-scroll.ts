@@ -53,6 +53,14 @@ export function useHorizontalScroll<T extends HTMLElement>({ verticalWheel = tru
     };
     const onPointerMove = (event: PointerEvent) => {
       if (!drag) return;
+      // Let go outside the strip before it captured the pointer: the press is over.
+      if ((event.buttons & 1) === 0) {
+        delete element.dataset.dragging;
+        drag = null;
+        return;
+      }
+      // Nothing to scroll: a click that drifts a little is still a click.
+      if (element.scrollWidth <= element.clientWidth) return;
       const distance = event.clientX - drag.x;
       if (!drag.moved && Math.abs(distance) < DRAG_THRESHOLD) return;
       if (!drag.moved) {
