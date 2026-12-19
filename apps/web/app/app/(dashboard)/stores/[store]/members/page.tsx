@@ -22,6 +22,7 @@ import { AddMemberDialog } from "./add-member-dialog";
 import { MemberRow, memberName, type MemberActions } from "./member-row";
 import { PARTNER_ROLES, ROLES } from "./roles";
 import { useLastValue } from "@/hooks/use-last-value";
+import { DEFAULT_RETURN_PATH } from "@/lib/return-to";
 
 type Confirm = { kind: "remove" | "disable" | "sessions"; member: StoreMember };
 
@@ -102,6 +103,12 @@ export default function MembersPage() {
     try {
       if (kind === "remove") {
         await remove({ storeId, userId: member.id }).unwrap();
+        if (member.id === me) {
+          // This store is gone for you: a full load reads the session again
+          // (another store, or the login when it was the last one).
+          window.location.assign(DEFAULT_RETURN_PATH);
+          return;
+        }
         toast.success("Removido da equipe");
       } else if (kind === "disable") {
         await setAccess({ storeId, userId: member.id, enabled: false }).unwrap();

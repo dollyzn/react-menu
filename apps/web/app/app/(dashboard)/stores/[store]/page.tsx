@@ -27,8 +27,7 @@ import { PointSettingsCard } from "./components/point-settings-card";
 import { StoreOperationCard } from "./components/store-operation-card";
 import { StoreProfileForm } from "./components/store-profile-form";
 import { StoreStatusDropdown } from "./components/store-status-dropdown";
-import { UpdateBannerDialog } from "./components/update-banner-dialog";
-import { UpdatePhotoDialog } from "./components/update-photo-dialog";
+import { StoreImageDialog } from "./components/store-image-dialog";
 import { WhatsAppSettingsCard } from "./components/whatsapp-settings-card";
 
 const TABS = [
@@ -63,7 +62,7 @@ function StoreSummary({ store }: { store: Store }) {
             Nenhum banner definido
           </div>
         )}
-        <UpdateBannerDialog storeId={store.id} />
+        <StoreImageDialog storeId={store.id} kind="banner" />
       </div>
 
       <div className="flex flex-col gap-3 px-4 pb-4 sm:flex-row sm:items-end sm:gap-4 sm:px-6">
@@ -84,7 +83,7 @@ function StoreSummary({ store }: { store: Store }) {
               <ImageIcon strokeWidth={0.75} className="size-full text-muted-foreground" />
             )}
           </div>
-          <UpdatePhotoDialog storeId={store.id} />
+          <StoreImageDialog storeId={store.id} kind="photo" />
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col gap-1 sm:pt-3">

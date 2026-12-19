@@ -7,6 +7,7 @@ import {
 } from "@/redux/api/listQueryParams";
 import type { PaginatedList } from "@/types/paginated-list";
 import { addonsTag, catalogTags, itemAddonsTag } from "@/redux/features/catalog/catalogTags";
+import { storeTag } from "@/redux/features/store/storeTags";
 
 export const addonApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
@@ -39,7 +40,7 @@ export const addonApi = baseApi.injectEndpoints({
         body: data,
       }),
       // On no item yet: only the add-on list changes.
-      invalidatesTags: (_res, _err, { storeId }) => [addonsTag(storeId), { type: "Store", id: storeId }],
+      invalidatesTags: (_res, _err, { storeId }) => [addonsTag(storeId), storeTag(storeId)],
     }),
 
     updateAddonByStoreId: build.mutation<

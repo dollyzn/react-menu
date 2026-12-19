@@ -1,8 +1,8 @@
 import type { OpeningInterval } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
 import { kitchenTag } from "@/redux/features/order/orderTags";
+import { storeTag } from "@/redux/features/store/storeTags";
 
-const storeTag = (id: string) => ({ type: "Store" as const, id });
 
 export const storeApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
@@ -37,12 +37,14 @@ export const storeApi = baseApi.injectEndpoints({
 
     updateStoreImages: build.mutation<
       Store,
-      { id: string; banner?: File; photo?: File }
+      /** Images already shrunk by `compressImage` (WebP, or JPEG where the browser can't). */
+      { id: string; banner?: Blob; photo?: Blob }
     >({
       query: ({ id, banner, photo }) => {
         const body = new FormData();
-        if (banner) body.append("banner", banner);
-        if (photo) body.append("photo", photo);
+        const name = (field: string, image: Blob) => `${field}.${image.type === "image/webp" ? "webp" : "jpg"}`;
+        if (banner) body.append("banner", banner, name("banner", banner));
+        if (photo) body.append("photo", photo, name("photo", photo));
         return {
           url: `stores/${id}/images`,
           method: "PATCH",

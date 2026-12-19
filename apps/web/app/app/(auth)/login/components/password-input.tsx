@@ -10,7 +10,11 @@ import { cn } from "@/lib/utils";
 function useCapsLock() {
   const [on, setOn] = useState(false);
   useEffect(() => {
-    const read = (event: KeyboardEvent) => setOn(event.getModifierState("CapsLock"));
+    // Autofill (Chrome, password managers) fires plain `Event`s named keydown/keyup,
+    // without `getModifierState`: those say nothing about Caps Lock.
+    const read = (event: KeyboardEvent) => {
+      if (typeof event.getModifierState === "function") setOn(event.getModifierState("CapsLock"));
+    };
     window.addEventListener("keydown", read);
     window.addEventListener("keyup", read);
     return () => {
