@@ -806,6 +806,27 @@ test.group('WhatsApp attendant', (group) => {
     assert.isNotNull(oldest.whatsappFollowedAt)
   })
 
+  test('with the AI: a number not found still follows the order going, and says so', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    const response = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer: { name: 'Ana Souza', phone: '(11) 98765-4321' },
+      paymentMethod: 'counter',
+      lines: [{ itemId: carne.id, quantity: 1 }],
+    })
+    const order = await Order.findByOrFail('publicToken', response.body().data.publicToken)
+    turns.push(say.tool('meus_pedidos', { acompanhar: true, numero: order.number + 50 }))
+    turns.push(say.text('Não achei esse número, mas o seu pedido de agora está sendo acompanhado.'))
+    await customerSays(client, account, says(`pedido #${order.number + 50}, me avisa?`))
+    await order.refresh()
+    assert.isNotNull(order.whatsappFollowedAt)
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', account.storeId)
+    assert.include(JSON.stringify(conversation.aiMessages), `Nenhum pedido #${order.number + 50}`)
+  })
+
   test('with the AI: the menu card before the answer, and quick replies read back as words', async ({
     client,
     assert,

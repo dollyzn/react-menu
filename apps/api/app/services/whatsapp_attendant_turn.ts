@@ -281,12 +281,6 @@ export default class WhatsAppAttendantTurn {
         const asked = number
           ? (named.find((order) => order.today || inProgress(order.status)) ?? named[0])
           : orders.find((order) => inProgress(order.status))
-        if (number && !asked) {
-          return {
-            pedidos: [],
-            observacao: `Nenhum pedido #${number} deste número nos últimos dias.`,
-          }
-        }
         const followed = follow
           ? await this.service.followOrders(this.store, this.account, conversation, asked?.id)
           : null
@@ -303,7 +297,7 @@ export default class WhatsAppAttendantTurn {
         if (follow && asked) {
           page.order = noNotice ? { number: noNotice.number, url: noNotice.url } : null
         }
-        return orders.map((order) => ({
+        const rows = orders.map((order) => ({
           numero: order.number,
           hoje: Boolean(order.today),
           // The order the answer is about.
@@ -321,6 +315,15 @@ export default class WhatsAppAttendantTurn {
               : null,
           link: order.url,
         }))
+        // A number not found (a typo, an old order): said, with the orders there are
+        // (the one going may be what they meant), and those going still followed.
+        if (number && !asked) {
+          return {
+            pedidos: rows,
+            observacao: `Nenhum pedido #${number} deste número nos últimos dias.`,
+          }
+        }
+        return rows
       },
       callPerson: async (reason) => {
         handoff = reason
