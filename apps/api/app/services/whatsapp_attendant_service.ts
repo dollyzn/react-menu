@@ -698,7 +698,13 @@ export default class WhatsAppAttendantService {
   }
 
   /** The phone's latest orders in the store, newest first. */
-  async ordersOf(store: Store, phone: string, limit = 3): Promise<OrderFacts[]> {
+  async ordersOf(
+    store: Store,
+    phone: string,
+    limit = 3,
+    waId: string | null = null
+  ): Promise<OrderFacts[]> {
+    const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()
     const orders = await this.orderRepo.findByCustomersInStore(
       store.id,
       this.customers.idsByPhoneInStore(store.id, phone),
@@ -718,6 +724,8 @@ export default class WhatsAppAttendantService {
           order.status === OrderStatus.PENDING_PAYMENT &&
           order.paymentMethod !== PaymentMethod.COUNTER,
         paid: order.paymentStatus === PaymentStatus.PAID,
+        followedHere: Boolean(waId && order.whatsappFollowedAt && order.whatsappWaId === waId),
+        today: order.businessDate.toISODate() === today,
       })
     }
     return facts

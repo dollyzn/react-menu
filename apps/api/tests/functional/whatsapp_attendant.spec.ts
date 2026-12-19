@@ -755,6 +755,20 @@ test.group('WhatsApp attendant', (group) => {
     assert.lengthOf(card.ids, 1)
     assert.include(card.ids[0], `/pedido/${first.publicToken}`)
 
+    // An old order with the same number (numbers start again every day): today's is the one.
+    const old = await place()
+    await Order.query()
+      .where('id', old.id)
+      .update({
+        number: second.number,
+        businessDate: DateTime.now().minus({ days: 3 }).toISODate(),
+        status: 'completed',
+      })
+    turns.push(say.tool('meus_pedidos', { acompanhar: true, numero: second.number }))
+    turns.push(say.text('Toque no botão abaixo para pedir o aviso.'))
+    const sameNumber = await customerSays(client, account, says(`pedido #${second.number}?`))
+    assert.include(sameNumber.at(-1)!.ids[0], `/pedido/${second.publicToken}`)
+
     // With quick replies too, the button goes on its own after them.
     turns.push([
       ...say.tool('meus_pedidos', { acompanhar: true }),

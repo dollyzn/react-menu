@@ -112,7 +112,7 @@ export function attendantTools(session: AttendantSession): ToolSet {
     }),
     meus_pedidos: tool({
       description:
-        'Os últimos pedidos deste número nesta loja: número, status, total, previsão. Com acompanhar true, os pedidos em andamento passam a ter os avisos (pronto, retirado) enviados nesta conversa: use true quando o cliente falar de um pedido em andamento ("cadê meu pedido", "já está pronto?", "fiz o pedido #70", "me avisa quando ficar pronto?", "você me avisa?"); false para só consultar o histórico (pedir o mesmo de novo) ou quando o cliente disser que não quer aviso. numero: o pedido que o cliente citou. avisaPeloWhatsApp true: o aviso de pronto vem por aqui. semAvisoPorque diz por que não vem; o botão da página do pedido vai junto da sua resposta.',
+        'Os últimos pedidos deste número nesta loja: número, status, total, previsão. Com acompanhar true, os pedidos em andamento passam a ter os avisos (pronto, retirado) enviados nesta conversa: use true quando o cliente falar de um pedido em andamento ("cadê meu pedido", "já está pronto?", "fiz o pedido #70", "me avisa quando ficar pronto?", "você me avisa?"); false para só consultar o histórico (pedir o mesmo de novo). numero: o pedido que o cliente citou. avisaPeloWhatsApp true: o aviso de pronto vem por aqui. semAvisoPorque diz por que não vem; o botão da página do pedido vai junto da sua resposta.',
       inputSchema: z.object({
         acompanhar: z
           .boolean()
