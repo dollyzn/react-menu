@@ -9,14 +9,7 @@ import type WhatsAppAccount from '#models/whatsapp_account'
 import type WhatsAppConversation from '#models/whatsapp_conversation'
 import { waitPhrase } from '#kitchen/wait_estimate'
 import { addLine, CartError, removeLine } from '#attendant/cart'
-import {
-  asksForNotice,
-  asksForPerson,
-  type Button,
-  namesOrder,
-  type PayChoice,
-  ruleIntent,
-} from '#attendant/intents'
+import { asksForPerson, type Button, type PayChoice, ruleIntent } from '#attendant/intents'
 import {
   cartSummary,
   hours,
@@ -194,10 +187,9 @@ export default class WhatsAppAttendantTurn {
 
   private async withAi(choice: AttendantModel, words: string): Promise<Reply[]> {
     const conversation = this.conversation
-    // Naming their order or asking for the notice asks to follow it, whatever the model chose.
-    const aboutOrder = asksForNotice(words) || namesOrder(words)
-    // An order with no notice coming: its page ("Avisar quando ficar pronto") goes as a button.
-    let orderPage: string | null = null
+    // An order asked about that gets no "pronto" here: its page ("Avisar quando ficar
+    // pronto") goes with the answer.
+    const page: { order: { number: number; url: string } | null } = { order: null }
     let summary = false
     let sendMenu = false
     let quickReplies: string[] = []
@@ -268,15 +260,22 @@ export default class WhatsAppAttendantTurn {
           summary = true
           return { enviado: true, total: current.total }
         }),
-      myOrders: async (follow) => {
-        const following = follow || aboutOrder
+      myOrders: async (follow, number) => {
         // More than the 3 of the status answer: the order they name may be older.
-        const orders = await this.followedOrders(10, following)
+        const orders = await this.followedOrders(10, follow)
+        // The one they talk about: the number they named, else the latest.
+        const asked = number ? orders.find((order) => order.number === number) : orders[0]
+        if (number && !asked) {
+          return {
+            pedidos: [],
+            observacao: `Nenhum pedido #${number} deste número nos últimos dias.`,
+          }
+        }
         return orders.map((order) => {
           // Asked to follow, in the kitchen, and still no notice coming here: why, and
           // the order's page (its button goes with the answer).
-          const noNotice = following && !order.following && inKitchen(order.status)
-          if (noNotice) orderPage ??= order.url
+          const noNotice = follow && !order.following && inKitchen(order.status)
+          if (noNotice && order === asked) page.order = { number: order.number, url: order.url }
           return {
             numero: order.number,
             status: order.status,
@@ -350,10 +349,22 @@ export default class WhatsAppAttendantTurn {
     if (summary) {
       if (said) out.push(text(said))
       out.push(...(await this.summary()))
-    } else if (said && orderPage && quickReplies.length === 0) {
-      out.push(linkButton(said, 'Acompanhar pedido', orderPage))
+    } else if (said && page.order && quickReplies.length === 0 && said.length <= LINK_BODY_MAX) {
+      // The answer and the order's button in one message.
+      out.push(linkButton(said, 'Acompanhar pedido', page.order.url))
+      page.order = null
     } else if (said) {
       out.push(...withQuickReplies(said, quickReplies))
+    }
+    // Otherwise on its own: the answer told the customer about it.
+    if (page.order) {
+      out.push(
+        linkButton(
+          `Pedido #${page.order.number}: na página dele, toque em "Avisar quando ficar pronto".`,
+          'Acompanhar pedido',
+          page.order.url
+        )
+      )
     }
     if (out.length === 0) out.push(await this.welcome(true))
     return out
@@ -499,6 +510,9 @@ export default class WhatsAppAttendantTurn {
     }
   }
 }
+
+/** What a message with a link button holds (Meta's limit for its body). */
+const LINK_BODY_MAX = 1024
 
 /** Still in the kitchen: the "pronto" notice is ahead of it. */
 function inKitchen(status: string) {

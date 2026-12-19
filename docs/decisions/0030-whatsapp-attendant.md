@@ -381,17 +381,18 @@ showed that message. An edit or
   notices follows nothing and promises nothing. No notice of the current
   state goes with it: the answer already said it.
 - **Naming the order, or asking for the notice, follows it too**
-  (2026-12-19): "Pedido #70 agora!", "pedido nº 12" (`namesOrder`) or
-  "me avisa quando ficar pronto?", "Você me avisa?" (`asksForNotice`) make
-  `meus_pedidos` follow even if the model only asked to look (an AI once
-  answered "não consigo enviar um aviso"). Only these explicit signals: not
-  "pedido de 2 pastéis", not "me fala quando abre", never with words that
-  say no ("não precisa me avisar": `declines`, shared with
-  `isFollowRequest`), and a re-order ("meu pedido de ontem") still only
-  reads. When a followed order in the kitchen still gets no "pronto" (the
+  (2026-12-19): an AI once looked up "Pedido #70 agora!" without following
+  it and answered "me avisa?" with "não consigo enviar um aviso". The
+  model reads the customer, not keywords: `meus_pedidos` names these cases
+  ("fiz o pedido #70", "me avisa quando ficar pronto?", "você me avisa?":
+  `acompanhar: true`; a re-order or "não precisa avisar": `false`) and
+  takes `numero`, the order they named (the last 10 are listed). When the
+  order asked about stays in the kitchen with no "pronto" coming here (the
   store doesn't send it, or the order can't be followed here), the tool
-  says why (`semAvisoPorque`) and the answer goes with the order page's
-  button, which has "Avisar quando ficar pronto".
+  says why (`semAvisoPorque`) and the order's page, which has "Avisar
+  quando ficar pronto", goes as a link button: with the answer, or on its
+  own after quick replies, the summary or a long answer. The AI never
+  says it can't.
 - **A hand-over with the store closed** no longer says someone was called
   (the AI's own words aren't used then). When the store opens inside the
   customer's 24-hour window (less an hour to answer), the reply says someone

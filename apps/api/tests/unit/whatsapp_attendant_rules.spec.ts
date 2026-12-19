@@ -3,14 +3,7 @@ import { cleanCopilot, copilotKey, copilotPrompt, copilotTranscript } from '#att
 import { mediaState } from '#attendant/media_state'
 import { test } from '@japa/runner'
 import { addLine, CartError, orderLines, removeLine, unitsIn } from '#attendant/cart'
-import {
-  asksForNotice,
-  asksForPerson,
-  buttonId,
-  namesOrder,
-  parseButton,
-  ruleIntent,
-} from '#attendant/intents'
+import { asksForPerson, buttonId, parseButton, ruleIntent } from '#attendant/intents'
 import {
   buttons,
   cartSummary,
@@ -136,24 +129,6 @@ test.group('WhatsApp attendant: buttons and words', () => {
     assert.equal(ruleIntent('me manda o cardápio'), 'menu')
     assert.equal(ruleIntent('Vocês estão abertos?'), 'hours')
     assert.equal(ruleIntent('cadê meu pedido?'), 'orders')
-    // Saying which order they placed, or asking for the notice, is about an order too.
-    for (const message of [
-      'Pedido #70 agora! 🙏',
-      'fiz o pedido nº 12',
-      'pedido número 7',
-      'Ok! Você me avisa por favor?',
-      'me avise quando ficar pronto',
-      'me chama quando estiver pronto',
-    ]) {
-      assert.equal(ruleIntent(message), 'orders', message)
-    }
-    // But not ordering, other "me avisa"s, or saying no to the notice.
-    assert.equal(ruleIntent('Quero fazer um pedido de 3 pastéis de carne'), 'menu')
-    assert.equal(ruleIntent('me fala quando abre'), 'hours')
-    assert.equal(ruleIntent('me avisa o cardápio'), 'menu')
-    assert.equal(ruleIntent('me avisa quanto tempo demora'), 'wait')
-    assert.isNull(ruleIntent('não precisa me avisar, eu passo aí'))
-    assert.isNull(ruleIntent('me avisa se tem pastel de frango'))
     assert.equal(ruleIntent('quanto tempo demora?'), 'wait')
     assert.equal(ruleIntent('quero falar com um atendente sobre meu pedido'), 'human')
     assert.isTrue(asksForPerson('Quero falar com uma PESSOA'))
@@ -949,36 +924,5 @@ test.group('WhatsApp attendant: how long a hand-over lasts (pure)', () => {
     assert.equal(takeOverUntil(now, null).toMillis(), at(12).toMillis())
     assert.equal(takeOverUntil(now, at(5)).toMillis(), at(12).toMillis())
     assert.equal(takeOverUntil(now, at(20)).toMillis(), at(20).toMillis())
-  })
-})
-
-test.group('WhatsApp attendant: asking to follow an order (pure)', () => {
-  test('asking for the notice, not saying no to it', ({ assert }) => {
-    for (const message of [
-      'Ok! Voce me avisa por favor?',
-      'me avisa quando ficar pronto',
-      'avisa assim que estiver pronto',
-      'me avisa do pedido',
-    ]) {
-      assert.isTrue(asksForNotice(message), message)
-    }
-    for (const message of [
-      'não precisa me avisar',
-      'pode parar de me avisar',
-      'me avisa quando abrir',
-      'me avisa o horário',
-      'me avisa se tem frango',
-    ]) {
-      assert.isFalse(asksForNotice(message), message)
-    }
-  })
-
-  test('naming an order, not ordering', ({ assert }) => {
-    for (const message of ['Pedido #70 agora!', 'pedido nº 12', 'o pedido número 7', 'pedido 44']) {
-      assert.isTrue(namesOrder(message), message)
-    }
-    for (const message of ['quero fazer um pedido de 2 pastéis', 'cancela o pedido #70']) {
-      assert.isFalse(namesOrder(message), message)
-    }
   })
 })
