@@ -96,7 +96,10 @@ Read the root `AGENTS.md` first. This file only covers the web app.
 - Dialogs never change while they animate closed (it reads as a flicker).
   One opened from a piece of state (`open={Boolean(item)}`) renders from
   `useLastValue(item)` (`hooks/use-last-value.ts`), which keeps the last
-  value until the next one. Forms and local state are cleared in
+  value until the next one. Give it a stable value (state, a primitive or a
+  `useMemo`): it stores the value while rendering, and an object built on
+  every render renders forever (React #301; the POS ticket's drawer with a
+  discount did). Forms and local state are cleared in
   `onOpenChangeComplete` (Base UI `Dialog`/`AlertDialog`, and
   `AlertDialogDestructive`/`ResponsiveModal`, which maps it to vaul's
   `onAnimationEnd`), never in `onOpenChange` or right before closing.
@@ -119,6 +122,10 @@ Read the root `AGENTS.md` first. This file only covers the web app.
   `key`, `code` or `getModifierState`: autofill fires plain `keydown`/`keyup`
   events without them (`e2e/autofill-key-events.spec.ts`). React's
   `onKeyDown` is safe.
+- Toasts are sonner through `components/app/app-toaster.tsx` (`AppToaster`
+  in the root layout): on touch screens it hides the hover a tap emulates,
+  which sonner took as hovering the stack and paused every toast (they piled
+  up and never closed). Don't render sonner's `Toaster` directly.
 - Search fields use `components/app/search-input.tsx` (one clear button,
   Escape clears).
 - Base UI `Select` shows the raw value in the trigger unless the root gets

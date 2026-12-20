@@ -8,9 +8,9 @@ import MoneyInput from "@/components/ui/money-input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 
-/** The chosen side stands out (the toggle's own pressed shade is too faint here). */
-const PICKED =
-  "flex-1 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary";
+/** The chosen option stands out (the toggle's own pressed shade is too faint here). */
+export const PICKED_TOGGLE = "aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary";
+const PICKED = cn("flex-1", PICKED_TOGGLE);
 
 /** "%" or "R$": how a discount is counted. */
 export function DiscountTypeToggle({
@@ -45,6 +45,10 @@ export function DiscountTypeToggle({
   );
 }
 
+/** The value as the form's main field (the POS's discount and surcharge): tall, large digits. */
+const LARGE_FIELD = "h-12 rounded-xl";
+const LARGE_TEXT = "text-xl font-semibold tabular-nums md:text-xl";
+
 const parsePercent = (text: string) => (text === "" || text === "," ? Number.NaN : Number(text.replace(",", ".")));
 
 /** A percentage typed with a comma ("12,5"); NaN while empty, for the form to refuse. */
@@ -57,9 +61,11 @@ export function PercentInput({
   invalid,
   className,
   placeholder = "10",
+  size = "default",
   "aria-label": ariaLabel,
 }: {
   "aria-label"?: string;
+  size?: "default" | "lg";
   id?: string;
   value: number;
   onChange: (value: number) => void;
@@ -74,10 +80,12 @@ export function PercentInput({
   const shown = Number.isFinite(value) ? String(value).replace(".", ",") : "";
   const text = typed !== null && parsePercent(typed) === value ? typed : shown;
   return (
-    <InputGroup className={className}>
+    <InputGroup className={cn(size === "lg" && LARGE_FIELD, className)}>
       <InputGroupInput
         id={id}
         inputMode="decimal"
+        enterKeyHint="done"
+        className={cn(size === "lg" && LARGE_TEXT)}
         placeholder={placeholder}
         value={text}
         onChange={(event) => {
@@ -93,7 +101,7 @@ export function PercentInput({
         aria-label={ariaLabel}
       />
       <InputGroupAddon align="inline-end">
-        <InputGroupText>%</InputGroupText>
+        <InputGroupText className={cn(size === "lg" && "text-base")}>%</InputGroupText>
       </InputGroupAddon>
     </InputGroup>
   );
@@ -105,6 +113,8 @@ export function DiscountValueInput({
   ...props
 }: {
   type: DiscountType;
+  /** lg: the form's main field. */
+  size?: "default" | "lg";
   "aria-label"?: string;
   id?: string;
   value: number;
@@ -115,6 +125,16 @@ export function DiscountValueInput({
   className?: string;
 }) {
   if (type === "percent") return <PercentInput {...props} />;
-  const { invalid, value, ...rest } = props;
-  return <MoneyInput {...rest} value={Number.isFinite(value) ? value : 0} aria-invalid={invalid} />;
+  const { invalid, value, size, className, ...rest } = props;
+  return (
+    <MoneyInput
+      {...rest}
+      // Empty shows the placeholder, not "R$ 0,00" to type over.
+      value={Number.isFinite(value) && value > 0 ? value : undefined}
+      placeholder="R$ 0,00"
+      enterKeyHint="done"
+      aria-invalid={invalid}
+      className={cn(size === "lg" && [LARGE_FIELD, LARGE_TEXT, "px-3"], className)}
+    />
+  );
 }

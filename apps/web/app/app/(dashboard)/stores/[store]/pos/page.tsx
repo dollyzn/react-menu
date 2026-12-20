@@ -164,29 +164,36 @@ export default function PosPage() {
       toast.warning(`Cupom ${coupon.code} removido`, { ...POS_TOAST, description: refused });
     }
   };
-  const ticketDiscounts: TicketDiscounts | null =
-    !addingTo && (discount || coupon || surcharge)
-      ? {
-          subtotal: total,
-          coupon: coupon
-            ? { code: coupon.code, off: totals.couponDiscount, missing: couponMissing, uncovered: couponUncovered }
-            : null,
-          manual: discount
-            ? {
-                off: totals.manualDiscount,
-                label: discount.type === "percent" ? formatPercent(discount.value) : "",
-                reason: discount.reason ?? null,
-              }
-            : null,
-          surcharge: surcharge
-            ? {
-                amount: totals.surcharge,
-                label: surcharge.type === "percent" ? formatPercent(surcharge.value) : "",
-                reason: surcharge.reason ?? null,
-              }
-            : null,
-        }
-      : null;
+  // Memoized: the drawer keeps it with useLastValue, which stores it while
+  // rendering; a new object on every render re-rendered forever (React #301)
+  // once a discount was on the ticket with the drawer open (phones).
+  const { couponDiscount: couponOff, manualDiscount: manualOff, surcharge: surchargeOn } = totals;
+  const ticketDiscounts = useMemo<TicketDiscounts | null>(
+    () =>
+      !addingTo && (discount || coupon || surcharge)
+        ? {
+            subtotal: total,
+            coupon: coupon
+              ? { code: coupon.code, off: couponOff, missing: couponMissing, uncovered: couponUncovered }
+              : null,
+            manual: discount
+              ? {
+                  off: manualOff,
+                  label: discount.type === "percent" ? formatPercent(discount.value) : "",
+                  reason: discount.reason ?? null,
+                }
+              : null,
+            surcharge: surcharge
+              ? {
+                  amount: surchargeOn,
+                  label: surcharge.type === "percent" ? formatPercent(surcharge.value) : "",
+                  reason: surcharge.reason ?? null,
+                }
+              : null,
+          }
+        : null,
+    [addingTo, discount, coupon, surcharge, total, couponOff, manualOff, surchargeOn, couponMissing, couponUncovered]
+  );
   /**
    * "Adicional" and the discount on one line (ADR 0029): the surcharge has no
    * limit; a line's discount counts in the attendant's limit with the order's

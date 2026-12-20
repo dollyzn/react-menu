@@ -8,7 +8,7 @@ import { ReduxProvider } from "@/contexts/redux-provider";
 import { SessionProvider } from "@/contexts/session-provider";
 import { PushProvider } from "@/contexts/push-provider";
 
-import { Toaster } from "@/components/ui/sonner";
+import { AppToaster } from "@/components/app/app-toaster";
 import { fontEmoji, fontMono, fontSans } from "@/lib/fonts";
 import { cn } from "@/lib/utils";
 import { env } from "@/lib/env";
@@ -133,7 +133,7 @@ export default async function RootLayout({ children }: RootLayoutProps) {
                 <TooltipProvider>{children}</TooltipProvider>
                 {/* On phones toasts sit above the fixed bottom bars ("Ver sacola",
                     "Comanda") instead of covering them. */}
-                <Toaster closeButton richColors mobileOffset={{ bottom: "6rem" }} />
+                <AppToaster closeButton richColors mobileOffset={{ bottom: "6rem" }} />
                 <ServiceWorkerRegistrar />
                 <PendingWritesGuard />
                 <ThemeColorSync />

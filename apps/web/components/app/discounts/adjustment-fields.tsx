@@ -2,12 +2,13 @@
 
 import { useState, type ReactNode } from "react";
 import type { DiscountType, ManualDiscountInput } from "@react-menu/contracts";
-import { DiscountTypeToggle, DiscountValueInput } from "@/components/app/discounts/discount-value-input";
+import { DiscountTypeToggle, DiscountValueInput, PICKED_TOGGLE } from "@/components/app/discounts/discount-value-input";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { discountValueLabel } from "@/lib/discounts";
+import { cn } from "@/lib/utils";
 
 const REASON_MAX = 120;
 
@@ -85,30 +86,37 @@ export function AdjustmentFields({
         disabled={disabled}
         label={`Tipo: ${legend.toLowerCase()}`}
       />
-      <div className="flex flex-wrap items-center gap-2">
+      {/* The value on its own line, the quick ones under it in even columns:
+          side by side they pushed the field off a phone's screen. */}
+      <div className="flex flex-col gap-2">
+        <DiscountValueInput
+          id={`${id}-value`}
+          type={type}
+          size="lg"
+          value={amount}
+          onChange={(next) => onChange({ ...value, value: next })}
+          disabled={disabled}
+          invalid={invalid}
+          aria-label={valueLabel}
+        />
         <ToggleGroup
           aria-label="Valores rápidos"
           variant="outline"
-          size="sm"
+          className="grid w-full grid-cols-4"
           value={hasValue && quick[type].includes(amount) ? [String(amount)] : []}
           onValueChange={(next: string[]) => next[0] && onChange({ ...value, value: Number(next[0]) })}
           disabled={disabled}
         >
           {quick[type].map((option) => (
-            <ToggleGroupItem key={option} value={String(option)} className="tabular-nums">
+            <ToggleGroupItem
+              key={option}
+              value={String(option)}
+              className={cn("w-full px-1 text-[0.8rem] tabular-nums", PICKED_TOGGLE)}
+            >
               {discountValueLabel(type, option)}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <DiscountValueInput
-          type={type}
-          value={amount}
-          onChange={(next) => onChange({ ...value, value: next })}
-          disabled={disabled}
-          invalid={invalid}
-          className="w-28 flex-1"
-          aria-label={valueLabel}
-        />
       </div>
       {note}
       <Field>

@@ -307,3 +307,35 @@ test("leve 3, pague 2 and a coupon for one category: created in the panel, in th
   await page.getByRole("dialog", { name: "Enviar o pedido pago" }).getByRole("button", { name: "Enviar · Pix" }).click();
   await expect(page.getByText(/Pedido #\d+ enviado · pago no Pix/)).toBeVisible();
 });
+
+test("POS on a phone: a discount in R$ typed by hand, applied from the ticket's drawer", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await signIn(page, DEMO_STAFF.attendant);
+  await page.goto(page.url().replace(/\/orders$/, "/pos"));
+
+  await page.getByRole("button", { name: /^Pastel de Carne R\$/ }).click();
+  if (await page.getByRole("dialog").isVisible()) await page.getByRole("dialog").getByRole("button", { name: /Adicionar/ }).click();
+  await page.getByRole("button", { name: /Comanda \(1\)/ }).click();
+  const drawer = page.getByRole("dialog", { name: "Comanda" });
+  await drawer.getByRole("button", { name: "Desconto ou cupom" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Desconto ou cupom" });
+  await dialog.getByRole("button", { name: "Valor em R$" }).click();
+  // The field has the whole width, inside the screen, beside no quick value.
+  const field = dialog.getByRole("textbox", { name: "Valor do desconto" });
+  await expect(field).toHaveAttribute("placeholder", "R$ 0,00");
+  const box = (await field.boundingBox())!;
+  expect(box.width).toBeGreaterThan(250);
+  expect(box.x + box.width).toBeLessThanOrEqual(360);
+  await field.pressSequentially("50");
+  await expect(field).toHaveValue(/^R\$\s0,50$/);
+  await expect(dialog).toContainText(/−R\$\s0,50/);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pos-discount-amount.png` });
+  await dialog.getByRole("button", { name: "Aplicar" }).click();
+  await expect(dialog).toBeHidden();
+
+  // The ticket's drawer, still open under it, shows the discount (it re-rendered forever: React #301).
+  await expect(drawer).toContainText("Desconto");
+  await expect(drawer).toContainText(/−R\$\s0,50/);
+  await expect(page.getByText("Algo deu errado")).toHaveCount(0);
+});
