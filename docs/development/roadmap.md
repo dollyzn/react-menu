@@ -21,6 +21,17 @@ picked from Product below, one PR at a time.
 
 - **Reviews**: the 5-star rating on the menu and store page is an
   intentional placeholder for a future review system (not backed by data).
+- **"Pagar depois": several orders on the card machine at once.** Receiving
+  2+ orders of one customer offers only the methods outside the system
+  (cash, Pix, credit/debit on another machine): a machine charge belongs to
+  one order (`payments.order_id`, external reference `<order id>_<attempt>`,
+  the webhook, the expiry job, "Na maquininha", the refund on cancel). One
+  card tap for the sum needs a batch charge (an ADR): a table linking the
+  charge to its orders and each one's part, a receipt per order on approval,
+  every order held (`E_CHARGE_WAITING`) while it waits, and a partial refund
+  when one of them is cancelled later (an order marked "pagar depois" may
+  still be in the queue).
+
 ## Technical
 
 - **Enforce the Content-Security-Policy.** The web sends it as

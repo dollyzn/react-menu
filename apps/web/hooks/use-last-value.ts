@@ -9,6 +9,10 @@ import { useState } from "react";
  *
  *   const shown = useLastValue(item)
  *   <Dialog open={Boolean(item)}>…{shown?.name}…</Dialog>
+ *
+ * The value must be stable while it is set: state, a primitive or a memoized
+ * object. An object built on every render is stored on every render, which
+ * renders again forever ("Too many re-renders", React #301).
  */
 export function useLastValue<T>(value: T, isSet: (value: T) => boolean = (v) => v !== null && v !== undefined): T {
   const [last, setLast] = useState(value);
