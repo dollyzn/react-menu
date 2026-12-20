@@ -1,4 +1,4 @@
-import { test, expect, signIn, DEMO_STAFF } from "./fixtures";
+import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -8,12 +8,16 @@ test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true
  * never comes: they stopped closing and piled up.
  */
 test("toasts on a touch screen close by themselves after one was tapped", async ({ page }) => {
-  await signIn(page, DEMO_STAFF.attendant);
-  await page.goto(page.url().replace(/\/orders$/, "/pos"));
+  // A store of its own: the demo store's menu is changed by other specs.
+  const store = await createStoreViaApi(page, "Avisos");
+  const category = await storeApi(page, store.id).post("/categories", { name: "Pastéis" });
+  await storeApi(page, store.id).post(`/categories/${category.id}/items`, { name: "Pastel de vento", price: 8 });
+  await page.context().clearCookies();
+  await signIn(page);
+  await page.goto(`/app/stores/${store.id}/pos`, { timeout: 30_000 });
 
   // "Limpar" on the ticket shows a toast ("Comanda limpa").
-  await page.getByRole("button", { name: /^Pastel de Carne R\$/ }).tap();
-  if (await page.getByRole("dialog").isVisible()) await page.getByRole("dialog").getByRole("button", { name: /Adicionar/ }).tap();
+  await page.getByRole("button", { name: /^Pastel de vento R\$/ }).tap();
   await page.getByRole("button", { name: /Comanda \(1\)/ }).tap();
   const drawer = page.getByRole("dialog", { name: "Comanda" });
   await drawer.getByRole("button", { name: "Limpar", exact: true }).tap();
