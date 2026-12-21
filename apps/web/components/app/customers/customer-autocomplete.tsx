@@ -7,6 +7,8 @@ import { User, UserCheck, X } from "lucide-react";
 import type { CustomerSuggestion } from "@react-menu/contracts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useFieldDraft } from "@/hooks/use-field-draft";
+import { isEnter } from "@/lib/enter-key";
 import { useSearchCustomersQuery } from "@/redux/features/order/orderApi";
 import { formatPhoneBR } from "@/utils/string";
 import { cn } from "@/lib/utils";
@@ -21,7 +23,9 @@ const searchable = (term: string) => term.trim().length >= 2 || term.replace(/\D
  * of the phone). Picking one fills the name and the phone; editing the name
  * afterwards unpicks it (the parent clears the phone it filled), and the ✕
  * clears both. Keyboard: ↑/↓ move, Enter picks, Esc closes. Used by the POS
- * ticket and the "Pagar depois" dialog.
+ * ticket and the "Pagar depois" dialog. Typing renders only the field
+ * (`useFieldDraft`): the POS page holds the name, and rendering it at every
+ * key made typing lag on phones.
  */
 export function CustomerAutocomplete({
   storeId,
@@ -37,6 +41,8 @@ export function CustomerAutocomplete({
   invalid,
   disabled,
   inline = false,
+  onEnter,
+  resetKey,
 }: {
   storeId: string;
   name: string;
@@ -58,19 +64,25 @@ export function CustomerAutocomplete({
    * dialog, where an overlay would be clipped by its scrolling body.
    */
   inline?: boolean;
+  /** Enter with no suggestion open (the next field; outside a form, Enter does nothing). */
+  onEnter?: () => void;
+  /** Changed by the owner when it resets the customer (a new ticket): a draft being typed goes. */
+  resetKey?: number;
 }) {
+  const field = useFieldDraft(name, onNameChange, resetKey);
+  const text = field.value;
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [term, setTerm] = useState("");
   const [picked, setPicked] = useState<{ name: string; phone: string } | null>(null);
-  const isPicked = picked !== null && picked.name === name;
+  const isPicked = picked !== null && picked.name === text;
 
   // Debounced search term (no request per keystroke).
   useEffect(() => {
-    const timer = setTimeout(() => setTerm(name), 250);
+    const timer = setTimeout(() => setTerm(text), 250);
     return () => clearTimeout(timer);
-  }, [name]);
+  }, [text]);
 
   // `data`, not `currentData`: keep the last results while the next term
   // loads, so the list doesn't vanish (and ignore Enter) on every keystroke.
@@ -78,17 +90,18 @@ export function CustomerAutocomplete({
     { storeId, search: term },
     { skip: !searchable(term) || isPicked }
   );
-  const visible = open && !disabled && searchable(name) && !isPicked && suggestions.length > 0;
+  const visible = open && !disabled && searchable(text) && !isPicked && suggestions.length > 0;
 
   const pick = (customer: CustomerSuggestion) => {
     const chosen = { name: customer.name, phone: nationalPhone(customer.phone) };
     onPick(chosen);
+    field.replace(chosen.name);
     setPicked(chosen);
     setOpen(false);
   };
 
   const changeName = (value: string) => {
-    onNameChange(value);
+    field.change(value);
     if (picked && value !== picked.name) {
       onUnpick(picked);
       setPicked(null);
@@ -99,11 +112,18 @@ export function CustomerAutocomplete({
 
   const clear = () => {
     setPicked(null);
+    field.replace("");
     onClear();
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!visible) return;
+    if (!visible) {
+      if (onEnter && isEnter(event)) {
+        event.preventDefault();
+        onEnter();
+      }
+      return;
+    }
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setActive((index) => (index + 1) % suggestions.length);
@@ -128,12 +148,19 @@ export function CustomerAutocomplete({
         )}
         <Input
           id={id}
-          value={name}
+          value={text}
           disabled={disabled}
           onChange={(event) => changeName(event.target.value)}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setOpen(false)}
+          onFocus={() => {
+            field.focus();
+            setOpen(true);
+          }}
+          onBlur={() => {
+            field.blur();
+            setOpen(false);
+          }}
           onKeyDown={onKeyDown}
+          enterKeyHint={onEnter ? "next" : undefined}
           placeholder={placeholder}
           aria-label={id ? undefined : label}
           aria-invalid={invalid || undefined}
@@ -143,9 +170,9 @@ export function CustomerAutocomplete({
           aria-controls={listId}
           aria-activedescendant={visible ? `${listId}-${active}` : undefined}
           autoComplete="off"
-          className={cn(inputClassName, "pl-8", name && "pr-8")}
+          className={cn(inputClassName, "pl-8", text && "pr-8")}
         />
-        {name && !disabled && (
+        {text && !disabled && (
           <Button
             type="button"
             variant="ghost"

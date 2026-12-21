@@ -57,24 +57,23 @@ export function Cart({
   // old URL, and the bag would only pop up on a later render (over the item
   // the customer opened next).
   const wantsBag = useSearchParams().get("sacola") === "1";
-  const [autoOpenHandled, setAutoOpenHandled] = useState(false);
-  // Closing it drops ?sacola=1 (replaceState updates the search params): a
-  // later "Pedir de novo" on this same page (the menu's "O de sempre") asks again.
-  const [askedBag, setAskedBag] = useState(wantsBag);
-  if (wantsBag !== askedBag) {
-    setAskedBag(wantsBag);
-    if (wantsBag) setAutoOpenHandled(false);
-  }
-  const autoOpen = rehydrated && !autoOpenHandled && count > 0 && wantsBag;
-  const changeOpen = (next: boolean) => {
-    setOpen(next);
-    if (!next && autoOpen) {
-      setAutoOpenHandled(true);
-      const url = new URL(window.location.href);
-      url.searchParams.delete("sacola");
-      window.history.replaceState(null, "", url);
-    }
-  };
+  const wantsBagNow = rehydrated && count > 0 && wantsBag;
+  // The bag takes ?sacola=1 over: it opens by its own state and drops the
+  // param (replaceState updates the search params, so a later "Pedir de novo"
+  // on this same page, the menu's "O de sempre", asks again). Dropped before
+  // the drawer pushes its history entry on the next render (back closes it,
+  // `useBackToClose`), so going back lands on the URL without it and never
+  // opens the bag again. An effect declared after the reset above: in
+  // development React runs that cleanup once on mount, and a bag opened
+  // while rendering was closed by it.
+  useEffect(() => {
+    if (!wantsBagNow) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing with the URL (external), once per request
+    setOpen(true);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("sacola");
+    window.history.replaceState(null, "", url);
+  }, [wantsBagNow]);
 
   return (
     <>
@@ -112,7 +111,7 @@ export function Cart({
         )}
       </AnimatePresence>
 
-      <ResponsiveModal open={open || autoOpen} onOpenChange={changeOpen} title="Sua sacola" className="sm:max-w-md">
+      <ResponsiveModal open={open} onOpenChange={setOpen} title="Sua sacola" className="sm:max-w-md">
         {placed ? (
           <OrderPlaced number={placed.number} />
         ) : (

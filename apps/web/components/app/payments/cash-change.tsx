@@ -1,6 +1,7 @@
 "use client";
 
 import MoneyInput from "@/components/ui/money-input";
+import { blurOnEnter } from "@/lib/enter-key";
 import { Button } from "@/components/ui/button";
 import { formatCurrencyBRL } from "@/utils/string";
 import { cn } from "@/lib/utils";
@@ -37,6 +38,8 @@ export function CashChange({
         <MoneyInput
           value={received}
           onChange={(value) => onReceived(value || undefined)}
+          enterKeyHint="done"
+          onKeyDown={blurOnEnter}
           placeholder="R$ 0,00"
           aria-label="Valor recebido em dinheiro"
           className="h-11 bg-background text-center text-lg font-semibold tabular-nums"

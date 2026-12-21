@@ -120,127 +120,132 @@ export function DiscountDialog({
     });
 
   const had = Boolean(initial.discount || initial.couponCode);
+  const canApply = !busy && !overLimit && !tooMuch && (hasValue || (allowCoupon && code.length >= 3) || had);
 
   return (
     <ResponsiveModal open={open} onOpenChange={(next) => !busy && onOpenChange(next)} title={title} description={description} className="sm:max-w-md">
-      <div className="flex flex-col gap-5 p-4 pt-2">
-        {allowCoupon && (
-          <>
-            <Field>
-              <FieldLabel htmlFor="discount-coupon">Cupom</FieldLabel>
-              <InputGroup>
-                <InputGroupAddon>
-                  <TicketPercent />
-                </InputGroupAddon>
-                <InputGroupInput
-                  id="discount-coupon"
-                  value={code}
-                  onChange={(event) => setCode(normalizeCouponCode(event.target.value))}
-                  placeholder="Código do cliente"
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={30}
-                  className="font-mono tracking-wider uppercase"
-                />
-                {code && (
-                  <InputGroupAddon align="inline-end">
-                    <InputGroupButton size="icon-xs" aria-label="Apagar o código" onClick={() => setCode("")}>
-                      <X />
-                    </InputGroupButton>
+      {/* A form: Enter in the code, the value or the reason applies (a phone's keyboard closes). */}
+      <form
+        className="contents"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canApply) void submit();
+        }}
+      >
+        <div className="flex flex-col gap-5 p-4 pt-2">
+          {allowCoupon && (
+            <>
+              <Field>
+                <FieldLabel htmlFor="discount-coupon">Cupom</FieldLabel>
+                <InputGroup>
+                  <InputGroupAddon>
+                    <TicketPercent />
                   </InputGroupAddon>
-                )}
-              </InputGroup>
-              <FieldDescription>
-                {previewCoupon
-                  ? `${couponSummary(previewCoupon)}.`
-                  : "Confira na hora de aplicar. Cupons por cliente pedem o celular na comanda."}
-              </FieldDescription>
-            </Field>
-            <Separator />
-          </>
-        )}
+                  <InputGroupInput
+                    id="discount-coupon"
+                    value={code}
+                    onChange={(event) => setCode(normalizeCouponCode(event.target.value))}
+                    placeholder="Código do cliente"
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={30}
+                    className="font-mono tracking-wider uppercase"
+                  />
+                  {code && (
+                    <InputGroupAddon align="inline-end">
+                      <InputGroupButton size="icon-xs" aria-label="Apagar o código" onClick={() => setCode("")}>
+                        <X />
+                      </InputGroupButton>
+                    </InputGroupAddon>
+                  )}
+                </InputGroup>
+                <FieldDescription>
+                  {previewCoupon
+                    ? `${couponSummary(previewCoupon)}.`
+                    : "Confira na hora de aplicar. Cupons por cliente pedem o celular na comanda."}
+                </FieldDescription>
+              </Field>
+              <Separator />
+            </>
+          )}
 
-        <AdjustmentFields
-          id="discount"
-          legend="Desconto na hora"
-          value={adjustment}
-          onChange={setAdjustment}
-          quick={QUICK}
-          reasons={DISCOUNT_REASONS}
-          invalid={overLimit || tooMuch}
-          disabled={busy}
-          valueLabel="Valor do desconto"
-          note={
-            allowance !== null && (
-              <p className={cn("flex items-start gap-1.5 text-xs", overLimit ? "text-destructive" : "text-muted-foreground")}>
-                <Info aria-hidden className="mt-px size-3.5 shrink-0" />
-                {limitPercent === 0
-                  ? "Nesta loja só gerentes dão desconto. O cupom do cliente vale."
-                  : `Você pode dar até ${formatPercent(limitPercent!)} (${formatCurrencyBRL(allowance)} neste pedido${given > 0 ? `, ${formatCurrencyBRL(given)} já nos itens` : ""}). Mais que isso, peça a um gerente.`}
-              </p>
-            )
-          }
-        />
-
-        <dl className="flex flex-col gap-1 rounded-xl bg-muted/50 p-3 text-sm">
-          <div className="flex justify-between text-muted-foreground">
-            <dt>Itens</dt>
-            <dd className="tabular-nums">{formatCurrencyBRL(subtotal)}</dd>
-          </div>
-          {totals.couponDiscount > 0 && (
-            <div className="flex justify-between text-success">
-              <dt>Cupom {couponLabel}</dt>
-              <dd className="tabular-nums">−{formatCurrencyBRL(totals.couponDiscount)}</dd>
-            </div>
-          )}
-          {totals.manualDiscount > 0 && (
-            <div className="flex justify-between text-success">
-              <dt>Desconto {type === "percent" ? formatPercent(value) : ""}</dt>
-              <dd className="tabular-nums">−{formatCurrencyBRL(totals.manualDiscount)}</dd>
-            </div>
-          )}
-          {totals.surcharge > 0 && (
-            <div className="flex justify-between">
-              <dt>Adicional</dt>
-              <dd className="tabular-nums">+{formatCurrencyBRL(totals.surcharge)}</dd>
-            </div>
-          )}
-          <div className="mt-1 flex justify-between border-t pt-2 text-base font-semibold">
-            <dt>Total</dt>
-            <dd className="tabular-nums">{totals.total === 0 ? "Cortesia" : formatCurrencyBRL(totals.total)}</dd>
-          </div>
-        </dl>
-
-        <AnimatePresence initial={false}>
-          {error && (
-            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-      <div className="flex gap-2 border-t bg-card p-4 tall:sticky tall:bottom-0">
-        {had && (
-          <Button
-            variant="ghost"
-            className="text-destructive"
+          <AdjustmentFields
+            id="discount"
+            legend="Desconto na hora"
+            value={adjustment}
+            onChange={setAdjustment}
+            quick={QUICK}
+            reasons={DISCOUNT_REASONS}
+            invalid={overLimit || tooMuch}
             disabled={busy}
-            onClick={() => void apply({ discount: null, couponCode: null })}
-          >
-            Tirar desconto
+            valueLabel="Valor do desconto"
+            note={
+              allowance !== null && (
+                <p className={cn("flex items-start gap-1.5 text-xs", overLimit ? "text-destructive" : "text-muted-foreground")}>
+                  <Info aria-hidden className="mt-px size-3.5 shrink-0" />
+                  {limitPercent === 0
+                    ? "Nesta loja só gerentes dão desconto. O cupom do cliente vale."
+                    : `Você pode dar até ${formatPercent(limitPercent!)} (${formatCurrencyBRL(allowance)} neste pedido${given > 0 ? `, ${formatCurrencyBRL(given)} já nos itens` : ""}). Mais que isso, peça a um gerente.`}
+                </p>
+              )
+            }
+          />
+
+          <dl className="flex flex-col gap-1 rounded-xl bg-muted/50 p-3 text-sm">
+            <div className="flex justify-between text-muted-foreground">
+              <dt>Itens</dt>
+              <dd className="tabular-nums">{formatCurrencyBRL(subtotal)}</dd>
+            </div>
+            {totals.couponDiscount > 0 && (
+              <div className="flex justify-between text-success">
+                <dt>Cupom {couponLabel}</dt>
+                <dd className="tabular-nums">−{formatCurrencyBRL(totals.couponDiscount)}</dd>
+              </div>
+            )}
+            {totals.manualDiscount > 0 && (
+              <div className="flex justify-between text-success">
+                <dt>Desconto {type === "percent" ? formatPercent(value) : ""}</dt>
+                <dd className="tabular-nums">−{formatCurrencyBRL(totals.manualDiscount)}</dd>
+              </div>
+            )}
+            {totals.surcharge > 0 && (
+              <div className="flex justify-between">
+                <dt>Adicional</dt>
+                <dd className="tabular-nums">+{formatCurrencyBRL(totals.surcharge)}</dd>
+              </div>
+            )}
+            <div className="mt-1 flex justify-between border-t pt-2 text-base font-semibold">
+              <dt>Total</dt>
+              <dd className="tabular-nums">{totals.total === 0 ? "Cortesia" : formatCurrencyBRL(totals.total)}</dd>
+            </div>
+          </dl>
+
+          <AnimatePresence initial={false}>
+            {error && (
+              <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+                <Alert variant="destructive">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+        <div className="flex gap-2 border-t bg-card p-4 tall:sticky tall:bottom-0">
+          {had && (
+            <Button
+              variant="ghost"
+              className="text-destructive"
+              disabled={busy}
+              onClick={() => void apply({ discount: null, couponCode: null })}
+            >
+              Tirar desconto
+            </Button>
+          )}
+          <Button type="submit" className="ml-auto min-w-32" loading={busy} disabled={!canApply}>
+            Aplicar
           </Button>
-        )}
-        <Button
-          className="ml-auto min-w-32"
-          loading={busy}
-          disabled={overLimit || tooMuch || (!hasValue && !(allowCoupon && code.length >= 3) && !had)}
-          onClick={() => void submit()}
-        >
-          Aplicar
-        </Button>
-      </div>
+        </div>
+      </form>
     </ResponsiveModal>
   );
 }

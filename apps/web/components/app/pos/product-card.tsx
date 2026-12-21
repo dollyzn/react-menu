@@ -1,7 +1,8 @@
 "use client";
 
 import Image from "@/components/app/image";
-import { AnimatePresence, motion } from "motion/react-sync";
+import { useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync";
 import { Plus, SlidersHorizontal, UtensilsCrossed } from "lucide-react";
 import type { PublicMenuItem } from "@react-menu/contracts";
 import { stockHint } from "@/lib/stock";
@@ -75,13 +76,13 @@ export function ProductCard({
         <AnimatePresence>
           {quantity > 0 && (
             <motion.span
-              key={quantity}
-              initial={{ scale: 0.5, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.5, opacity: 0 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
               className="absolute inset-0 flex items-center justify-center bg-primary/80 text-lg font-bold text-primary-foreground tabular-nums"
             >
-              {quantity}
+              <RollingNumber value={quantity} />
             </motion.span>
           )}
         </AnimatePresence>
@@ -123,5 +124,41 @@ export function ProductCard({
         </span>
       )}
     </motion.button>
+  );
+}
+
+/**
+ * The count on the photo: the new number slides in from below as the old one leaves upward (the other way
+ * when it goes down), like an odometer. The overlay itself only fades in and out, so 1 → 2 → 3 never shrinks
+ * and grows again. With reduced motion the numbers only cross-fade.
+ */
+function RollingNumber({ value }: { value: number }) {
+  const reduceMotion = useReducedMotion();
+  const [shown, setShown] = useState(value);
+  const [direction, setDirection] = useState(1);
+  if (shown !== value) {
+    setDirection(value > shown ? 1 : -1);
+    setShown(value);
+  }
+  const offset = reduceMotion ? 0 : 1;
+  return (
+    <AnimatePresence initial={false} mode="popLayout" custom={direction}>
+      <motion.span
+        key={value}
+        custom={direction}
+        variants={{
+          enter: (dir: number) => ({ y: `${dir * offset * 100}%`, opacity: 0 }),
+          center: { y: "0%", opacity: 1 },
+          leave: (dir: number) => ({ y: `${-dir * offset * 100}%`, opacity: 0 }),
+        }}
+        initial="enter"
+        animate="center"
+        exit="leave"
+        transition={{ type: "spring", duration: 0.3, bounce: 0 }}
+        className="block"
+      >
+        {value}
+      </motion.span>
+    </AnimatePresence>
   );
 }

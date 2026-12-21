@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react-sync";
 import { toast } from "sonner";
@@ -23,6 +23,8 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useLastValue } from "@/hooks/use-last-value";
 import { addonLabels } from "@/lib/addon-label";
+import { useFieldDraft } from "@/hooks/use-field-draft";
+import { blurOnEnter, focusOnEnter } from "@/lib/enter-key";
 import { releaseIdempotencyKey, stableIdempotencyKey } from "@/lib/idempotency";
 import { commissionFor, commissionRuleLabel } from "@/lib/partner-commission";
 import { cn } from "@/lib/utils";
@@ -56,6 +58,8 @@ function PartnerPos({ storeId }: { storeId: string }) {
   const [categoryId, setCategoryId] = useState<number | "all">("all");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  /** Changes when a sale empties the customer: the fields drop what is being typed. */
+  const [customerKey, setCustomerKey] = useState(0);
   const [nameMissing, setNameMissing] = useState(false);
   const [ticketOpen, setTicketOpen] = useState(false);
   const [picking, setPicking] = useState<{ item: PublicMenuItem; session: number } | null>(null);
@@ -113,6 +117,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
         setLines([]);
         setCustomerName("");
         setCustomerPhone("");
+        setCustomerKey((key) => key + 1);
         return { id: order.id, number: order.number, total: order.total, status: "pending_payment" as const };
       },
     });
@@ -126,6 +131,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
       commission={commission}
       customerName={customerName}
       customerPhone={customerPhone}
+      customerKey={customerKey}
       nameMissing={nameMissing}
       onCustomerName={(value) => {
         setCustomerName(value);
@@ -143,7 +149,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
 
   return (
     <div data-workspace className="grid min-h-[calc(100svh-3rem)] grid-cols-1 lg:h-[calc(100svh-3rem)] lg:grid-cols-[1fr_380px] lg:overflow-hidden">
-      <section aria-label="Produtos" className="flex min-h-0 min-w-0 flex-col lg:overflow-y-auto">
+      <section aria-label="Produtos" className="relative isolate flex min-h-0 min-w-0 flex-col lg:overflow-y-auto">
         <div className="sticky top-12 z-10 flex flex-col gap-2 border-b bg-background/90 p-4 pb-3 backdrop-blur-md lg:top-0">
           {context && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -191,7 +197,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
           />
         </div>
 
-        <div className="flex-1 p-4 pb-28 lg:pb-4">
+        <div className="flex-1 p-4">
           {isLoading || !menu ? (
             <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {Array.from({ length: 9 }).map((_, i) => (
@@ -232,24 +238,25 @@ function PartnerPos({ storeId }: { storeId: string }) {
             </div>
           )}
         </div>
+
+        {/* Sticky in the products column, not fixed: it spans the page beside the sidebar. */}
+        <AnimatePresence>
+          {count > 0 && (
+            <motion.div initial={{ y: 96 }} animate={{ y: 0 }} exit={{ y: 96 }} className="sticky bottom-0 z-20 p-3 lg:hidden">
+              <Button size="lg" className="h-14 w-full justify-between rounded-2xl text-base shadow-xl" onClick={() => setTicketOpen(true)}>
+                <span className="flex items-center gap-2">
+                  <ReceiptText className="size-5" /> Venda ({count})
+                </span>
+                <AnimatedPrice value={total} className="font-semibold" />
+              </Button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </section>
 
       <aside className="hidden min-h-0 border-l bg-card lg:flex lg:flex-col" aria-label="Venda">
         {ticket}
       </aside>
-
-      <AnimatePresence>
-        {count > 0 && (
-          <motion.div initial={{ y: 96 }} animate={{ y: 0 }} exit={{ y: 96 }} className="fixed inset-x-0 bottom-0 z-40 p-3 lg:hidden">
-            <Button size="lg" className="h-14 w-full justify-between rounded-2xl text-base shadow-xl" onClick={() => setTicketOpen(true)}>
-              <span className="flex items-center gap-2">
-                <ReceiptText className="size-5" /> Venda ({count})
-              </span>
-              <AnimatedPrice value={total} className="font-semibold" />
-            </Button>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       <ResponsiveModal open={ticketOpen} onOpenChange={setTicketOpen} title="Venda" hideHeader>
         {ticket}
@@ -300,6 +307,7 @@ function Ticket({
   commission,
   customerName,
   customerPhone,
+  customerKey,
   nameMissing,
   onCustomerName,
   onCustomerPhone,
@@ -315,6 +323,8 @@ function Ticket({
   commission: number | null;
   customerName: string;
   customerPhone: string;
+  /** Changes when a sale empties the customer. */
+  customerKey: number;
   nameMissing: boolean;
   onCustomerName: (value: string) => void;
   onCustomerPhone: (value: string) => void;
@@ -324,6 +334,10 @@ function Ticket({
   disabled: boolean;
   machineName: string | null;
 }) {
+  const phoneRef = useRef<HTMLInputElement>(null);
+  // Typing renders only the field, not the whole POS (it lagged on phones).
+  const name = useFieldDraft(customerName, onCustomerName, customerKey);
+  const phone = useFieldDraft(customerPhone, onCustomerPhone, customerKey);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-col gap-2 border-b p-4">
@@ -331,8 +345,12 @@ function Ticket({
         <div className="relative">
           <User className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            value={customerName}
-            onChange={(event) => onCustomerName(event.target.value)}
+            value={name.value}
+            onChange={(event) => name.change(event.target.value)}
+            onFocus={name.focus}
+            onBlur={name.blur}
+            enterKeyHint="next"
+            onKeyDown={(event) => focusOnEnter(event, phoneRef.current)}
             placeholder="Nome do cliente"
             aria-label="Nome do cliente"
             aria-invalid={nameMissing}
@@ -343,10 +361,15 @@ function Ticket({
         <div className="relative">
           <Phone className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
+            ref={phoneRef}
             type="tel"
             inputMode="tel"
-            value={customerPhone}
-            onChange={(event) => onCustomerPhone(formatPhoneBR(event.target.value))}
+            enterKeyHint="done"
+            onKeyDown={blurOnEnter}
+            value={phone.value}
+            onChange={(event) => phone.change(formatPhoneBR(event.target.value))}
+            onFocus={phone.focus}
+            onBlur={phone.blur}
             placeholder="Celular (opcional)"
             aria-label="Celular do cliente (opcional)"
             className="h-9 pl-8"
@@ -360,7 +383,7 @@ function Ticket({
           <p className="text-sm">Toque nos produtos para montar a venda.</p>
         </div>
       ) : (
-        <ul className="min-h-0 flex-1 divide-y overflow-y-auto px-4">
+        <ul className="relative min-h-0 flex-1 divide-y overflow-y-auto px-4">
           {lines.map((line) => (
             <li key={line.key} className="flex items-center gap-3 py-3">
               <div className="min-w-0 flex-1">

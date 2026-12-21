@@ -1,5 +1,5 @@
 import type { RowData } from "@tanstack/react-table";
-import { cloneElement, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CalendarIcon, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Column } from "@/components/app/data-table/features";
@@ -24,6 +24,7 @@ import {
   DrawerDescription,
   DrawerHeader,
   DrawerTitle,
+  DrawerTrigger,
 } from "@/components/ui/drawer";
 import { FilterSummary, filterTriggerClassName } from "./data-table-filter-parts";
 import { isKeyPress } from "@/lib/key-event";
@@ -122,6 +123,7 @@ export function DateRangePicker({
 
   const Wrapper = isMobile ? Drawer : Popover;
   const WrapperContent = isMobile ? DrawerContent : PopoverContent;
+  const WrapperTrigger = isMobile ? DrawerTrigger : PopoverTrigger;
 
   const handleDateRangeChange = useCallback(
     (range: DateRange | undefined) => onChange(range?.from || range?.to ? range : undefined),
@@ -160,18 +162,7 @@ export function DateRangePicker({
 
   return (
     <Wrapper open={open} onOpenChange={setOpen}>
-      {/* vaul's DrawerTrigger doesn't take Base UI's `render` (it would drop
-          the Button and its styles): on phones the same button opens the
-          controlled drawer itself. */}
-      {isMobile ? (
-        cloneElement(
-          trigger as React.ReactElement<{ onClick?: () => void; "aria-haspopup"?: string }>,
-          { onClick: () => setOpen(true), "aria-haspopup": "dialog" },
-          children
-        )
-      ) : (
-        <PopoverTrigger render={trigger}>{children}</PopoverTrigger>
-      )}
+      <WrapperTrigger render={trigger}>{children}</WrapperTrigger>
       <WrapperContent
         className={
           isMobile
@@ -316,7 +307,7 @@ export function rangeSummary(range: DateRange) {
 
 /**
  * Phones: the quick periods as chips in a row that scrolls. (A Select opened
- * its list outside the drawer, where vaul swallows the taps.)
+ * its list outside the drawer, which swallowed the taps.)
  */
 function PresetChips({
   selected,

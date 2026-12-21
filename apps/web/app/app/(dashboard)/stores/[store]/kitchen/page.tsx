@@ -83,7 +83,7 @@ export default function KitchenPage() {
       <div
         data-workspace
         className={cn(
-          "relative flex min-h-[calc(100svh-3rem)] flex-col gap-4 overflow-x-clip p-4 lg:h-[calc(100svh-3rem)] lg:min-h-0 lg:p-6",
+          "relative isolate flex min-h-[calc(100svh-3rem)] flex-col gap-4 overflow-x-clip p-4 lg:h-[calc(100svh-3rem)] lg:min-h-0 lg:p-6",
           growing && "overflow-hidden"
         )}
       >

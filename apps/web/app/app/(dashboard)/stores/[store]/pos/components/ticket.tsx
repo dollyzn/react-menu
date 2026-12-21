@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { AnimatePresence, motion } from "motion/react-sync";
 import { BadgePercent, CirclePlus, Clock, Gift, ListPlus, Minus, Pencil, Phone, Plus, ReceiptText, SmartphoneNfc, Trash2, X } from "lucide-react";
 import type { CounterPaymentMethod, Order } from "@react-menu/contracts";
@@ -7,6 +8,8 @@ import { CustomerAutocomplete } from "@/components/app/customers/customer-autoco
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { addonLabels } from "@/lib/addon-label";
+import { useFieldDraft } from "@/hooks/use-field-draft";
+import { blurOnEnter } from "@/lib/enter-key";
 import { cn } from "@/lib/utils";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
 import { lineDiscount, lineNet, lineTotal, unitTotal, type TicketLine } from "@/components/app/pos/ticket-lines";
@@ -107,6 +110,7 @@ export function Ticket({
   total,
   customerName,
   customerPhone,
+  customerKey,
   onCustomerName,
   onCustomerPhone,
   onQuantity,
@@ -136,6 +140,8 @@ export function Ticket({
   total: number;
   customerName: string;
   customerPhone: string;
+  /** Changes when the customer is reset or filled from elsewhere: the fields drop what is being typed. */
+  customerKey: number;
   onCustomerName: (value: string) => void;
   onCustomerPhone: (value: string) => void;
   onQuantity: (key: string, delta: number) => void;
@@ -172,6 +178,8 @@ export function Ticket({
   /** Total 0 (a courtesy): sent paid, nothing to receive. */
   onSendFree: () => void;
 }) {
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const phone = useFieldDraft(customerPhone, onCustomerPhone, customerKey);
   const free = !addingTo && lines.length > 0 && total === 0;
   return (
     <div className={cn("flex flex-col", !inModal && "h-full min-h-0")}>
@@ -225,14 +233,21 @@ export function Ticket({
             onCustomerName("");
             onCustomerPhone("");
           }}
+          onEnter={() => phoneRef.current?.focus()}
+          resetKey={customerKey}
         />
         <div className="relative">
           <Phone className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
+            ref={phoneRef}
             type="tel"
             inputMode="tel"
-            value={customerPhone}
-            onChange={(event) => onCustomerPhone(formatPhoneBR(event.target.value))}
+            enterKeyHint="done"
+            onKeyDown={blurOnEnter}
+            value={phone.value}
+            onChange={(event) => phone.change(formatPhoneBR(event.target.value))}
+            onFocus={phone.focus}
+            onBlur={phone.blur}
             placeholder="Celular"
             aria-label="Celular do cliente (opcional)"
             className="h-9 pl-8"
@@ -247,7 +262,7 @@ export function Ticket({
           <p className="text-sm">Toque nos produtos para montar o pedido.</p>
         </div>
       ) : (
-        <ul className={cn("divide-y px-4", !inModal && "min-h-0 flex-1 overflow-y-auto")}>
+        <ul className={cn("divide-y px-4", !inModal && "relative min-h-0 flex-1 overflow-y-auto")}>
           <AnimatePresence initial={false}>
             {lines.map((line) => (
               <motion.li

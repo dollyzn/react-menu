@@ -387,4 +387,17 @@ test.describe("Pipo's news", () => {
     await expect(page.getByRole("button", { name: /^Abrir o Pipo/ })).toBeVisible();
     await expect(page.getByRole("region", { name: /^Aviso do Pipo/ })).toHaveCount(0);
   });
+
+  test("on a phone's POS the notice sits over the page's sticky search, not under it", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
+    await signIn(page);
+    await page.goto(`/app/stores/${menu.data.store.id}/pos`);
+    const brief = page.getByRole("region", { name: /^Aviso do Pipo/ }).first();
+    await expect(brief).toBeVisible();
+    await expect(page.getByRole("searchbox", { name: "Buscar produto" })).toBeVisible();
+    // A trial click checks that nothing covers the button (the POS's sticky
+    // search, z-10 like the header, was drawn over it).
+    await brief.getByRole("button", { name: "Não mostrar mais" }).click({ trial: true, timeout: 3000 });
+  });
 });
