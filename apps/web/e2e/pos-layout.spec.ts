@@ -67,3 +67,22 @@ test("desktop POS: after a sale the customer's name is gone and doesn't come bac
   await name.blur();
   await expect(name).toHaveValue("");
 });
+
+test.describe("between phone and desktop", () => {
+  test.use({ viewport: { width: 900, height: 780 } });
+
+  test("the floating ticket bar spans the page beside the sidebar, never over it", async ({ page }) => {
+    await promoStore(page);
+    await page.getByRole("button", { name: /^Salgado 1 R\$/ }).click();
+    const bar = page.getByRole("button", { name: /Comanda \(1\)/ });
+    await expect(bar).toBeInViewport();
+    // Fixed across the screen, it went over the sidebar (or under it, once the
+    // page was isolated); it lives in the products column now.
+    const products = (await page.getByRole("region", { name: "Produtos" }).boundingBox())!;
+    const box = (await bar.boundingBox())!;
+    expect(products.x).toBeGreaterThan(0);
+    expect(box.x).toBeGreaterThanOrEqual(products.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(products.x + products.width);
+    await bar.click({ trial: true, position: { x: 24, y: 28 } });
+  });
+});

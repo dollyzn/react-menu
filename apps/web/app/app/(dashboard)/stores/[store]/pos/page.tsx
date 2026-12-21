@@ -364,8 +364,8 @@ export default function PosPage() {
   };
 
   return (
-    <div data-workspace className="isolate grid min-h-[calc(100svh-3rem)] grid-cols-1 lg:h-[calc(100svh-3rem)] lg:grid-cols-[1fr_400px] lg:overflow-hidden">
-      <section aria-label="Produtos" className="relative flex min-w-0 min-h-0 flex-col lg:overflow-y-auto">
+    <div data-workspace className="grid min-h-[calc(100svh-3rem)] grid-cols-1 lg:h-[calc(100svh-3rem)] lg:grid-cols-[1fr_400px] lg:overflow-hidden">
+      <section aria-label="Produtos" className="relative isolate flex min-w-0 min-h-0 flex-col lg:overflow-y-auto">
         <div className="sticky top-12 z-10 flex flex-col gap-2 border-b bg-background/90 p-4 pb-3 backdrop-blur-md lg:top-0">
           {blocked && (
             <div role="status" className="flex items-center gap-3 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
@@ -406,7 +406,7 @@ export default function PosPage() {
           />
         </div>
 
-        <div className="flex-1 p-4 pb-28 lg:pb-4">
+        <div className="flex-1 p-4">
           <ProductGrid
             loading={isLoading || !menu}
             groups={groups}
@@ -418,29 +418,30 @@ export default function PosPage() {
             onClearQuery={() => setQuery("")}
           />
         </div>
+
+        {/* Sticky in the products column, not fixed: it spans the page beside the sidebar. */}
+        <AnimatePresence>
+          {count > 0 && (
+            <motion.div
+              initial={{ y: 96 }}
+              animate={{ y: 0 }}
+              exit={{ y: 96 }}
+              className="sticky bottom-0 z-20 p-3 lg:hidden"
+            >
+              <Button size="lg" className="h-14 w-full justify-between rounded-2xl text-base shadow-xl" onClick={() => setTicketOpen(true)}>
+                <span className="flex items-center gap-2">
+                  <ReceiptText className="size-5" /> Comanda ({count})
+                </span>
+                <AnimatedPrice value={ticketCost} className="font-semibold" />
+              </Button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </section>
 
       <aside className="hidden min-h-0 border-l bg-card lg:flex lg:flex-col" aria-label="Comanda">
         <Ticket {...ticketProps} />
       </aside>
-
-      <AnimatePresence>
-        {count > 0 && (
-          <motion.div
-            initial={{ y: 96 }}
-            animate={{ y: 0 }}
-            exit={{ y: 96 }}
-            className="fixed inset-x-0 bottom-0 z-40 p-3 lg:hidden"
-          >
-            <Button size="lg" className="h-14 w-full justify-between rounded-2xl text-base shadow-xl" onClick={() => setTicketOpen(true)}>
-              <span className="flex items-center gap-2">
-                <ReceiptText className="size-5" /> Comanda ({count})
-              </span>
-              <AnimatedPrice value={ticketCost} className="font-semibold" />
-            </Button>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       <ResponsiveModal open={ticketOpen} onOpenChange={setTicketOpen} title="Comanda" hideHeader>
         <Ticket

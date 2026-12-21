@@ -1,4 +1,5 @@
-import { startTransition, useState } from "react";
+import { startTransition, useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 
 /**
  * A text field whose value lives high up (the POS page's customer name and
@@ -11,7 +12,10 @@ import { startTransition, useState } from "react";
  * field handed up are kept in order, and one that isn't among them came from
  * elsewhere. A reset that leaves the value as it was ("" again, while the
  * keys typed are still on their way up) can't be told from the value: the
- * owner changes `resetKey` then, and the draft goes.
+ * owner changes `resetKey` then, and the draft goes. A page left while a
+ * draft is still on its way up (a reload right after typing; on a slow phone
+ * the page's render takes about a second) hands it up synchronously, so the
+ * owner's effects (the POS saving its ticket) run before the page goes.
  */
 export function useFieldDraft(value: string, commit: (value: string) => void, resetKey?: number) {
   const [draft, setDraft] = useState(value);
@@ -38,6 +42,14 @@ export function useFieldDraft(value: string, commit: (value: string) => void, re
     }
   }
   if (!editing && draft !== value) setDraft(value);
+
+  const pending = editing && draft !== value;
+  useEffect(() => {
+    if (!pending) return;
+    const handUp = () => flushSync(() => commit(draft));
+    window.addEventListener("pagehide", handUp);
+    return () => window.removeEventListener("pagehide", handUp);
+  }, [pending, draft, commit]);
 
   return {
     value: editing ? draft : value,

@@ -8,8 +8,9 @@ test("an open drawer and its backdrop cover the whole width, where the page's sc
   await page.goto("/");
   const scrollbar = await page.evaluate(() => innerWidth - document.documentElement.clientWidth);
   expect(scrollbar).toBeGreaterThan(0);
-  // A handle: under the open drawer the page is hidden from getByRole.
-  const card = (await page.getByRole("button", { name: /^Pastel de Carne/ }).first().elementHandle())!;
+  // A handle: under the open drawer the page is hidden from getByRole. Any
+  // pastry on sale: other specs sell some out before this one runs.
+  const card = (await page.getByRole("button", { name: /^Pastel /, disabled: false }).first().elementHandle())!;
   const before = await card.boundingBox();
 
   await card.click();
