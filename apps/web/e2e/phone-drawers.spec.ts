@@ -123,3 +123,34 @@ test("the menu on a phone: back closes the item and the bag, and stays on the me
   await expect(page).toHaveURL(new RegExp(`/${store.slug}$`));
   await expect(page.getByRole("button", { name: /Ver sacola/ })).toBeVisible();
 });
+
+test("the menu on a phone: after an order placed from the bag, closing an item stays on the menu", async ({ page }) => {
+  const store = await storeWithItem(page, "Depois");
+  const base = `${API_URL}/api/v1/stores/${store.id}`;
+  await page.request.patch(`${base}/status`, { data: { status: "open" } });
+  await page.goto(`/${store.slug}`);
+
+  const addItem = async () => {
+    await page.getByRole("button", { name: /^Pastel de vento/ }).tap();
+    await page.getByRole("dialog").getByRole("button", { name: /^Adicionar/ }).tap();
+    await expect(page.getByRole("dialog")).toBeHidden();
+  };
+  await addItem();
+  // The order goes from the open bag: its history entry is left behind.
+  await page.getByRole("button", { name: /Ver sacola/ }).tap();
+  await page.getByRole("button", { name: "Continuar" }).tap();
+  await page.getByLabel("Seu nome").fill("Ana Cliente");
+  await page.getByLabel("Celular (WhatsApp)").fill("11987654321");
+  await page.getByRole("button", { name: "Continuar" }).tap();
+  await page.getByText("Pagar na retirada", { exact: true }).tap();
+  await page.getByRole("button", { name: /Fazer pedido/ }).tap();
+  await expect(page).toHaveURL(/\/pedido\//);
+
+  // Back to the menu by its link (no reload), then an item added and closed.
+  await page.getByRole("link", { name: "Cardápio" }).tap();
+  await expect(page).toHaveURL(new RegExp(`/${store.slug}$`));
+  await addItem();
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(new RegExp(`/${store.slug}$`));
+  await expect(page.getByRole("button", { name: /Ver sacola/ })).toBeVisible();
+});

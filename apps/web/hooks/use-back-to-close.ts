@@ -33,6 +33,11 @@ function goBack(steps: number) {
 function pushEntry(layer: Layer) {
   const push = () => {
     if (!layers.has(layer.id)) return;
+    // Entries count only while they sit right under where we are: on another
+    // page (a navigation with a drawer open left its entry behind, closed),
+    // or on the page's own entry, the ones we knew are history now, and a
+    // later `go(-n)` over them would leave this page.
+    if (window.history.state?.[KEY] !== entries.at(-1)?.id) entries.length = 0;
     entries.push({ id: layer.id, live: true });
     window.history.pushState({ [KEY]: layer.id }, "");
   };
