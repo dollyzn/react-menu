@@ -17,6 +17,7 @@ import type Customer from '#models/customer'
 import { debtorOf } from '#orders/guards'
 import { ACTIVE_STATUSES } from '#orders/order_state'
 import type { orderListValidator } from '#validators/order'
+import { NOT_SALES } from '#reports/sales'
 
 /** The order history's filters ("Histórico"): what the list endpoint validated. */
 export type HistoryFilters = Infer<typeof orderListValidator>
@@ -200,7 +201,7 @@ export default class OrderRepository {
       .join('orders as o', 'o.id', 'oi.order_id')
       .where('o.store_id', storeId)
       .where('o.business_date', businessDate)
-      .whereNotIn('o.status', [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED])
+      .whereNotIn('o.status', NOT_SALES)
       .whereNotNull('oi.item_id')
       .groupBy('oi.item_id')
       .select('oi.item_id')

@@ -3,20 +3,15 @@ import vine from '@vinejs/vine'
 import type { JSONSchema7 } from 'ai'
 import { DateTime } from 'luxon'
 import type { AssistantApprovalPreview } from '@react-menu/contracts'
-import OrderStatus from '#enums/order_status'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import { MAX_REPORT_DAYS } from '#reports/sales'
 import AppException from '#exceptions/app_exception'
 import type Order from '#models/order'
 import OrderRepository from '#repositories/order_repository'
 import type { ToolContext } from '#assistant/types'
 
 /** Helpers every tool module shares: the definition type, periods, roles, schema builders. */
-
-/** Orders that count as sales (as in ReportService). */
-export const NOT_SALES = [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED]
-
-export const MAX_DAYS = 366
 
 export { moneyOf as money } from '#helpers/money'
 
@@ -34,7 +29,7 @@ export function period(from: string, to: string) {
   if (!start.isValid || !end.isValid) throw new ToolError('Data inválida: use AAAA-MM-DD.')
   if (end < start) throw new ToolError('A data final vem antes da inicial.')
   const days = Math.round(end.diff(start, 'days').days) + 1
-  if (days > MAX_DAYS) throw new ToolError('Escolha um período de até um ano.')
+  if (days > MAX_REPORT_DAYS) throw new ToolError('Escolha um período de até um ano.')
   return { from: start.toISODate()!, to: end.toISODate()!, days, start }
 }
 
