@@ -18,6 +18,7 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer";
+import { useBackToClose } from "@/hooks/use-back-to-close";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { cn } from "@/lib/utils";
 
@@ -39,7 +40,11 @@ interface ResponsiveModalProps {
   children: React.ReactNode;
 }
 
-/** Bottom drawer on phones, centered dialog on larger screens. */
+/**
+ * Bottom drawer on phones, centered dialog on larger screens. On phones the
+ * back button closes the drawer (`useBackToClose`), unless it isn't
+ * dismissible.
+ */
 export function ResponsiveModal({
   open,
   onOpenChange,
@@ -52,17 +57,18 @@ export function ResponsiveModal({
   children,
 }: ResponsiveModalProps) {
   const isMobile = useIsMobile();
+  useBackToClose(open && isMobile && dismissible, () => onOpenChange(false));
 
   if (isMobile) {
     return (
       <Drawer
         open={open}
         onOpenChange={onOpenChange}
-        onAnimationEnd={onOpenChangeComplete}
+        onOpenChangeComplete={onOpenChangeComplete}
         dismissible={dismissible}
       >
         <DrawerContent className={cn("max-h-[92svh]", className)}>
-          <DrawerHeader className={cn(hideHeader && "sr-only")}>
+          <DrawerHeader className={cn("pb-4", hideHeader && "sr-only")}>
             <DrawerTitle>{title}</DrawerTitle>
             {description && <DrawerDescription>{description}</DrawerDescription>}
           </DrawerHeader>

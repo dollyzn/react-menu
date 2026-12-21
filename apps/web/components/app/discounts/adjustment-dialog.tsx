@@ -71,6 +71,7 @@ export function AdjustmentDialog({
       : surchargeAmount(adjustment, base)
     : 0;
   const overLimit = discount && allowance !== null && amount > allowance + 0.005;
+  const canApply = !busy && !overLimit && !tooMuch && (hasValue || Boolean(initial));
   const after = Math.max(0, Math.round((before + (discount ? -amount : amount)) * 100) / 100);
 
   const apply = async (next: ManualDiscountInput | null) => {
@@ -93,87 +94,91 @@ export function AdjustmentDialog({
       description={description}
       className="sm:max-w-md"
     >
-      <div className="flex flex-col gap-5 p-4 pt-2">
-        <AdjustmentFields
-          id={kind}
-          legend={discount ? "Desconto" : "Valor a mais"}
-          value={adjustment}
-          onChange={setAdjustment}
-          quick={QUICK[kind]}
-          reasons={discount ? DISCOUNT_REASONS : SURCHARGE_REASONS}
-          invalid={overLimit || tooMuch}
-          disabled={busy}
-          valueLabel={discount ? "Valor do desconto" : "Valor do adicional"}
-          note={
-            discount &&
-            allowance !== null && (
-              <p
-                className={cn(
-                  "flex items-start gap-1.5 text-xs",
-                  overLimit ? "text-destructive" : "text-muted-foreground"
-                )}
-              >
-                <Info aria-hidden className="mt-px size-3.5 shrink-0" />
-                {limitPercent === 0
-                  ? "Nesta loja só gerentes dão desconto."
-                  : `Com os outros descontos do pedido, você ainda pode dar ${formatCurrencyBRL(allowance)}${limitPercent ? ` (até ${formatPercent(limitPercent)} do pedido)` : ""}. Mais que isso, peça a um gerente.`}
-              </p>
-            )
-          }
-        />
+      {/* A form: Enter in the value or the reason applies (a phone's keyboard closes). */}
+      <form
+        className="contents"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canApply) void apply(input);
+        }}
+      >
+        <div className="flex flex-col gap-5 p-4 pt-2">
+          <AdjustmentFields
+            id={kind}
+            legend={discount ? "Desconto" : "Valor a mais"}
+            value={adjustment}
+            onChange={setAdjustment}
+            quick={QUICK[kind]}
+            reasons={discount ? DISCOUNT_REASONS : SURCHARGE_REASONS}
+            invalid={overLimit || tooMuch}
+            disabled={busy}
+            valueLabel={discount ? "Valor do desconto" : "Valor do adicional"}
+            note={
+              discount &&
+              allowance !== null && (
+                <p
+                  className={cn(
+                    "flex items-start gap-1.5 text-xs",
+                    overLimit ? "text-destructive" : "text-muted-foreground"
+                  )}
+                >
+                  <Info aria-hidden className="mt-px size-3.5 shrink-0" />
+                  {limitPercent === 0
+                    ? "Nesta loja só gerentes dão desconto."
+                    : `Com os outros descontos do pedido, você ainda pode dar ${formatCurrencyBRL(allowance)}${limitPercent ? ` (até ${formatPercent(limitPercent)} do pedido)` : ""}. Mais que isso, peça a um gerente.`}
+                </p>
+              )
+            }
+          />
 
-        <dl className="flex flex-col gap-1 rounded-xl bg-muted/50 p-3 text-sm">
-          <div className="flex justify-between text-muted-foreground">
-            <dt>{baseLabel}</dt>
-            <dd className="tabular-nums">{formatCurrencyBRL(before)}</dd>
-          </div>
-          {amount > 0 && (
-            <div className={cn("flex justify-between", discount ? "text-success" : "text-foreground")}>
-              <dt>
-                {discount ? "Desconto" : "Adicional"}{" "}
-                {adjustment.type === "percent" ? formatPercent(adjustment.value) : ""}
-              </dt>
-              <dd className="tabular-nums">
-                {discount ? "−" : "+"}
-                {formatCurrencyBRL(amount)}
-              </dd>
+          <dl className="flex flex-col gap-1 rounded-xl bg-muted/50 p-3 text-sm">
+            <div className="flex justify-between text-muted-foreground">
+              <dt>{baseLabel}</dt>
+              <dd className="tabular-nums">{formatCurrencyBRL(before)}</dd>
             </div>
-          )}
-          <div className="mt-1 flex justify-between border-t pt-2 text-base font-semibold">
-            <dt>{discount ? "Fica" : "Total"}</dt>
-            <dd className="tabular-nums">{formatCurrencyBRL(after)}</dd>
-          </div>
-        </dl>
+            {amount > 0 && (
+              <div className={cn("flex justify-between", discount ? "text-success" : "text-foreground")}>
+                <dt>
+                  {discount ? "Desconto" : "Adicional"}{" "}
+                  {adjustment.type === "percent" ? formatPercent(adjustment.value) : ""}
+                </dt>
+                <dd className="tabular-nums">
+                  {discount ? "−" : "+"}
+                  {formatCurrencyBRL(amount)}
+                </dd>
+              </div>
+            )}
+            <div className="mt-1 flex justify-between border-t pt-2 text-base font-semibold">
+              <dt>{discount ? "Fica" : "Total"}</dt>
+              <dd className="tabular-nums">{formatCurrencyBRL(after)}</dd>
+            </div>
+          </dl>
 
-        <AnimatePresence initial={false}>
-          {error && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-            >
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            </motion.div>
+          <AnimatePresence initial={false}>
+            {error && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+              >
+                <Alert variant="destructive">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+        <div className="flex gap-2 border-t bg-card p-4 tall:sticky tall:bottom-0">
+          {initial && (
+            <Button variant="ghost" className="text-destructive" disabled={busy} onClick={() => void apply(null)}>
+              {discount ? "Tirar desconto" : "Tirar adicional"}
+            </Button>
           )}
-        </AnimatePresence>
-      </div>
-      <div className="flex gap-2 border-t bg-card p-4 tall:sticky tall:bottom-0">
-        {initial && (
-          <Button variant="ghost" className="text-destructive" disabled={busy} onClick={() => void apply(null)}>
-            {discount ? "Tirar desconto" : "Tirar adicional"}
+          <Button type="submit" className="ml-auto min-w-32" loading={busy} disabled={!canApply}>
+            Aplicar
           </Button>
-        )}
-        <Button
-          className="ml-auto min-w-32"
-          loading={busy}
-          disabled={overLimit || tooMuch || (!hasValue && !initial)}
-          onClick={() => void apply(input)}
-        >
-          Aplicar
-        </Button>
-      </div>
+        </div>
+      </form>
     </ResponsiveModal>
   );
 }

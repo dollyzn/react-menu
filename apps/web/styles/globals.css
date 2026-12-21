@@ -500,3 +500,21 @@
     transform: translateY(-3px);
   }
 }
+
+/*
+ * While a drawer is on screen the page loses its scrollbar (Base UI's scroll
+ * lock keeps its room as an empty strip the backdrop and the sheet can't
+ * cover; where the browser lacks a stable gutter it shows the scrollbar with
+ * `overflow-y: scroll` and sizes the body to 100vw minus it) and the body
+ * takes its width as padding, so nothing behind moves.
+ * `--drawer-scrollbar` is measured by `components/ui/drawer.tsx`. !important:
+ * the lock writes inline styles.
+ */
+html:has([data-slot="drawer-content"]) {
+  scrollbar-gutter: auto !important;
+  overflow-y: hidden !important;
+}
+html:has([data-slot="drawer-content"]) body {
+  width: auto !important;
+  padding-right: var(--drawer-scrollbar, 0px) !important;
+}

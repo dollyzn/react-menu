@@ -101,31 +101,62 @@ Read the root `AGENTS.md` first. This file only covers the web app.
   every render renders forever (React #301; the POS ticket's drawer with a
   discount did). Forms and local state are cleared in
   `onOpenChangeComplete` (Base UI `Dialog`/`AlertDialog`, and
-  `AlertDialogDestructive`/`ResponsiveModal`, which maps it to vaul's
-  `onAnimationEnd`), never in `onOpenChange` or right before closing.
+  `AlertDialogDestructive`/`ResponsiveModal`, whose drawer has it too), never in `onOpenChange` or right before closing.
 - The panel asks browsers not to translate it: `app/app/layout.tsx` (meta `google: notranslate` + a `translate="no"` wrapper) and `translate="no"` on `<html>` for `/app` pages (proxy.ts sets `x-panel`, the root layout reads it), so dialogs and toasts rendered outside the panel's tree are covered too. Auto-translation garbles the staff's words and rewrites text React manages, which can break a screen. The customer menu stays translatable.
 - Footers pinned to the bottom of a drawer with fields above them (POS ticket, checkout, item customizer) use `tall:sticky tall:bottom-0` (`@custom-variant tall` in `styles/globals.css`: min-height 560px or a mouse, and no `html[data-keyboard]`): with the keyboard open a pinned footer covered the field (the POS ticket's customer name). Android shrinks the page; iOS doesn't, so `components/app/keyboard-watcher.tsx` (root layout) marks `data-keyboard` from `visualViewport`.
 - The on-screen keyboard: the viewport has `interactive-widget=resizes-content`
   (app/layout.tsx), so on Android the page shrinks and bottom drawers/bars
-  ride above the keyboard. vaul's own repositioning runs only on iOS
-  (`components/ui/drawer.tsx`, a local change to the shadcn file: keep it
-  when updating) — elsewhere it left drawers stuck up after the keyboard
-  closed.
+  ride above the keyboard; on iOS, Base UI's `Drawer.VirtualKeyboardProvider`
+  keeps the focused field in view.
+- Drawers are shadcn's Base UI drawer (`components/ui/drawer.tsx`, added by
+  hand from https://ui.shadcn.com/docs/components/base/drawer: the CLI imports
+  `cn` from a package; its look as shipped, a sheet floating like a modal).
+  vaul (Radix's Dialog) hid the page with `aria-hidden` while focus stayed
+  outside; don't add it back. Local changes, marked "Local:" in the file:
+  `dismissible={false}` turns off the swipe, outside press and Escape;
+  `Drawer.VirtualKeyboardProvider` for iOS; and `HidePageScrollbar`: Base
+  UI's scroll lock keeps the page scrollbar's room, an empty strip nothing
+  fixed can cover, so while a drawer is open the page loses its scrollbar and
+  the body takes its width as padding (`--drawer-scrollbar` in
+  `styles/globals.css`; `e2e/drawer-scrollbar.spec.ts`).
 - Menus size to their items: `DropdownMenuContent` is `w-max`, at least the
   trigger's width (or 8rem) and at most the room on screen
   (`components/ui/dropdown-menu.tsx`, a local change to the shadcn file:
   keep it when updating). Give a menu a `min-w-*`, not a fixed `w-*`, so a
   long label doesn't wrap.
-- Work pages (POS, the orders board, the kitchen, the partner's POS and board, Conversas) mark their root with `data-workspace`: the dashboard layout's container drops its max width for them (`has-[[data-workspace]]:max-w-none`), so they use the whole screen; every other page keeps the centered container. A page that stacks its own layers (`z-*`: floating rails, sticky labels) marks its root `isolate`, so they stay in its own stacking context, under the header (sticky `z-10`) and what opens from it (Pipo's notice, the bell); Conversas does.
+- Work pages (POS, the orders board, the kitchen, the partner's POS and board, Conversas) mark their root with `data-workspace`: the dashboard layout's container drops its max width for them (`has-[[data-workspace]]:max-w-none`), so they use the whole screen; every other page keeps the centered container. A page that stacks its own layers (`z-*`: floating rails, sticky labels) marks its root `isolate`, so they stay in its own stacking context, under the header (sticky `z-10`) and what opens from it (Pipo's notice, the bell); Conversas, the POS (its sticky search covered Pipo's notice), the partner's POS and the kitchen do.
 - Key listeners on the window or the document (shortcuts, Caps Lock) take
   `Event` and check `isKeyPress(event)` (`lib/key-event.ts`) before reading
   `key`, `code` or `getModifierState`: autofill fires plain `keydown`/`keyup`
   events without them (`e2e/autofill-key-events.spec.ts`). React's
   `onKeyDown` is safe.
+- The phone's back button closes the drawer on top (`hooks/use-back-to-close.ts`,
+  used by `ResponsiveModal` on phones unless `dismissible={false}`): an open
+  drawer has a history entry of its own (same URL), back pops it, and a drawer
+  closed by its buttons steps back over it, so nothing is left behind. A
+  drawer opened by the URL takes it over and drops the param before its entry
+  is pushed (the bag's `?sacola=1`, in an effect: opened while rendering, the
+  development remount's cleanup closed it), or back would open it again.
+- Enter on a phone's keyboard always does something: fields in a `<form>`
+  submit it (the discount and "Adicional" dialogs: Enter applies); a field
+  outside one goes to the next field or closes the keyboard (`lib/enter-key.ts`:
+  `focusOnEnter`, `blurOnEnter`, with `enterKeyHint` "next"/"done"; the POS
+  ticket's name → phone, `CustomerAutocomplete`'s `onEnter`). Notes
+  (textareas) keep Enter as a new line.
+- Text fields whose value a big screen holds (the POS ticket's customer name
+  and phone, the partner's) go through `hooks/use-field-draft.ts`
+  (`useFieldDraft`): while focused the field shows its own draft and hands
+  each key up in a transition, and leaving it hands the last value up at once.
+  Rendering the whole POS at every key made typing lag ~1 s on phones.
 - Toasts are sonner through `components/app/app-toaster.tsx` (`AppToaster`
   in the root layout): on touch screens it hides the hover a tap emulates,
   which sonner took as hovering the stack and paused every toast (they piled
   up and never closed). Don't render sonner's `Toaster` directly.
+- A scroller holding `sr-only` text (or anything absolutely positioned) is
+  `relative`: otherwise that text is placed against an ancestor outside the
+  scroller and stretches the page (the promotions' struck-through price below
+  the fold and the POS ticket's lines gave the whole desktop POS a scroll;
+  `e2e/pos-layout.spec.ts`).
 - Search fields use `components/app/search-input.tsx` (one clear button,
   Escape clears).
 - Base UI `Select` shows the raw value in the trigger unless the root gets

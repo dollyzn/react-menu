@@ -159,7 +159,7 @@ export function DataTableMobileToolbar<TData extends RowData>({
 
       <Drawer open={panel !== null} onOpenChange={(open) => !open && setPanel(null)}>
         <DrawerContent className="max-h-[85dvh]">
-          <DrawerHeader className="flex-row items-center justify-between gap-2 group-data-[vaul-drawer-direction=bottom]/drawer-content:text-left">
+          <DrawerHeader className="flex-row items-center justify-between gap-2 pb-4 text-left">
             <div className="flex flex-col gap-0.5">
               <DrawerTitle>{shown === "sort" ? "Ordenar" : "Filtros"}</DrawerTitle>
               <DrawerDescription>
@@ -199,7 +199,7 @@ export function DataTableMobileToolbar<TData extends RowData>({
             )}
           </div>
 
-          <DrawerFooter className="border-t pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <DrawerFooter className="border-t pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
             <Button size="lg" onClick={() => setPanel(null)}>
               {loading && <Spinner aria-hidden />}
               Ver {plural(table.getRowCount())}

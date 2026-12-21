@@ -20,6 +20,10 @@ const nextConfig: NextConfig = {
   // E2E runs its own `next dev` in a separate build dir so it can coexist
   // with a developer's running dev server.
   distDir: process.env.NEXT_DIST_DIR || ".next",
+  // The dev server answers only localhost unless a host is listed: the one in
+  // NEXT_PUBLIC_APP_URL, the machine's LAN address when testing on a phone.
+  // Development only.
+  allowedDevOrigins: [new URL(env.NEXT_PUBLIC_APP_URL).hostname],
   images: {
     remotePatterns: [
       {
