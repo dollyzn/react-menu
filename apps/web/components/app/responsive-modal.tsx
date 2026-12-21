@@ -42,8 +42,8 @@ interface ResponsiveModalProps {
 
 /**
  * Bottom drawer on phones, centered dialog on larger screens. On phones the
- * back button closes the drawer (`useBackToClose`), unless it isn't
- * dismissible.
+ * back button closes the drawer (`useBackToClose`); one that isn't
+ * dismissible keeps it from doing anything.
  */
 export function ResponsiveModal({
   open,
@@ -57,7 +57,11 @@ export function ResponsiveModal({
   children,
 }: ResponsiveModalProps) {
   const isMobile = useIsMobile();
-  useBackToClose(open && isMobile && dismissible, () => onOpenChange(false));
+  // Not dismissible: back does nothing (its entry comes back), rather than
+  // closing the drawer under it.
+  useBackToClose(open && isMobile, () => {
+    if (dismissible) onOpenChange(false);
+  });
 
   if (isMobile) {
     return (

@@ -58,6 +58,8 @@ function PartnerPos({ storeId }: { storeId: string }) {
   const [categoryId, setCategoryId] = useState<number | "all">("all");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  /** Changes when a sale empties the customer: the fields drop what is being typed. */
+  const [customerKey, setCustomerKey] = useState(0);
   const [nameMissing, setNameMissing] = useState(false);
   const [ticketOpen, setTicketOpen] = useState(false);
   const [picking, setPicking] = useState<{ item: PublicMenuItem; session: number } | null>(null);
@@ -115,6 +117,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
         setLines([]);
         setCustomerName("");
         setCustomerPhone("");
+        setCustomerKey((key) => key + 1);
         return { id: order.id, number: order.number, total: order.total, status: "pending_payment" as const };
       },
     });
@@ -128,6 +131,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
       commission={commission}
       customerName={customerName}
       customerPhone={customerPhone}
+      customerKey={customerKey}
       nameMissing={nameMissing}
       onCustomerName={(value) => {
         setCustomerName(value);
@@ -302,6 +306,7 @@ function Ticket({
   commission,
   customerName,
   customerPhone,
+  customerKey,
   nameMissing,
   onCustomerName,
   onCustomerPhone,
@@ -317,6 +322,8 @@ function Ticket({
   commission: number | null;
   customerName: string;
   customerPhone: string;
+  /** Changes when a sale empties the customer. */
+  customerKey: number;
   nameMissing: boolean;
   onCustomerName: (value: string) => void;
   onCustomerPhone: (value: string) => void;
@@ -328,8 +335,8 @@ function Ticket({
 }) {
   const phoneRef = useRef<HTMLInputElement>(null);
   // Typing renders only the field, not the whole POS (it lagged on phones).
-  const name = useFieldDraft(customerName, onCustomerName);
-  const phone = useFieldDraft(customerPhone, onCustomerPhone);
+  const name = useFieldDraft(customerName, onCustomerName, customerKey);
+  const phone = useFieldDraft(customerPhone, onCustomerPhone, customerKey);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-col gap-2 border-b p-4">

@@ -84,6 +84,8 @@ export default function PosPage() {
     setCustomerName,
     customerPhone,
     setCustomerPhone,
+    customerKey,
+    fillCustomer,
     itemsById,
     inTicket,
     leftFor,
@@ -276,8 +278,7 @@ export default function PosPage() {
   /** Leaves "adding": the ticket stays, as a new order to the same customer. */
   const startNew = (order: Order | null) => {
     if (order) {
-      setCustomerName(order.customerName);
-      setCustomerPhone(order.customerPhone ? formatPhoneBR(order.customerPhone) : "");
+      fillCustomer(order.customerName, order.customerPhone ? formatPhoneBR(order.customerPhone) : "");
     }
     leaveAdding();
   };
@@ -345,6 +346,7 @@ export default function PosPage() {
     onSendFree: () => void sendFree(),
     customerName,
     customerPhone,
+    customerKey,
     onCustomerName: setCustomerName,
     onCustomerPhone: setCustomerPhone,
     onQuantity: changeQuantity,

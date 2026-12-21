@@ -42,6 +42,7 @@ export function CustomerAutocomplete({
   disabled,
   inline = false,
   onEnter,
+  resetKey,
 }: {
   storeId: string;
   name: string;
@@ -65,8 +66,10 @@ export function CustomerAutocomplete({
   inline?: boolean;
   /** Enter with no suggestion open (the next field; outside a form, Enter does nothing). */
   onEnter?: () => void;
+  /** Changed by the owner when it resets the customer (a new ticket): a draft being typed goes. */
+  resetKey?: number;
 }) {
-  const field = useFieldDraft(name, onNameChange);
+  const field = useFieldDraft(name, onNameChange, resetKey);
   const text = field.value;
   const listId = useId();
   const [open, setOpen] = useState(false);

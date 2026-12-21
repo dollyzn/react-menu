@@ -33,6 +33,8 @@ export function usePosTicket({
 }) {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  /** Changes whenever the customer is reset or filled here: the fields drop what is being typed. */
+  const [customerKey, setCustomerKey] = useState(0);
   /** A discount by hand and a coupon (checked by the API when applied; ADR 0029). Not when adding to an order. */
   const [discount, setDiscount] = useState<ManualDiscountInput | null>(null);
   const [coupon, setCoupon] = useState<CouponTerms | null>(null);
@@ -89,6 +91,7 @@ export function usePosTicket({
     setLines([]);
     setCustomerName("");
     setCustomerPhone("");
+    setCustomerKey((key) => key + 1);
     setDiscount(null);
     setCoupon(null);
     setSurcharge(null);
@@ -123,6 +126,7 @@ export function usePosTicket({
     setLines(kept);
     setCustomerName(saved.customerName);
     setCustomerPhone(saved.customerPhone);
+    setCustomerKey((key) => key + 1);
     setRecovered({
       units: kept.reduce((sum, line) => sum + line.quantity, 0),
       dropped: saved.lines.length - kept.length,
@@ -251,6 +255,13 @@ export function usePosTicket({
     setCustomerName,
     customerPhone,
     setCustomerPhone,
+    customerKey,
+    /** Fills the customer from elsewhere (an order): replaces what is being typed. */
+    fillCustomer(name: string, phone: string) {
+      setCustomerName(name);
+      setCustomerPhone(phone);
+      setCustomerKey((key) => key + 1);
+    },
     itemsById,
     inTicket,
     leftFor,

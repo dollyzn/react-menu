@@ -43,6 +43,30 @@ test("POS on a phone: back closes the drawer on top, one at a time, and leaves t
   await expect(page).toHaveURL(/\/orders$/);
 });
 
+test("POS on a phone: a sale closes the ticket and the payment together, and one back then leaves the POS", async ({
+  page,
+}) => {
+  const store = await storeWithItem(page, "Venda");
+  await page.context().clearCookies();
+  await signIn(page);
+  await page.goto(`/app/stores/${store.id}/orders`, { timeout: 30_000 });
+  await page.goto(`/app/stores/${store.id}/pos`);
+  await page.getByRole("button", { name: /^Pastel de vento R\$/ }).tap();
+  await page.getByRole("button", { name: /Comanda \(1\)/ }).tap();
+  const ticket = page.getByRole("dialog", { name: "Comanda" });
+  await ticket.getByRole("combobox", { name: "Nome do cliente" }).fill("Zé Venda");
+  await ticket.getByRole("group", { name: "Enviar pago em" }).getByRole("button", { name: "Dinheiro" }).tap();
+  const cash = page.getByRole("dialog", { name: "Enviar o pedido pago" });
+  await cash.getByRole("textbox", { name: "Valor recebido em dinheiro" }).fill("1000");
+  await cash.getByRole("button", { name: /^Enviar · Dinheiro/ }).tap();
+  await expect(cash).toBeHidden();
+  await expect(ticket).toBeHidden();
+
+  // Both stepped back over their entries at once: none is left to eat a back.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/orders$/);
+});
+
 test("POS on a phone: Enter goes from the name to the phone, closes the keyboard there, and applies a discount", async ({
   page,
 }) => {

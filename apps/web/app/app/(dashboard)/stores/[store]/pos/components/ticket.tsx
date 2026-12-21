@@ -110,6 +110,7 @@ export function Ticket({
   total,
   customerName,
   customerPhone,
+  customerKey,
   onCustomerName,
   onCustomerPhone,
   onQuantity,
@@ -139,6 +140,8 @@ export function Ticket({
   total: number;
   customerName: string;
   customerPhone: string;
+  /** Changes when the customer is reset or filled from elsewhere: the fields drop what is being typed. */
+  customerKey: number;
   onCustomerName: (value: string) => void;
   onCustomerPhone: (value: string) => void;
   onQuantity: (key: string, delta: number) => void;
@@ -176,7 +179,7 @@ export function Ticket({
   onSendFree: () => void;
 }) {
   const phoneRef = useRef<HTMLInputElement>(null);
-  const phone = useFieldDraft(customerPhone, onCustomerPhone);
+  const phone = useFieldDraft(customerPhone, onCustomerPhone, customerKey);
   const free = !addingTo && lines.length > 0 && total === 0;
   return (
     <div className={cn("flex flex-col", !inModal && "h-full min-h-0")}>
@@ -231,6 +234,7 @@ export function Ticket({
             onCustomerPhone("");
           }}
           onEnter={() => phoneRef.current?.focus()}
+          resetKey={customerKey}
         />
         <div className="relative">
           <Phone className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />

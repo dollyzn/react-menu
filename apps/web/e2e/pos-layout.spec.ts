@@ -48,3 +48,22 @@ test("desktop POS: a long ticket scrolls inside its column, never the page", asy
   await expect(page.getByRole("complementary").getByRole("listitem")).toHaveCount(15);
   expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
 });
+
+test("desktop POS: after a sale the customer's name is gone and doesn't come back", async ({ page }) => {
+  await promoStore(page);
+  await page.getByRole("button", { name: /^Salgado 1 R\$/ }).click();
+  const ticket = page.getByRole("complementary");
+  const name = ticket.getByRole("combobox", { name: "Nome do cliente" });
+  await name.pressSequentially("Ana Venda");
+  await ticket.getByRole("group", { name: "Enviar pago em" }).getByRole("button", { name: "Dinheiro" }).click();
+  const cash = page.getByRole("dialog", { name: "Enviar o pedido pago" });
+  await cash.getByRole("textbox", { name: "Valor recebido em dinheiro" }).fill("1000");
+  await cash.getByRole("button", { name: /^Enviar · Dinheiro/ }).click();
+  await expect(page.getByText(/Pedido #\d+ enviado/)).toBeVisible();
+  // The field keeps a draft while focused: the sale's reset must replace it,
+  // and leaving the field must not write the old name into the new ticket.
+  await expect(name).toHaveValue("");
+  await name.focus();
+  await name.blur();
+  await expect(name).toHaveValue("");
+});
