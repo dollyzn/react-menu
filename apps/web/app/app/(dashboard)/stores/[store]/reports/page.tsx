@@ -339,25 +339,28 @@ export default function ReportsPage() {
     { storeId, ...period },
     { refetchOnMountOrArgChange: 30 }
   );
+  // RTK Query keeps the last period's report in `data` after the new one
+  // fails too: only the period asked for counts as the report.
+  const current = data && data.period.from === period.from && data.period.to === period.to ? data : undefined;
   // A previous period's report stays on screen (dimmed) while the new one loads.
-  const stale = isFetching && !!data && (data.period.from !== period.from || data.period.to !== period.to);
+  const stale = isFetching && !!data && !current;
 
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
       <PageHeader
         title="Relatórios"
         description="Vendas, mais vendidos, pagamentos, descontos e consumo de estoque."
-        actions={<ExportMenu report={data} />}
+        actions={<ExportMenu report={current} />}
       />
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <PeriodFilter period={period} today={today} onChange={choose} />
-        {data && (
-          <p className="text-sm text-muted-foreground">comparado com {formatPeriod(data.previousPeriod)}</p>
+        {current && (
+          <p className="text-sm text-muted-foreground">comparado com {formatPeriod(current.previousPeriod)}</p>
         )}
       </div>
 
-      {isError && !data ? (
+      {isError && !current ? (
         <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>Não foi possível carregar o relatório</EmptyTitle>

@@ -1,5 +1,4 @@
 import app from '@adonisjs/core/services/app'
-import db from '@adonisjs/lucid/services/db'
 import vine from '@vinejs/vine'
 import type { Infer } from '@vinejs/vine/types'
 import type {
@@ -10,7 +9,6 @@ import type {
 import DashboardService from '#services/dashboard_service'
 import ReportService from '#services/report_service'
 import {
-  NOT_SALES,
   type ToolDefinition,
   dateField,
   isoDate,
@@ -20,7 +18,7 @@ import {
   object,
   period,
 } from '#assistant/tools/shared'
-import { containing } from '#helpers/like'
+import ReportRepository from '#repositories/report_repository'
 
 /** Sales reports and the day's overview (managers). */
 
@@ -75,18 +73,8 @@ const itemSalesInput = vine.create(
 
 async function itemSalesIn(storeId: string, query: string, from: string, to: string) {
   const range = period(from, to)
-  const rows = await db
-    .from('orders')
-    .join('order_items', 'order_items.order_id', 'orders.id')
-    .where('orders.store_id', storeId)
-    .whereBetween('orders.business_date', [range.from, range.to])
-    .whereNotIn('orders.status', NOT_SALES)
-    .whereILike('order_items.name', containing(query))
-    .select('order_items.name')
-    .select(db.raw(`to_char(orders.business_date, 'YYYY-MM-DD') as date`))
-    .sum('order_items.quantity as units')
-    .sum('order_items.total as revenue')
-    .groupBy('order_items.name', 'orders.business_date')
+  const sales = await app.container.make(ReportRepository)
+  const rows = await sales.itemSalesInStore(storeId, query, range)
   const byDate = new Map<string, { units: number; revenue: number }>()
   for (const row of rows) {
     const day = byDate.get(row.date) ?? { units: 0, revenue: 0 }

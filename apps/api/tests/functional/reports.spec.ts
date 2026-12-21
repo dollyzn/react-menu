@@ -13,7 +13,12 @@ async function storeWithSales() {
   const menu = await createMenuStore()
   const manager = await createUser()
   await linkUser(menu.store, manager, StoreRole.MANAGER)
-  menu.store.inventoryEnabled = true
+  // Pix needs the store's Mercado Pago account (never called here).
+  menu.store.merge({
+    inventoryEnabled: true,
+    mercadoPagoAccessToken: 'TEST-token',
+    mercadoPagoWebhookSecret: 'secret',
+  })
   await menu.store.save()
   const massa = await Ingredient.create({
     storeId: menu.store.id,
@@ -51,10 +56,18 @@ test.group('Sales reports', (group) => {
       })
       .loginAs(manager)
     // Not sales: an unpaid Pix, and a cancelled order (its dough goes back).
-    await publicOrder([{ itemId: queijo.id, quantity: 5 }], 'pix')
+    const pendingPix = await publicOrder([{ itemId: queijo.id, quantity: 5 }], 'pix')
+    pendingPix.assertStatus(200)
     const toCancel = await publicOrder([{ itemId: carne.id, quantity: 3 }])
     const cancelled = await Order.findByOrFail('publicToken', toCancel.body().data.publicToken)
     await client.post(`/api/v1/stores/${store.id}/orders/${cancelled.id}/cancel`).loginAs(manager)
+    // Never a sale, so not one lost either: a Pix cancelled before it was paid.
+    const unpaid = await publicOrder([{ itemId: queijo.id, quantity: 4 }], 'pix')
+    const expired = await Order.findByOrFail('publicToken', unpaid.body().data.publicToken)
+    const dropped = await client
+      .post(`/api/v1/stores/${store.id}/orders/${expired.id}/cancel`)
+      .loginAs(manager)
+    dropped.assertStatus(200)
 
     const response = await client
       .get(`/api/v1/stores/${store.id}/reports/sales`)

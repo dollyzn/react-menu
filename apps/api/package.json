@@ -52,6 +52,7 @@
     "#menu/*": "./app/menu/*.js",
     "#security/*": "./app/security/*.js",
     "#team/*": "./app/team/*.js",
+    "#reports/*": "./app/reports/*.js",
     "#customers/*": "./app/customers/*.js",
     "#discounts/*": "./app/discounts/*.js",
     "#attendant/*": "./app/attendant/*.js"
