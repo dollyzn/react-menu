@@ -135,6 +135,10 @@ export function OpeningHoursCard({ store }: { store: Store }) {
   useFollowSaved(form, () => toForm(store), store.updatedAt);
   const values = useWatch({ control: form.control }) as Values;
   const errors = form.formState.errors;
+  // The saved hours changed elsewhere (Pipo, another tab) while this form
+  // was being edited: saving it would quietly undo that change.
+  const changedElsewhere =
+    form.formState.isDirty && JSON.stringify(form.formState.defaultValues) !== JSON.stringify(toForm(store));
 
   const setIntervals = (day: number, intervals: Values["days"][number]["intervals"]) =>
     form.setValue(`days.${day}.intervals`, intervals, { shouldDirty: true, shouldValidate: form.formState.isSubmitted });
@@ -331,8 +335,18 @@ export function OpeningHoursCard({ store }: { store: Store }) {
               <AlertDescription>{errors.root.message}</AlertDescription>
             </Alert>
           )}
+          {changedElsewhere && (
+            <Alert>
+              <AlertDescription className="flex flex-col gap-2">
+                O horário foi mudado em outro lugar (pelo Pipo, por exemplo) enquanto você editava. Salvar agora desfaria essa mudança.
+                <Button type="button" size="sm" variant="outline" className="self-start" onClick={() => form.reset(toForm(store))}>
+                  Ver o horário salvo
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
           <div className="flex justify-end">
-            <Button type="submit" loading={isLoading} disabled={!form.formState.isDirty}>
+            <Button type="submit" loading={isLoading} disabled={!form.formState.isDirty || changedElsewhere}>
               Salvar horário
             </Button>
           </div>

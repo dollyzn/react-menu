@@ -1220,6 +1220,56 @@ test.group('Store assistant', (group) => {
     )
   })
 
+  test('changing the hours keeps a "Fechar agora"; one made after the card refuses it', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, turns } = await setup()
+    const url = `/api/v1/stores/${store.id}/assistant/chat`
+    const until = DateTime.now().plus({ hours: 2 }).startOf('second')
+    store.merge({
+      status: 'open',
+      scheduleEnabled: true,
+      openingHours: [{ day: 1, opens: '18:00', closes: '23:00' }],
+      closedUntil: until,
+    })
+    await store.save()
+
+    const sunday = { days: [{ day: 0, intervals: [{ opens: '18:00', closes: '23:00' }] }] }
+    turns.push([...say.tool('set_opening_hours', sunday)])
+    const body = ask('Abre também no domingo')
+    const first = await streamOf(client.post(url).json(body).loginAs(manager))
+    await client
+      .post(url)
+      .json(answer(body.id, first, true))
+      .loginAs(manager)
+    await store.refresh()
+    assert.lengthOf(store.openingHours, 2)
+    // Still closed until the end of the opening: another day changed, not now.
+    assert.equal(store.closedUntil?.toMillis(), until.toMillis())
+
+    // Closed by hand after the card: proposed again, nothing saved.
+    store.merge({ closedUntil: null })
+    await store.save()
+    turns.push([...say.tool('set_opening_hours', { days: [{ day: 0, intervals: [] }] })])
+    const late = ask('Fecha no domingo')
+    const card = await streamOf(client.post(url).json(late).loginAs(manager))
+    store.merge({ closedUntil: until })
+    await store.save()
+    const refused = await streamOf(
+      client
+        .post(url)
+        .json(answer(late.id, card, true))
+        .loginAs(manager)
+    )
+    assert.include(
+      refused.find((chunk) => chunk.type === 'tool-output-error')?.errorText,
+      'mudou depois do cartão'
+    )
+    await store.refresh()
+    assert.lengthOf(store.openingHours, 2)
+  })
+
   test("attendants check whether the store is open, but opening, closing and stock are managers'", async ({
     client,
     assert,

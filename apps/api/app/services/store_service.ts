@@ -107,15 +107,17 @@ export default class StoreService {
     return store
   }
 
-  /** The weekly schedule and whether the store follows it. */
   /**
-   * Saves the weekly schedule. `outer`: Pipo's approval, which compares what
-   * its card showed under the same lock before saving.
+   * The weekly schedule and whether the store follows it. The panel's save
+   * ends a "Fechar agora"; `keepClosure` (Pipo's approval) keeps it while the
+   * schedule stays on, so changing another day never reopens the store.
+   * `trx`: Pipo's approval, which compares what its card showed under the
+   * same lock before saving.
    */
   async updateHours(
     id: string,
     data: { scheduleEnabled: boolean; openingHours: OpeningInterval[] },
-    outer?: TransactionClientContract
+    options: { trx?: TransactionClientContract; keepClosure?: boolean } = {}
   ) {
     const error = openingHoursError(data.openingHours)
     if (error) throw new AppException(error, 422, 'E_INVALID_HOURS')
@@ -141,13 +143,16 @@ export default class StoreService {
         {
           scheduleEnabled: data.scheduleEnabled,
           openingHours: data.openingHours,
-          closedUntil: null,
+          closedUntil:
+            options.keepClosure && data.scheduleEnabled === current.scheduleEnabled
+              ? current.closedUntil
+              : null,
           status,
         },
         trx
       )
     }
-    return outer ? await save(outer) : await db.transaction(save)
+    return options.trx ? await save(options.trx) : await db.transaction(save)
   }
 
   async remove(id: string) {

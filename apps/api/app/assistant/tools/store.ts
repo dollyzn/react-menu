@@ -1,6 +1,7 @@
 import app from '@adonisjs/core/services/app'
 import db from '@adonisjs/lucid/services/db'
 import vine from '@vinejs/vine'
+import type { DateTime } from 'luxon'
 import type { Infer } from '@vinejs/vine/types'
 import type { AssistantStoreStatus } from '@react-menu/contracts'
 import StoreStatus from '#enums/store_status'
@@ -138,6 +139,14 @@ const openingHoursInput = vine.create(
 
 type OpeningHoursInput = Infer<typeof openingHoursInput>
 
+/**
+ * How the store was opened or closed by hand: the status and a "Fechar
+ * agora" in force. Changed since the card, the change is proposed again
+ * (turning the schedule on or off decides the status anew).
+ */
+const manualStateOf = (store: { status: string; closedUntil: DateTime | null }) =>
+  `${store.status} ${store.closedUntil?.toISO() ?? ''}`
+
 export const setOpeningHours: ToolDefinition = {
   name: 'set_opening_hours',
   description:
@@ -184,13 +193,13 @@ export const setOpeningHours: ToolDefinition = {
           scheduleEnabled: change.after.scheduleEnabled,
           maintenance: ctx.store.status === StoreStatus.MAINTENANCE,
         },
-        state: { before, after: change.after },
+        state: { before, after: change.after, manual: manualStateOf(ctx.store) },
       }
     },
     async apply(
       _input: OpeningHoursInput,
       ctx,
-      state: { before: Schedule; after: Schedule } | null
+      state: { before: Schedule; after: Schedule; manual: string } | null
     ) {
       if (!state) throw new ToolError(CHANGED_SINCE)
       const stores = await app.container.make(StoreService)
@@ -199,8 +208,14 @@ export const setOpeningHours: ToolDefinition = {
         // Compared under the store's lock, which the panel's save takes too.
         await repo.lock(ctx.store.id, trx)
         const current = await repo.requireById(ctx.store.id, trx)
-        if (!sameSchedule(scheduleOf(current), state.before)) throw new ToolError(CHANGED_SINCE)
-        return await stores.updateHours(ctx.store.id, state.after, trx)
+        // Hours, the switch, or opened/closed by hand since the card: propose again.
+        if (
+          !sameSchedule(scheduleOf(current), state.before) ||
+          manualStateOf(current) !== state.manual
+        ) {
+          throw new ToolError(CHANGED_SINCE)
+        }
+        return await stores.updateHours(ctx.store.id, state.after, { trx, keepClosure: true })
       })
       return {
         scheduleEnabled: store.scheduleEnabled,

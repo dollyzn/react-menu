@@ -234,6 +234,8 @@ test("on the Funcionamento tab the assistant changes a day's hours after approva
   });
   try {
     await page.goto(`/app/stores/${storeId}?aba=funcionamento`);
+    // An edit not saved yet: the tab must not save it over Pipo's change.
+    await page.getByRole("checkbox", { name: "Abre terça" }).click();
     await page.getByRole("button", { name: "Perguntar ao Pipo sobre o horário de funcionamento" }).click();
     await page.getByRole("menuitem", { name: "Abre também no domingo, das 18h às 23h" }).click();
     const sheet = page.getByRole("dialog", { name: /Pipo/ });
@@ -243,8 +245,12 @@ test("on the Funcionamento tab the assistant changes a day's hours after approva
     await sheet.getByRole("button", { name: "Aprovar" }).click();
     await expect(sheet.getByText(/Pronto: o horário/)).toBeVisible();
     await page.keyboard.press("Escape");
-    // The tab follows: Sunday opens.
+    await expect(page.getByText("O horário foi mudado em outro lugar")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Salvar horário" })).toBeDisabled();
+    await page.getByRole("button", { name: "Ver o horário salvo" }).click();
+    // The tab follows: Sunday opens, the edit is gone.
     await expect(page.getByRole("checkbox", { name: "Abre domingo" })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "Abre terça" })).not.toBeChecked();
   } finally {
     // The other tests use the demo store as it was, open included.
     await page.request.put(hours, { data: saved });
