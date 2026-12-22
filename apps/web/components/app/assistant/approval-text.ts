@@ -2,6 +2,7 @@ import type { AssistantApprovalPreview } from "@react-menu/contracts";
 import { STOCK_TYPE, stockKinds, stockRows } from "./stock-entries";
 import { formatCurrencyBRL } from "@/utils/string";
 import { formatDay } from "@/lib/report-period";
+import { DAY_NAMES, intervalsText } from "@/lib/opening-hours";
 
 /** What the approval card asks, by kind of change. */
 export function approvalTitle(preview: AssistantApprovalPreview) {
@@ -28,6 +29,11 @@ export function approvalTitle(preview: AssistantApprovalPreview) {
       return preview.status === "open" ? "Abrir a loja" : preview.status === "closed" ? "Fechar a loja" : "Colocar a loja em manutenção";
     case "pickup_time":
       return `Tempo de retirada: ${preview.after} min`;
+    case "opening_hours":
+      if (preview.days.length === 0) return preview.scheduleEnabled ? "Seguir o horário de funcionamento" : "Abrir e fechar a loja à mão";
+      return preview.days.length === 1
+        ? `Horário de ${DAY_NAMES[preview.days[0].day].toLowerCase()}: ${intervalsText(preview.days[0].after)}`
+        : `Mudar o horário de ${preview.days.length} dias`;
     case "cancel_order":
       return `Cancelar o pedido #${preview.number} (${preview.customerName})`;
     case "settle_partner":
@@ -86,6 +92,11 @@ export function approvalDescription(preview: AssistantApprovalPreview) {
         : "Para os pedidos online até alguém abrir de novo. O PDV continua.";
     case "pickup_time":
       return "É o tempo que o cardápio mostra aos clientes e que marca um pedido como atrasado.";
+    case "opening_hours":
+      if (preview.maintenance) return "A loja está em manutenção: fica fechada até alguém abrir, seja qual for o horário.";
+      return preview.scheduleEnabled
+        ? "O cardápio online abre e fecha sozinho por este horário. O PDV continua funcionando a qualquer hora."
+        : "O horário fica salvo, mas a loja segue aberta ou fechada à mão até você ligar \"Seguir o horário\".";
     case "settle_partner":
       return `${preview.orders === 1 ? "1 venda já entregue" : `${preview.orders} vendas já entregues`} até ${formatDay(preview.until)}. O pagamento em si é feito por fora; o parceiro vê o acerto na tela dele.`;
     case "cancel_request":

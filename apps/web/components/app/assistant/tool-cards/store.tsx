@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import { KIND as WHATSAPP_KIND } from "@/app/app/(dashboard)/stores/[store]/components/whatsapp-message-log";
 import { formatDay } from "@/lib/report-period";
+import { DAY_SHORT, dayHours, WEEK_ORDER } from "@/lib/opening-hours";
 import { formatCurrencyBRL } from "@/utils/string";
 import { Figure, ResultCard, time } from "./result-card";
 
@@ -33,6 +34,17 @@ export function StoreStatusCard({ data }: { data: AssistantStoreStatus }) {
           <span className="text-xs text-muted-foreground">Status: {STORE_STATUS[data.status]}</span>
         </Figure>
       </div>
+      {/* Conversations saved before the hours came in don't have them. */}
+      {data.openingHours && data.openingHours.length > 0 && (
+        <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+          {WEEK_ORDER.map((day) => (
+            <div key={day} className="contents">
+              <dt className="text-muted-foreground">{DAY_SHORT[day]}</dt>
+              <dd className="tabular-nums">{dayHours(data.openingHours, day)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </ResultCard>
   );
 }

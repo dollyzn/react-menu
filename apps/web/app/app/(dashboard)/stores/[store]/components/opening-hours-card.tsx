@@ -9,7 +9,8 @@ import type { OpeningInterval } from "@react-menu/contracts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AskPipo } from "@/components/app/assistant/ask-pipo";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -134,6 +135,10 @@ export function OpeningHoursCard({ store }: { store: Store }) {
   useFollowSaved(form, () => toForm(store), store.updatedAt);
   const values = useWatch({ control: form.control }) as Values;
   const errors = form.formState.errors;
+  // The saved hours changed elsewhere (Pipo, another tab) while this form
+  // was being edited: saving it would quietly undo that change.
+  const changedElsewhere =
+    form.formState.isDirty && JSON.stringify(form.formState.defaultValues) !== JSON.stringify(toForm(store));
 
   const setIntervals = (day: number, intervals: Values["days"][number]["intervals"]) =>
     form.setValue(`days.${day}.intervals`, intervals, { shouldDirty: true, shouldValidate: form.formState.isSubmitted });
@@ -168,6 +173,13 @@ export function OpeningHoursCard({ store }: { store: Store }) {
               : `Fechada agora${store.opensAt ? `, abre ${formatWhen(store.opensAt)}` : ""}.`
             : "A loja abre e fecha pelo botão de status. Ligue para seguir o horário sozinha."}
         </CardDescription>
+        <CardAction>
+          <AskPipo
+            managers
+            about="o horário de funcionamento"
+            questions={["Qual o horário de cada dia?", "Abre também no domingo, das 18h às 23h", "Fecha na segunda-feira"]}
+          />
+        </CardAction>
       </CardHeader>
       <CardContent>
         <form noValidate onSubmit={form.handleSubmit(submit)} className="flex flex-col gap-4">
@@ -323,8 +335,18 @@ export function OpeningHoursCard({ store }: { store: Store }) {
               <AlertDescription>{errors.root.message}</AlertDescription>
             </Alert>
           )}
+          {changedElsewhere && (
+            <Alert>
+              <AlertDescription className="flex flex-col gap-2">
+                O horário foi mudado em outro lugar (pelo Pipo, por exemplo) enquanto você editava. Salvar agora desfaria essa mudança.
+                <Button type="button" size="sm" variant="outline" className="self-start" onClick={() => form.reset(toForm(store))}>
+                  Ver o horário salvo
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
           <div className="flex justify-end">
-            <Button type="submit" loading={isLoading} disabled={!form.formState.isDirty}>
+            <Button type="submit" loading={isLoading} disabled={!form.formState.isDirty || changedElsewhere}>
               Salvar horário
             </Button>
           </div>

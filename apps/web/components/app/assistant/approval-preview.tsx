@@ -11,8 +11,10 @@ import { groupRule, nameRuleLabel } from "@/lib/group-rule";
 import { cn } from "@/lib/utils";
 import { formatCurrencyBRL } from "@/utils/string";
 import { formatQuantity } from "@/utils/units";
+import { DAY_NAMES } from "@/lib/opening-hours";
 import {
   FieldChanges,
+  HoursChange,
   ListChange,
   optionLabel,
   PriceChange,
@@ -126,6 +128,23 @@ export function ApprovalPreview({ preview }: { preview: AssistantApprovalPreview
     case "store_status":
     case "pickup_time":
       return null;
+    case "opening_hours":
+      return (
+        <ul className="flex flex-col divide-y text-xs">
+          {preview.schedule && (
+            <li className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
+              <span className="font-medium">Seguir o horário</span>
+              <SwitchChange before={preview.schedule.before} after={preview.schedule.after} />
+            </li>
+          )}
+          {preview.days.map((row) => (
+            <li key={row.day} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
+              <span className="font-medium">{DAY_NAMES[row.day]}</span>
+              <HoursChange before={row.before} after={row.after} />
+            </li>
+          ))}
+        </ul>
+      );
     case "settle_partner":
     case "cancel_request":
       return preview.note ? <p className="text-xs text-muted-foreground">Recado: {preview.note}</p> : null;

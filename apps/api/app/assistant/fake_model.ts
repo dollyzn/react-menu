@@ -139,6 +139,19 @@ function plan(q: string): StreamPart[] {
       ...say.tool('whatsapp_status', {}),
     ]
   }
+  // Not "horário de pico" (a sales question).
+  if (/horario de (funcionamento|cada dia)|(abre|fecha) .*(domingo|segunda)/.test(q)) {
+    // "Abre também no domingo, das 18h às 23h" / "Fecha na segunda-feira".
+    if (/(abre|fecha) .*(domingo|segunda)/.test(q)) {
+      const weekday = /domingo/.test(q) ? 0 : 1
+      const intervals = /fecha/.test(q) ? [] : [{ opens: '18:00', closes: '23:00' }]
+      return [
+        ...say.text('Confira o novo horário:'),
+        ...say.tool('set_opening_hours', { days: [{ day: weekday, intervals }] }),
+      ]
+    }
+    return [...say.reasoning('Vejo o horário de cada dia.'), ...say.tool('store_status', {})]
+  }
   if (/(fecha|fechar|abre|abrir) a loja/.test(q)) {
     const status = /abr/.test(q.match(/(fecha|fechar|abre|abrir) a loja/)![1]) ? 'open' : 'closed'
     return [
@@ -323,6 +336,10 @@ function summarize(results: ToolResult[]) {
           return `${data.total} pedidos no período.`
         case 'update_items':
           return `Pronto: ${data.updated} item(ns) alterado(s).`
+        case 'set_opening_hours':
+          return data.scheduleEnabled
+            ? 'Pronto: o horário de funcionamento foi atualizado.'
+            : 'Pronto: o horário ficou salvo; a loja segue aberta e fechada à mão.'
         case 'set_store_status':
           return data.isOpen ? 'Pronto: a loja está aberta.' : 'Pronto: a loja está fechada.'
         case 'whatsapp_status': {

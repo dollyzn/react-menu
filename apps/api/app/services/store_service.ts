@@ -18,6 +18,7 @@ import { broadcastMenuChanged, broadcastStoreEvent } from '#helpers/realtime'
 import StoreRepository from '#repositories/store_repository'
 import NotificationService from '#services/notification_service'
 import type User from '#models/user'
+import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { StoreFindOptions, StoreListOptions } from '#types/store_query'
 import { uploadPlaceholder } from '#helpers/image_placeholder'
 import { deleteUpload } from '#helpers/uploads'
@@ -106,10 +107,17 @@ export default class StoreService {
     return store
   }
 
-  /** The weekly schedule and whether the store follows it. */
+  /**
+   * The weekly schedule and whether the store follows it. The panel's save
+   * ends a "Fechar agora"; `keepClosure` (Pipo's approval) keeps it while the
+   * schedule stays on, so changing another day never reopens the store.
+   * `trx`: Pipo's approval, which compares what its card showed under the
+   * same lock before saving.
+   */
   async updateHours(
     id: string,
-    data: { scheduleEnabled: boolean; openingHours: OpeningInterval[] }
+    data: { scheduleEnabled: boolean; openingHours: OpeningInterval[] },
+    options: { trx?: TransactionClientContract; keepClosure?: boolean } = {}
   ) {
     const error = openingHoursError(data.openingHours)
     if (error) throw new AppException(error, 422, 'E_INVALID_HOURS')
@@ -120,7 +128,9 @@ export default class StoreService {
         'E_INVALID_HOURS'
       )
     }
-    return await db.transaction(async (trx) => {
+    const save = async (trx: TransactionClientContract) => {
+      // The panel's saves and Pipo's wait for each other.
+      await this.repo.lock(id, trx)
       const current = await this.repo.requireById(id, trx)
       let status = current.status
       if (status !== StoreStatus.MAINTENANCE && data.scheduleEnabled !== current.scheduleEnabled) {
@@ -133,12 +143,16 @@ export default class StoreService {
         {
           scheduleEnabled: data.scheduleEnabled,
           openingHours: data.openingHours,
-          closedUntil: null,
+          closedUntil:
+            options.keepClosure && data.scheduleEnabled === current.scheduleEnabled
+              ? current.closedUntil
+              : null,
           status,
         },
         trx
       )
-    })
+    }
+    return options.trx ? await save(options.trx) : await db.transaction(save)
   }
 
   async remove(id: string) {

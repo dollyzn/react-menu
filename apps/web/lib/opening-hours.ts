@@ -26,8 +26,17 @@ export function formatWhen(iso: string, now = new Date()) {
   return `${weekday.replace("-feira", "")} às ${time(date)}`;
 }
 
-/** "18:00 – 23:00, 23:30 – 02:00" for one day, or "Fechado". */
+/** "18:00 – 23:00, 23:30 – 02:00", "O dia todo" (00:00 – 23:59) or "Fechado". */
+export function intervalsText(intervals: { opens: string; closes: string }[]) {
+  if (intervals.length === 0) return "Fechado";
+  if (intervals.length === 1 && intervals[0].opens === "00:00" && intervals[0].closes === "23:59") return "O dia todo";
+  return [...intervals]
+    .sort((a, b) => a.opens.localeCompare(b.opens))
+    .map((interval) => `${interval.opens} – ${interval.closes}`)
+    .join(", ");
+}
+
+/** One day of the week as `intervalsText` words it. */
 export function dayHours(hours: OpeningInterval[], day: number) {
-  const ofDay = hours.filter((interval) => interval.day === day).sort((a, b) => a.opens.localeCompare(b.opens));
-  return ofDay.length ? ofDay.map((interval) => `${interval.opens} – ${interval.closes}`).join(", ") : "Fechado";
+  return intervalsText(hours.filter((interval) => interval.day === day));
 }
