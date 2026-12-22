@@ -1,4 +1,4 @@
-import type { StoreStatus } from './entities.ts';
+import type { OpeningInterval, StoreStatus } from './entities.ts';
 import type {
   IngredientBadge,
   IngredientUnit,
@@ -267,6 +267,20 @@ export type AssistantTools = {
     output: { status: StoreStatus; isOpen: boolean; closesAt: string | null; opensAt: string | null };
   };
   set_pickup_time: { input: { minutes: number }; output: { pickupEtaMinutes: number } };
+  /** The weekly schedule: only the days sent change; an empty day is closed. */
+  set_opening_hours: {
+    input: {
+      scheduleEnabled?: boolean;
+      days?: { day: number; intervals: AssistantDayIntervals }[];
+    };
+    output: {
+      scheduleEnabled: boolean;
+      openingHours: OpeningInterval[];
+      isOpen: boolean;
+      closesAt: string | null;
+      opensAt: string | null;
+    };
+  };
   cancel_order: {
     input: { number: number; date?: string };
     output: { number: number; status: OrderStatus; refunding: boolean };
@@ -648,8 +662,13 @@ export interface AssistantStoreStatus {
   closesAt: string | null;
   opensAt: string | null;
   scheduleEnabled: boolean;
+  /** The week's intervals (day 0 = Sunday), by day then opening. */
+  openingHours: OpeningInterval[];
   pickupEtaMinutes: number;
 }
+
+/** One day's intervals ("HH:mm"; closing before opening crosses midnight). */
+export type AssistantDayIntervals = { opens: string; closes: string }[];
 
 export interface AssistantOrderDetails {
   id: string;
@@ -725,6 +744,18 @@ export type AssistantApprovalPreview =
       scheduleEnabled: boolean;
     }
   | { kind: 'pickup_time'; toolCallId: string; before: number; after: number }
+  | {
+      kind: 'opening_hours';
+      toolCallId: string;
+      /** The days that change, Monday first. */
+      days: { day: number; before: AssistantDayIntervals; after: AssistantDayIntervals }[];
+      /** Following the schedule turns on or off (null: stays). */
+      schedule: { before: boolean; after: boolean } | null;
+      /** After the change: off, the hours are kept but open and close nothing. */
+      scheduleEnabled: boolean;
+      /** In maintenance the store stays closed whatever the hours say. */
+      maintenance: boolean;
+    }
   | {
       kind: 'settle_partner';
       toolCallId: string;

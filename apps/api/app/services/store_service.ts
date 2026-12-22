@@ -18,6 +18,7 @@ import { broadcastMenuChanged, broadcastStoreEvent } from '#helpers/realtime'
 import StoreRepository from '#repositories/store_repository'
 import NotificationService from '#services/notification_service'
 import type User from '#models/user'
+import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { StoreFindOptions, StoreListOptions } from '#types/store_query'
 import { uploadPlaceholder } from '#helpers/image_placeholder'
 import { deleteUpload } from '#helpers/uploads'
@@ -107,9 +108,14 @@ export default class StoreService {
   }
 
   /** The weekly schedule and whether the store follows it. */
+  /**
+   * Saves the weekly schedule. `outer`: Pipo's approval, which compares what
+   * its card showed under the same lock before saving.
+   */
   async updateHours(
     id: string,
-    data: { scheduleEnabled: boolean; openingHours: OpeningInterval[] }
+    data: { scheduleEnabled: boolean; openingHours: OpeningInterval[] },
+    outer?: TransactionClientContract
   ) {
     const error = openingHoursError(data.openingHours)
     if (error) throw new AppException(error, 422, 'E_INVALID_HOURS')
@@ -120,7 +126,9 @@ export default class StoreService {
         'E_INVALID_HOURS'
       )
     }
-    return await db.transaction(async (trx) => {
+    const save = async (trx: TransactionClientContract) => {
+      // The panel's saves and Pipo's wait for each other.
+      await this.repo.lock(id, trx)
       const current = await this.repo.requireById(id, trx)
       let status = current.status
       if (status !== StoreStatus.MAINTENANCE && data.scheduleEnabled !== current.scheduleEnabled) {
@@ -138,7 +146,8 @@ export default class StoreService {
         },
         trx
       )
-    })
+    }
+    return outer ? await save(outer) : await db.transaction(save)
   }
 
   async remove(id: string) {

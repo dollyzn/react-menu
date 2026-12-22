@@ -219,6 +219,39 @@ test("on the WhatsApp tab the assistant reads the connection and turns a notice 
   }
 });
 
+test("on the Funcionamento tab the assistant changes a day's hours after approval", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
+  const storeId = menu.data.store.id as string;
+  await signIn(page);
+  const hours = `${API_URL}/api/v1/stores/${storeId}/hours`;
+  const store = (await (await page.request.get(`${API_URL}/api/v1/stores/${storeId}`)).json()).data;
+  const saved = { scheduleEnabled: store.scheduleEnabled, openingHours: store.openingHours ?? [] };
+  // On a schedule (the tab lists the days), Sunday closed: what the
+  // scripted model's "Abre também no domingo" changes.
+  await page.request.put(hours, {
+    data: { scheduleEnabled: true, openingHours: [{ day: 1, opens: "18:00", closes: "23:00" }] },
+  });
+  try {
+    await page.goto(`/app/stores/${storeId}?aba=funcionamento`);
+    await page.getByRole("button", { name: "Perguntar ao Pipo sobre o horário de funcionamento" }).click();
+    await page.getByRole("menuitem", { name: "Abre também no domingo, das 18h às 23h" }).click();
+    const sheet = page.getByRole("dialog", { name: /Pipo/ });
+    // The card names the day and what it becomes.
+    await expect(sheet.getByText("Horário de domingo: 18:00 – 23:00")).toBeVisible();
+    await expect(sheet.getByText("Fechado", { exact: true })).toBeVisible();
+    await sheet.getByRole("button", { name: "Aprovar" }).click();
+    await expect(sheet.getByText(/Pronto: o horário/)).toBeVisible();
+    await page.keyboard.press("Escape");
+    // The tab follows: Sunday opens.
+    await expect(page.getByRole("checkbox", { name: "Abre domingo" })).toBeChecked();
+  } finally {
+    // The other tests use the demo store as it was, open included.
+    await page.request.put(hours, { data: saved });
+    await page.request.patch(`${API_URL}/api/v1/stores/${storeId}/status`, { data: { status: store.status } });
+  }
+});
+
 test("Perguntar ao Pipo on a chart asks in a new conversation, and an answer that arrives closed pops up", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();

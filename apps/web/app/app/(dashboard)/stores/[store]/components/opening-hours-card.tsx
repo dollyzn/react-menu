@@ -9,7 +9,8 @@ import type { OpeningInterval } from "@react-menu/contracts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AskPipo } from "@/components/app/assistant/ask-pipo";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -168,6 +169,13 @@ export function OpeningHoursCard({ store }: { store: Store }) {
               : `Fechada agora${store.opensAt ? `, abre ${formatWhen(store.opensAt)}` : ""}.`
             : "A loja abre e fecha pelo botão de status. Ligue para seguir o horário sozinha."}
         </CardDescription>
+        <CardAction>
+          <AskPipo
+            managers
+            about="o horário de funcionamento"
+            questions={["Qual o horário de cada dia?", "Abre também no domingo, das 18h às 23h", "Fecha na segunda-feira"]}
+          />
+        </CardAction>
       </CardHeader>
       <CardContent>
         <form noValidate onSubmit={form.handleSubmit(submit)} className="flex flex-col gap-4">

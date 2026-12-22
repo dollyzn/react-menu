@@ -2,6 +2,7 @@ import type { UIMessage } from "ai";
 import {
   Ban,
   Boxes,
+  CalendarClock,
   CalendarSearch,
   ChartNoAxesColumn,
   ClipboardList,
@@ -73,6 +74,7 @@ export const TOOL_LABELS: Record<AssistantToolName, { running: string; done: str
   update_item_extras: { running: "Mudando os extras dos itens", done: "Mudou os extras dos itens", icon: ListChecks },
   set_store_status: { running: "Mudando o status da loja", done: "Mudou o status da loja", icon: Power },
   set_pickup_time: { running: "Mudando o tempo de retirada", done: "Mudou o tempo de retirada", icon: Timer },
+  set_opening_hours: { running: "Mudando o horário de funcionamento", done: "Mudou o horário de funcionamento", icon: CalendarClock },
   cancel_order: { running: "Cancelando o pedido", done: "Cancelou o pedido", icon: Ban },
   partners: { running: "Consultando os parceiros", done: "Consultou os parceiros", icon: Handshake },
   cancel_requests: { running: "Vendo os pedidos de cancelamento", done: "Viu os pedidos de cancelamento", icon: Ban },
@@ -158,6 +160,12 @@ const BY_PAGE: Record<string, string[]> = {
     "Quais pedidos estão prontos?",
   ],
   Loja: ["A loja está aberta?", "Fecha a loja agora", "Qual o tempo de retirada agora?"],
+  "Loja · Funcionamento": [
+    "Qual o horário de funcionamento?",
+    "Abre também no domingo, das 18h às 23h",
+    "Fecha na segunda-feira",
+    "Qual o tempo de retirada agora?",
+  ],
   "Loja · WhatsApp": [
     "Como está o WhatsApp da loja?",
     "Alguma mensagem falhou hoje?",

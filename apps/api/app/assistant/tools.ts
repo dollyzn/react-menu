@@ -15,7 +15,7 @@ import {
   payLaterOpen,
 } from '#assistant/tools/orders'
 import { createMenuItems, menuItems, updateItemDetails, updateItems } from '#assistant/tools/menu'
-import { setPickupTime, setStoreStatus, storeStatus } from '#assistant/tools/store'
+import { setOpeningHours, setPickupTime, setStoreStatus, storeStatus } from '#assistant/tools/store'
 import { recipes, setRecipe } from '#assistant/tools/recipes'
 import {
   createOptionGroup,
@@ -83,6 +83,7 @@ export const TOOLS: ToolDefinition[] = [
   createPromotion,
   createCoupon,
   pauseDiscount,
+  setOpeningHours,
 ]
 
 /**

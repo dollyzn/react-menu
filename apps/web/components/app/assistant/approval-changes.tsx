@@ -1,8 +1,9 @@
 "use client";
 
 import { ArrowRight } from "lucide-react";
-import type { AssistantStockEntry } from "@react-menu/contracts";
+import type { AssistantDayIntervals, AssistantStockEntry } from "@react-menu/contracts";
 import { Badge } from "@/components/ui/badge";
+import { intervalsText } from "@/lib/opening-hours";
 import { formatCurrencyBRL } from "@/utils/string";
 import { formatQuantity } from "@/utils/units";
 
@@ -142,3 +143,14 @@ export function ListChange({ before, after, empty }: { before: string[]; after: 
 
 export const optionLabel = (option: { name: string; price: number }) =>
   option.price > 0 ? `${option.name} (${formatCurrencyBRL(option.price)})` : option.name;
+
+/** A day's hours before → after ("Fechado", "O dia todo", "18:00 – 23:00"). */
+export function HoursChange({ before, after }: { before: AssistantDayIntervals; after: AssistantDayIntervals }) {
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      <span className="text-muted-foreground line-through">{intervalsText(before)}</span>
+      <ArrowRight className="size-3 text-muted-foreground" />
+      <span className="font-medium">{intervalsText(after)}</span>
+    </span>
+  );
+}

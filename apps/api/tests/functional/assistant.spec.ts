@@ -1105,6 +1105,121 @@ test.group('Store assistant', (group) => {
     )
   })
 
+  test('managers change the opening hours by day; a change on the panel since the card wins', async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, attendant, turns } = await setup()
+    const url = `/api/v1/stores/${store.id}/assistant/chat`
+    const week = [2, 3, 4, 5, 6].map((day) => ({ day, opens: '18:00', closes: '23:00' }))
+    await client
+      .put(`/api/v1/stores/${store.id}/hours`)
+      .json({ scheduleEnabled: true, openingHours: week })
+      .loginAs(manager)
+
+    // Read: the week comes with the status.
+    turns.push([...say.tool('store_status', {})])
+    const read = outputsByTool(
+      await streamOf(client.post(url).json(ask('Qual o horário?')).loginAs(manager))
+    )
+    assert.lengthOf(read.get('store_status').openingHours, 5)
+
+    // Sunday opens, Friday gets lunch too, Saturday closes; the rest stays.
+    turns.push([
+      ...say.tool('set_opening_hours', {
+        days: [
+          { day: 0, intervals: [{ opens: '18:00', closes: '23:00' }] },
+          {
+            day: 5,
+            intervals: [
+              { opens: '11:00', closes: '14:00' },
+              { opens: '18:00', closes: '23:00' },
+            ],
+          },
+          { day: 6, intervals: [] },
+        ],
+      }),
+    ])
+    const body = ask('Abre domingo, almoço na sexta e fecha sábado')
+    const first = await streamOf(client.post(url).json(body).loginAs(manager))
+    const preview = first.find((chunk) => chunk.type === 'data-approval')?.data
+    assert.equal(preview.kind, 'opening_hours')
+    // Monday first: Friday, Saturday, Sunday.
+    assert.deepEqual(
+      preview.days.map((row: any) => [row.day, row.before.length, row.after.length]),
+      [
+        [5, 1, 2],
+        [6, 1, 0],
+        [0, 0, 1],
+      ]
+    )
+    assert.isNull(preview.schedule)
+    await client
+      .post(url)
+      .json(answer(body.id, first, true))
+      .loginAs(manager)
+    await store.refresh()
+    assert.deepEqual(
+      store.openingHours.map((interval) => `${interval.day} ${interval.opens}`).sort(),
+      ['0 18:00', '2 18:00', '3 18:00', '4 18:00', '5 11:00', '5 18:00']
+    )
+
+    // A card left waiting while the panel saves other hours is refused.
+    turns.push([...say.tool('set_opening_hours', { scheduleEnabled: false })])
+    const late = ask('Desliga o horário')
+    const card = await streamOf(client.post(url).json(late).loginAs(manager))
+    await client
+      .put(`/api/v1/stores/${store.id}/hours`)
+      .json({ scheduleEnabled: true, openingHours: week })
+      .loginAs(manager)
+    const refused = await streamOf(
+      client
+        .post(url)
+        .json(answer(late.id, card, true))
+        .loginAs(manager)
+    )
+    assert.include(
+      refused.find((chunk) => chunk.type === 'tool-output-error')?.errorText,
+      'mudou depois do cartão'
+    )
+    await store.refresh()
+    assert.isTrue(store.scheduleEnabled)
+
+    // Rules the panel would refuse never reach a card.
+    turns.push([
+      ...say.tool('set_opening_hours', {
+        days: [
+          {
+            day: 1,
+            intervals: [
+              { opens: '10:00', closes: '15:00' },
+              { opens: '14:00', closes: '18:00' },
+            ],
+          },
+        ],
+      }),
+    ])
+    const overlap = await streamOf(
+      client.post(url).json(ask('Segunda 10 às 15 e 14 às 18')).loginAs(manager)
+    )
+    assert.isUndefined(overlap.find((chunk) => chunk.type === 'data-approval'))
+    assert.include(
+      overlap.find((chunk) => chunk.type === 'tool-output-error')?.errorText,
+      'sobrepõem'
+    )
+
+    // Attendants read the hours, but changing them is the managers'.
+    turns.push([...say.tool('set_opening_hours', { scheduleEnabled: false })])
+    const denied = await streamOf(
+      client.post(url).json(ask('Desliga o horário')).loginAs(attendant)
+    )
+    assert.isUndefined(denied.find((chunk) => chunk.type === 'data-approval'))
+    assert.include(
+      denied.find((chunk) => chunk.type === 'tool-output-error')?.errorText,
+      'Sem permissão'
+    )
+  })
+
   test("attendants check whether the store is open, but opening, closing and stock are managers'", async ({
     client,
     assert,

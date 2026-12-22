@@ -108,3 +108,86 @@ export function availability(
     ? { isOpen: true, closesAt: current.end, opensAt: null }
     : closed(nextOpening(store.openingHours, now, zone))
 }
+
+/** The weekly schedule as saved: whether the store follows it, and its intervals. */
+export type Schedule = { scheduleEnabled: boolean; openingHours: OpeningInterval[] }
+
+/** One day's intervals, without the day (as a card shows them). */
+export type DayIntervals = { opens: string; closes: string }[]
+
+/** Monday first, like a Brazilian calendar (and the panel). */
+export const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0]
+
+/** The week in a fixed order (day, then opening): two schedules compare as text. */
+export function sortedHours(hours: OpeningInterval[]): OpeningInterval[] {
+  return hours
+    .map(({ day, opens, closes }) => ({ day, opens, closes }))
+    .sort((a, b) => a.day - b.day || a.opens.localeCompare(b.opens))
+}
+
+export function scheduleOf(store: {
+  scheduleEnabled: boolean
+  openingHours: OpeningInterval[] | null
+}): Schedule {
+  return {
+    scheduleEnabled: store.scheduleEnabled,
+    openingHours: sortedHours(store.openingHours ?? []),
+  }
+}
+
+export const sameSchedule = (a: Schedule, b: Schedule) =>
+  JSON.stringify(scheduleOf(a)) === JSON.stringify(scheduleOf(b))
+
+const intervalsOf = (hours: OpeningInterval[], day: number): DayIntervals =>
+  sortedHours(hours)
+    .filter((interval) => interval.day === day)
+    .map(({ opens, closes }) => ({ opens, closes }))
+
+export type ScheduleChange = {
+  after: Schedule
+  /** The days that change, Monday first. */
+  days: { day: number; before: DayIntervals; after: DayIntervals }[]
+  /** Following the schedule turns on or off (null: stays). */
+  schedule: { before: boolean; after: boolean } | null
+}
+
+/**
+ * A change asked in days: each day sent takes exactly the intervals given
+ * (none = closed that day), the others stay. Returns what it becomes and
+ * what differs, or why it can't (a message for the person).
+ */
+export function changeSchedule(
+  before: Schedule,
+  change: { scheduleEnabled?: boolean; days?: { day: number; intervals: DayIntervals }[] }
+): ScheduleChange | { error: string } {
+  const days = change.days ?? []
+  const sent = new Set(days.map((entry) => entry.day))
+  if (sent.size !== days.length) {
+    return { error: 'Mande cada dia uma vez só, com todos os horários dele.' }
+  }
+  const after: Schedule = {
+    scheduleEnabled: change.scheduleEnabled ?? before.scheduleEnabled,
+    openingHours: sortedHours([
+      ...before.openingHours.filter((interval) => !sent.has(interval.day)),
+      ...days.flatMap((entry) =>
+        entry.intervals.map(({ opens, closes }) => ({ day: entry.day, opens, closes }))
+      ),
+    ]),
+  }
+  const error = openingHoursError(after.openingHours)
+  if (error) return { error }
+  if (after.scheduleEnabled && after.openingHours.length === 0) {
+    return { error: 'Para seguir o horário, a loja precisa abrir em pelo menos um dia.' }
+  }
+  const changed = WEEK_ORDER.map((day) => ({
+    day,
+    before: intervalsOf(before.openingHours, day),
+    after: intervalsOf(after.openingHours, day),
+  })).filter((row) => JSON.stringify(row.before) !== JSON.stringify(row.after))
+  const schedule =
+    before.scheduleEnabled === after.scheduleEnabled
+      ? null
+      : { before: before.scheduleEnabled, after: after.scheduleEnabled }
+  if (changed.length === 0 && !schedule) return { error: 'Nada muda: o horário já está assim.' }
+  return { after, days: changed, schedule }
+}
