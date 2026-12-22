@@ -24,15 +24,15 @@ const SHOWN_LINES = 2;
 
 /** What an order had, the same way whatever the order of its lines: "1× Coca-Cola · 2× Pastel de Carne". */
 const contentsOf = (order: PublicOrderSummary) =>
-  [...order.items]
-    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.quantity - b.quantity)
+  order.items
+    .toSorted((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.quantity - b.quantity)
     .map((item) => `${item.quantity}× ${item.name}`)
     .join(" · ");
 
 /** The same, add-ons and picks included: two orders are "the same" only if this matches. */
 const sameAs = (order: PublicOrderSummary) =>
   order.items
-    .map((item) => `${item.quantity}× ${item.name} [${[...(item.details ?? [])].sort().join(", ")}]`)
+    .map((item) => `${item.quantity}× ${item.name} [${(item.details ?? []).toSorted().join(", ")}]`)
     .sort()
     .join(" · ");
 

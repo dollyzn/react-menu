@@ -8,8 +8,14 @@ import type { KeyboardEvent } from "react";
  * them: Enter submits it.
  */
 
-/** Enter itself (not the one that ends a composition, as in an IME). */
-export const isEnter = (event: KeyboardEvent<HTMLElement>) => event.key === "Enter" && !event.nativeEvent.isComposing;
+/**
+ * Enter itself, not the one that confirms a word being composed (Japanese,
+ * Chinese or Korean keyboards: an IME). Every custom Enter handler checks
+ * it. Safari ends the composition before that keydown reaches us, so
+ * `isComposing` is already false there; its keyCode is still 229.
+ */
+export const isEnter = (event: KeyboardEvent<HTMLElement>) =>
+  event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229;
 
 /** Enter closes the keyboard: the field is done. */
 export function blurOnEnter(event: KeyboardEvent<HTMLInputElement>) {

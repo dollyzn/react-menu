@@ -152,7 +152,7 @@ export function AssistantChat({
     });
 
   const busy = status === "submitted" || status === "streaming";
-  const lastMetadataUsage = [...messages].reverse().find((message) => message.metadata?.usage)?.metadata?.usage;
+  const lastMetadataUsage = messages.findLast((message) => message.metadata?.usage)?.metadata?.usage;
   const currentUsage = lastMetadataUsage ?? usage;
   const limitReached = Boolean(currentUsage && currentUsage.used >= currentUsage.limit);
   const [seed] = useState(() => Math.random());

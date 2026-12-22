@@ -20,6 +20,7 @@ import {
 } from "@/redux/features/conversations/conversationsApi";
 import { useAppSelector } from "@/redux/hooks";
 import { getErrorMessage } from "@/utils/get-error-message";
+import { isEnter } from "@/lib/enter-key";
 
 /** Who wrote a quoted message, as its bar says it. */
 export function quoteAuthor(quote: NonNullable<WhatsAppConversationMessage["replyTo"]>) {
@@ -414,7 +415,7 @@ export function ReplyComposer({
                 return;
               }
               const touch = window.matchMedia("(pointer: coarse)").matches;
-              if (event.key === "Enter" && !event.shiftKey && !touch && !event.nativeEvent.isComposing) {
+              if (isEnter(event) && !event.shiftKey && !touch) {
                 event.preventDefault();
                 void send({ text });
               }

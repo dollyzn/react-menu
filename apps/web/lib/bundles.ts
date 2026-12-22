@@ -36,7 +36,7 @@ function bundleOn(bundle: MenuBundle, lines: BundleLine[], indexes: number[]) {
   );
   const free = Math.floor(units.length / bundle.buyQuantity) * (bundle.buyQuantity - bundle.payQuantity);
   // The cheapest first; on a tie, the later line (as the API).
-  const sorted = [...units].sort((a, b) => a.price - b.price || b.index - a.index);
+  const sorted = units.toSorted((a, b) => a.price - b.price || b.index - a.index);
   const off = new Map<number, number>();
   for (const unit of sorted.slice(0, free)) off.set(unit.index, (off.get(unit.index) ?? 0) + unit.price);
   const total = [...off.values()].reduce((sum, value) => sum + value, 0);

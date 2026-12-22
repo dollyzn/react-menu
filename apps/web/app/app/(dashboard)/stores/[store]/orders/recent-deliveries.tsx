@@ -11,8 +11,8 @@ export const RECENT_DELIVERIES = 3;
 
 /** The latest of today's delivered orders, newest first. */
 export function recentDeliveries(delivered: Order[]) {
-  return [...delivered]
-    .sort((a, b) => (b.completedAt ?? b.createdAt).localeCompare(a.completedAt ?? a.createdAt))
+  return delivered
+    .toSorted((a, b) => (b.completedAt ?? b.createdAt).localeCompare(a.completedAt ?? a.createdAt))
     .slice(0, RECENT_DELIVERIES);
 }
 

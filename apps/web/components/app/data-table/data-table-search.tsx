@@ -7,6 +7,7 @@ import { SearchInput } from "@/components/app/search-input";
 import { cn } from "@/lib/utils";
 import type { DataTableInstance } from ".";
 import { isKeyPress } from "@/lib/key-event";
+import { isEnter } from "@/lib/enter-key";
 
 /**
  * The table's searchable column as a field (desktop and phones): applies
@@ -82,7 +83,7 @@ export function DataTableSearch<TData extends RowData>({
         value={text}
         onValueChange={setText}
         onKeyDown={(event) => {
-          if (event.key === "Enter") {
+          if (isEnter(event)) {
             event.currentTarget.blur();
             apply(text);
           }

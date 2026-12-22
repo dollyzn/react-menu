@@ -117,7 +117,7 @@ export function LoginForm({ socialProviders }: { socialProviders: SocialProvider
                 <AlertDescription>{shownCodeError}</AlertDescription>
               </Alert>
             )}
-            <form onSubmit={form.handleSubmit(onSubmit)}>
+            <form onSubmit={form.handleSubmit(onSubmit)} noValidate>
               <FieldGroup className="pb-6">
                 <Controller
                   name="email"
@@ -132,6 +132,9 @@ export function LoginForm({ socialProviders }: { socialProviders: SocialProvider
                         />
                         <Input
                           id="login-email"
+                          type="email"
+                          autoComplete="username"
+                          inputMode="email"
                           placeholder="Seu e-mail de acesso"
                           className="pl-10"
                           aria-invalid={fieldState.invalid}

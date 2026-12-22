@@ -75,7 +75,19 @@ test("a promotion and a coupon: created in the panel, on the menu and at checkou
   await page.getByRole("button", { name: "Aplicar" }).click();
   await expect(page.getByText("Cupom não encontrado", { exact: false })).toBeVisible();
   await code.fill("bem-vindo");
-  await page.getByRole("button", { name: "Aplicar" }).click();
+  // The Enter that confirms a word on a Japanese/Chinese/Korean keyboard
+  // (an IME) doesn't apply it; Enter itself does.
+  const checks: string[] = [];
+  const onRequest = (request: { url(): string; postData(): string | null }) => {
+    if (request.url().includes("/quote") && request.postData()?.includes("BEM-VINDO")) checks.push(request.url());
+  };
+  page.on("request", onRequest);
+  await code.dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true, bubbles: true });
+  // Nothing to wait for when nothing happens: give a check the time to start.
+  await page.waitForTimeout(800);
+  page.off("request", onRequest);
+  expect(checks).toHaveLength(0);
+  await code.press("Enter");
   await expect(page.getByRole("status").filter({ hasText: "BEM-VINDO aplicado" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Fazer pedido/ })).toContainText("27,00");
   await page.getByText("Pagar na retirada", { exact: true }).click();

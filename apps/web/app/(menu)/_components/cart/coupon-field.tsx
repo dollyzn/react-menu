@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { couponErrorMessage, couponSummary, normalizeCouponCode } from "@/lib/discounts";
 import { formatCurrencyBRL } from "@/utils/string";
+import { isEnter } from "@/lib/enter-key";
 
 /**
  * "Tenho um cupom" at the checkout's review: the code is checked by the
@@ -129,10 +130,9 @@ export function CouponField({
             }}
             onKeyDown={(event) => {
               // Enter applies the code; it must not send the order.
-              if (event.key === "Enter") {
-                event.preventDefault();
-                apply();
-              }
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              if (isEnter(event)) apply();
             }}
           />
           <Button type="button" className="h-10 min-w-22" disabled={draft.length < 3 || checking} onClick={apply}>
