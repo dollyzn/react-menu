@@ -53,6 +53,22 @@ Read the root `AGENTS.md` first. This file only covers the web app.
 
 ## Rules
 
+- Browsers: Baseline "Widely available" features are used freely
+  (`toSorted`, `findLast`, `:has()`, container queries…). Newer ones only
+  behind feature detection, with the page still working without them; no
+  polyfills. HTML, CSS and client JS follow the modern-web-guidance skill
+  (`pnpx modern-web-guidance@latest search|retrieve|legacy-scan`), except
+  where the Base UI rule (root AGENTS.md, rule 9) says otherwise: dialogs,
+  popovers, menus and selects stay Base UI, never native `<dialog>`,
+  `popover` or `<select>`. A module's refactor runs `legacy-scan` over its
+  folders; don't change code only to bring the scan to zero.
+- Custom Enter handlers check `isEnter(event)` (`lib/enter-key.ts`): the
+  Enter that confirms a word on a Japanese, Chinese or Korean keyboard (IME)
+  must not send or apply.
+- `color-scheme` follows the theme (`styles/globals.css`), so scrollbars and
+  native controls match; a third party's iframe drawn light inside (the
+  Mercado Pago Brick) sits in a `[color-scheme:light]` box, or a dark page
+  gives it an opaque white backdrop.
 - Every API call goes through RTK Query (`baseApi`), the session too
   (`redux/features/auth/authApi.ts`); mutations invalidate tags. Endpoints
   can pass `extraOptions`: `quiet` (the screen shows its own errors),

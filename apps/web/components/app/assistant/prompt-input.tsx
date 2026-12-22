@@ -28,6 +28,7 @@ import { Progress } from "@/components/ui/progress";
 import { ImageCompressError } from "@/lib/image-compress";
 import { photoPart } from "@/lib/assistant";
 import { ProviderLogo } from "./provider-logo";
+import { isEnter } from "@/lib/enter-key";
 
 export type PromptPhoto = Awaited<ReturnType<typeof photoPart>> & { id: string };
 
@@ -366,7 +367,7 @@ export function PromptInput({
             // Phones' keyboards have no Shift: there Enter is a new line and
             // the send button sends (a menu list takes several lines).
             const touch = window.matchMedia("(pointer: coarse)").matches;
-            if (event.key === "Enter" && !event.shiftKey && !touch && !event.nativeEvent.isComposing) {
+            if (isEnter(event) && !event.shiftKey && !touch) {
               event.preventDefault();
               formRef.current?.requestSubmit();
             }

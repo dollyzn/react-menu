@@ -449,7 +449,7 @@ function Foot({ link, page, total }: { link: string; page: number; total: number
 function highlightsOf(categories: Category[]) {
   const items = categories.flatMap((category) => category.items).filter((item) => item.photoUrl);
   const score = (item: PublicMenuItem) => (item.popularToday ? 4 : 0) + (item.promotion || item.bundles?.length ? 2 : 0) + (item.isNew ? 1 : 0);
-  return [...items].sort((a, b) => score(b) - score(a)).slice(0, 3);
+  return items.toSorted((a, b) => score(b) - score(a)).slice(0, 3);
 }
 
 function Highlight({ item, photo, width }: { item: PublicMenuItem; photo: string | null; width: number }) {

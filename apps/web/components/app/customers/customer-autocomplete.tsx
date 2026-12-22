@@ -130,7 +130,7 @@ export function CustomerAutocomplete({
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setActive((index) => (index - 1 + suggestions.length) % suggestions.length);
-    } else if (event.key === "Enter") {
+    } else if (isEnter(event)) {
       event.preventDefault();
       pick(suggestions[Math.min(active, suggestions.length - 1)]);
     } else if (event.key === "Escape") {

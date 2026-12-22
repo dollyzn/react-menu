@@ -465,7 +465,7 @@ export function DataTable<TData extends RowData>({
     pins[column.id] = { side: "start", offset, line: edges.start && index === startPinned.length - 1 };
     return offset + (widths[column.id] ?? 0);
   }, 0);
-  [...endPinned].reverse().reduce((offset, column, index) => {
+  endPinned.toReversed().reduce((offset, column, index) => {
     pins[column.id] = { side: "end", offset, line: edges.end && index === endPinned.length - 1 };
     return offset + (widths[column.id] ?? 0);
   }, 0);

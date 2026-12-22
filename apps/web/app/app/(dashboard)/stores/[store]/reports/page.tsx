@@ -244,8 +244,8 @@ function Report({ report, storeId }: { report: SalesReport; storeId: string }) {
     detail: addon.revenue > 0 ? formatCurrencyBRL(addon.revenue) : "incluso",
   }));
   const mix = <T,>(rows: (T & { orders: number; revenue: number })[], label: (row: T) => string) =>
-    [...rows]
-      .sort((a, b) => b.revenue - a.revenue)
+    rows
+      .toSorted((a, b) => b.revenue - a.revenue)
       .map((row) => ({
         key: label(row),
         label: label(row),

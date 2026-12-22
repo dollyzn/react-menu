@@ -30,8 +30,8 @@ export function formatWhen(iso: string, now = new Date()) {
 export function intervalsText(intervals: { opens: string; closes: string }[]) {
   if (intervals.length === 0) return "Fechado";
   if (intervals.length === 1 && intervals[0].opens === "00:00" && intervals[0].closes === "23:59") return "O dia todo";
-  return [...intervals]
-    .sort((a, b) => a.opens.localeCompare(b.opens))
+  return intervals
+    .toSorted((a, b) => a.opens.localeCompare(b.opens))
     .map((interval) => `${interval.opens} – ${interval.closes}`)
     .join(", ");
 }

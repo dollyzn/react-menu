@@ -36,7 +36,7 @@ export function PasswordInput({ disabled, className, ...props }: Omit<ComponentP
       <Input
         type={shown ? "text" : "password"}
         className={cn("pl-10 pr-10", capsLockOn && "pr-16", className)}
-        autoComplete="off"
+        autoComplete="current-password"
         disabled={disabled}
         {...props}
       />

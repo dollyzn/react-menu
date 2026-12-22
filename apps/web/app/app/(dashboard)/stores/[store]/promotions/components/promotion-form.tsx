@@ -106,7 +106,7 @@ export function promotionInput(values: PromotionFormValues): PromotionInput {
   return {
     name: values.name.trim(),
     ...rule,
-    weekdays: values.weekdays.length === 7 ? null : [...values.weekdays].sort((a, b) => a - b),
+    weekdays: values.weekdays.length === 7 ? null : values.weekdays.toSorted((a, b) => a - b),
     startTime: values.allDay ? null : values.startTime,
     endTime: values.allDay ? null : values.endTime,
     startsOn: values.startsOn,

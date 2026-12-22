@@ -32,7 +32,7 @@ export function toolLabel(name: string) {
 
 /** Groups with the most ratings first, then the least useful (what to look at). */
 export function worstFirst(groups: AssistantRatingGroup[]) {
-  return [...groups].sort(
+  return groups.toSorted(
     (a, b) => b.up + b.down - (a.up + a.down) || (usefulRate(a) ?? 1) - (usefulRate(b) ?? 1)
   );
 }

@@ -108,7 +108,9 @@ export default function CardPaymentForm({
     // The font: the Brick hands the computed font-family to the card fields,
     // which live in Mercado Pago's iframes where our Geist doesn't exist; the
     // list ends in Arial there instead of the browser's serif default.
-    <div className="relative -mx-4 min-h-80 [font-family:var(--font-sans),Arial,Helvetica,sans-serif]">
+    // color-scheme stays light: in a dark page those iframes (light inside)
+    // would get an opaque white backdrop; the Brick draws with our tokens.
+    <div className="relative -mx-4 min-h-80 [color-scheme:light] [font-family:var(--font-sans),Arial,Helvetica,sans-serif]">
       {!ready && <Skeleton className="absolute inset-0 mx-4 rounded-2xl" />}
       {submitting && (
         <div
