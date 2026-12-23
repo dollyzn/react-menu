@@ -137,8 +137,9 @@ export function AssistantSheet({
       .unwrap()
       .then((detail) => {
         if (cancelled) return;
-        // Saved before the panel kept the time, or used since on another device.
-        if (conversationIsStale(detail.updatedAt)) {
+        // The latest of this browser's use (opened from the history counts) and
+        // the API's (asked on another device); saved before the panel kept the time, only the API's.
+        if (conversationIsStale([prefs.conversationAt, detail.updatedAt])) {
           writeAssistantPrefs(prefsScope, { conversationId: null, conversationAt: null });
           return;
         }
@@ -146,7 +147,7 @@ export function AssistantSheet({
           id: detail.id,
           messages: detail.messages as AssistantUIMessage[],
           feedback: detail.feedback,
-          activeAt: Date.parse(detail.updatedAt),
+          activeAt: Math.max(Date.parse(detail.updatedAt), Date.parse(prefs.conversationAt ?? "") || 0),
         });
       })
       // Gone (deleted, another device): a new one.
@@ -155,7 +156,7 @@ export function AssistantSheet({
     return () => {
       cancelled = true;
     };
-  }, [loadConversation, prefs.conversationId, prefsScope, storeId]);
+  }, [loadConversation, prefs.conversationAt, prefs.conversationId, prefsScope, storeId]);
   const models = status.data?.models ?? [];
   const model = models.some((item) => item.id === chosenModel) ? chosenModel : (status.data?.defaultModel ?? null);
   const manager = role === "manager";
@@ -373,6 +374,7 @@ export function AssistantSheet({
             onAnswered(outcome, text);
           }}
           onNewConversation={() => startConversation(newConversation())}
+          activeAt={conversation.activeAt}
           onMoodChange={onMoodChange}
           corner={corner}
           shown={shown}

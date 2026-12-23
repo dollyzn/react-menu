@@ -319,10 +319,22 @@ const businessDay = (ms: number) =>
     new Date(ms - DAY_TURNS_MS)
   );
 
-/** Last used over 3 hours ago, or on another business day: the panel starts a new conversation. */
-export function conversationIsStale(at: string | number | null | undefined, now = Date.now()) {
+type When = string | number | null | undefined;
+const msOf = (at: When) => {
   const ms = typeof at === "string" ? Date.parse(at) : at;
-  if (ms === null || ms === undefined || Number.isNaN(ms)) return false;
+  return ms === null || ms === undefined || Number.isNaN(ms) ? null : ms;
+};
+
+/**
+ * Last used over 3 hours ago, or on another business day: the panel starts a
+ * new conversation. Given several times (this browser's and the API's), the
+ * latest counts; a time ahead of this device's clock (a clock behind the
+ * API's) counts as now.
+ */
+export function conversationIsStale(at: When | When[], now = Date.now()) {
+  const times = (Array.isArray(at) ? at : [at]).map(msOf).filter((ms): ms is number => ms !== null);
+  if (!times.length) return false;
+  const ms = Math.min(Math.max(...times), now);
   return now - ms > STALE_CONVERSATION_MS || businessDay(ms) !== businessDay(now);
 }
 

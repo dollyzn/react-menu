@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useChat } from "@ai-sdk/react";
 import { lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
@@ -24,7 +24,14 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
-import { type AssistantUIMessage, chatErrorText, isToolPart, LONG_CONVERSATION, suggestionsFor } from "@/lib/assistant";
+import {
+  type AssistantUIMessage,
+  chatErrorText,
+  conversationIsStale,
+  isToolPart,
+  LONG_CONVERSATION,
+  suggestionsFor,
+} from "@/lib/assistant";
 import { baseApi } from "@/redux/api/baseApi";
 import { useSuggestAssistantQuestionsMutation } from "@/redux/features/assistant/assistantApi";
 import { assistantTagsAfterAnswer, panelTagsAfterWrite } from "@/redux/features/assistant/assistantTags";
@@ -80,6 +87,7 @@ export function AssistantChat({
   question,
   onQuestionDone,
   onNewConversation,
+  activeAt,
 }: {
   storeId: string;
   conversationId: string;
@@ -107,8 +115,10 @@ export function AssistantChat({
   question?: string;
   /** The question was sent (or dropped over the day's limit): the conversation can forget it. */
   onQuestionDone?: () => void;
-  /** "Nova conversa" from the long conversation's notice. */
+  /** "Nova conversa": the long conversation's notice, or the conversation left too long with the sheet open. */
   onNewConversation?: () => void;
+  /** When the conversation was last used (see `conversationIsStale`). */
+  activeAt?: number;
 }) {
   const dispatch = useAppDispatch();
   // One transport per conversation (the chat is keyed by it); what it sends
@@ -176,6 +186,24 @@ export function AssistantChat({
     Boolean(onNewConversation) &&
     !longDismissed &&
     (questions >= LONG_CONVERSATION.questions || session.contextTokens >= LONG_CONVERSATION.contextTokens);
+  // Left open past the point the sheet would start anew (overnight on the
+  // counter's computer): checked every minute and when the tab comes back,
+  // never while an answer comes in or something is typed.
+  const idle = !busy && !drafting && messages.length > 0 && Boolean(onNewConversation);
+  const startOverIfLeft = useEffectEvent(() => {
+    if (document.visibilityState === "visible" && conversationIsStale(activeAt)) onNewConversation?.();
+  });
+  useEffect(() => {
+    if (!idle) return;
+    const check = () => startOverIfLeft();
+    check();
+    const timer = window.setInterval(check, 60_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [idle]);
   const lastMessage = messages.at(-1);
   const lastChanged = lastMessage?.role === "assistant" && changedData(lastMessage);
   const { mood, wake } = usePipoMood({
