@@ -1,11 +1,12 @@
 import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
+import { startingWith } from '#helpers/like'
 import WhatsAppMessage, {
   CONVERSATION_KINDS,
   isAfter,
   type MessageContent,
-  type MessageKind,
+  MessageKind,
   MessageStatus,
 } from '#models/whatsapp_message'
 
@@ -30,6 +31,21 @@ export function statusesBefore(next: MessageStatus) {
  * once per `dedup_key`; Meta's statuses only move them forward.
  */
 export default class WhatsAppMessageRepository {
+  /**
+   * The answers a "Quero acompanhar meu pedido" message already got (keys
+   * `follow:<wamid>:<order or none>`), each with its order: Meta delivering
+   * the message again answers nothing twice.
+   */
+  async followRepliesInStore(storeId: string, wamid: string) {
+    return await WhatsAppMessage.query()
+      .where({ storeId, kind: MessageKind.ORDER_FOLLOW })
+      // Meta delivers a message again for a day at most: the index on
+      // (store, created_at) keeps this to the last days' messages.
+      .where('createdAt', '>', DateTime.now().minus({ days: 2 }).toJSDate())
+      .where('dedupKey', 'like', startingWith(`follow:${wamid}:`))
+      .select('id', 'orderId', 'createdAt')
+  }
+
   /**
    * The message, created at most once per key: `created` false when the key
    * was already there (a repeated change, a retried request, a second webhook).

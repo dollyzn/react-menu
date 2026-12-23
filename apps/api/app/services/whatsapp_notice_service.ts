@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { inject } from '@adonisjs/core'
+import logger from '@adonisjs/core/services/logger'
+import redis from '@adonisjs/redis/services/main'
 import env from '#start/env'
 import { DateTime } from 'luxon'
 import OrderStatus from '#enums/order_status'
@@ -10,6 +13,7 @@ import type Store from '#models/store'
 import type WhatsAppAccount from '#models/whatsapp_account'
 import { MessageKind } from '#models/whatsapp_message'
 import OrderRepository from '#repositories/order_repository'
+import WhatsAppMessageRepository from '#repositories/whatsapp_message_repository'
 import StoreRepository from '#repositories/store_repository'
 import WaitTimeService from '#services/wait_time_service'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
@@ -51,6 +55,27 @@ function orderNotice(order: Order): { notice: NoticeKind; key: string } | null {
   }
 }
 
+/**
+ * Held while one delivery of a customer's message answers it (Redis, a
+ * minute at most); null when another delivery holds it. Answers how to let
+ * it go.
+ */
+async function claimMessage(storeId: string, wamid: string) {
+  const key = `whatsapp:follow:${storeId}:${wamid}`
+  const owner = randomUUID()
+  if (!(await redis.set(key, owner, 'EX', 60, 'NX'))) return null
+  return async () => {
+    await redis
+      .eval(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
+        1,
+        key,
+        owner
+      )
+      .catch((error) => logger.warn({ err: error, key }, 'could not release a follow claim'))
+  }
+}
+
 const brl = (value: number) =>
   value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }).replace(/\s/g, ' ')
 
@@ -71,7 +96,8 @@ export default class WhatsAppNoticeService {
     private messages: WhatsAppMessageService,
     private orders: OrderRepository,
     private stores: StoreRepository,
-    private waits: WaitTimeService
+    private waits: WaitTimeService,
+    private sent: WhatsAppMessageRepository
   ) {}
 
   /**
@@ -126,28 +152,66 @@ export default class WhatsAppNoticeService {
     const phone = waId ? phoneFromWaId(waId) : null
     if (!waId || !phone) return false
 
-    const at = DateTime.fromSeconds(Number(message.timestamp) || Date.now() / 1000)
-    const store = await this.stores.requireById(account.storeId)
-    const orders = await this.orders.followInStore(account.storeId, phoneVariants(phone), {
-      at,
-      waId,
-    })
-    if (orders.length === 0) {
-      await this.reply(account, message, null, noOrderReply(store.name))
-      return true
+    // One delivery of a message at a time: Meta may deliver it again while
+    // the first is still answering (a slow send, a timeout on its side).
+    const release = await claimMessage(account.storeId, message.id)
+    if (!release) return true
+    try {
+      await this.answerFollow(account, message, waId, phone)
+    } finally {
+      await release()
     }
-    // Read after the update: the notice below is of where each order is now.
-    for (const order of orders) {
+    return true
+  }
+
+  /**
+   * Each message is answered once, whatever its orders became since: Meta
+   * delivering it again (our 500 on another item, a timeout, its own retry)
+   * never reads "no order found" for an order handed over meanwhile. Orders
+   * still in progress it didn't answer yet are answered (a first delivery
+   * stopped halfway), and every order it answered is followed and gets its
+   * notice, both safe to repeat. An order is followed only after its answer
+   * is saved.
+   */
+  private async answerFollow(
+    account: WhatsAppAccount,
+    message: InboundMessage,
+    waId: string,
+    phone: string
+  ) {
+    const answered = await this.sent.followRepliesInStore(account.storeId, message.id)
+    // Meta's time of the message; without it, when it was first answered (a
+    // delivery again must not move the notices' window forward).
+    const firstAnswer = answered
+      .map((row) => row.createdAt)
+      .sort((a, b) => a.toMillis() - b.toMillis())[0]
+    const at = message.timestamp
+      ? DateTime.fromSeconds(Number(message.timestamp))
+      : (firstAnswer ?? DateTime.now())
+    const done = new Set(answered.flatMap((row) => (row.orderId ? [row.orderId] : [])))
+
+    const store = await this.stores.requireById(account.storeId)
+    const going = await this.orders.followableInStore(account.storeId, phoneVariants(phone), at)
+    if (answered.length === 0 && going.length === 0) {
+      await this.reply(account, message, null, noOrderReply(store.name))
+      return
+    }
+    const toAnswer = going.filter((order) => !done.has(order.id))
+    for (const order of toAnswer) {
       await this.reply(account, message, order, followReply(await this.facts(order, store)))
+      done.add(order.id)
+    }
+    const followed = await this.orders.markFollowedInStore(account.storeId, [...done], { at, waId })
+    for (const order of followed) {
       // The tracking page shows it followed (rule 4: a hint, after the write).
       broadcastOrderTracking(order.publicToken, {
         type: 'order.updated',
         status: order.status,
         paymentStatus: order.paymentStatus,
       })
+      // Read after following: the notice is of where the order is now.
       await this.queueOrderNotice(order)
     }
-    return true
   }
 
   /** Sent at once (the customer is waiting), once per message and order. */
