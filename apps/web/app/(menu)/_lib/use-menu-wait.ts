@@ -37,7 +37,7 @@ export function useMenuWait(
   return store.wait;
 }
 
-/** "Pronto em ~12 min agora" from the kitchen's queue; the store's fixed estimate otherwise. */
+/** "~12 min" "para ficar pronto agora" from the kitchen's queue; the store's fixed estimate otherwise. */
 export function waitLabel(wait: WaitEstimate) {
-  return wait.live ? `Pronto em ~${wait.minutes} min agora` : `Retirada em ~${wait.minutes} min`;
+  return { title: `~${wait.minutes} min`, detail: wait.live ? "para ficar pronto agora" : "para retirada" };
 }

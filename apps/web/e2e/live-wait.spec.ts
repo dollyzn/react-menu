@@ -41,7 +41,8 @@ test("the menu and the order say how long the kitchen's queue takes now", async 
   await api.dispose();
 
   await page.goto("/");
-  await expect(page.getByText(/Pronto em ~\d+ min agora/).first()).toBeVisible();
+  await expect(page.getByText(/^~\d+ min$/).first()).toBeVisible();
+  await expect(page.getByText("para ficar pronto agora")).toBeVisible();
 
   // The bag's review counts its own pastries.
   await page.getByRole("button", { name: new RegExp(`^${pastry(menu).name}, R\\$`) }).first().click();
