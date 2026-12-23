@@ -6,7 +6,7 @@ import WhatsAppMessage, {
   CONVERSATION_KINDS,
   isAfter,
   type MessageContent,
-  type MessageKind,
+  MessageKind,
   MessageStatus,
 } from '#models/whatsapp_message'
 
@@ -38,9 +38,12 @@ export default class WhatsAppMessageRepository {
    */
   async followRepliesInStore(storeId: string, wamid: string) {
     return await WhatsAppMessage.query()
-      .where({ storeId })
+      .where({ storeId, kind: MessageKind.ORDER_FOLLOW })
+      // Meta delivers a message again for a day at most: the index on
+      // (store, created_at) keeps this to the last days' messages.
+      .where('createdAt', '>', DateTime.now().minus({ days: 2 }).toJSDate())
       .where('dedupKey', 'like', startingWith(`follow:${wamid}:`))
-      .select('id', 'orderId')
+      .select('id', 'orderId', 'createdAt')
   }
 
   /**

@@ -226,25 +226,57 @@ test.group('WhatsApp order notices', (group) => {
     assert.lengthOf(await WhatsAppMessage.query().where('kind', MessageKind.ORDER_FOLLOW), 1)
   })
 
-  test('a message answered but not followed (the first delivery stopped there) is followed when it comes again, answering nothing twice', async ({
+  test('a delivery that stopped halfway is finished when Meta delivers the message again: the answered order is followed, one not answered yet is answered, nothing twice', async ({
+    client,
+    assert,
+  }) => {
+    fakeQueue()
+    const { store, carne, coca, account } = await setup()
+    const first = await place(client, store, [{ itemId: carne.id, quantity: 1 }])
+    await say(client, account, FOLLOW_TEXT, { id: 'wamid.AGAIN' })
+    assert.lengthOf(meta.graph.sent, 1)
+    // As if the first delivery had stopped right after answering this order,
+    // before following it and before reaching a second one.
+    await Order.query()
+      .where('id', first.id)
+      .update({ whatsappFollowedAt: null, whatsappWaId: null })
+    const second = await place(client, store, [{ itemId: coca.id, quantity: 1 }])
+
+    await say(client, account, FOLLOW_TEXT, { id: 'wamid.AGAIN' })
+    assert.lengthOf(meta.graph.sent, 2, 'only the order not answered yet')
+    assert.include(sent(1).text!.body, 'Coca-Cola')
+    for (const order of [first, second]) {
+      await order.refresh()
+      assert.isNotNull(order.whatsappFollowedAt)
+      assert.equal(order.whatsappWaId, PHONE)
+    }
+
+    // A third time: everything was answered.
+    await say(client, account, FOLLOW_TEXT, { id: 'wamid.AGAIN' })
+    assert.lengthOf(meta.graph.sent, 2)
+  })
+
+  test('while one delivery of a message answers it, another delivery of it sends nothing', async ({
     client,
     assert,
   }) => {
     fakeQueue()
     const { store, carne, account } = await setup()
-    const order = await place(client, store, [{ itemId: carne.id, quantity: 1 }])
-    await say(client, account, FOLLOW_TEXT, { id: 'wamid.AGAIN' })
+    await place(client, store, [{ itemId: carne.id, quantity: 1 }])
+    const notices = await app.container.make(WhatsAppNoticeService)
+    const message = {
+      from: PHONE,
+      id: 'wamid.TWICE',
+      timestamp: String(Math.floor(Date.now() / 1000)),
+      type: 'text' as const,
+      text: { body: FOLLOW_TEXT },
+    }
+    const results = await Promise.all([
+      notices.follow(account, message),
+      notices.follow(account, message),
+    ])
+    assert.deepEqual(results, [true, true])
     assert.lengthOf(meta.graph.sent, 1)
-    // As if the first delivery had failed right after the answer.
-    await Order.query()
-      .where('id', order.id)
-      .update({ whatsappFollowedAt: null, whatsappWaId: null })
-
-    await say(client, account, FOLLOW_TEXT, { id: 'wamid.AGAIN' })
-    assert.lengthOf(meta.graph.sent, 1)
-    await order.refresh()
-    assert.isNotNull(order.whatsappFollowedAt)
-    assert.equal(order.whatsappWaId, PHONE)
   })
 
   test("found by the number only: another number is told none is in progress; a long message is the attendant's; a store without notices leaves it too", async ({
