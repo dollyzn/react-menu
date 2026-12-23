@@ -39,8 +39,8 @@ import { ToolCallDetails } from "./tool-call";
  * Streamdown's own plugins, with harder links and images: an answer may
  * carry text a customer wrote (a name, a WhatsApp message), and a markdown
  * image the browser loads at once could send data to any host. Images show
- * only their alt text; links keep http(s), mailto and tel (javascript: and
- * data: are always refused).
+ * only their alt text; links stay as Streamdown has them (behind its
+ * confirmation; javascript:, data: and file: are always refused).
  */
 type Pluggable = NonNullable<StreamdownProps["rehypePlugins"]>[number];
 type Plugin = Extract<Pluggable, [unknown, ...unknown[]]>[0];
@@ -50,8 +50,9 @@ const REHYPE_PLUGINS: Pluggable[] = Object.values({
   harden: [
     harden,
     {
+      // Streamdown's own: a link still being written is "streamdown:incomplete-link".
       allowedLinkPrefixes: ["*"],
-      allowedProtocols: ["http", "https", "mailto", "tel"],
+      allowedProtocols: ["*"],
       allowedImagePrefixes: [],
       allowDataImages: false,
       imageBlockPolicy: "text-only",

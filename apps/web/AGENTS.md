@@ -70,8 +70,8 @@ Read the root `AGENTS.md` first. This file only covers the web app.
   Mercado Pago Brick) sits in a `[color-scheme:light]` box, or a dark page
   gives it an opaque white backdrop.
 - Pipo's markdown (`Markdown` in `components/app/assistant/assistant-message.tsx`)
-  renders no images (only their alt text) and links only over http(s),
-  mailto and tel: an answer may carry a customer's words, and an image the
+  renders no images (only their alt text; links stay behind Streamdown's
+  confirmation): an answer may carry a customer's words, and an image the
   browser loads at once could send data anywhere. Keep it so for any other
   model output rendered as markdown.
 - File sizes go through `fileSize` (`lib/file-size.ts`: Intl units, "1,5 MB",
