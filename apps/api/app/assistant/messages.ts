@@ -1,6 +1,7 @@
 import type { LanguageModelUsage, UIMessage, UIMessageChunk } from 'ai'
 import type { AssistantMessageMetadata, AssistantTokens } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
+import { contextWindow } from '#assistant/context_window'
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_TEXT } from '#validators/assistant'
 
 /**
@@ -126,25 +127,28 @@ export const hasContent = (message: UIMessage) =>
  * block, and replies cut off (the panel closed, "Parar", a failed call) go
  * as plain text. Their reasoning and the provider's item ids stay out:
  * OpenAI refuses a whole conversation with a reasoning item whose answer
- * never came, and every later message would fail.
+ * never came, and every later message would fail. A long conversation goes
+ * through `contextWindow`: old turns light, the oldest left out.
  */
 export function forModel(messages: UIMessage[]): UIMessage[] {
-  return messages.filter(hasContent).map((message) => {
-    if (message.role === 'user') {
-      const context = (message.metadata as Metadata | undefined)?.context
-      return context
-        ? { ...message, parts: [{ type: 'text', text: context }, ...message.parts] }
-        : message
-    }
-    const cut = (message.parts as Part[]).some((part) => part.state === 'streaming')
-    if (!cut) return message
-    return {
-      ...message,
-      parts: (message.parts as Part[])
-        .filter((part) => part.type !== 'reasoning')
-        .map(({ providerMetadata: _meta, callProviderMetadata: _call, ...part }) => part),
-    } as UIMessage
-  })
+  return contextWindow(
+    messages.filter(hasContent).map((message) => {
+      if (message.role === 'user') {
+        const context = (message.metadata as Metadata | undefined)?.context
+        return context
+          ? { ...message, parts: [{ type: 'text', text: context }, ...message.parts] }
+          : message
+      }
+      const cut = (message.parts as Part[]).some((part) => part.state === 'streaming')
+      if (!cut) return message
+      return {
+        ...message,
+        parts: (message.parts as Part[])
+          .filter((part) => part.type !== 'reasoning')
+          .map(({ providerMetadata: _meta, callProviderMetadata: _call, ...part }) => part),
+      } as UIMessage
+    })
+  )
 }
 
 /** The data part a write's approval card was drawn from (its preview and what it read). */

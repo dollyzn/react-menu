@@ -25,7 +25,13 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { AssistantEffort, AssistantMessageFeedback } from "@react-menu/contracts";
 import { useAppSelector } from "@/redux/hooks";
-import { type AssistantUIMessage, pageOf, readAssistantPrefs, writeAssistantPrefs } from "@/lib/assistant";
+import {
+  type AssistantUIMessage,
+  conversationIsStale,
+  pageOf,
+  readAssistantPrefs,
+  writeAssistantPrefs,
+} from "@/lib/assistant";
 import { randomId } from "@/lib/idempotency";
 import { timeAgo } from "@/lib/relative-time";
 import {
@@ -44,7 +50,11 @@ type Conversation = {
   /** The person's 👍/👎, by message id. */
   feedback?: Record<string, AssistantMessageFeedback>;
   question?: string;
+  /** Last used (an answer, or opened from the history): left long enough, the sheet opens a new one. */
+  activeAt?: number;
 };
+
+const openedAt = () => Date.now();
 
 const newConversation = (question?: string): Conversation => ({ id: randomId(), messages: [], question });
 
@@ -94,7 +104,12 @@ export function AssistantSheet({
   // Remembered on this browser per store: the model, the mode and the open
   // conversation (back after a reload). A model the store stopped offering
   // falls back to its default.
-  const [prefs] = useState(() => readAssistantPrefs(prefsScope));
+  // A conversation left over 3 hours ago or on another business day isn't
+  // restored: each question would carry all of it again (it stays in the history).
+  const [prefs] = useState(() => {
+    const saved = readAssistantPrefs(prefsScope);
+    return conversationIsStale(saved.conversationAt) ? { ...saved, conversationId: null } : saved;
+  });
   const [conversation, setConversation] = useState<Conversation>(newConversation);
   const [restoring, setRestoring] = useState(Boolean(prefs.conversationId));
   const [chosenModel, setChosenModelState] = useState<string | null>(prefs.model ?? null);
@@ -109,7 +124,10 @@ export function AssistantSheet({
   };
   const startConversation = (next: Conversation) => {
     setConversation(next);
-    writeAssistantPrefs(prefsScope, { conversationId: next.messages.length ? next.id : null });
+    writeAssistantPrefs(prefsScope, {
+      conversationId: next.messages.length ? next.id : null,
+      conversationAt: next.activeAt ? new Date(next.activeAt).toISOString() : null,
+    });
   };
 
   useEffect(() => {
@@ -118,8 +136,18 @@ export function AssistantSheet({
     loadConversation({ storeId, id: prefs.conversationId })
       .unwrap()
       .then((detail) => {
-        if (!cancelled)
-          setConversation({ id: detail.id, messages: detail.messages as AssistantUIMessage[], feedback: detail.feedback });
+        if (cancelled) return;
+        // Saved before the panel kept the time, or used since on another device.
+        if (conversationIsStale(detail.updatedAt)) {
+          writeAssistantPrefs(prefsScope, { conversationId: null, conversationAt: null });
+          return;
+        }
+        setConversation({
+          id: detail.id,
+          messages: detail.messages as AssistantUIMessage[],
+          feedback: detail.feedback,
+          activeAt: Date.parse(detail.updatedAt),
+        });
       })
       // Gone (deleted, another device): a new one.
       .catch(() => writeAssistantPrefs(prefsScope, { conversationId: null }))
@@ -145,11 +173,24 @@ export function AssistantSheet({
   // The header's spot for Pipo: the chat puts him there (a portal) once the
   // conversation starts; while it loads he waits there himself.
   const [corner, setCorner] = useState<HTMLElement | null>(null);
+  // Opened again after the conversation was left long enough (the panel
+  // stays mounted all day): a new one. Not while a question waits to be asked.
+  const [wasShown, setWasShown] = useState(shown);
+  if (shown !== wasShown) {
+    setWasShown(shown);
+    if (shown && !conversation.question && conversationIsStale(conversation.activeAt)) setConversation(newConversation());
+  }
 
   const openConversation = async (id: string) => {
     try {
       const detail = await loadConversation({ storeId, id }).unwrap();
-      startConversation({ id, messages: detail.messages as AssistantUIMessage[], feedback: detail.feedback });
+      startConversation({
+        id,
+        messages: detail.messages as AssistantUIMessage[],
+        feedback: detail.feedback,
+        // Opened on purpose: it counts as used now, however old.
+        activeAt: openedAt(),
+      });
     } catch {
       toast.error("Não foi possível abrir a conversa.");
     }
@@ -326,9 +367,12 @@ export function AssistantSheet({
           effort={effort}
           onEffortChange={setEffort}
           onAnswered={(outcome, text) => {
-            writeAssistantPrefs(prefsScope, { conversationId: conversation.id });
+            const at = Date.now();
+            writeAssistantPrefs(prefsScope, { conversationId: conversation.id, conversationAt: new Date(at).toISOString() });
+            setConversation((current) => (current.id === conversation.id ? { ...current, activeAt: at } : current));
             onAnswered(outcome, text);
           }}
+          onNewConversation={() => startConversation(newConversation())}
           onMoodChange={onMoodChange}
           corner={corner}
           shown={shown}
