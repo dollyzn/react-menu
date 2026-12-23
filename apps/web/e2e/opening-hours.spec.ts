@@ -44,9 +44,11 @@ test("a store on a schedule opens and closes by itself; 'Fechar agora' pauses it
 
   // The menu says when it opens and lists the week.
   await page.goto(`/${slug}`);
-  await expect(page.getByText(`Fechado · abre ${when(start)}`)).toBeVisible();
+  const status = page.getByRole("button", { name: /ver horários/ });
+  await expect(status).toContainText("Fechado");
+  await expect(status).toContainText(`Abre ${when(start)}`);
   await expect(page.getByText(/e abrimos (amanhã )?às/)).toBeVisible();
-  await page.getByRole("button", { name: "Horários" }).click();
+  await status.click();
   const week = page.getByRole("dialog", { name: "Horário de funcionamento" });
   await expect(week.getByText(`${hhmm(start)} – ${hhmm(end)}`)).toBeVisible();
   await expect(week.getByText("Hoje")).toBeVisible();
@@ -63,7 +65,7 @@ test("a store on a schedule opens and closes by itself; 'Fechar agora' pauses it
   });
   expect(set.ok()).toBeTruthy();
   await page.goto(`/${slug}`);
-  await expect(page.getByText(`Aberto agora · fecha ${when(closes)}`)).toBeVisible();
+  await expect(page.getByRole("button", { name: /ver horários/ })).toContainText(`Aberto agoraFecha ${when(closes)}`);
 
   await page.goto(`/app/stores/${store.id}`);
   await page.getByRole("button", { name: /^Status da loja: Aberto · até/ }).click();

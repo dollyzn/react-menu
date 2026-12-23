@@ -90,7 +90,7 @@ export function StoreOperationCard({ store }: { store: Store }) {
                     <FieldLabel htmlFor="store-eta">Tempo de retirada</FieldLabel>
                     <FieldDescription>
                       A previsão que o cliente vê enquanto a cozinha ainda não tem histórico. Depois de alguns pedidos,
-                      o cardápio calcula pela fila e pelo ritmo da cozinha (“Pronto em ~12 min agora”).
+                      o cardápio calcula pela fila e pelo ritmo da cozinha (“~12 min para ficar pronto agora”).
                     </FieldDescription>
                     {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
                   </FieldContent>
