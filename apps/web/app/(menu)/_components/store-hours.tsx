@@ -1,10 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronRight, MapPin, Navigation } from "lucide-react";
+import { ChevronRight, MapPin } from "lucide-react";
 import type { PublicMenu } from "@react-menu/contracts";
 import { ResponsiveModal } from "@/components/app/responsive-modal";
-import { buttonVariants } from "@/components/ui/button";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { BUSINESS_TIMEZONE, DAY_NAMES, WEEK_ORDER, formatWhen } from "@/lib/opening-hours";
 import { cn } from "@/lib/utils";
@@ -60,7 +59,7 @@ const TILE = "flex min-w-0 items-center gap-2.5 rounded-xl px-3 py-2.5";
 
 /**
  * The store's status in the hero. On a schedule it is the button to the
- * week (today highlighted), with the status on top and the way there.
+ * week (today highlighted), with the status on top and the address.
  */
 export function StoreHours({ store }: { store: Store }) {
   const [open, setOpen] = useState(false);
@@ -78,9 +77,6 @@ export function StoreHours({ store }: { store: Store }) {
   }
 
   const today = hydrated ? todayIndex() : -1;
-  const directions = store.address
-    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(store.address)}`
-    : null;
 
   return (
     <>
@@ -156,17 +152,6 @@ export function StoreHours({ store }: { store: Store }) {
                 <span className="block text-xs text-muted-foreground">Retirada no balcão</span>
                 {store.address}
               </span>
-              {directions && (
-                <a
-                  href={directions}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={buttonVariants({ variant: "outline", size: "sm" })}
-                >
-                  <Navigation aria-hidden />
-                  Como chegar
-                </a>
-              )}
             </div>
           )}
         </div>

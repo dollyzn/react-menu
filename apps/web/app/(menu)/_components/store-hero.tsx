@@ -4,6 +4,7 @@ import Image from "@/components/app/image";
 import { motion } from "motion/react-sync";
 import { MapPin, Star, Timer } from "lucide-react";
 import { Icons } from "@/components/app/icons";
+import { cn } from "@/lib/utils";
 import type { PublicMenu } from "@react-menu/contracts";
 import { StoreHours } from "./store-hours";
 import { useMenuWait, waitLabel } from "../_lib/use-menu-wait";
@@ -34,9 +35,20 @@ export function StoreHero({ store }: { store: PublicMenu["store"] }) {
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.35, ease: "easeOut" }}
-        className="relative mx-4 -mt-16 flex flex-col gap-4 rounded-2xl border bg-card/95 p-4 shadow-lg backdrop-blur sm:mx-6"
+        className="relative mx-4 -mt-16 flex flex-col gap-3 rounded-2xl border bg-card/95 p-4 shadow-lg backdrop-blur sm:mx-6"
       >
-        {/* Who: logo, name, Instagram and what the store is about. */}
+        {store.instagramUrl && (
+          <a
+            href={store.instagramUrl}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Instagram da loja"
+            className="absolute top-2 right-2 rounded-full p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Icons.instagram className="size-5" />
+          </a>
+        )}
+        {/* Who: logo, name and what the store is about. */}
         <div className="flex items-start gap-4">
           <div className="relative size-16 shrink-0 overflow-hidden rounded-xl border bg-background">
             {store.photoUrl ? (
@@ -56,23 +68,11 @@ export function StoreHero({ store }: { store: PublicMenu["store"] }) {
               </span>
             )}
           </div>
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex items-start justify-between gap-2">
-              <h1 id="store-name" className="pt-0.5 text-xl leading-tight font-bold text-balance">
-                {store.name}
-              </h1>
-              {store.instagramUrl && (
-                <a
-                  href={store.instagramUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label="Instagram da loja"
-                  className="-mt-1 -mr-1 shrink-0 rounded-full p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  <Icons.instagram className="size-5" />
-                </a>
-              )}
-            </div>
+          {/* Room on the right for the Instagram button, which sits in the corner. */}
+          <div className={cn("flex min-w-0 flex-1 flex-col gap-0.5", store.instagramUrl && "pr-8")}>
+            <h1 id="store-name" className="text-xl leading-tight font-bold text-balance">
+              {store.name}
+            </h1>
             {store.description && <p className="text-sm text-pretty text-muted-foreground">{store.description}</p>}
           </div>
         </div>
