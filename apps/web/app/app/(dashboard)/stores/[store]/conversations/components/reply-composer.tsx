@@ -21,6 +21,7 @@ import {
 import { useAppSelector } from "@/redux/hooks";
 import { getErrorMessage } from "@/utils/get-error-message";
 import { isEnter } from "@/lib/enter-key";
+import { fileSize } from "@/lib/file-size";
 
 /** Who wrote a quoted message, as its bar says it. */
 export function quoteAuthor(quote: NonNullable<WhatsAppConversationMessage["replyTo"]>) {
@@ -38,9 +39,6 @@ const MAX_PHOTO = 5_000_000;
 const MAX_DOCUMENT = 10_000_000;
 
 type Attachment = { file: File; preview: string | null };
-
-const sizeOf = (bytes: number) =>
-  bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(bytes / 1000))} kB`;
 
 /** A photo as the JPEG WhatsApp shows as a photo; a document checked by its name and size. */
 async function prepare(file: File): Promise<Attachment> {
@@ -325,7 +323,7 @@ export function ReplyComposer({
           <span className="flex min-w-0 flex-1 flex-col text-sm">
             <span className="truncate font-medium">{attachment.preview ? "Foto" : attachment.file.name}</span>
             <span className="text-xs text-muted-foreground">
-              {sizeOf(attachment.file.size)} · a legenda vai junto
+              {fileSize(attachment.file.size)} · a legenda vai junto
             </span>
           </span>
           <Button

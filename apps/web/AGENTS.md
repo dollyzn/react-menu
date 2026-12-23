@@ -69,6 +69,13 @@ Read the root `AGENTS.md` first. This file only covers the web app.
   native controls match; a third party's iframe drawn light inside (the
   Mercado Pago Brick) sits in a `[color-scheme:light]` box, or a dark page
   gives it an opaque white backdrop.
+- Pipo's markdown (`Markdown` in `components/app/assistant/assistant-message.tsx`)
+  renders no images (only their alt text) and links only over http(s),
+  mailto and tel: an answer may carry a customer's words, and an image the
+  browser loads at once could send data anywhere. Keep it so for any other
+  model output rendered as markdown.
+- File sizes go through `fileSize` (`lib/file-size.ts`: Intl units, "1,5 MB",
+  "320 kB").
 - Every API call goes through RTK Query (`baseApi`), the session too
   (`redux/features/auth/authApi.ts`); mutations invalidate tags. Endpoints
   can pass `extraOptions`: `quiet` (the screen shows its own errors),

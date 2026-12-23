@@ -10,6 +10,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { compressImage, ImageCompressError } from "@/lib/image-compress";
 import { cn } from "@/lib/utils";
 import { formatCurrencyBRL } from "@/utils/string";
+import { fileSize } from "@/lib/file-size";
 
 /** What the form will do with the photo on save. */
 export type PhotoChange =
@@ -259,7 +260,7 @@ export function PhotoField({
             "A foto será removida ao salvar."
           ) : value.kind === "new" ? (
             <>
-              Nova foto pronta ({Math.max(1, Math.round(value.blob.size / 1024))} KB). Enviada ao salvar.
+              Nova foto pronta ({fileSize(value.blob.size)}). Enviada ao salvar.
             </>
           ) : (
             <>

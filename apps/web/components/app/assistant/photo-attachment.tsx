@@ -16,6 +16,7 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+import { fileSize } from "@/lib/file-size";
 
 export type PhotoFile = { url: string; filename?: string; mediaType?: string };
 
@@ -32,8 +33,7 @@ function detailsOf(photo: PhotoFile) {
   const base64 = photo.url.startsWith("data:") ? photo.url.slice(photo.url.indexOf(",") + 1) : "";
   if (!base64) return format;
   const bytes = (base64.length * 3) / 4;
-  const size = bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`;
-  return `${format} · ${size}`;
+  return `${format} · ${fileSize(bytes)}`;
 }
 
 /**

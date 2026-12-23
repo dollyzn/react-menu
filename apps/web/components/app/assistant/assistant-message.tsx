@@ -2,7 +2,7 @@
 
 import { memo, useRef, useState } from "react";
 import { Check, CircleX, Copy, Lightbulb, RefreshCw, ShieldQuestion, Sparkles } from "lucide-react";
-import { Streamdown } from "streamdown";
+import { Streamdown, defaultRehypePlugins, type StreamdownProps } from "streamdown";
 import type { AssistantApprovalPreview } from "@react-menu/contracts";
 import { PhotoAttachment } from "./photo-attachment";
 import { ShareAnswerButton } from "./share-answer";
@@ -35,6 +35,30 @@ import { ApprovalCard } from "./approval-card";
 import { ToolResult } from "./tool-cards";
 import { ToolCallDetails } from "./tool-call";
 
+/**
+ * Streamdown's own plugins, with harder links and images: an answer may
+ * carry text a customer wrote (a name, a WhatsApp message), and a markdown
+ * image the browser loads at once could send data to any host. Images show
+ * only their alt text; links keep http(s), mailto and tel (javascript: and
+ * data: are always refused).
+ */
+type Pluggable = NonNullable<StreamdownProps["rehypePlugins"]>[number];
+type Plugin = Extract<Pluggable, [unknown, ...unknown[]]>[0];
+const [harden] = defaultRehypePlugins.harden as [Plugin, object];
+const REHYPE_PLUGINS: Pluggable[] = Object.values({
+  ...defaultRehypePlugins,
+  harden: [
+    harden,
+    {
+      allowedLinkPrefixes: ["*"],
+      allowedProtocols: ["http", "https", "mailto", "tel"],
+      allowedImagePrefixes: [],
+      allowDataImages: false,
+      imageBlockPolicy: "text-only",
+    },
+  ],
+});
+
 /** The reply as markdown (Streamdown), styled like the panel's text. */
 export const Markdown = memo(function Markdown({ children, streaming }: { children: string; streaming?: boolean }) {
   return (
@@ -42,6 +66,7 @@ export const Markdown = memo(function Markdown({ children, streaming }: { childr
       mode={streaming ? "streaming" : "static"}
       isAnimating={streaming}
       controls={false}
+      rehypePlugins={REHYPE_PLUGINS}
       className="flex min-w-0 flex-col gap-2 text-sm leading-relaxed [&_ol]:list-decimal [&_ol]:pl-5 [&_strong]:font-semibold [&_table]:text-xs [&_ul]:list-disc [&_ul]:pl-5"
     >
       {children}
