@@ -3,8 +3,15 @@
  * and `\` matching themselves (Postgres' default escape is the backslash).
  */
 export function containing(text: string) {
-  return `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
+  return `%${escapeLike(text)}%`
 }
+
+/** A LIKE pattern for values that start with `text` (its `%`, `_` and `\` are text). */
+export function startingWith(text: string) {
+  return `${escapeLike(text)}%`
+}
+
+const escapeLike = (text: string) => text.replace(/[\\%_]/g, (char) => `\\${char}`)
 
 /**
  * `column` equal to `value`, ignoring case: for lookups that must find one

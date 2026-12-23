@@ -63,14 +63,14 @@ test.group('WhatsApp order notices', (group) => {
     client: ApiClient,
     account: { phoneNumberId: string },
     body: string,
-    { from = PHONE, secondsAgo = 0 } = {}
+    { from = PHONE, secondsAgo = 0, id = `wamid.IN${++wamid}` } = {}
   ) {
     const { payload, signature } = webhookBody(account.phoneNumberId, {
       contacts: [{ wa_id: from, profile: { name: 'Ana' } }],
       messages: [
         {
           from,
-          id: `wamid.IN${++wamid}`,
+          id,
           timestamp: String(Math.floor(Date.now() / 1000) - secondsAgo),
           type: 'text',
           text: { body },
@@ -195,6 +195,56 @@ test.group('WhatsApp order notices', (group) => {
     for (const row of rows) await runJob(SendWhatsAppMessage, { messageId: row.id })
     assert.lengthOf(meta.graph.sent, 3)
     assert.lengthOf(await WhatsAppMessage.query().whereNotNull('conversationId'), 0)
+  })
+
+  test('a long message id is answered; the same message again (Meta delivering it again) answers nothing, even after the order was handed over', async ({
+    client,
+    assert,
+  }) => {
+    fakeQueue()
+    const { store, carne, cashier, account } = await setup()
+    const order = await place(client, store, [{ itemId: carne.id, quantity: 1 }])
+    // Meta's ids have no fixed length: this key passes the old 120 characters.
+    const id = `wamid.${'HBgNNTUxOTk5Nzc5Nzk4OBUCABIYIDNFQjBGRkM2RDdBNTRGQkMyMzA0NUUxQTU1QTQ4MzNCAA'.repeat(2)}==`
+    await say(client, account, FOLLOW_TEXT, { id })
+    assert.lengthOf(meta.graph.sent, 1)
+    assert.include(sent(0).text!.body, '💰 *Total:')
+    await order.refresh()
+    assert.isNotNull(order.whatsappFollowedAt)
+
+    // Handed over, then the same message arrives again: no "no order found".
+    await client
+      .post(`/api/v1/stores/${store.id}/orders/${order.id}/payment`)
+      .json({ method: 'cash' })
+      .loginAs(cashier)
+    await client.post(`/api/v1/stores/${store.id}/orders/${order.id}/complete`).loginAs(cashier)
+    await sendQueued()
+    const before = meta.graph.sent.length
+    await say(client, account, FOLLOW_TEXT, { id })
+    await sendQueued()
+    assert.lengthOf(meta.graph.sent, before)
+    assert.lengthOf(await WhatsAppMessage.query().where('kind', MessageKind.ORDER_FOLLOW), 1)
+  })
+
+  test('a message answered but not followed (the first delivery stopped there) is followed when it comes again, answering nothing twice', async ({
+    client,
+    assert,
+  }) => {
+    fakeQueue()
+    const { store, carne, account } = await setup()
+    const order = await place(client, store, [{ itemId: carne.id, quantity: 1 }])
+    await say(client, account, FOLLOW_TEXT, { id: 'wamid.AGAIN' })
+    assert.lengthOf(meta.graph.sent, 1)
+    // As if the first delivery had failed right after the answer.
+    await Order.query()
+      .where('id', order.id)
+      .update({ whatsappFollowedAt: null, whatsappWaId: null })
+
+    await say(client, account, FOLLOW_TEXT, { id: 'wamid.AGAIN' })
+    assert.lengthOf(meta.graph.sent, 1)
+    await order.refresh()
+    assert.isNotNull(order.whatsappFollowedAt)
+    assert.equal(order.whatsappWaId, PHONE)
   })
 
   test("found by the number only: another number is told none is in progress; a long message is the attendant's; a store without notices leaves it too", async ({

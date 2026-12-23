@@ -10,6 +10,7 @@ import type Store from '#models/store'
 import type WhatsAppAccount from '#models/whatsapp_account'
 import { MessageKind } from '#models/whatsapp_message'
 import OrderRepository from '#repositories/order_repository'
+import WhatsAppMessageRepository from '#repositories/whatsapp_message_repository'
 import StoreRepository from '#repositories/store_repository'
 import WaitTimeService from '#services/wait_time_service'
 import WhatsAppAccountService from '#services/whatsapp_account_service'
@@ -71,7 +72,8 @@ export default class WhatsAppNoticeService {
     private messages: WhatsAppMessageService,
     private orders: OrderRepository,
     private stores: StoreRepository,
-    private waits: WaitTimeService
+    private waits: WaitTimeService,
+    private sent: WhatsAppMessageRepository
   ) {}
 
   /**
@@ -127,25 +129,41 @@ export default class WhatsAppNoticeService {
     if (!waId || !phone) return false
 
     const at = DateTime.fromSeconds(Number(message.timestamp) || Date.now() / 1000)
+    const from = { at, waId }
+
+    // Meta delivering the message again (our 500 on another item, a timeout,
+    // its own retry): answered once, whatever the orders became since (an
+    // order handed over meanwhile must not read "no order found"). What the
+    // first delivery may have left undone is done again: following the
+    // orders it answered and their notice, both safe to repeat.
+    const answered = await this.sent.followRepliesInStore(account.storeId, message.id)
+    if (answered.length > 0) {
+      const ids = answered.flatMap((row) => (row.orderId ? [row.orderId] : []))
+      for (const order of await this.orders.markFollowedInStore(account.storeId, ids, from)) {
+        await this.queueOrderNotice(order)
+      }
+      return true
+    }
+
     const store = await this.stores.requireById(account.storeId)
-    const orders = await this.orders.followInStore(account.storeId, phoneVariants(phone), {
-      at,
-      waId,
-    })
+    const orders = await this.orders.followableInStore(account.storeId, phoneVariants(phone), at)
     if (orders.length === 0) {
       await this.reply(account, message, null, noOrderReply(store.name))
       return true
     }
-    // Read after the update: the notice below is of where each order is now.
     for (const order of orders) {
+      // Answered first: an order is followed only once its answer is saved.
       await this.reply(account, message, order, followReply(await this.facts(order, store)))
+      const [followed] = await this.orders.markFollowedInStore(account.storeId, [order.id], from)
+      if (!followed) continue
       // The tracking page shows it followed (rule 4: a hint, after the write).
-      broadcastOrderTracking(order.publicToken, {
+      broadcastOrderTracking(followed.publicToken, {
         type: 'order.updated',
-        status: order.status,
-        paymentStatus: order.paymentStatus,
+        status: followed.status,
+        paymentStatus: followed.paymentStatus,
       })
-      await this.queueOrderNotice(order)
+      // Read after following: the notice is of where the order is now.
+      await this.queueOrderNotice(followed)
     }
     return true
   }

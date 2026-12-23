@@ -114,6 +114,24 @@ export default class OrderRepository {
     /** One the customer named: followed too, if it is theirs and still going. */
     named: string | null = null
   ) {
+    const orders = await this.followableInStore(storeId, phones, from.at, named)
+    return await this.markFollowedInStore(
+      storeId,
+      orders.map((order) => order.id),
+      from
+    )
+  }
+
+  /**
+   * The phone's orders in progress a "Quero acompanhar" at `at` follows: the
+   * latest few placed in the day before it, plus one the customer named.
+   */
+  async followableInStore(
+    storeId: string,
+    phones: string[],
+    at: DateTime,
+    named: string | null = null
+  ) {
     const going = () =>
       Order.query()
         .where({ storeId })
@@ -122,13 +140,23 @@ export default class OrderRepository {
         .whereNot('channel', OrderChannel.PARTNER)
         .select('id')
     const found = await going()
-      .where('createdAt', '>', from.at.minus({ days: 1 }).toJSDate())
+      .where('createdAt', '>', at.minus({ days: 1 }).toJSDate())
       .orderBy('createdAt', 'desc')
       .limit(FOLLOWED_AT_ONCE)
     const extra = named ? await going().where('id', named).first() : null
     const ids = [...new Set([...found.map((order) => order.id), ...(extra ? [extra.id] : [])])]
     if (ids.length === 0) return []
+    return await Order.query().where({ storeId }).whereIn('id', ids).orderBy('createdAt')
+  }
+
+  /**
+   * Follows the orders from the message at `from.at` on the id that wrote
+   * (never back to an older message), and reads them again as saved.
+   */
+  async markFollowedInStore(storeId: string, ids: string[], from: { at: DateTime; waId: string }) {
+    if (ids.length === 0) return []
     await Order.query()
+      .where({ storeId })
       .whereIn('id', ids)
       .where((query) =>
         query.whereNull('whatsappFollowedAt').orWhere('whatsappFollowedAt', '<', from.at.toJSDate())
