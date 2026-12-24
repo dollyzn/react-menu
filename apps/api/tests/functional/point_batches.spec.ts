@@ -18,6 +18,16 @@ import { failJob, fakeQueue, runJob } from '#tests/helpers/queue'
 
 type User = Awaited<ReturnType<typeof createUser>>
 
+/** A model hook that throws the first time only. */
+function failOnce() {
+  let failed = false
+  return () => {
+    if (failed) return
+    failed = true
+    throw new Error('database down')
+  }
+}
+
 /** ADR 0031: several "pagar depois" orders of a customer on one machine charge. */
 test.group('Mercado Pago Point: several orders at once', (group) => {
   let fake: FakePoint
@@ -303,10 +313,17 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
     const payment = await Payment.findOrFail(id)
     assert.equal(payment.status, 'refunded')
 
-    // Should that refund give up, the managers are told by one of its orders.
+    // Told again after it went back: it stays so, and nothing is refunded twice.
+    await webhook('ORD2001', 'req-3')
+    await runJob(RefundDuplicatePayment, { paymentId: id })
+    assert.deepEqual(fake.refunds, ['ORD2001'])
+    assert.deepEqual(await paymentStatuses(ids), ['paid', 'pending'])
+
+    // Should that refund give up, the managers are told what must go back.
     await failJob(RefundDuplicatePayment, { paymentId: id }, new Error('down'))
-    const told = await Notification.query().where('storeId', store.id)
-    assert.isNotEmpty(told)
+    const [told] = await Notification.query().where('storeId', store.id)
+    assert.match(told.title, /18,00/)
+    assert.include(told.body, 'ORD2001')
   })
 
   test('a lost webhook: the deadline job finds it paid', async ({ client, assert }) => {
@@ -360,6 +377,29 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
     const found = await Payment.findOrFail(saved.id)
     assert.equal(found.gatewayPaymentId, 'ORD2001')
     assert.deepEqual(fake.refunds, [])
+  })
+
+  test('the receipts fail to be saved: it does not read as approved, and the next check pays', async ({
+    client,
+    assert,
+  }) => {
+    const { owed, charge, api, manager } = await setup(client)
+    const ids = [await owed(1), await owed(2)]
+    const charged = await charge(ids, 18)
+    const id = charged.body().data.id as string
+    fake.set('ORD2001', 'processed', 'accredited')
+    const check = () => client.get(`${api}/point/batches/${id}?check=1`).loginAs(manager)
+
+    OrderReceipt.before('create', failOnce())
+    const failed = await check()
+    failed.assertStatus(500)
+    const waiting = await Payment.findOrFail(id)
+    assert.equal(waiting.status, 'pending')
+    assert.deepEqual(await paymentStatuses(ids), ['pending', 'pending'])
+
+    const paid = await check()
+    paid.assertBodyContains({ data: { status: 'approved', statusDetail: 'accredited' } })
+    assert.deepEqual(await paymentStatuses(ids), ['paid', 'paid'])
   })
 
   test('sent again, its first deadline no longer closes it', async ({ client, assert }) => {
@@ -426,10 +466,17 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
       return await send(token, input, key)
     }
 
-    const single = await client
-      .post(`${api}/orders/${ids[0]}/point-charges`)
-      .json(on(BALCAO))
-      .loginAs(attendant)
+    const chargeOne = () =>
+      client.post(`${api}/orders/${ids[0]}/point-charges`).json(on(BALCAO)).loginAs(attendant)
+    // Mercado Pago doesn't answer the first cancel: the retry must not take it as resumed.
+    const cancel = fake.cancelOrder.bind(fake)
+    fake.cancelOrder = async () => {
+      fake.cancelOrder = cancel
+      throw new AppException('slow', 504, 'E_PAYMENT_PROVIDER_UNAVAILABLE')
+    }
+    const unanswered = await chargeOne()
+    unanswered.assertStatus(504)
+    const single = await chargeOne()
 
     single.assertStatus(409)
     single.assertBodyContains({ code: 'E_CHARGE_WAITING' })

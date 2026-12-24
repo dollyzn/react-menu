@@ -9,6 +9,9 @@ import type Order from '#models/order'
  */
 export const SANDBOX_TERMINAL = 'NEWLAND_N950__SBX0000001'
 
+/** Detail of an approved charge for several orders that paid none of them: it goes back whole (ADR 0031). */
+export const NOT_NEEDED = 'not_needed'
+
 /** How the card machine charges (Mercado Pago's `default_type`). */
 export const POINT_PAYMENT_TYPES = ['credit_card', 'debit_card', 'qr'] as const
 export type PointPaymentType = (typeof POINT_PAYMENT_TYPES)[number]

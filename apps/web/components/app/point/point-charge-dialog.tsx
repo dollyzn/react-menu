@@ -203,13 +203,17 @@ function ChargeFlow({
   const { data: waiting } = useGetPendingPointChargesQuery({ storeId, area });
   const ids = batch ? batch.orders.map(({ id }) => id) : order ? [order.id] : [];
   const waitingHere = (ids.length > 0 && waiting?.find((candidate) => isForOrders(candidate, ids))) || null;
-  const charge = own ?? waitingHere;
+  /** The last send failed: its error stays, not the attempt the list may still show. */
+  const [sendFailed, setSendFailed] = useState(false);
+  // Saved before it is sent: while sending it isn't on the machine yet.
+  const charge = own ?? (sending || sendFailed ? null : waitingHere);
 
   const { restart } = useFollowPointCharge({ storeId, area, charge, onSettled: setCharge, onPaid });
 
   const start = async () => {
     setError(null);
     setBusy(null);
+    setSendFailed(false);
     const input = {
       terminalId: terminal ?? undefined,
       paymentType: picked,
@@ -252,14 +256,17 @@ function ChargeFlow({
 
   /** Not sent: why, and the order whose charge has the machine (to free it), when it is one. */
   const refused = (err: unknown) => {
+    setSendFailed(true);
     const details = (err as { data?: { details?: BusyMachine } }).data?.details;
     if (errorCode(err) === "E_TERMINAL_BUSY" && details) setBusy(details);
     setError(getErrorMessage(err as { data?: { error?: string } }, "Não foi possível enviar para a maquininha."));
   };
 
   const startTogether = async (together: ChargeBatch, how: PointChargeInput) => {
-    const input = { ...how, orderIds: ids, amount: together.total };
-    const scope = `point-batch:${[...ids].sort().join()}`;
+    // Always in the same order: opened from the list or from the bar, a retry is the same request.
+    const orderIds = ids.toSorted();
+    const input = { ...how, orderIds, amount: together.total };
+    const scope = `point-batch:${orderIds.join()}`;
     try {
       const sent = await sendTogether({
         storeId,

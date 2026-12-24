@@ -41,8 +41,8 @@ Partial refunds exist only for online orders.
 - **Against a one-order charge sent at the same moment**: that one looks
   again, under the order's lock, once it is saved, and is taken back if a
   charge for several has the order.
-- **All or nothing**: the approval records a receipt per order in one
-  transaction. If any of them no longer owes its part (received another way
+- **All or nothing**: the approval and a receipt per order are saved in one
+  transaction, so it never reads as approved before the orders are paid. If any of them no longer owes its part (received another way
   after the charge ran out of time), none is recorded and the whole charge
   goes back (`RefundDuplicatePayment`); until then it reads `approved` with
   the detail `not_needed`.

@@ -57,6 +57,10 @@ export function chargeProblem(charge: AnyPointCharge) {
         return "A cobrança expirou na maquininha.";
     }
   }
+  // Never reached the machine, as far as we know: nothing to do with the card.
+  if (charge.statusDetail === "no_answer")
+    return "O Mercado Pago não respondeu. Confira se a cobrança aparece na maquininha antes de tentar de novo.";
+  if (charge.statusDetail === "not_sent") return "A cobrança não chegou à maquininha. Tente de novo.";
   if (charge.statusDetail === "rejected_other_reason") return "Cartão recusado pelo banco. Tente outro cartão.";
   return cardRejection(charge.statusDetail);
 }
@@ -387,6 +391,7 @@ export function EndedStep({
   onClose: () => void;
 }) {
   const goingBack = isGoingBack(charge);
+  const unsent = charge.statusDetail === "no_answer" || charge.statusDetail === "not_sent";
   return (
       <>
         <Outcome
@@ -394,9 +399,11 @@ export function EndedStep({
           title={
             goingBack
               ? "Pagamento devolvido"
-              : charge.status === "rejected"
-                ? "Pagamento recusado"
-                : "Cobrança encerrada"
+              : unsent
+                ? "Cobrança não enviada"
+                : charge.status === "rejected"
+                  ? "Pagamento recusado"
+                  : "Cobrança encerrada"
           }
           text={
             held

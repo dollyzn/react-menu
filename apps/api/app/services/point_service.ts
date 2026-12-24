@@ -238,6 +238,7 @@ export default class PointService {
           'E_CHARGE_WAITING'
         )
       }
+      await this.assertNotInBatch(order, store, mine)
       return { payment: mine, resumed: true }
     }
     if (mine && !mine.orderId) await order.refresh()
@@ -278,7 +279,10 @@ export default class PointService {
 
     const gateway = store.mercadoPagoAccessToken ? 'mercado_pago' : 'fake'
     const existing = await Payment.query().where({ gateway, gatewayPaymentId: result.id }).first()
-    if (existing) return { payment: existing, resumed: true }
+    if (existing) {
+      await this.assertNotInBatch(order, store, existing)
+      return { payment: existing, resumed: true }
+    }
     const payment = await Payment.create({
       orderId: order.id,
       storeId: store.id,
@@ -305,6 +309,7 @@ export default class PointService {
    * saved: whichever came second sees the other. This one is taken back.
    */
   private async assertNotInBatch(order: Order, store: Store, payment: Payment) {
+    if (!order.payLaterAt) return
     const batch = await db.transaction(async (trx) => {
       await trx.from('orders').where('id', order.id).forUpdate().select('id').first()
       return await Payment.waitingInBatch(order.id, trx)
@@ -483,6 +488,12 @@ export default class PointService {
    * still waiting, it is over (the machine drops it too).
    */
   async settleExpired(payment: Payment) {
+    // A charge for several that paid none: its refund is asked again, in case
+    // the process stopped right after saying so (it is only made once).
+    if (!payment.orderId && payment.status === PaymentAttemptStatus.APPROVED) {
+      await this.payments.applyToBatch(payment, payment)
+      return
+    }
     if (payment.status !== PaymentAttemptStatus.PENDING) return
     await payment.load('store')
     const order = payment.orderId ? await Order.findOrFail(payment.orderId) : null
@@ -642,9 +653,15 @@ export default class PointService {
       return payment
     }
     if (payment.status !== PaymentAttemptStatus.PENDING) return payment
-    payment.status = approve ? PaymentAttemptStatus.APPROVED : PaymentAttemptStatus.REJECTED
-    payment.statusDetail = approve ? 'accredited' : 'rejected_other_reason'
-    await payment.save()
+    const result = {
+      status: approve ? PaymentAttemptStatus.APPROVED : PaymentAttemptStatus.REJECTED,
+      statusDetail: approve ? 'accredited' : 'rejected_other_reason',
+    }
+    if (!order) {
+      await this.payments.applyToBatch(payment, result)
+      return payment
+    }
+    await payment.merge(result).save()
     await this.payments.settle(order, payment)
     return payment
   }

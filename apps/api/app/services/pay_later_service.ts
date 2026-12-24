@@ -4,6 +4,7 @@ import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import type CounterPaymentMethod from '#enums/counter_payment_method'
 import OrderStatus from '#enums/order_status'
+import PaymentAttemptStatus from '#enums/payment_attempt_status'
 import PaymentStatus from '#enums/payment_status'
 import { money } from '#helpers/money'
 import Customer from '#models/customer'
@@ -21,6 +22,7 @@ import {
   customerPhone,
   debtorOf,
 } from '#orders/guards'
+import { NOT_NEEDED } from '#payments/point'
 import OrderRepository from '#repositories/order_repository'
 import OrderEventsService from '#services/order_events_service'
 import OrderService from '#services/order_service'
@@ -215,10 +217,12 @@ export default class PayLaterService {
    * An approved charge for several orders: a receipt for each, or none. When
    * any of them no longer owes its part (received another way after the
    * charge ran out of time), nothing is recorded and the answer is false: a
-   * machine charge only goes back whole. The same approval told twice is a
+   * machine charge only goes back whole. The approval is saved in the same
+   * transaction (`detail`, or `not_needed` when refused), and once refused it
+   * stays so: its refund is on the way. The same approval told twice is a
    * success.
    */
-  async receiveCharge(payment: Payment) {
+  async receiveCharge(payment: Payment, detail: string | null) {
     const shares = await PaymentOrder.query().where('paymentId', payment.id).orderBy('orderId')
     const orders = await Order.query()
       .whereIn(
@@ -229,16 +233,24 @@ export default class PayLaterService {
     const partOf = new Map(shares.map((share) => [share.orderId, share.amount]))
     const result = await db.transaction(async (trx) => {
       for (const order of orders) await this.orders.lock(order, trx)
+      await payment.useTransaction(trx).refresh()
+      if (payment.status === PaymentAttemptStatus.REFUNDED) return 'refused'
       const recorded = await OrderReceipt.query({ client: trx })
         .where('paymentId', payment.id)
         .first()
       if (recorded) return 'repeated'
-      const owed = orders.every(
-        (order) =>
-          order.status === OrderStatus.COMPLETED &&
-          Math.abs(order.amountDue - partOf.get(order.id)!) < 0.005
-      )
-      if (!owed || orders.length === 0) return 'refused'
+      const owed =
+        payment.statusDetail !== NOT_NEEDED &&
+        orders.length > 0 &&
+        orders.every(
+          (order) =>
+            order.status === OrderStatus.COMPLETED &&
+            Math.abs(order.amountDue - partOf.get(order.id)!) < 0.005
+        )
+      payment.status = PaymentAttemptStatus.APPROVED
+      payment.statusDetail = owed ? detail : NOT_NEEDED
+      await payment.save()
+      if (!owed) return 'refused'
       for (const order of orders) {
         await this.orders.receive(order, { payment, share: partOf.get(order.id)! }, trx)
       }

@@ -35,8 +35,6 @@ const PIX_TTL_MINUTES = 30
 const CHALLENGE_TTL_MINUTES = 40
 /** A card charge priced with another card type's fee: it goes back (see giveBackMispriced). */
 const MISPRICED = 'card_type_mismatch'
-/** An approved charge for several orders that paid none of them: all of it goes back (ADR 0031). */
-const NOT_NEEDED = 'not_needed'
 
 type WebhookInput = {
   type: string | undefined
@@ -324,8 +322,7 @@ export default class PaymentService {
         })
         .first()) ?? (await this.unansweredBatch(store, gateway.name, result))
     if (payment && !payment.orderId) {
-      await this.update(payment, result)
-      await this.settle(null, payment)
+      await this.applyToBatch(payment, result)
       return
     }
     const orderId = payment?.orderId ?? result.orderId
@@ -390,8 +387,9 @@ export default class PaymentService {
       .whereNull('orderId')
       .whereNull('gatewayPaymentId')
       .first()
-    if (payment) payment.gatewayPaymentId = result.gatewayPaymentId
-    return payment
+    if (!payment) return null
+    payment.gatewayPaymentId = result.gatewayPaymentId
+    return await payment.save()
   }
 
   /** Development: approve the order's pending fake Pix. */
@@ -537,8 +535,27 @@ export default class PaymentService {
     if (payment.status !== PaymentAttemptStatus.PENDING || !payment.gatewayPaymentId) return
     const gateway = this.gatewayOf(payment, store)
     if (!gateway || gateway.name !== payment.gateway) return
-    await this.update(payment, await gateway.fetch(payment.gatewayPaymentId))
+    const result = await gateway.fetch(payment.gatewayPaymentId)
+    if (!order) return await this.applyToBatch(payment, result)
+    await this.update(payment, result)
     await this.settle(order, payment)
+  }
+
+  /**
+   * How a machine charge for several orders ended (ADR 0031). An approval is
+   * saved together with the orders' receipts, so it never reads as approved
+   * before they are paid; when it paid none, it goes back whole. Anything
+   * else leaves the orders as they were. Repeating it is safe.
+   */
+  async applyToBatch(payment: Payment, result: Pick<GatewayPayment, 'status' | 'statusDetail'>) {
+    if (result.status !== PaymentAttemptStatus.APPROVED) {
+      payment.status = result.status
+      payment.statusDetail = result.statusDetail
+      await payment.save()
+      return
+    }
+    const received = await this.payLater.receiveCharge(payment, result.statusDetail)
+    if (!received && payment.gateway === 'mercado_pago') await this.giveBack(payment)
   }
 
   /**
@@ -658,22 +675,8 @@ export default class PaymentService {
     await RefundDuplicatePayment.dispatchFor(payment)
   }
 
-  /**
-   * Mirrors the attempt on the order (only the latest attempt decides). No
-   * order: a machine charge for several (ADR 0031), which pays all of them or
-   * goes back whole; one that didn't go through leaves them as they were.
-   */
-  async settle(order: Order | null, payment: Payment) {
-    if (!order) {
-      if (payment.status !== PaymentAttemptStatus.APPROVED) return
-      const received = await this.payLater.receiveCharge(payment)
-      if (received) return
-      // Approved, but no order was paid by it: the screen must not say so.
-      payment.statusDetail = NOT_NEEDED
-      await payment.save()
-      if (payment.gateway === 'mercado_pago') await this.giveBack(payment)
-      return
-    }
+  /** Mirrors the attempt on the order (only the latest attempt decides). */
+  async settle(order: Order, payment: Payment) {
     if (payment.statusDetail === MISPRICED) {
       if (payment.status === PaymentAttemptStatus.APPROVED && payment.gateway === 'mercado_pago') {
         await this.giveBack(payment)
