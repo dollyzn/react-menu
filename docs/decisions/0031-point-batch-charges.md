@@ -35,12 +35,17 @@ Partial refunds exist only for online orders.
   and the late approval is refunded: here that would undo all the others.
 - **No charge is lost**: the external reference is the attempt's id, which
   comes from the request's idempotency key. When the answer is lost the
-  orders are free again, a retry sends the very same charge, and the webhook
-  finds the attempt by the reference.
+  orders are free again (`no_answer`), a retry sends the very same charge,
+  and the webhook finds the attempt by the reference. It can't be cancelled
+  while it is being sent (409 `E_CHARGE_SENDING`).
+- **Against a one-order charge sent at the same moment**: that one looks
+  again, under the order's lock, once it is saved, and is taken back if a
+  charge for several has the order.
 - **All or nothing**: the approval records a receipt per order in one
   transaction. If any of them no longer owes its part (received another way
   after the charge ran out of time), none is recorded and the whole charge
-  goes back (`RefundDuplicatePayment`).
+  goes back (`RefundDuplicatePayment`); until then it reads `approved` with
+  the detail `not_needed`.
 - **Its own routes**, `/stores/:storeId/point/batches`, for managers, like
   the rest of receiving "pagar depois"; the front of house can list the
   waiting ones, to know why a machine is taken. `GET /point/charges` keeps
@@ -60,6 +65,10 @@ Partial refunds exist only for online orders.
 
 - An order still on the board is received on its own, or together in cash,
   Pix or on another machine.
+- When Mercado Pago took a charge, its answer was lost and nobody sent it
+  again, only the webhook tells us it was paid: Mercado Pago documents no
+  search for machine charges by reference. The "Order (Mercado Pago)"
+  webhook, already required in production, matters more here.
 - A payment may have several receipts: look them up by payment and order.
 - Reverting the migration deletes the charges for several orders; their
   receipts stay, without the link to the payment.

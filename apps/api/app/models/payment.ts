@@ -103,6 +103,16 @@ export default class Payment extends BaseModel {
       .first()
   }
 
+  /** The charge for several orders (ADR 0031) that has this one and still waits, if any. */
+  static waitingInBatch(orderId: string, client?: TransactionClientContract) {
+    return Payment.query({ client })
+      .where({ method: PaymentMethod.POINT, status: PaymentAttemptStatus.PENDING })
+      .whereNull('orderId')
+      .whereHas('shares', (shares) => shares.where('orderId', orderId))
+      .where('expiresAt', '>', DateTime.now().toSQL()!)
+      .first()
+  }
+
   /** Which of these orders have a charge of their own waiting on a card machine (one query for a list). */
   static async ordersWithChargeWaiting(orderIds: string[]) {
     if (orderIds.length === 0) return new Set<string>()

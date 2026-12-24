@@ -295,7 +295,28 @@ export default class PointService {
     // webhook told us how it ended.
     const { default: SettlePointCharge } = await import('#jobs/settle_point_charge')
     await SettlePointCharge.scheduleFor(payment)
+    await this.assertNotInBatch(order, store, payment)
     return { payment, resumed: false }
+  }
+
+  /**
+   * A charge for several orders may have taken this one while Mercado Pago
+   * answered (ADR 0031). Read under the order's lock, now that this charge is
+   * saved: whichever came second sees the other. This one is taken back.
+   */
+  private async assertNotInBatch(order: Order, store: Store, payment: Payment) {
+    const batch = await db.transaction(async (trx) => {
+      await trx.from('orders').where('id', order.id).forUpdate().select('id').first()
+      return await Payment.waitingInBatch(order.id, trx)
+    })
+    if (!batch) return
+    // Already on the machine's screen: only there can it be cancelled.
+    await this.cancel(store, payment)
+    throw new AppException(
+      `O pedido #${order.number} está numa cobrança de vários pedidos na maquininha. Termine ou cancele essa cobrança antes.`,
+      409,
+      'E_CHARGE_WAITING'
+    )
   }
 
   /**
@@ -354,10 +375,8 @@ export default class PointService {
       status: PaymentAttemptStatus.PENDING,
       statusDetail: 'created',
       pointTerminalId: terminal.terminalId,
+      expiresAt: DateTime.now().plus({ minutes: CHARGE_TTL_MINUTES }),
     })
-    if (!payment.expiresAt || payment.expiresAt <= DateTime.now()) {
-      payment.expiresAt = DateTime.now().plus({ minutes: CHARGE_TTL_MINUTES })
-    }
     await this.payLater.hold(orders, payment, amount)
 
     try {
@@ -379,11 +398,16 @@ export default class PointService {
       await payment.save()
     } catch (error) {
       // Refused, or no answer: the orders are free again. If Mercado Pago did
-      // take it, the webhook brings it back.
+      // take it, a retry with the same key or the webhook brings it back.
+      const unanswered =
+        error instanceof AppException && error.code === 'E_PAYMENT_PROVIDER_UNAVAILABLE'
       await Payment.query()
         .where({ id, status: PaymentAttemptStatus.PENDING })
         .whereNull('gatewayPaymentId')
-        .update({ status: PaymentAttemptStatus.REJECTED, statusDetail: 'not_sent' })
+        .update({
+          status: PaymentAttemptStatus.REJECTED,
+          statusDetail: unanswered ? 'no_answer' : 'not_sent',
+        })
       throw error
     }
     return { payment, resumed: false }
@@ -571,7 +595,15 @@ export default class PointService {
   /** Takes a charge back before it is paid. */
   async cancel(store: Store, payment: Payment) {
     if (payment.status !== PaymentAttemptStatus.PENDING) return payment
-    // No id: its answer was lost before it reached us (its webhook still counts).
+    // No id yet: it is on its way to Mercado Pago (up to 10 s), with nothing
+    // to cancel there. Older than that, the process died before the answer.
+    if (!payment.gatewayPaymentId && payment.updatedAt > DateTime.now().minus({ minutes: 1 })) {
+      throw new AppException(
+        'A cobrança ainda está sendo enviada para a maquininha. Tente de novo em instantes.',
+        409,
+        'E_CHARGE_SENDING'
+      )
+    }
     if (
       payment.gateway === 'mercado_pago' &&
       store.mercadoPagoAccessToken &&

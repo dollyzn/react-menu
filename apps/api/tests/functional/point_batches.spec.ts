@@ -12,7 +12,7 @@ import Payment from '#models/payment'
 import MercadoPagoClient from '#payments/mercado_pago_client'
 import type { PointOrderInput } from '#payments/point'
 import { emptyDatabase } from '#tests/helpers/database'
-import { BALCAO, FakePoint, SECRET, TOKEN, signature } from '#tests/helpers/fake_point'
+import { BALCAO, FakePoint, RESERVA, SECRET, TOKEN, signature } from '#tests/helpers/fake_point'
 import { createMenuStore, createUser, linkUser } from '#tests/helpers/fixtures'
 import { failJob, fakeQueue, runJob } from '#tests/helpers/queue'
 
@@ -279,7 +279,7 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
     client,
     assert,
   }) => {
-    const { owed, charge, webhook, cash, store } = await setup(client)
+    const { owed, charge, webhook, cash, store, api, manager } = await setup(client)
     const ids = [await owed(1), await owed(2)]
     const charged = await charge(ids, 18)
     const id = charged.body().data.id as string
@@ -292,6 +292,9 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
     fake.set('ORD2001', 'processed', 'accredited')
     await webhook('ORD2001', 'req-1')
     await webhook('ORD2001', 'req-2')
+    // Approved, but it paid nothing: the screen is told.
+    const shown = await client.get(`${api}/point/batches/${id}`).loginAs(manager)
+    shown.assertBodyContains({ data: { status: 'approved', statusDetail: 'not_needed' } })
     await runJob(RefundDuplicatePayment, { paymentId: id })
 
     assert.deepEqual(fake.refunds, ['ORD2001'])
@@ -333,12 +336,21 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
     const lost = await charge(ids, 18, undefined, 'batch-key-1')
     lost.assertStatus(504)
     const [saved] = await Payment.all()
+    assert.equal(saved.statusDetail, 'no_answer')
+    const firstDeadline = saved.expiresAt!.toMillis()
+    // Sent again minutes later: a new deadline, which the first job leaves alone.
+    await Payment.query()
+      .where('id', saved.id)
+      .update({ expiresAt: saved.expiresAt!.minus({ minutes: 8 }).toJSDate() })
     assert.equal(saved.status, 'rejected')
     assert.isNull(saved.gatewayPaymentId)
     const retried = await charge(ids, 18, undefined, 'batch-key-1')
     retried.assertStatus(504)
     assert.lengthOf(await Payment.all(), 1)
     assert.deepEqual(fake.charges[1], fake.charges[0])
+
+    const resent = await Payment.findOrFail(saved.id)
+    assert.isAtLeast(resent.expiresAt!.toMillis(), firstDeadline)
 
     // The customer paid it: the webhook is the first we hear of its id.
     fake.set('ORD2001', 'processed', 'accredited')
@@ -348,6 +360,85 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
     const found = await Payment.findOrFail(saved.id)
     assert.equal(found.gatewayPaymentId, 'ORD2001')
     assert.deepEqual(fake.refunds, [])
+  })
+
+  test('sent again, its first deadline no longer closes it', async ({ client, assert }) => {
+    const { owed, charge } = await setup(client)
+    const charged = await charge([await owed(1), await owed(2)], 18)
+    const payment = await Payment.findOrFail(charged.body().data.id)
+    const deadline = payment.expiresAt!.toMillis()
+
+    await runJob(SettlePointCharge, { paymentId: payment.id, deadline: deadline - 8 * 60_000 })
+    await payment.refresh()
+    assert.equal(payment.status, 'pending')
+
+    await runJob(SettlePointCharge, { paymentId: payment.id, deadline })
+    await payment.refresh()
+    assert.equal(payment.status, 'expired')
+  })
+
+  test('cancelled while it is still being sent: refused, so the machine never keeps it alone', async ({
+    client,
+    assert,
+  }) => {
+    const { owed, charge, api, manager } = await setup(client)
+    const ids = [await owed(1), await owed(2)]
+    const send = fake.createPointOrder.bind(fake)
+    let early: Awaited<ReturnType<typeof cancel>> | undefined
+    const cancel = async () => {
+      const [sending] = await Payment.all()
+      return await client.post(`${api}/point/batches/${sending.id}/cancel`).loginAs(manager)
+    }
+    fake.createPointOrder = async (token: string, input: PointOrderInput, key: string) => {
+      early = await cancel()
+      return await send(token, input, key)
+    }
+
+    const charged = await charge(ids, 18)
+
+    early!.assertStatus(409)
+    early!.assertBodyContains({ code: 'E_CHARGE_SENDING' })
+    charged.assertBodyContains({ data: { status: 'pending' } })
+    const after = await cancel()
+    after.assertStatus(200)
+    assert.equal(fake.orders.get('ORD2001')!.status, 'canceled')
+  })
+
+  test('an order taken by a charge for several while its own was being sent: its own is taken back', async ({
+    client,
+    assert,
+  }) => {
+    const { owed, charge, api, attendant, manager } = await setup(client)
+    const ids = [await owed(1), await owed(2)]
+    await client
+      .post(`${api}/point/terminals`)
+      .json({ terminalId: RESERVA, name: 'Reserva' })
+      .loginAs(manager)
+    const on = (terminalId: string) => ({ terminalId, paymentType: 'debit_card' })
+    const send = fake.createPointOrder.bind(fake)
+    fake.createPointOrder = async (token: string, input: PointOrderInput, key: string) => {
+      fake.createPointOrder = send
+      const batch = await client
+        .post(`${api}/point/batches`)
+        .json({ orderIds: ids, amount: 18, ...on(RESERVA) })
+        .loginAs(manager)
+      batch.assertStatus(200)
+      return await send(token, input, key)
+    }
+
+    const single = await client
+      .post(`${api}/orders/${ids[0]}/point-charges`)
+      .json(on(BALCAO))
+      .loginAs(attendant)
+
+    single.assertStatus(409)
+    single.assertBodyContains({ code: 'E_CHARGE_WAITING' })
+    const [batch, own] = [fake.orders.get('ORD2001')!, fake.orders.get('ORD2002')!]
+    assert.equal(batch.status, 'created')
+    assert.equal(own.status, 'canceled')
+    // The batch goes on as if the other had never been sent.
+    const again = await charge(ids, 18)
+    again.assertBodyContains({ data: { resumed: true, status: 'pending' } })
   })
 
   test("managers only, and never another store's orders or charges", async ({ client, assert }) => {

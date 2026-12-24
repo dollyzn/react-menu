@@ -762,7 +762,10 @@ export interface PointBatchInput extends PointChargeInput {
   amount: number;
 }
 
-/** A charge for several orders: it pays all of them, or goes back whole. */
+/**
+ * A charge for several orders: it pays all of them, or goes back whole
+ * (`approved` with `statusDetail` `not_needed`: none was paid by it).
+ */
 export interface PointBatchCharge extends Omit<PointCharge, 'order'> {
   customerName: string;
   /** Each order and its part of the charge. */

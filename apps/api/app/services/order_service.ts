@@ -546,8 +546,7 @@ export default class OrderService {
     if (order.paymentStatus !== PaymentStatus.PAID) {
       // A charge for several orders is all or nothing (ADR 0031): receiving
       // one of them now would send the whole charge back.
-      const waiting = await Payment.waitingOnMachine(order.id, trx)
-      if (waiting && !waiting.orderId) {
+      if (await Payment.waitingInBatch(order.id, trx)) {
         throw new AppException(
           `O pedido #${order.number} está numa cobrança de vários pedidos na maquininha. Termine ou cancele essa cobrança antes.`,
           409,

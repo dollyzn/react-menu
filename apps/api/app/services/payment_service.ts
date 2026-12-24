@@ -35,6 +35,8 @@ const PIX_TTL_MINUTES = 30
 const CHALLENGE_TTL_MINUTES = 40
 /** A card charge priced with another card type's fee: it goes back (see giveBackMispriced). */
 const MISPRICED = 'card_type_mismatch'
+/** An approved charge for several orders that paid none of them: all of it goes back (ADR 0031). */
+const NOT_NEEDED = 'not_needed'
 
 type WebhookInput = {
   type: string | undefined
@@ -665,7 +667,11 @@ export default class PaymentService {
     if (!order) {
       if (payment.status !== PaymentAttemptStatus.APPROVED) return
       const received = await this.payLater.receiveCharge(payment)
-      if (!received && payment.gateway === 'mercado_pago') await this.giveBack(payment)
+      if (received) return
+      // Approved, but no order was paid by it: the screen must not say so.
+      payment.statusDetail = NOT_NEEDED
+      await payment.save()
+      if (payment.gateway === 'mercado_pago') await this.giveBack(payment)
       return
     }
     if (payment.statusDetail === MISPRICED) {
