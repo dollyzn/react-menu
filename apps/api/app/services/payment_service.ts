@@ -388,8 +388,13 @@ export default class PaymentService {
       .whereNull('gatewayPaymentId')
       .first()
     if (!payment) return null
-    payment.gatewayPaymentId = result.gatewayPaymentId
-    return await payment.save()
+    // Open again: should recording what it says fail, the next check reads it.
+    return await payment
+      .merge({
+        gatewayPaymentId: result.gatewayPaymentId,
+        status: PaymentAttemptStatus.PENDING,
+      })
+      .save()
   }
 
   /** Development: approve the order's pending fake Pix. */
@@ -549,9 +554,15 @@ export default class PaymentService {
    */
   async applyToBatch(payment: Payment, result: Pick<GatewayPayment, 'status' | 'statusDetail'>) {
     if (result.status !== PaymentAttemptStatus.APPROVED) {
-      payment.status = result.status
-      payment.statusDetail = result.statusDetail
-      await payment.save()
+      // Read before an approval but written after it: the approval stays. Only
+      // a refund comes after one.
+      await Payment.query()
+        .where('id', payment.id)
+        .if(result.status !== PaymentAttemptStatus.REFUNDED, (query) =>
+          query.whereNotIn('status', [PaymentAttemptStatus.APPROVED, PaymentAttemptStatus.REFUNDED])
+        )
+        .update({ status: result.status, statusDetail: result.statusDetail })
+      await payment.refresh()
       return
     }
     const received = await this.payLater.receiveCharge(payment, result.statusDetail)

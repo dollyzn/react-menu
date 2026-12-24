@@ -238,7 +238,15 @@ export default class PayLaterService {
       const recorded = await OrderReceipt.query({ client: trx })
         .where('paymentId', payment.id)
         .first()
-      if (recorded) return 'repeated'
+      if (recorded) {
+        // An older answer read late may have written over it.
+        if (payment.status !== PaymentAttemptStatus.APPROVED) {
+          await payment
+            .merge({ status: PaymentAttemptStatus.APPROVED, statusDetail: detail })
+            .save()
+        }
+        return 'repeated'
+      }
       const owed =
         payment.statusDetail !== NOT_NEEDED &&
         orders.length > 0 &&

@@ -9,6 +9,7 @@ import Notification from '#models/notification'
 import Order from '#models/order'
 import OrderReceipt from '#models/order_receipt'
 import Payment from '#models/payment'
+import PaymentService from '#services/payment_service'
 import MercadoPagoClient from '#payments/mercado_pago_client'
 import type { PointOrderInput } from '#payments/point'
 import { emptyDatabase } from '#tests/helpers/database'
@@ -402,6 +403,53 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
     assert.deepEqual(await paymentStatuses(ids), ['paid', 'paid'])
   })
 
+  test('an older answer written late never undoes an approval', async ({ client, assert }) => {
+    const { owed, charge, webhook } = await setup(client)
+    const ids = [await owed(1), await owed(2)]
+    const charged = await charge(ids, 18)
+    const stale = await Payment.findOrFail(charged.body().data.id)
+    fake.set('ORD2001', 'processed', 'accredited')
+    await webhook('ORD2001', 'req-1')
+
+    const payments = await app.container.make(PaymentService)
+    await payments.applyToBatch(stale, { status: 'pending', statusDetail: 'at_terminal' })
+    await stale.refresh()
+    assert.equal(stale.status, 'approved')
+
+    // Even if it had been, the approval told again puts it right.
+    await stale.merge({ status: 'expired' }).save()
+    await webhook('ORD2001', 'req-2')
+    await stale.refresh()
+    assert.equal(stale.status, 'approved')
+    assert.lengthOf(await receiptsOf(ids[0]), 1)
+    assert.deepEqual(fake.refunds, [])
+  })
+
+  test('answer lost, paid, and the webhook fails: a retry reads it, never charges again', async ({
+    client,
+    assert,
+  }) => {
+    const { owed, charge, webhook } = await setup(client)
+    const ids = [await owed(1), await owed(2)]
+    const send = fake.createPointOrder.bind(fake)
+    fake.createPointOrder = async (token: string, input: PointOrderInput, key: string) => {
+      fake.createPointOrder = send
+      await send(token, input, key)
+      throw new AppException('slow', 504, 'E_PAYMENT_PROVIDER_UNAVAILABLE')
+    }
+    await charge(ids, 18, undefined, 'batch-key-2')
+    fake.set('ORD2001', 'processed', 'accredited')
+    OrderReceipt.before('create', failOnce())
+    const failed = await webhook('ORD2001')
+    failed.assertStatus(500)
+
+    const retried = await charge(ids, 18, undefined, 'batch-key-2')
+
+    retried.assertBodyContains({ data: { status: 'approved', resumed: true } })
+    assert.lengthOf(fake.charges, 1)
+    assert.deepEqual(await paymentStatuses(ids), ['paid', 'paid'])
+  })
+
   test('sent again, its first deadline no longer closes it', async ({ client, assert }) => {
     const { owed, charge } = await setup(client)
     const charged = await charge([await owed(1), await owed(2)], 18)
@@ -431,6 +479,8 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
     }
     fake.createPointOrder = async (token: string, input: PointOrderInput, key: string) => {
       early = await cancel()
+      const listed = await client.get(`${api}/point/charges`).loginAs(manager)
+      listed.assertBodyContains({ data: [{ status: 'pending', statusDetail: 'sending' }] })
       return await send(token, input, key)
     }
 

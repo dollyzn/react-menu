@@ -1,3 +1,4 @@
+import PaymentAttemptStatus from '#enums/payment_attempt_status'
 import type Order from '#models/order'
 import type Payment from '#models/payment'
 
@@ -39,7 +40,11 @@ function common(payment: Payment, extra: Extra) {
   return {
     id: payment.id,
     status: payment.status,
-    statusDetail: payment.statusDetail,
+    // One for several orders is saved before Mercado Pago has it (ADR 0031).
+    statusDetail:
+      payment.status === PaymentAttemptStatus.PENDING && !payment.gatewayPaymentId
+        ? 'sending'
+        : payment.statusDetail,
     terminalId: payment.pointTerminalId,
     amount: payment.amount,
     expiresAt: payment.expiresAt?.toISO() ?? null,

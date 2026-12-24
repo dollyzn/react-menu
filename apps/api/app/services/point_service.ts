@@ -309,7 +309,6 @@ export default class PointService {
    * saved: whichever came second sees the other. This one is taken back.
    */
   private async assertNotInBatch(order: Order, store: Store, payment: Payment) {
-    if (!order.payLaterAt) return
     const batch = await db.transaction(async (trx) => {
       await trx.from('orders').where('id', order.id).forUpdate().select('id').first()
       return await Payment.waitingInBatch(order.id, trx)
@@ -347,7 +346,9 @@ export default class PointService {
         'E_IDEMPOTENCY_KEY_REUSED'
       )
     }
-    if (earlier?.gatewayPaymentId) return { payment: earlier, resumed: true }
+    if (earlier?.gatewayPaymentId) {
+      return { payment: await this.check(null, store, earlier), resumed: true }
+    }
 
     for (const order of orders) {
       const waiting = await this.pending(order)

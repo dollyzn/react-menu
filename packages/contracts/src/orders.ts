@@ -764,7 +764,8 @@ export interface PointBatchInput extends PointChargeInput {
 
 /**
  * A charge for several orders: it pays all of them, or goes back whole
- * (`approved` with `statusDetail` `not_needed`: none was paid by it).
+ * (`approved` with `statusDetail` `not_needed`: none was paid by it). Listed
+ * before Mercado Pago has it: `pending` with the detail `sending`.
  */
 export interface PointBatchCharge extends Omit<PointCharge, 'order'> {
   /** Tells it from a `PointCharge`. */
