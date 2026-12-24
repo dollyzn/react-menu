@@ -1,3 +1,4 @@
+import { BUSINESS_TIMEZONE } from "@/lib/opening-hours";
 import type { UIMessage } from "ai";
 import {
   Ban,
@@ -298,8 +299,52 @@ export function chatErrorText(error: Error | undefined) {
     : "Algo deu errado. Tente de novo.";
 }
 
-/** What the panel remembers per person and store on this browser: model, mode and the open conversation. */
-export type AssistantPrefs = { model?: string | null; effort?: "fast" | "deep"; conversationId?: string | null };
+/**
+ * What the panel remembers per person and store on this browser: model, mode,
+ * the open conversation and when it was last used (`conversationAt`, ISO).
+ */
+export type AssistantPrefs = {
+  model?: string | null;
+  effort?: "fast" | "deep";
+  conversationId?: string | null;
+  conversationAt?: string | null;
+};
+
+/** A conversation left this long opens as a new one (the old one stays in the history). */
+export const STALE_CONVERSATION_MS = 3 * 60 * 60 * 1000;
+/** The business day turns at 5am: a store open past midnight is still on the same day. */
+const DAY_TURNS_MS = 5 * 60 * 60 * 1000;
+const businessDay = (ms: number) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(
+    new Date(ms - DAY_TURNS_MS)
+  );
+
+type When = string | number | null | undefined;
+const msOf = (at: When) => {
+  const ms = typeof at === "string" ? Date.parse(at) : at;
+  return ms === null || ms === undefined || Number.isNaN(ms) ? null : ms;
+};
+
+/**
+ * Last used over 3 hours ago, or on another business day: the panel starts a
+ * new conversation. Given several times (this browser's and the API's), the
+ * latest counts; a time ahead of this device's clock (a clock behind the
+ * API's) counts as now.
+ */
+export function conversationIsStale(at: When | When[], now = Date.now()) {
+  const times = (Array.isArray(at) ? at : [at]).map(msOf).filter((ms): ms is number => ms !== null);
+  if (!times.length) return false;
+  const ms = Math.min(Math.max(...times), now);
+  return now - ms > STALE_CONVERSATION_MS || businessDay(ms) !== businessDay(now);
+}
+
+/**
+ * A conversation this long makes each question cost more (the API already
+ * reads its start light): the chat offers a new one. Questions from when the
+ * API starts lightening old turns (its `KEEP_TURNS` + `BLOCK`), or a context
+ * this big.
+ */
+export const LONG_CONVERSATION = { questions: 10, contextTokens: 40_000 };
 
 /** `scope` is `<userId>:<storeId>`. */
 const prefsKey = (scope: string) => `assistant:${scope}`;

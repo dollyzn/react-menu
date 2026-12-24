@@ -440,3 +440,65 @@ test.describe("Pipo's news", () => {
     await brief.getByRole("button", { name: "Não mostrar mais" }).click({ trial: true, timeout: 3000 });
   });
 });
+
+test("a long conversation offers a new one, and one left for hours opens as new", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const menu = await (await page.request.get(`${API_URL}/api/v1/public/menu`)).json();
+  const storeId = menu.data.store.id as string;
+  await signIn(page);
+  await page.goto(`/app/stores/${storeId}/reports`);
+  await page.getByRole("button", { name: "Abrir o Pipo" }).click();
+  const sheet = page.getByRole("dialog", { name: /Pipo/ });
+  await expect(sheet.getByText("Como posso ajudar?")).toBeVisible();
+  const field = sheet.getByLabel("Mensagem para o assistente");
+  const send = sheet.getByRole("button", { name: "Enviar", exact: true });
+  const ask = async (text: string) => {
+    await expect(send).toBeVisible();
+    await field.fill(text);
+    await expect(send).not.toHaveAttribute("aria-disabled", "true");
+    await field.press("Enter");
+    // Answered: the field can send again.
+    await expect(send).toBeVisible();
+  };
+  const shots = process.env.PIPO_SHOTS;
+
+  // Ten questions: the notice offers a new conversation.
+  const notice = sheet.getByText("Conversa longa");
+  const questions = ["Quanto vendi na última semana?", "Quais itens do cardápio estão pausados?", "Tem pedido atrasado?"];
+  for (let n = 0; n < 9; n++) await ask(questions[n % questions.length]);
+  await expect(notice).toBeHidden();
+  await ask("Quanto vendi na última semana?");
+  await expect(notice).toBeVisible();
+  if (shots) await sheet.screenshot({ path: `${shots}/pipo-conversa-longa.png` });
+  // Closed, it stays closed in this conversation.
+  await sheet.getByRole("button", { name: "Fechar o aviso" }).click();
+  await expect(notice).toBeHidden();
+  await ask("Tem pedido atrasado?");
+  await expect(notice).toBeHidden();
+
+  // "Nova conversa" from the notice: a fresh chat, the long one in the history.
+  await page.reload();
+  await page.getByRole("button", { name: "Abrir o Pipo" }).click();
+  await expect(notice).toBeVisible();
+  await sheet.getByRole("button", { name: "Nova conversa" }).last().click();
+  await expect(sheet.getByText("Como posso ajudar?")).toBeVisible();
+
+  // One answer, then left for 4 hours: the next visit opens a new one.
+  await ask("Tem pedido atrasado?");
+  const key = await page.evaluate((store) => Object.keys(localStorage).find((k) => k.startsWith("assistant:") && k.endsWith(store)), storeId);
+  expect(key).toBeTruthy();
+  const prefs = JSON.parse((await page.evaluate((k) => localStorage.getItem(k), key!)) ?? "{}");
+  expect(prefs.conversationId).toBeTruthy();
+  await page.evaluate(
+    ([k, value]) => localStorage.setItem(k, value),
+    [key!, JSON.stringify({ ...prefs, conversationAt: new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString() })]
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Abrir o Pipo" }).click();
+  await expect(sheet.getByText("Como posso ajudar?")).toBeVisible();
+  if (shots) await sheet.screenshot({ path: `${shots}/pipo-nova-conversa.png` });
+  // Still in the history.
+  await sheet.getByRole("button", { name: "Conversas anteriores" }).click();
+  await expect(page.getByRole("menuitem", { name: /Tem pedido atrasado/ }).first()).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/pipo-historico.png` });
+});

@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useChat } from "@ai-sdk/react";
 import { lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
-import { RotateCw, TriangleAlert, X } from "lucide-react";
+import { RotateCw, SquarePen, TriangleAlert, X } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react-sync";
 import type {
   AssistantEffort,
@@ -24,7 +24,14 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
-import { type AssistantUIMessage, chatErrorText, isToolPart, suggestionsFor } from "@/lib/assistant";
+import {
+  type AssistantUIMessage,
+  chatErrorText,
+  conversationIsStale,
+  isToolPart,
+  LONG_CONVERSATION,
+  suggestionsFor,
+} from "@/lib/assistant";
 import { baseApi } from "@/redux/api/baseApi";
 import { useSuggestAssistantQuestionsMutation } from "@/redux/features/assistant/assistantApi";
 import { assistantTagsAfterAnswer, panelTagsAfterWrite } from "@/redux/features/assistant/assistantTags";
@@ -79,6 +86,8 @@ export function AssistantChat({
   shown,
   question,
   onQuestionDone,
+  onNewConversation,
+  activeAt,
 }: {
   storeId: string;
   conversationId: string;
@@ -106,6 +115,10 @@ export function AssistantChat({
   question?: string;
   /** The question was sent (or dropped over the day's limit): the conversation can forget it. */
   onQuestionDone?: () => void;
+  /** "Nova conversa": the long conversation's notice, or the conversation left too long with the sheet open. */
+  onNewConversation?: () => void;
+  /** When the conversation was last used (see `conversationIsStale`). */
+  activeAt?: number;
 }) {
   const dispatch = useAppDispatch();
   // One transport per conversation (the chat is keyed by it); what it sends
@@ -166,6 +179,31 @@ export function AssistantChat({
   const loadingFollowUps = !busy && !followUp && suggesting !== null && suggesting === last?.id;
   const errorText = chatErrorText(error);
   const session = sessionOf(messages, models, model);
+  // Long enough that each question costs more: a notice offers a new one (closed, it stays closed here).
+  const [longDismissed, setLongDismissed] = useState(false);
+  const questions = messages.filter((message) => message.role === "user").length;
+  const long =
+    Boolean(onNewConversation) &&
+    !longDismissed &&
+    (questions >= LONG_CONVERSATION.questions || session.contextTokens >= LONG_CONVERSATION.contextTokens);
+  // Left open past the point the sheet would start anew (overnight on the
+  // counter's computer): checked every minute and when the tab comes back,
+  // never while an answer comes in or something is typed.
+  const idle = !busy && !drafting && messages.length > 0 && Boolean(onNewConversation);
+  const startOverIfLeft = useEffectEvent(() => {
+    if (document.visibilityState === "visible" && conversationIsStale(activeAt)) onNewConversation?.();
+  });
+  useEffect(() => {
+    if (!idle) return;
+    const check = () => startOverIfLeft();
+    check();
+    const timer = window.setInterval(check, 60_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [idle]);
   const lastMessage = messages.at(-1);
   const lastChanged = lastMessage?.role === "assistant" && changedData(lastMessage);
   const { mood, wake } = usePipoMood({
@@ -362,6 +400,31 @@ export function AssistantChat({
               aria-label="Fechar o aviso"
               className="absolute top-2 right-2 text-destructive/70 hover:bg-destructive/10 hover:text-destructive"
               onClick={clearError}
+            >
+              <X />
+            </Button>
+          </Alert>
+        )}
+        {long && !errorText && !limitReached && (
+          <Alert className="py-2.5 pr-9">
+            <SquarePen />
+            <AlertTitle>Conversa longa</AlertTitle>
+            <AlertDescription>
+              Cada pergunta leva a conversa junto. Para um assunto novo, comece outra: o {ASSISTANT_NAME} responde mais
+              rápido e gasta menos.
+            </AlertDescription>
+            <div className="col-start-2 mt-2">
+              <Button size="sm" variant="outline" disabled={busy} onClick={onNewConversation}>
+                <SquarePen data-icon="inline-start" />
+                Nova conversa
+              </Button>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Fechar o aviso"
+              className="absolute top-2 right-2 text-muted-foreground"
+              onClick={() => setLongDismissed(true)}
             >
               <X />
             </Button>
