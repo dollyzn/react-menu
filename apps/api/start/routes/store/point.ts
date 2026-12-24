@@ -2,6 +2,7 @@ import router from '@adonisjs/core/services/router'
 import { frontOfHouse, managersOnly } from '#routes/store/shared'
 
 const PointController = () => import('#controllers/point_controller')
+const PointBatchesController = () => import('#controllers/point_batches_controller')
 
 /** Mercado Pago Point card machines (ADR 0020). */
 export default function registerStorePointRoutes() {
@@ -44,4 +45,27 @@ export default function registerStorePointRoutes() {
     .post('/orders/:orderId/point-charges/:paymentId/simulate', [PointController, 'simulate'])
     .as('point.simulate')
     .use(frontOfHouse)
+
+  // One charge for several "pagar depois" orders (ADR 0031): managers, like
+  // receiving them; the front of house sees which machine is taken.
+  router
+    .get('/point/batches', [PointBatchesController, 'index'])
+    .as('point.batches.index')
+    .use(frontOfHouse)
+  router
+    .post('/point/batches', [PointBatchesController, 'store'])
+    .as('point.batches.store')
+    .use(managersOnly)
+  router
+    .get('/point/batches/:paymentId', [PointBatchesController, 'show'])
+    .as('point.batches.show')
+    .use(managersOnly)
+  router
+    .post('/point/batches/:paymentId/cancel', [PointBatchesController, 'cancel'])
+    .as('point.batches.cancel')
+    .use(managersOnly)
+  router
+    .post('/point/batches/:paymentId/simulate', [PointBatchesController, 'simulate'])
+    .as('point.batches.simulate')
+    .use(managersOnly)
 }

@@ -125,6 +125,34 @@ export function assertCanPayLater(order: Pick<Order, 'status' | 'paymentStatus' 
   }
 }
 
+/**
+ * Several orders on one card machine charge (ADR 0031): only ones handed
+ * over. Mercado Pago gives a machine charge back whole, never in part, and
+ * an order handed over can't be cancelled nor change its total.
+ */
+export function assertChargeableTogether(
+  order: Pick<Order, 'number' | 'status' | 'paymentStatus' | 'payLaterAt' | 'partnerId'>
+) {
+  assertNotPartnerOrder(order)
+  if (!order.payLaterAt) {
+    throw new AppException(
+      'Só pedidos marcados como “Pagar depois” são recebidos juntos.',
+      422,
+      'E_NOT_PAY_LATER'
+    )
+  }
+  if (order.paymentStatus === PaymentStatus.PAID) {
+    throw new AppException(`O pedido #${order.number} já está pago.`, 409, 'E_ALREADY_PAID')
+  }
+  if (order.status !== OrderStatus.COMPLETED) {
+    throw new AppException(
+      `O pedido #${order.number} ainda não foi entregue. Na maquininha, só pedidos já entregues são cobrados juntos.`,
+      409,
+      'E_NOT_DELIVERED'
+    )
+  }
+}
+
 /** Who pays later must be reachable: the phone is required. */
 export function assertPayLaterPhone(phone: string | null): asserts phone is string {
   if (!phone) {

@@ -38,10 +38,10 @@ export default class RefundDuplicatePayment extends AppJob<Payload> {
   async execute() {
     const payment = await Payment.query()
       .where('id', this.payload.paymentId)
-      .preload('order', (order) => order.preload('store'))
+      .preload('store')
       .first()
     if (!payment) return
-    await this.payments.refundDuplicate(payment, payment.order.store)
+    await this.payments.refundDuplicate(payment, payment.store)
   }
 
   /** Tells the managers: the extra payment must be refunded in Mercado Pago by hand. */
@@ -53,7 +53,10 @@ export default class RefundDuplicatePayment extends AppJob<Payload> {
     const payment = await Payment.query()
       .where('id', this.payload.paymentId)
       .preload('order')
+      .preload('shares', (shares) => shares.orderBy('id').preload('order'))
       .first()
-    if (payment) await tellRefundFailed(this.notifications, payment.order)
+    // A charge for several orders (ADR 0031): the first one names it.
+    const order = payment?.order ?? payment?.shares[0]?.order
+    if (order) await tellRefundFailed(this.notifications, order)
   }
 }

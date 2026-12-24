@@ -34,12 +34,25 @@ const pointChargeValidator = vine.create(
   })
 )
 
+/** One charge for several "pagar depois" orders of a customer (ADR 0031). */
+const pointBatchValidator = vine.create(
+  vine.object({
+    orderIds: vine.array(vine.string().uuid()).minLength(2).maxLength(100).distinct(),
+    /** The total on screen: refused (409) if what is due changed meanwhile. */
+    amount: vine.number().min(0.01).max(999999.99),
+    terminalId: terminalId.clone().optional(),
+    paymentType: vine.enum(POINT_PAYMENT_TYPES),
+    installments: vine.number().withoutDecimals().min(1).max(12).optional(),
+  })
+)
+
 const pointSimulateValidator = vine.create(vine.object({ approve: vine.boolean() }))
 
 export {
   pointSettingsValidator,
   pointTerminalValidator,
   pointChargeValidator,
+  pointBatchValidator,
   pointSimulateValidator,
   terminalId as terminalIdRule,
 }

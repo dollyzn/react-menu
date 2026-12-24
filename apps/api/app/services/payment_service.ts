@@ -27,6 +27,7 @@ import MercadoPagoGateway from '#payments/mercado_pago_gateway'
 import type { paymentSettingsValidator } from '#validators/payment'
 import OrderService from '#services/order_service'
 import InventoryService from '#services/inventory_service'
+import PayLaterService from '#services/pay_later_service'
 
 /** Pix QR codes are valid for 30 minutes (Mercado Pago's minimum). */
 const PIX_TTL_MINUTES = 30
@@ -76,7 +77,8 @@ export default class PaymentService {
   constructor(
     private client: MercadoPagoClient,
     private orders: OrderService,
-    private inventory: InventoryService
+    private inventory: InventoryService,
+    private payLater: PayLaterService
   ) {}
 
   /** The store's gateway: its Mercado Pago account, or the dev fake. */
@@ -311,13 +313,19 @@ export default class PaymentService {
 
     const gateway = new MercadoPagoGateway(this.client, store)
     const result = await gateway.fetch(input.dataId)
-    const payment = await Payment.query()
-      .where({
-        storeId: store.id,
-        gateway: gateway.name,
-        gatewayPaymentId: result.gatewayPaymentId,
-      })
-      .first()
+    const payment =
+      (await Payment.query()
+        .where({
+          storeId: store.id,
+          gateway: gateway.name,
+          gatewayPaymentId: result.gatewayPaymentId,
+        })
+        .first()) ?? (await this.unansweredBatch(store, gateway.name, result))
+    if (payment && !payment.orderId) {
+      await this.update(payment, result)
+      await this.settle(null, payment)
+      return
+    }
     const orderId = payment?.orderId ?? result.orderId
     const order = orderId
       ? await Order.query().where({ id: orderId, storeId: store.id }).first()
@@ -366,6 +374,22 @@ export default class PaymentService {
     }
     await this.update(payment, result)
     await this.settle(order, payment)
+  }
+
+  /**
+   * A machine charge for several orders whose answer never reached us (a
+   * timeout after Mercado Pago took it): it was saved before it was sent, and
+   * its id is the external reference.
+   */
+  private async unansweredBatch(store: Store, gateway: string, result: GatewayPayment) {
+    if (!result.orderId) return null
+    const payment = await Payment.query()
+      .where({ id: result.orderId, storeId: store.id, gateway })
+      .whereNull('orderId')
+      .whereNull('gatewayPaymentId')
+      .first()
+    if (payment) payment.gatewayPaymentId = result.gatewayPaymentId
+    return payment
   }
 
   /** Development: approve the order's pending fake Pix. */
@@ -505,9 +529,9 @@ export default class PaymentService {
    * Reads a pending attempt from its gateway now and mirrors it on the order
    * (the tracking page after 3-D Secure, the expiry's last word, the POS
    * following a machine charge). Nothing for one already settled, or whose
-   * gateway the store no longer has.
+   * gateway the store no longer has. `order` is null for a charge for several.
    */
-  async refresh(order: Order, store: Store, payment: Payment) {
+  async refresh(order: Order | null, store: Store, payment: Payment) {
     if (payment.status !== PaymentAttemptStatus.PENDING || !payment.gatewayPaymentId) return
     const gateway = this.gatewayOf(payment, store)
     if (!gateway || gateway.name !== payment.gateway) return
@@ -632,8 +656,18 @@ export default class PaymentService {
     await RefundDuplicatePayment.dispatchFor(payment)
   }
 
-  /** Mirrors the attempt on the order (only the latest attempt decides). */
-  async settle(order: Order, payment: Payment) {
+  /**
+   * Mirrors the attempt on the order (only the latest attempt decides). No
+   * order: a machine charge for several (ADR 0031), which pays all of them or
+   * goes back whole; one that didn't go through leaves them as they were.
+   */
+  async settle(order: Order | null, payment: Payment) {
+    if (!order) {
+      if (payment.status !== PaymentAttemptStatus.APPROVED) return
+      const received = await this.payLater.receiveCharge(payment)
+      if (!received && payment.gateway === 'mercado_pago') await this.giveBack(payment)
+      return
+    }
     if (payment.statusDetail === MISPRICED) {
       if (payment.status === PaymentAttemptStatus.APPROVED && payment.gateway === 'mercado_pago') {
         await this.giveBack(payment)
