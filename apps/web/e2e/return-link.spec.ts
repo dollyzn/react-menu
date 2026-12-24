@@ -34,7 +34,7 @@ test("signed out: a panel link goes to the login and then back to it", async ({ 
 test("signed in: a link from another site (an e-mail) opens the page, not the login", async ({ page }) => {
   await login(page);
   const target = new URL(await panelLink(page), page.url()).toString();
-  // Another site linking to the panel: the SameSite=Strict cookie isn't sent on that navigation.
+  // Another site linking to the panel (an e-mail).
   await page.route("http://email.test/**", (route) =>
     route.fulfill({ contentType: "text/html", body: `<a href="${target}">Abrir no painel</a>` })
   );

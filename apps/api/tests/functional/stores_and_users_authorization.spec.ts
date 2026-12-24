@@ -1,6 +1,7 @@
 import { test } from '@japa/runner'
 import env from '#start/env'
 import { randomUUID } from 'node:crypto'
+import db from '@adonisjs/lucid/services/db'
 import User from '#models/user'
 import {
   createStore,
@@ -40,7 +41,7 @@ test.group('Store creation and deletion', (group) => {
   test("a store can't take a path the site uses for itself as its slug", async ({ client }) => {
     const user = await createUserWithPermissions(['create_store'])
 
-    for (const slug of ['app', 'pedido', 'muitos-acessos', 'wp-admin']) {
+    for (const slug of ['app', 'pedido', 'muitos-acessos', 'vitals', 'wp-admin']) {
       const response = await client
         .post('/api/v1/stores')
         .json({ name: 'Nova', slug })
@@ -136,5 +137,24 @@ test.group('Auth', (group) => {
       .flat()
       .find((cookie: string) => cookie.startsWith(`${env.get('AUTH_COOKIE_NAME')}=`))
     assert.match(sessionCookie ?? '', /Max-Age=1209600/)
+  })
+})
+
+test.group('Store membership', (group) => {
+  group.each.setup(() => emptyDatabase)
+
+  test('read once per user instance (one request), anew by the next', async ({ assert }) => {
+    const user = await createStaff()
+    const store = await createStore([user])
+
+    assert.isTrue(await user.hasStoreAccess(store.id))
+    await db.from('store_user').where({ user_id: user.id }).update({ disabled_at: new Date() })
+
+    // The same request (storeAccess, then a role guard) reads it once…
+    assert.isTrue(await user.hasStoreAccess(store.id))
+    // …and the next request, with its own instance, sees the change.
+    const next = await User.findOrFail(user.id)
+    assert.isFalse(await next.hasStoreAccess(store.id))
+    assert.isNull(await next.storeMembership(store.id))
   })
 })

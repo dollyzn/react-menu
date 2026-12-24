@@ -1,7 +1,7 @@
 "use client";
 
 import { CalendarIcon, ChevronsUpDown } from "lucide-react";
-import { DateRangePicker } from "@/components/app/data-table/data-table-date-range-filter";
+import { DateRangePicker } from "@/components/app/data-table/date-range-picker";
 import { Button } from "@/components/ui/button";
 import {
   formatPeriod,

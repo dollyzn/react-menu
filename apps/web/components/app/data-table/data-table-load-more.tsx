@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 import { ArrowUp, ChevronDown, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import type { DataTableInstance } from ".";
+import type { DataTableInstance } from "./types";
 
 /** How many more rows each step asks for. */
 export const LOAD_MORE_STEP = 20;

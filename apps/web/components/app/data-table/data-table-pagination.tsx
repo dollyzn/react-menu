@@ -1,5 +1,5 @@
 import type { RowData } from "@tanstack/react-table";
-import type { DataTableInstance } from ".";
+import type { DataTableInstance } from "./types";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";

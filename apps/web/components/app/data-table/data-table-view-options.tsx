@@ -10,7 +10,7 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { Popover, PopoverContent } from "@/components/ui/popover";
-import type { DataTableInstance } from ".";
+import type { DataTableInstance } from "./types";
 import { FilterOptionRow, SEARCH_THRESHOLD, ToolbarTrigger, PopoverHeading } from "./data-table-filter-parts";
 
 interface DataTableViewOptionsProps<TData extends RowData> {

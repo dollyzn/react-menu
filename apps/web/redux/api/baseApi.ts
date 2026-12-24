@@ -25,7 +25,7 @@ const errorMessages: Record<string | number, string> = {
   ERR_CANCELED: "",
 };
 
-/** Query params: `page` 1-based; `perPage` conforme API Lucid. */
+/** Query params: `page` from 1, `perPage` as the API (Lucid's paginator) names it. */
 export const buildParams = (
   baseParams: Record<string, unknown> = {},
   pagination?: { page?: number; pageSize?: number },

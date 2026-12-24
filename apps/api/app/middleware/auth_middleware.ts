@@ -4,10 +4,7 @@ import type { Authenticators } from '@adonisjs/auth/types'
 import { setUser } from '@adonisjs/otel/helpers'
 import { UserStatusEnum } from '#enums/user_status'
 
-/**
- * Auth middleware is used authenticate HTTP requests and deny
- * access to unauthenticated users.
- */
+/** Authenticates the request and refuses guests and inactive accounts. */
 export default class AuthMiddleware {
   async handle(
     ctx: HttpContext,
@@ -28,7 +25,7 @@ export default class AuthMiddleware {
       })
     }
 
-    // Verificar se o usuário está ativo
+    // An account switched off by an admin keeps no access, even with a valid token.
     if (user.status !== UserStatusEnum.ACTIVE) {
       return ctx.response.forbidden({
         success: false,

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import redis from '@adonisjs/redis/services/main'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
@@ -11,8 +12,19 @@ const REPLAY_TTL_SECONDS = 24 * 60 * 60
 /** Lock while the first attempt runs; frees the key if the process dies. */
 const LOCK_TTL_SECONDS = 60
 
+/**
+ * Replaces (ARGV[2] set) or deletes the entry only while it still holds this
+ * request's lock: one that ran past LOCK_TTL_SECONDS may find another
+ * attempt's lock there, which isn't its to drop or overwrite.
+ */
+export const IF_STILL_OURS = `
+if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end
+if ARGV[2] == '' then return redis.call('del', KEYS[1]) end
+return redis.call('set', KEYS[1], ARGV[2], 'EX', ARGV[3])
+`
+
 type Entry =
-  | { state: 'processing'; fingerprint: string }
+  | { state: 'processing'; fingerprint: string; owner: string }
   | { state: 'done'; fingerprint: string; status: number; body: unknown }
 
 /**
@@ -52,8 +64,21 @@ export default class IdempotencyMiddleware {
       ? 'multipart'
       : sha256(JSON.stringify(ctx.request.body() ?? {}))
 
-    const lock: Entry = { state: 'processing', fingerprint }
-    const acquired = await redis.set(storageKey, JSON.stringify(lock), 'EX', LOCK_TTL_SECONDS, 'NX')
+    const lock = JSON.stringify({
+      state: 'processing',
+      fingerprint,
+      owner: randomUUID(),
+    } satisfies Entry)
+    const acquired = await redis.set(storageKey, lock, 'EX', LOCK_TTL_SECONDS, 'NX')
+    const settle = (done?: Entry) =>
+      redis.eval(
+        IF_STILL_OURS,
+        1,
+        storageKey,
+        lock,
+        done ? JSON.stringify(done) : '',
+        REPLAY_TTL_SECONDS
+      )
 
     if (!acquired) {
       const raw = await redis.get(storageKey)
@@ -75,7 +100,7 @@ export default class IdempotencyMiddleware {
     try {
       await next()
     } catch (error) {
-      await redis.del(storageKey)
+      await settle()
       throw error
     }
 
@@ -83,10 +108,9 @@ export default class IdempotencyMiddleware {
     // Secrets or cookies in the answer (see noStore): never kept for a replay.
     const noStore = String(ctx.response.getHeader('cache-control') ?? '').includes('no-store')
     if (status >= 200 && status < 300 && !noStore) {
-      const done: Entry = { state: 'done', fingerprint, status, body: ctx.response.getBody() }
-      await redis.set(storageKey, JSON.stringify(done), 'EX', REPLAY_TTL_SECONDS)
+      await settle({ state: 'done', fingerprint, status, body: ctx.response.getBody() })
     } else {
-      await redis.del(storageKey)
+      await settle()
     }
   }
 

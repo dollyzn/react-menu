@@ -9,8 +9,23 @@
 |
 */
 
+import emitter from '@adonisjs/core/services/emitter'
+import logger from '@adonisjs/core/services/logger'
 import limiter from '@adonisjs/limiter/services/main'
 import env from '#start/env'
+import { describeLimitKey } from '#helpers/rate_limit'
+
+/**
+ * Every refusal (or, in dry run, what would be one) is logged, so a limit
+ * that is too tight shows in Grafana before someone complains: by the
+ * limit's name and a hash of the client, never the IP or the e-mail.
+ */
+emitter.on('limit:exceeded', ({ key, response, dryRun }) => {
+  logger.warn(
+    { ...describeLimitKey(key), max: response.limit, dryRun },
+    dryRun ? 'rate limit would refuse a request' : 'rate limit refused a request'
+  )
+})
 
 export const throttle = limiter.define('global', (ctx) => {
   /**

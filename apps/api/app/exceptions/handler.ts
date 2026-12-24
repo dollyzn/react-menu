@@ -24,6 +24,17 @@ function isMissingFile(error: unknown) {
   return false
 }
 
+/**
+ * On a server failure: ties a screenshot of the error to its log line
+ * (`request_id`) and, with OpenTelemetry on, its trace.
+ */
+function failureIds(ctx: HttpContext) {
+  return {
+    requestId: ctx.request.id(),
+    traceId: trace.getSpan(context.active())?.spanContext().traceId,
+  }
+}
+
 export default class HttpExceptionHandler extends ExceptionHandler {
   protected debug = !app.inProduction
 
@@ -115,15 +126,6 @@ export default class HttpExceptionHandler extends ExceptionHandler {
       })
     }
 
-    // OUTROS ERROS CONHECIDOS
-    if (error instanceof coreErrors.E_CANNOT_LOOKUP_ROUTE) {
-      return response.status(500).send({
-        success: false,
-        error: 'Erro interno ao resolver rota.',
-        code: 'E_CANNOT_LOOKUP_ROUTE',
-      })
-    }
-
     if (error instanceof coreErrors.E_HTTP_EXCEPTION) {
       return response.status(error.status ?? 500).send({
         success: false,
@@ -132,38 +134,14 @@ export default class HttpExceptionHandler extends ExceptionHandler {
       })
     }
 
-    if (error instanceof coreErrors.E_INSECURE_ENCRYPTER_KEY) {
-      return response.status(500).send({
-        success: false,
-        error: 'Chave de aplicação insegura. Verifique sua configuração.',
-        code: 'E_INSECURE_ENCRYPTER_KEY',
-      })
-    }
-
-    if (error instanceof coreErrors.E_MISSING_ENCRYPTER_KEY) {
-      return response.status(500).send({
-        success: false,
-        error: 'Chave de aplicação ausente. Configure a variável APP_KEY.',
-        code: 'E_MISSING_ENCRYPTER_KEY',
-      })
-    }
-
-    if (error instanceof coreErrors.E_INVALID_ENV_VARIABLES) {
-      return response.status(500).send({
-        success: false,
-        error: 'Variáveis de ambiente inválidas.',
-        code: 'E_INVALID_ENV_VARIABLES',
-        details: error.help,
-      })
-    }
-
-    // DEFAULT (ERRO DESCONHECIDO)
+    // The app's own errors.
     if (error instanceof AppException)
       return ctx.response.status(error.status).send({
         success: false,
         error: error.message,
         code: error.code ?? 'APP_EXCEPTION',
         details: error.details,
+        ...(error.status >= 500 ? failureIds(ctx) : {}),
         stack: this.debug ? (error as any).stack : undefined,
       })
     // The framework's own 4xx (the bodyparser's malformed, too large or too
@@ -181,6 +159,7 @@ export default class HttpExceptionHandler extends ExceptionHandler {
       success: false,
       error: 'Algo deu errado. Tente novamente mais tarde.',
       code: 'INTERNAL_SERVER_ERROR',
+      ...failureIds(ctx),
     })
   }
 

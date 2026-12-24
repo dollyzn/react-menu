@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { flexRender, useTable, type ReactTable, type RowData } from "@tanstack/react-table";
+import { flexRender, useTable, type RowData } from "@tanstack/react-table";
 import {
   dataTableFeatures,
   type ColumnDef,
   type ColumnFiltersState,
-  type DataTableFeatures,
   type PaginationState,
   type Row,
   type RowSelectionState,
@@ -22,15 +21,18 @@ import {
 } from "@/components/ui/table";
 
 import { DataTablePagination } from "./data-table-pagination";
-import { PinnedCellContext, pinnedStyle, type PinnedCell } from "./data-table-column-cell";
+import { PinnedCellContext, pinnedStyle } from "./data-table-column-cell";
 import { DataTableToolbar } from "./data-table-toolbar";
 import { DataTableMobileToolbar } from "./data-table-mobile-toolbar";
 import { DataTableLoadMore } from "./data-table-load-more";
+import { EmptyState } from "./data-table-empty-state";
+import { ROW_DENSITY, SKELETON_ROW_HEIGHT } from "./density";
+import { isShown, withCounts } from "./table-columns";
+import { useColumnPinning, usePinnedCells } from "./use-pinned-columns";
+import type { ColumnsConfig, DefaultVisibility, DensityOption, ViewMode } from "./types";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useHydrated } from "@/hooks/use-hydrated";
-import { Inbox, Search } from "lucide-react";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -38,87 +40,17 @@ import { useLocalStorage } from "usehooks-ts";
 import { env } from "@/lib/env";
 import type { FacetCounts } from "@react-menu/contracts";
 
-/** Each option of a filter with its count, when the API sent counts for that filter. */
-function withCounts(configs: ColumnsConfig[] | undefined, facets: FacetCounts | undefined, stale: boolean) {
-  if (!configs || !facets) return configs;
-  const count = (key: string) => (option: FilterOption) => ({
-    ...option,
-    quantity: facets[key]?.[String(option.value)] ?? 0,
-    quantityStale: stale,
-  });
-  return configs.map((config) => {
-    // The API keys counts by its filter name: "category.name" goes as "category_name".
-    const key = facets[config.key] ? config.key : config.key.replaceAll(".", "_");
-    if (!config.filterOptions || !facets[key]) return config;
-    const counted = count(key);
-    const filterOptions = config.grouped
-      ? (config.filterOptions as FilterGroup[]).map((group) => ({ ...group, options: group.options.map(counted) }))
-      : (config.filterOptions as FilterOption[]).map(counted);
-    return { ...config, filterOptions };
-  });
-}
-
-/**
- * Leaf columns with the ids TanStack gives them (`id`, else the accessorKey
- * with "." as "_", else a string header), group columns flattened.
- */
-function leafColumns<TData extends RowData>(defs: ColumnDef<TData>[]): { id: string; meta?: { isFilterOnly?: boolean } }[] {
-  return defs.flatMap((def) => {
-    const group = (def as { columns?: ColumnDef<TData>[] }).columns;
-    if (group?.length) return leafColumns(group);
-    const accessorKey = (def as { accessorKey?: unknown }).accessorKey;
-    const header = (def as { header?: unknown }).header;
-    const id =
-      def.id ??
-      (accessorKey !== undefined ? String(accessorKey).replaceAll(".", "_") : typeof header === "string" ? header : "");
-    return [{ id, meta: def.meta as { isFilterOnly?: boolean } | undefined }];
-  });
-}
+export type {
+  ColumnsConfig,
+  DataTableInstance,
+  DensityOption,
+  FilterGroup,
+  FilterOption,
+  ViewMode,
+} from "./types";
 
 /** The line under the header, which a pinned header's own shadow must keep. */
 const HEADER_LINE = "inset 0 -1px 0 var(--color-border)";
-
-export interface FilterOption {
-  label: string;
-  value: string;
-  quantity?: number;
-  /** The count is from other filters: the new one is loading (shown dimmed). */
-  quantityStale?: boolean;
-  defaultOption?: boolean;
-  icon?: React.ComponentType<{ className?: string }>;
-  iconClassName?: string;
-}
-
-export interface FilterGroup {
-  group: string;
-  options: FilterOption[];
-}
-
-export interface ColumnsConfig {
-  key: string;
-  type?: "select" | "date-range";
-  title?: string;
-  searchable?: boolean;
-  loading?: boolean;
-  filterOptions?: FilterOption[] | FilterGroup[];
-  grouped?: boolean;
-}
-
-export type DensityOption =
-  | "comfortable"
-  | "default"
-  | "compact"
-  | "spacious"
-  | "ultra-compact";
-
-export type ViewMode = "table" | "cards";
-
-/** The table the DataTable builds: its `state` is reactive (Table v9). */
-export type DataTableInstance<TData extends RowData> = ReactTable<DataTableFeatures, TData>;
-
-interface DefaultVisibility {
-  [breakpoint: number]: VisibilityState;
-}
 
 interface DataTableProps<TData extends RowData> {
   tableId: string;
@@ -286,21 +218,7 @@ export function DataTable<TData extends RowData>({
     }
   }, [defaultCardsOnMobile, renderCard, setViewMode, viewMode, viewModeChosen]);
 
-  // Pinning is derived (props and visibility), never stored: TanStack only
-  // reads it. Kept stable by value, so the table doesn't redo its pinned
-  // headers and cells on every render.
-  const shownKey = leafColumns(columns)
-    .filter(({ id, meta }) => id && columnVisibility[id] !== false && !meta?.isFilterOnly)
-    .map(({ id }) => id)
-    .join("|");
-  const pinStart = pinnedColumns?.start?.join("|");
-  const pinEnd = pinnedColumns?.end?.join("|");
-  const pinAll = pinnedColumns !== undefined;
-  const columnPinning = useMemo(() => {
-    const shown = shownKey ? shownKey.split("|") : [];
-    if (pinAll) return { start: pinStart ? pinStart.split("|") : [], end: pinEnd ? pinEnd.split("|") : [] };
-    return { start: shown.slice(0, 1), end: shown.length > 1 ? shown.slice(-1) : [] };
-  }, [shownKey, pinAll, pinStart, pinEnd]);
+  const columnPinning = useColumnPinning(columns, columnVisibility, pinnedColumns);
 
   const table = useTable({
     features: dataTableFeatures,
@@ -364,24 +282,6 @@ export function DataTable<TData extends RowData>({
     table.setPagination({ pageIndex: 0, pageSize: nearest });
   }, [hydrated, isMobile, pageSize, onExternalPaginationChange, table]);
 
-  const densityClasses = {
-    spacious: "[&>td]:py-4 [&>td]:text-base",
-    comfortable: "[&>td]:py-3",
-    default: "[&>td]:py-2",
-    compact: "[&>td]:py-1 [&>td]:text-sm",
-    "ultra-compact": "[&>td]:py-0 [&>td]:text-xs",
-  };
-
-  // Placeholder rows as tall as real ones at each density (real cells hold
-  // two lines or a button), so nothing jumps when the rows arrive.
-  const skeletonHeights = {
-    spacious: "[&>td]:h-15",
-    comfortable: "[&>td]:h-14",
-    default: "[&>td]:h-12",
-    compact: "[&>td]:h-10",
-    "ultra-compact": "[&>td]:h-8",
-  };
-
   const isTable = viewMode === "table" || !renderCard;
   const rows = table.getRowModel().rows;
   // Nothing on screen yet: placeholders shaped like the rows, not a spinner.
@@ -389,7 +289,6 @@ export function DataTable<TData extends RowData>({
   const refreshing = loading && rows.length > 0;
   const filtered = table.state.columnFilters.length > 0;
   const clearFilters = () => table.setColumnFilters([]);
-  const isShown = (meta: unknown) => !(meta as { isFilterOnly?: boolean } | undefined)?.isFilterOnly;
   const visibleColumns = table.getVisibleLeafColumns().filter((column) => isShown(column.columnDef.meta));
 
   // A new page starts at the top of the list (not where the last one ended).
@@ -408,67 +307,8 @@ export function DataTable<TData extends RowData>({
     }
   };
 
-  // Scrolled sideways: the innermost pinned column of each side draws a line.
-  const [edges, setEdges] = useState({ start: false, end: false });
-  // Pinned columns' real widths: each one sticks after the ones before it.
-  const headRow = useRef<HTMLTableRowElement>(null);
-  const [widths, setWidths] = useState<Record<string, number>>({});
-  const pinnedKey = [...columnPinning.start, ...columnPinning.end].join("|");
-  useEffect(() => {
-    const viewport = scroller.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
-    if (!viewport) return;
-    // Scrolling only moves the edges; widths can't change meanwhile.
-    const updateEdges = () =>
-      setEdges((prev) => {
-        const next = {
-          start: viewport.scrollLeft > 1,
-          end: viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 1,
-        };
-        return prev.start === next.start && prev.end === next.end ? prev : next;
-      });
-    const pinnedIds = new Set(pinnedKey ? pinnedKey.split("|") : []);
-    const pinnedHeaders = () =>
-      [...(headRow.current?.querySelectorAll<HTMLElement>("th[data-column-id]") ?? [])].filter((th) =>
-        pinnedIds.has(th.dataset.columnId!)
-      );
-    const updateWidths = () => {
-      const measured: Record<string, number> = {};
-      pinnedHeaders().forEach((th) => (measured[th.dataset.columnId!] = th.getBoundingClientRect().width));
-      setWidths((prev) =>
-        Object.keys(measured).length === Object.keys(prev).length &&
-        Object.entries(measured).every(([id, width]) => Math.abs((prev[id] ?? -1) - width) < 0.5)
-          ? prev
-          : measured
-      );
-    };
-    updateEdges();
-    updateWidths();
-    viewport.addEventListener("scroll", updateEdges, { passive: true });
-    // The pinned headers themselves too: columns can change width while the table keeps its own.
-    const observer = new ResizeObserver(() => {
-      updateEdges();
-      updateWidths();
-    });
-    observer.observe(viewport);
-    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild);
-    pinnedHeaders().forEach((th) => observer.observe(th));
-    return () => {
-      viewport.removeEventListener("scroll", updateEdges);
-      observer.disconnect();
-    };
-  }, [isTable, pinnedKey]);
+  const { headRow, pins } = usePinnedCells(table, columnPinning, scroller, isTable);
 
-  const startPinned = table.getStartVisibleLeafColumns().filter((column) => isShown(column.columnDef.meta));
-  const endPinned = table.getEndVisibleLeafColumns().filter((column) => isShown(column.columnDef.meta));
-  const pins: Record<string, PinnedCell> = {};
-  startPinned.reduce((offset, column, index) => {
-    pins[column.id] = { side: "start", offset, line: edges.start && index === startPinned.length - 1 };
-    return offset + (widths[column.id] ?? 0);
-  }, 0);
-  endPinned.toReversed().reduce((offset, column, index) => {
-    pins[column.id] = { side: "end", offset, line: edges.end && index === endPinned.length - 1 };
-    return offset + (widths[column.id] ?? 0);
-  }, 0);
   // Pinned on the sides, the rest in between, in that order.
   const orderedHeaders = [
     ...table.getStartLeafHeaders(),
@@ -607,8 +447,8 @@ export function DataTable<TData extends RowData>({
                       className={cn(
                         "border-0 hover:bg-transparent [&>td]:border-b [&>td]:bg-card",
                         edgePadding,
-                        densityClasses[density],
-                        skeletonHeights[density]
+                        ROW_DENSITY[density],
+                        SKELETON_ROW_HEIGHT[density]
                       )}
                     >
                       {orderedHeaders.map(({ column }, cellIndex) => (
@@ -630,7 +470,7 @@ export function DataTable<TData extends RowData>({
                       onClick={onRowClick ? rowClick(row) : undefined}
                       onKeyDown={onRowClick ? rowKeys(row) : undefined}
                       className={cn(
-                        densityClasses[density],
+                        ROW_DENSITY[density],
                         // Opaque cells, so the pinned ones cover what scrolls under them.
                         // Lines on the cells, not the row: the pinned cells' own background
                         // would cover a row's border and leave it in another shade.
@@ -695,29 +535,6 @@ export function DataTable<TData extends RowData>({
           )
         )}
       </div>
-    </div>
-  );
-}
-
-/**
- * No rows. Filtered: says so and offers to clear the search and filters;
- * otherwise, nothing was added yet.
- */
-function EmptyState({ filtered, onClear }: { filtered: boolean; onClear: () => void }) {
-  return (
-    <div className="mx-auto flex max-w-sm flex-col items-center gap-1.5 whitespace-normal">
-      <div className="mb-1.5 flex size-11 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-        {filtered ? <Search className="size-5" /> : <Inbox className="size-5" />}
-      </div>
-      <p className="font-semibold">{filtered ? "Nenhum resultado para essa busca" : "Nenhum registro encontrado"}</p>
-      <p className="text-sm text-muted-foreground">
-        {filtered ? "Tente outra busca ou tire algum filtro." : "Ainda não há nada cadastrado aqui."}
-      </p>
-      {filtered && (
-        <Button variant="outline" size="sm" className="mt-2" onClick={onClear}>
-          Limpar busca e filtros
-        </Button>
-      )}
     </div>
   );
 }

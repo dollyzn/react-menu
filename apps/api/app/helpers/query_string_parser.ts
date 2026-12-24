@@ -1,6 +1,4 @@
-/**
- * Valores típicos de `request.qs()` no Adonis (query string repetida vira array).
- */
+/** `request.qs()` values: a key repeated in the query string becomes an array. */
 export type QueryStringRecord = Record<string, string | string[] | undefined>
 
 function firstString(value: string | string[] | undefined): string | undefined {
@@ -24,9 +22,7 @@ function allNonEmptyStrings(value: string | string[] | undefined): string[] {
   return s.length > 0 ? [s] : []
 }
 
-/**
- * Inteiro >= 1 para page / perPage. Ignora NaN, zero e negativos.
- */
+/** A whole number ≥ 1 (page, perPage); NaN, zero and negatives are left out. */
 export function parsePositiveInt(value: string | string[] | undefined): number | undefined {
   const raw = firstString(value)
   if (raw === undefined) return undefined
@@ -72,8 +68,8 @@ export function parsePagination(q: QueryStringRecord) {
 }
 
 /**
- * Extrai filtros string: um valor vira `string`, vários na mesma chave viram `string[]`
- * (`?status=a&status=b` ou `?status=a` após trim).
+ * Text filters: one value is a `string`, several under the same key a
+ * `string[]` (`?status=a&status=b`), each trimmed; empty ones are left out.
  */
 export function pickQueryFilters<K extends string>(
   q: QueryStringRecord,
@@ -82,32 +78,6 @@ export function pickQueryFilters<K extends string>(
   const out: Partial<Record<K, string | string[]>> = {}
   for (const key of keys) {
     const vals = allNonEmptyStrings(q[key])
-    if (vals.length === 0) continue
-    out[key] = vals.length === 1 ? vals[0]! : vals
-  }
-  return out
-}
-
-function allPositiveInts(value: string | string[] | undefined): number[] {
-  const strings = allNonEmptyStrings(value)
-  const nums: number[] = []
-  for (const s of strings) {
-    const n = Number.parseInt(s, 10)
-    if (Number.isFinite(n) && n >= 1) nums.push(n)
-  }
-  return nums
-}
-
-/**
- * Inteiros >= 1 por chave: um valor → `number`, vários → `number[]`.
- */
-export function pickQueryPositiveInts<K extends string>(
-  q: QueryStringRecord,
-  keys: readonly K[]
-): Partial<Record<K, number | number[]>> {
-  const out: Partial<Record<K, number | number[]>> = {}
-  for (const key of keys) {
-    const vals = allPositiveInts(q[key])
     if (vals.length === 0) continue
     out[key] = vals.length === 1 ? vals[0]! : vals
   }

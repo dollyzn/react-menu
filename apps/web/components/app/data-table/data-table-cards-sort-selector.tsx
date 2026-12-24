@@ -10,7 +10,7 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { Popover, PopoverContent } from "@/components/ui/popover";
-import type { DataTableInstance } from ".";
+import type { DataTableInstance } from "./types";
 import { FilterOptionRow, PopoverHeading, SEARCH_THRESHOLD, ToolbarTrigger } from "./data-table-filter-parts";
 
 interface DataTableCardsSortSelectorProps<TData extends RowData> {

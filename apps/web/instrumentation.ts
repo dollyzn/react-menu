@@ -1,16 +1,9 @@
 import { registerOTel } from "@vercel/otel";
 import type { Span, SpanProcessor } from "@opentelemetry/sdk-trace-base";
+import { redactUrl } from "@/lib/redact-url";
 
 /** Attributes that hold a URL; tracking tokens and OAuth codes are masked in them. */
 const URL_ATTRIBUTES = ["http.target", "http.url", "url.full", "url.path", "url.query", "next.span_name"];
-const SECRET_QUERY_KEYS = ["token", "tokens", "code", "state", "vincular"];
-
-/** `/pedido/<token>` and `/orders/<token>` keep their shape, not the token. */
-export function redactUrl(url: string) {
-  return url
-    .replace(/\/(orders|pedido)\/[0-9a-f]{8}-[0-9a-f-]{27}/gi, "/$1/:token")
-    .replace(new RegExp(`([?&](?:${SECRET_QUERY_KEYS.join("|")})=)[^&#\\s]*`, "gi"), "$1redacted");
-}
 
 /** Rewrites URL attributes as spans start (Next and fetch set them then). */
 class RedactUrls implements SpanProcessor {
