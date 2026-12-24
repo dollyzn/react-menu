@@ -1,4 +1,5 @@
 import { trace } from "@opentelemetry/api";
+import { readBodyUpTo } from "@/lib/read-body";
 import { readVitals } from "@/lib/web-vitals";
 
 /**
@@ -8,7 +9,8 @@ import { readVitals } from "@/lib/web-vitals";
  * without OpenTelemetry (development, e2e) the spans go nowhere.
  */
 export async function POST(request: Request) {
-  const text = (await request.text()).slice(0, 16_000);
+  const text = await readBodyUpTo(request, 16_000);
+  if (text === null) return new Response(null, { status: 413 });
   let body: unknown;
   try {
     body = JSON.parse(text);

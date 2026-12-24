@@ -92,7 +92,7 @@ export const config = {
   matcher: [
     {
       source:
-        "/((?!api|csp-report|vitals|_next/static|_next/image|favicon.ico|manifest.webmanifest|apple-touch-icon.png|favicon-16x16.png|favicon-96x96.png|favicon.svg|icon-192x192.png|icon-512x512.png|og-image.png|sitemap.xml|robots.txt|sw.js|offline.html|icons/|screenshots/).*)",
+        "/((?!(?:api|csp-report|vitals)(?:/|$)|_next/static|_next/image|favicon.ico|manifest.webmanifest|apple-touch-icon.png|favicon-16x16.png|favicon-96x96.png|favicon.svg|icon-192x192.png|icon-512x512.png|og-image.png|sitemap.xml|robots.txt|sw.js|offline.html|icons/|screenshots/).*)",
       // Link prefetches don't render HTML: no policy needed.
       missing: [
         { type: "header", key: "next-router-prefetch" },

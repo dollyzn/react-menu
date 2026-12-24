@@ -1,4 +1,5 @@
 import { test } from '@japa/runner'
+import { createHash } from 'node:crypto'
 import { describeLimitKey } from '#helpers/rate_limit'
 
 test.group('describeLimitKey', () => {
@@ -25,6 +26,9 @@ test.group('describeLimitKey', () => {
     assert.deepEqual(describeLimitKey('global_ip_203.0.113.7'), one)
     assert.notEqual(describeLimitKey('global_ip_203.0.113.8').client, one.client)
     assert.lengthOf(one.client, 12)
+    // Keyed: not the plain hash anyone could compute for every IP.
+    const plain = createHash('sha256').update('global_ip_203.0.113.7').digest('hex').slice(0, 12)
+    assert.notEqual(one.client, plain)
   })
 
   test('a key without a name still logs', ({ assert }) => {

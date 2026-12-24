@@ -32,3 +32,14 @@ test("pages name their report endpoint, and both report formats are taken", asyn
   });
   expect(legacy.status()).toBe(204);
 });
+
+test("the public report endpoints refuse a huge body, and a path that only starts like them gets the policy", async ({ request }) => {
+  const huge = "x".repeat(70_000);
+  for (const path of ["/csp-report", "/vitals"]) {
+    const answer = await request.post(path, { headers: { "content-type": "application/json" }, data: huge });
+    expect(answer.status(), path).toBe(413);
+  }
+  // `vitals` and `csp-report` are skipped by the proxy as whole segments only.
+  const lookalike = await request.get("/vitalsucos");
+  expect(lookalike.headers()["content-security-policy-report-only"]).toContain("report-to csp-endpoint");
+});

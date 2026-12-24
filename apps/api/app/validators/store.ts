@@ -17,6 +17,7 @@ const RESERVED_SLUGS = [
   'screenshots',
   'login-marquee',
   'csp-report',
+  'vitals',
   'muitos-acessos',
   'opengraph-image',
   'wp-admin',
