@@ -26,6 +26,7 @@ export function ReceivePaymentDialog({
   total,
   verb = "Receber",
   canCharge,
+  machineOff = null,
   methods = COUNTER_METHOD_ORDER,
   initial = null,
   busy,
@@ -44,6 +45,8 @@ export function ReceivePaymentDialog({
   verb?: string;
   /** The store's card machine is on: offer it first. */
   canCharge: boolean;
+  /** Why the machine can't take this one: it stays there, off, saying it. */
+  machineOff?: string | null;
   methods?: CounterPaymentMethod[];
   initial?: ReceiveChoice | null;
   busy: boolean;
@@ -109,16 +112,20 @@ export function ReceivePaymentDialog({
                 {choices.map((value) => {
                   const { label, hint, icon: Icon } = value === "machine" ? MACHINE : COUNTER_METHODS[value];
                   const selected = choice === value;
+                  const off = value === "machine" ? machineOff : null;
                   return (
                     <button
                       key={value}
                       type="button"
                       aria-pressed={selected}
+                      // Off but still reachable by keyboard, so the reason is read.
+                      aria-disabled={off ? true : undefined}
                       disabled={busy}
-                      onClick={() => setChoice(value)}
+                      onClick={() => !off && setChoice(value)}
                       className={cn(
                         "group relative flex items-center gap-3 rounded-2xl border bg-card p-3 text-left transition-all outline-none",
-                        "hover:border-primary/40 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60",
+                        "focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60",
+                        off ? "cursor-not-allowed border-dashed bg-muted/40" : "hover:border-primary/40",
                         selected && "border-primary bg-primary/5 shadow-sm",
                         value === "machine" && "col-span-2"
                       )}
@@ -133,7 +140,7 @@ export function ReceivePaymentDialog({
                       </span>
                       <span className="min-w-0">
                         <span className="block text-sm font-semibold">{label}</span>
-                        <span className="block text-xs leading-tight text-muted-foreground">{hint}</span>
+                        <span className="block text-xs leading-tight text-muted-foreground">{off ?? hint}</span>
                       </span>
                       {selected && (
                         <span className="absolute top-2 right-2 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground">

@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { PointCharge } from "@react-menu/contracts";
+import type { AnyPointCharge } from "@react-menu/contracts";
 import { baseApi } from "@/redux/api/baseApi";
 import { useAppDispatch } from "@/redux/hooks";
-import { orderTag, ordersTag } from "@/redux/features/order/orderTags";
+import { orderTag, ordersTag, payLaterTag } from "@/redux/features/order/orderTags";
 import { partnerTag } from "@/redux/features/partner/partnerAreaApi";
 import { chargesTag, useLazyGetPointChargeQuery, type PointArea } from "@/redux/features/point/pointApi";
+import { isGoingBack, ordersOf } from "./charge-subject";
 
 const POLL_MS = 2000;
 /** Every this many polls, ask Mercado Pago too (the webhook may be slow or blocked). */
@@ -27,8 +28,8 @@ export function useFollowPointCharge({
 }: {
   storeId: string;
   area: PointArea;
-  charge: PointCharge | null;
-  onSettled: (charge: PointCharge) => void;
+  charge: AnyPointCharge | null;
+  onSettled: (charge: AnyPointCharge) => void;
   onPaid?: () => void;
 }) {
   const dispatch = useAppDispatch();
@@ -45,7 +46,7 @@ export function useFollowPointCharge({
 
   useEffect(() => {
     if (charge?.status !== "pending") return;
-    const orderId = charge.order.id;
+    const orderId = charge.order?.id ?? null;
     // An answer arriving after this charge stopped being followed (cancelled,
     // tried again) must not replace the charge on screen.
     let stale = false;
@@ -68,26 +69,28 @@ export function useFollowPointCharge({
       stale = true;
       clearInterval(timer);
     };
-  }, [area, charge?.id, charge?.order.id, charge?.status, dispatch, follow, storeId]);
+  }, [area, charge?.id, charge?.order?.id, charge?.status, dispatch, follow, storeId]);
 
   // Paid: the board and the order show it at once, once per charge.
   const told = useRef<string | null>(null);
-  const settled = charge?.status;
-  const settledId = charge?.id;
-  const settledOrder = charge?.order.id;
+  const paid = charge?.status === "approved" && !isGoingBack(charge);
+  const paidId = charge?.id;
+  // A string, so the effect doesn't run again on every answer.
+  const paidOrders = charge ? ordersOf(charge).join() : "";
   useEffect(() => {
-    if (settled !== "approved" || !settledOrder || told.current === settledId) return;
-    told.current = settledId ?? null;
+    if (!paid || !paidId || told.current === paidId) return;
+    told.current = paidId;
     dispatch(
       baseApi.util.invalidateTags([
         ordersTag(storeId),
-        orderTag(settledOrder),
+        payLaterTag(storeId),
+        ...paidOrders.split(",").map(orderTag),
         partnerTag(storeId, "orders"),
         partnerTag(storeId, "commission"),
       ])
     );
     paidRef.current?.();
-  }, [dispatch, settled, settledId, settledOrder, storeId]);
+  }, [dispatch, paid, paidId, paidOrders, storeId]);
 
   return { restart: () => (polls.current = 0) };
 }

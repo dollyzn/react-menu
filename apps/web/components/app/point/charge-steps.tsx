@@ -17,13 +17,14 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import type { PointCharge, PointPaymentType } from "@react-menu/contracts";
+import type { AnyPointCharge, PointPaymentType } from "@react-menu/contracts";
 import { Button } from "@/components/ui/button";
 import { RadioGroup } from "@/components/ui/radio-group";
 import { useNow } from "@/hooks/use-now";
 import { cardRejection } from "@/lib/payment-methods";
 import { cn } from "@/lib/utils";
 import { formatCurrencyBRL } from "@/utils/string";
+import { batchLabel, isGoingBack } from "./charge-subject";
 
 /**
  * The steps of "Cobrar na maquininha" (`PointChargeDialog`): choose how,
@@ -40,7 +41,12 @@ export const CHOICES: Record<Choice, { label: string; hint: string; icon: typeof
 };
 
 /** Why a charge didn't go through, for the counter. */
-export function chargeProblem(charge: PointCharge) {
+export function chargeProblem(charge: AnyPointCharge) {
+  if (isGoingBack(charge)) {
+    return charge.order
+      ? "O pagamento não foi necessário: o valor volta para o cliente."
+      : "Um dos pedidos já tinha sido recebido de outra forma. O valor inteiro volta para o cliente e nenhum pedido foi pago por esta cobrança.";
+  }
   if (charge.status === "expired") {
     switch (charge.statusDetail) {
       case "canceled_on_terminal":
@@ -249,7 +255,7 @@ export function WaitingStep({
   laterRef,
   onClose,
 }: {
-  charge: PointCharge;
+  charge: AnyPointCharge;
   machine: string;
   /** Held from the kitchen until paid ("Cozinha só depois do pagamento"). */
   held: boolean;
@@ -341,7 +347,7 @@ export function ApprovedStep({
   held,
   onClose,
 }: {
-  charge: PointCharge;
+  charge: AnyPointCharge;
   machine: string;
   held: boolean;
   onClose: () => void;
@@ -352,9 +358,11 @@ export function ApprovedStep({
           tone="success"
           title="Pagamento aprovado"
           text={
-            held
-              ? `Pedido #${charge.order.number} pago na ${machine} e enviado para a cozinha.`
-              : `Pedido #${charge.order.number} pago na ${machine}.`
+            !charge.order
+              ? `${batchLabel(charge)} pagos na ${machine}.`
+              : held
+                ? `Pedido #${charge.order.number} pago na ${machine} e enviado para a cozinha.`
+                : `Pedido #${charge.order.number} pago na ${machine}.`
           }
         />
         <Footer>
@@ -373,16 +381,23 @@ export function EndedStep({
   onRetry,
   onClose,
 }: {
-  charge: PointCharge;
+  charge: AnyPointCharge;
   held: boolean;
   onRetry: () => void;
   onClose: () => void;
 }) {
+  const goingBack = isGoingBack(charge);
   return (
       <>
         <Outcome
           tone={charge.status === "rejected" ? "danger" : "muted"}
-          title={charge.status === "rejected" ? "Pagamento recusado" : "Cobrança encerrada"}
+          title={
+            goingBack
+              ? "Pagamento devolvido"
+              : charge.status === "rejected"
+                ? "Pagamento recusado"
+                : "Cobrança encerrada"
+          }
           text={
             held
               ? `${chargeProblem(charge)} O pedido ainda não foi para a cozinha: tente de novo, ou receba de outro jeito no quadro de pedidos.`
@@ -390,11 +405,14 @@ export function EndedStep({
           }
         />
         <Footer>
-          <Button size="lg" className="h-12 w-full rounded-xl text-base" onClick={onRetry}>
-            <RotateCcw /> Tentar de novo
-          </Button>
+          {/* Given back: what is owed changed, so it starts again from the list. */}
+          {!goingBack && (
+            <Button size="lg" className="h-12 w-full rounded-xl text-base" onClick={onRetry}>
+              <RotateCcw /> Tentar de novo
+            </Button>
+          )}
           <Button variant="ghost" className="w-full" onClick={onClose}>
-            Agora não
+            {goingBack ? "Fechar" : "Agora não"}
           </Button>
         </Footer>
       </>

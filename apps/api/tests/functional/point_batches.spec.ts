@@ -105,8 +105,7 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
 
     const charged = await charge(ids, 36)
     const again = await charge([...ids].reverse(), 36)
-    const listed = await client.get(`${api}/point/batches`).loginAs(attendant)
-    const single = await client.get(`${api}/point/charges`).loginAs(attendant)
+    const listed = await client.get(`${api}/point/charges?check=1`).loginAs(attendant)
 
     charged.assertStatus(200)
     const id = charged.body().data.id as string
@@ -128,9 +127,10 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
     assert.lengthOf(fake.charges, 1)
     assert.equal(fake.charges[0].input.transactions.payments[0].amount, '36.00')
     assert.isTrue(fake.charges[0].input.external_reference.startsWith(`${id}_`))
+    // The front of house sees it among the waiting ones, with no order of its own.
     assert.lengthOf(listed.body().data, 1)
-    // The list of one-order charges never shows it: screens read `order` there.
-    assert.lengthOf(single.body().data, 0)
+    listed.assertBodyContains({ data: [{ id, order: null, customerName: 'Maria' }] })
+    assert.lengthOf(listed.body().data[0].orders, 3)
 
     fake.set('ORD2001', 'processed', 'accredited')
     const told = await webhook('ORD2001', 'req-1')
@@ -150,7 +150,7 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
     assert.isNull(order.mercadoPagoPaymentId)
     const shown = await client.get(`${api}/point/batches/${id}`).loginAs(manager)
     shown.assertBodyContains({ data: { status: 'approved' } })
-    const after = await client.get(`${api}/point/batches`).loginAs(manager)
+    const after = await client.get(`${api}/point/charges`).loginAs(manager)
     assert.lengthOf(after.body().data, 0)
     const debts = await client.get(`${api}/orders/pay-later`).loginAs(manager)
     assert.lengthOf(debts.body().data, 0)
@@ -453,7 +453,6 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
       byAttendant,
       await client.get(`${mine.api}${batch}`).loginAs(mine.attendant),
       await client.post(`${mine.api}${batch}/cancel`).loginAs(mine.attendant),
-      await client.get(`${mine.api}/point/batches`).loginAs(other.manager),
       await mine.charge(ids, 12, other.manager),
       await client.get(`${mine.api}${batch}`).loginAs(other.manager),
       await client.post(`${mine.api}${batch}/cancel`).loginAs(other.manager),
@@ -469,6 +468,8 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
         .loginAs(other.manager),
     ]
 
+    const others = await client.get(`${other.api}/point/charges`).loginAs(other.manager)
+    assert.lengthOf(others.body().data, 0)
     for (const response of refused) assert.include([403, 404], response.status())
     for (const response of notFound) response.assertStatus(404)
     const untouched = await Payment.findOrFail(charged.body().data.id)

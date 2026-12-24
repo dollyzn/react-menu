@@ -521,47 +521,33 @@ export default class PointService {
         status: PaymentAttemptStatus.PENDING,
       })
       .where('expiresAt', '>', DateTime.now().toSQL()!)
-      // The store's POS sees its own orders' charges; a partner, theirs (ADR 0024).
-      .whereHas('order', (orders) =>
-        partnerId ? orders.where('partner_id', partnerId) : orders.whereNull('partner_id')
-      )
+      // The store's POS sees its own orders' charges, the ones for several too
+      // (ADR 0031: never a partner's); a partner, theirs (ADR 0024).
+      .where((query) => {
+        query.whereHas('order', (orders) =>
+          partnerId ? orders.where('partner_id', partnerId) : orders.whereNull('partner_id')
+        )
+        if (!partnerId) query.orWhereNull('orderId')
+      })
       .preload('order')
+      .preload('shares', (shares) => shares.orderBy('id').preload('order'))
       .orderBy('createdAt', 'asc')
     if (!check) return charges
     const open: Payment[] = []
     for (const charge of charges) {
-      if (await this.stillPending(charge.order, store, charge)) open.push(charge)
-    }
-    return open
-  }
-
-  /**
-   * Charges for several orders waiting on the store's machines, oldest first
-   * (apart from `pendingCharges`, whose charges have one order each).
-   */
-  async pendingBatches(store: Store, { check = false }: { check?: boolean } = {}) {
-    const charges = await this.batches(store)
-      .where('status', PaymentAttemptStatus.PENDING)
-      .where('expiresAt', '>', DateTime.now().toSQL()!)
-      .orderBy('createdAt', 'asc')
-    if (!check) return charges
-    const open: Payment[] = []
-    for (const charge of charges) {
-      if (await this.stillPending(null, store, charge)) open.push(charge)
+      const order = charge.orderId ? charge.order : null
+      if (await this.stillPending(order, store, charge)) open.push(charge)
     }
     return open
   }
 
   /** One of the store's charges for several orders, with them. */
   async findBatch(store: Store, paymentId: string) {
-    return await this.batches(store).where('id', paymentId).firstOrFail()
-  }
-
-  private batches(store: Store) {
-    return Payment.query()
-      .where({ storeId: store.id, method: PaymentMethod.POINT })
+    return await Payment.query()
+      .where({ id: paymentId, storeId: store.id, method: PaymentMethod.POINT })
       .whereNull('orderId')
       .preload('shares', (shares) => shares.orderBy('id').preload('order'))
+      .firstOrFail()
   }
 
   /** Read again from Mercado Pago: a charge settled without a webhook frees the machine. */

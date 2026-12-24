@@ -47,10 +47,9 @@ Partial refunds exist only for online orders.
   goes back (`RefundDuplicatePayment`); until then it reads `approved` with
   the detail `not_needed`.
 - **Its own routes**, `/stores/:storeId/point/batches`, for managers, like
-  the rest of receiving "pagar depois"; the front of house can list the
-  waiting ones, to know why a machine is taken. `GET /point/charges` keeps
-  only one-order charges: a POS tab left open from before reads
-  `charge.order` on each of them.
+  the rest of receiving "pagar depois". While it waits, `GET /point/charges`
+  lists it with the others (`order` null, `orders` instead), so the front of
+  house knows why a machine is taken.
 
 ## Alternatives considered
 

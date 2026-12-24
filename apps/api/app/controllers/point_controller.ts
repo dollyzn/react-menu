@@ -5,7 +5,7 @@ import { created, messageOnly, ok, updated } from '#helpers/api_response'
 import Store from '#models/store'
 import type Payment from '#models/payment'
 import type Order from '#models/order'
-import { pointChargeView } from '#payments/point_view'
+import { pointBatchView, pointChargeView } from '#payments/point_view'
 import OrderRepository from '#repositories/order_repository'
 import PointService from '#services/point_service'
 import PartnerService from '#services/partner_service'
@@ -94,7 +94,10 @@ export default class PointController {
     )
   }
 
-  /** Charges waiting on the store's machines (the POS lists them to open again). */
+  /**
+   * Charges waiting on the store's machines (the POS lists them to open
+   * again), the ones for several orders too (ADR 0031).
+   */
   async pendingCharges(ctx: HttpContext) {
     const store = await this.store(ctx.params)
     const charges = await this.point.pendingCharges(store, {
@@ -103,7 +106,13 @@ export default class PointController {
     })
     // The machines' names once for the whole list.
     const terminals = await this.point.enabledTerminals(store)
-    return ok(charges.map((payment) => this.present(payment, payment.order, terminals)))
+    return ok(
+      charges.map((payment) =>
+        payment.orderId
+          ? this.present(payment, payment.order, terminals)
+          : pointBatchView(payment, { terminals, simulated: this.point.simulatable(payment) })
+      )
+    )
   }
 
   /** The POS follows the charge; `?check=1` also asks Mercado Pago. */
@@ -152,20 +161,11 @@ export default class PointController {
     terminals: { terminalId: string; name: string }[],
     resumed = false
   ) {
-    return {
-      ...pointChargeView(payment, {
-        terminals,
-        simulated: this.point.simulatable(payment),
-        resumed,
-      }),
-      order: {
-        id: order.id,
-        number: order.number,
-        // What this charge asks for: all of it, or what was added after it was paid.
-        total: payment.amount,
-        customerName: order.customerName,
-      },
-    }
+    return pointChargeView(payment, order, {
+      terminals,
+      simulated: this.point.simulatable(payment),
+      resumed,
+    })
   }
 
   private async store(params: Record<string, string>) {

@@ -47,11 +47,7 @@ export default function registerStorePointRoutes() {
     .use(frontOfHouse)
 
   // One charge for several "pagar depois" orders (ADR 0031): managers, like
-  // receiving them; the front of house sees which machine is taken.
-  router
-    .get('/point/batches', [PointBatchesController, 'index'])
-    .as('point.batches.index')
-    .use(frontOfHouse)
+  // receiving them. The front of house sees it waiting in `/point/charges`.
   router
     .post('/point/batches', [PointBatchesController, 'store'])
     .as('point.batches.store')

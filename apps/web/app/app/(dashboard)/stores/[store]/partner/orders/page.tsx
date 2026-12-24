@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "motion/react-sync";
 import { useParams } from "next/navigation";
 import { toast } from "sonner";
 import { Ban, Check, CircleCheck, Clock, CreditCard, SmartphoneNfc, Undo2, X } from "lucide-react";
-import type { PartnerOrder, PartnerOrderStage, PointCharge } from "@react-menu/contracts";
+import type { PartnerOrder, PartnerOrderStage, AnyPointCharge } from "@react-menu/contracts";
 import { AlertDialogDestructive } from "@/components/app/alert-dialog-destructive";
 import { PartnerAreaGate } from "@/components/app/partner/partner-area-gate";
 import { PointChargeDialog } from "@/components/app/point/point-charge-dialog";
@@ -73,7 +73,7 @@ function PartnerOrders({ storeId }: { storeId: string }) {
     { pollingInterval: 30_000, skipPollingIfUnfocused: true }
   );
   const [charging, setCharging] = useState<{ id: string; number: number; total: number } | null>(null);
-  const [resuming, setResuming] = useState<PointCharge | null>(null);
+  const [resuming, setResuming] = useState<AnyPointCharge | null>(null);
   const [mobileColumn, setMobileColumn] = useState(COLUMNS[0].key);
   const now = useNow(30_000);
   const inColumn = (stages: PartnerOrderStage[]) =>
@@ -86,10 +86,7 @@ function PartnerOrders({ storeId }: { storeId: string }) {
       <PendingChargesBar
         storeId={storeId}
         area="partner"
-        onOpen={(charge) => {
-          setResuming(charge);
-          setCharging(charge.order);
-        }}
+        onOpen={setResuming}
       />
 
       <Tabs value={mobileColumn} onValueChange={(value) => setMobileColumn(String(value))} className="md:hidden">

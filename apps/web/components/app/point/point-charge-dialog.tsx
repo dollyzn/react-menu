@@ -3,13 +3,15 @@
 import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react-sync";
 import { SmartphoneNfc } from "lucide-react";
-import type { OrderStatus, PointCharge } from "@react-menu/contracts";
+import { toast } from "sonner";
+import type { AnyPointCharge, OrderStatus, PointChargeInput } from "@react-menu/contracts";
 import { ResponsiveModal } from "@/components/app/responsive-modal";
 import { useLastValue } from "@/hooks/use-last-value";
 import { releaseIdempotencyKey, stableIdempotencyKey } from "@/lib/idempotency";
 import {
   useCancelPointChargeMutation,
   useChargeOnPointMutation,
+  useChargeTogetherOnPointMutation,
   useGetPendingPointChargesQuery,
   useSimulatePointChargeMutation,
   type PointArea,
@@ -25,6 +27,7 @@ import {
   type BusyMachine,
   type Choice,
 } from "./charge-steps";
+import { batchLabel, batchOf, isForOrders, isGoingBack, type ChargeBatch } from "./charge-subject";
 import { useFollowPointCharge } from "./use-follow-point-charge";
 
 /**
@@ -33,6 +36,15 @@ import { useFollowPointCharge } from "./use-follow-point-charge";
  * doesn't offer the cancel button again.
  */
 const onTerminalCharges = new Set<string>();
+
+/** The orders of a charge for several changed since the list was read: it starts again from there. */
+const STALE_BATCH = new Set([
+  "E_AMOUNT_CHANGED",
+  "E_ALREADY_PAID",
+  "E_NOT_DELIVERED",
+  "E_NOT_PAY_LATER",
+  "E_MIXED_CUSTOMERS",
+]);
 
 type ChargeOrder = {
   id: string;
@@ -49,12 +61,14 @@ interface PointChargeDialogProps {
   storeId: string;
   /** The partner area (ADR 0024): the partner's orders, on the machine lent to them. */
   area?: PointArea;
-  /** The order to charge (null and no `prepare`: closed). */
-  order: ChargeOrder | null;
+  /** What to charge: this order, `batch`, `prepare` or `resume` (none: closed). */
+  order?: ChargeOrder | null;
+  /** Several "pagar depois" orders of a customer, on one charge (ADR 0031). */
+  batch?: ChargeBatch | null;
   /** The POS ticket: nothing is created until the charge is sent. */
   prepare?: Prepare | null;
   /** A charge already waiting on the machine: open straight on it. */
-  resume?: PointCharge | null;
+  resume?: AnyPointCharge | null;
   onClose: () => void;
   /** After the machine approved it. */
   onPaid?: () => void;
@@ -69,15 +83,20 @@ export function PointChargeDialog({
   storeId,
   area = "store",
   order: current,
+  batch: currentBatch,
   prepare: currentPrepare,
   resume,
   onClose,
   onPaid,
 }: PointChargeDialogProps) {
-  const open = Boolean(current || currentPrepare);
-  const order = useLastValue(current, () => open);
+  const open = Boolean(current || currentBatch || currentPrepare || resume);
+  const given = useLastValue(current ?? null, () => open);
+  const givenBatch = useLastValue(currentBatch ?? null, () => open);
   const prepare = useLastValue(currentPrepare ?? null, () => open);
-  const resumed = useLastValue(resume ?? null);
+  const resumed = useLastValue(resume ?? null, () => open);
+  // A waiting charge says what it is for.
+  const order = resumed ? resumed.order : given;
+  const batch = resumed ? (resumed.order ? null : batchOf(resumed)) : givenBatch;
   // From the POS ticket: the order the dialog created (for the title).
   const [created, setCreated] = useState<ChargeOrder | null>(null);
   const titled = order ?? created;
@@ -86,7 +105,9 @@ export function PointChargeDialog({
       open={open}
       onOpenChange={(next) => !next && onClose()}
       onOpenChangeComplete={(next) => !next && setCreated(null)}
-      title={titled ? `Cobrar pedido #${titled.number}` : "Cobrar na maquininha"}
+      title={
+        batch ? `Cobrar ${batchLabel(batch)}` : titled ? `Cobrar pedido #${titled.number}` : "Cobrar na maquininha"
+      }
       description="Envie o valor para a maquininha do Mercado Pago."
       // A stray tap outside must not lose the charge: only its buttons close it.
       dismissible={false}
@@ -94,14 +115,15 @@ export function PointChargeDialog({
       hideHeader
       className="sm:max-w-md"
     >
-      {(order || prepare) && (
+      {(order || batch || prepare) && (
         <ChargeFlow
-          key={order?.id ?? "new"}
+          key={order?.id ?? batch?.orders.map(({ id }) => id).join() ?? "new"}
           storeId={storeId}
           area={area}
-          given={order ?? null}
-          prepare={order ? null : prepare}
-          resume={order && resumed?.order.id === order.id ? resumed : null}
+          given={order}
+          batch={batch}
+          prepare={order || batch ? null : prepare}
+          resume={resumed}
           onCreated={setCreated}
           onClose={onClose}
           onPaid={onPaid}
@@ -115,6 +137,7 @@ function ChargeFlow({
   storeId,
   area,
   given,
+  batch,
   prepare,
   resume,
   onCreated,
@@ -125,18 +148,21 @@ function ChargeFlow({
   area: PointArea;
   onCreated: (order: ChargeOrder) => void;
   given: ChargeOrder | null;
+  batch: ChargeBatch | null;
   prepare: Prepare | null;
-  resume: PointCharge | null;
+  resume: AnyPointCharge | null;
   onClose: () => void;
   onPaid?: () => void;
 }) {
   // From the POS ticket, the order exists once "Enviar para a maquininha" created it.
   const [created, setCreated] = useState<ChargeOrder | null>(null);
   const order = given ?? created;
-  const total = order?.total ?? prepare?.total ?? 0;
+  const total = batch?.total ?? order?.total ?? prepare?.total ?? 0;
   const [creating, setCreating] = useState(false);
   const config = usePointConfig(storeId, area);
-  const [send, { isLoading: sending }] = useChargeOnPointMutation();
+  const [send, { isLoading: sendingOne }] = useChargeOnPointMutation();
+  const [sendTogether, { isLoading: sendingTogether }] = useChargeTogetherOnPointMutation();
+  const sending = sendingOne || sendingTogether;
   const [cancel, { isLoading: cancelling }] = useCancelPointChargeMutation();
   const [simulate, { isLoading: simulating }] = useSimulatePointChargeMutation();
 
@@ -156,7 +182,7 @@ function ChargeFlow({
   const terminal = terminalId ?? terminals[0]?.id ?? null;
   const terminalName = terminals.find((candidate) => candidate.id === terminal)?.name;
 
-  const [own, setCharge] = useState<PointCharge | null>(resume);
+  const [own, setCharge] = useState<AnyPointCharge | null>(resume);
   const [error, setError] = useState<string | null>(null);
   /**
    * The charge reached the machine, where only the machine can cancel it:
@@ -175,7 +201,8 @@ function ChargeFlow({
 
   // Opened on an order whose charge is already on the machine: follow that one.
   const { data: waiting } = useGetPendingPointChargesQuery({ storeId, area });
-  const waitingHere = (order && waiting?.find((candidate) => candidate.order.id === order.id)) ?? null;
+  const ids = batch ? batch.orders.map(({ id }) => id) : order ? [order.id] : [];
+  const waitingHere = (ids.length > 0 && waiting?.find((candidate) => isForOrders(candidate, ids))) || null;
   const charge = own ?? waitingHere;
 
   const { restart } = useFollowPointCharge({ storeId, area, charge, onSettled: setCharge, onPaid });
@@ -183,6 +210,12 @@ function ChargeFlow({
   const start = async () => {
     setError(null);
     setBusy(null);
+    const input = {
+      terminalId: terminal ?? undefined,
+      paymentType: picked,
+      installments: picked === "credit_card" ? installments : undefined,
+    };
+    if (batch) return await startTogether(batch, input);
     let target = order;
     if (!target) {
       // The ticket becomes an order now: in the kitchen at once, as "Enviar"
@@ -199,11 +232,6 @@ function ChargeFlow({
         setCreating(false);
       }
     }
-    const input = {
-      terminalId: terminal ?? undefined,
-      paymentType: picked,
-      installments: picked === "credit_card" ? installments : undefined,
-    };
     // A dropped connection resent with the same key never charges twice.
     const scope = `point:${target.id}`;
     try {
@@ -218,9 +246,37 @@ function ChargeFlow({
       restart();
       setCharge(sent);
     } catch (err) {
-      const details = (err as { data?: { details?: BusyMachine } }).data?.details;
-      if (errorCode(err) === "E_TERMINAL_BUSY" && details) setBusy(details);
-      setError(getErrorMessage(err as { data?: { error?: string } }, "Não foi possível enviar para a maquininha."));
+      refused(err);
+    }
+  };
+
+  /** Not sent: why, and the order whose charge has the machine (to free it), when it is one. */
+  const refused = (err: unknown) => {
+    const details = (err as { data?: { details?: BusyMachine } }).data?.details;
+    if (errorCode(err) === "E_TERMINAL_BUSY" && details) setBusy(details);
+    setError(getErrorMessage(err as { data?: { error?: string } }, "Não foi possível enviar para a maquininha."));
+  };
+
+  const startTogether = async (together: ChargeBatch, how: PointChargeInput) => {
+    const input = { ...how, orderIds: ids, amount: together.total };
+    const scope = `point-batch:${[...ids].sort().join()}`;
+    try {
+      const sent = await sendTogether({
+        storeId,
+        input,
+        idempotencyKey: stableIdempotencyKey(scope, input),
+      }).unwrap();
+      releaseIdempotencyKey(scope);
+      restart();
+      setCharge(sent);
+    } catch (err) {
+      const code = errorCode(err);
+      if (typeof code === "string" && STALE_BATCH.has(code)) {
+        toast.error(getErrorMessage(err as { data?: { error?: string } }, "Os pedidos mudaram. Confira e tente de novo."));
+        onClose();
+        return;
+      }
+      refused(err);
     }
   };
 
@@ -248,7 +304,7 @@ function ChargeFlow({
     if (!charge) return;
     setError(null);
     try {
-      setCharge(await cancel({ storeId, area, orderId: charge.order.id, paymentId: charge.id }).unwrap());
+      setCharge(await cancel({ storeId, area, orderId: charge.order?.id ?? null, paymentId: charge.id }).unwrap());
     } catch (err) {
       if (errorCode(err) === "E_CANCEL_ON_TERMINAL") {
         markOnTerminal(charge.id);
@@ -261,7 +317,7 @@ function ChargeFlow({
 
   const answer = async (approve: boolean) => {
     if (!charge) return;
-    setCharge(await simulate({ storeId, area, orderId: charge.order.id, paymentId: charge.id, approve }).unwrap());
+    setCharge(await simulate({ storeId, area, orderId: charge.order?.id ?? null, paymentId: charge.id, approve }).unwrap());
   };
 
   const step = !charge ? "choose" : charge.status;
@@ -274,11 +330,16 @@ function ChargeFlow({
       <header className="flex flex-col items-center gap-2 px-4 pt-6 pb-5 text-center">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-xs font-medium text-muted-foreground">
           <SmartphoneNfc className="size-3.5" />
-          {(charge?.order ?? order) ? `Pedido #${(charge?.order ?? order)!.number}` : "Novo pedido"}
+          {batch ? `${batch.orders.length} pedidos` : order ? `Pedido #${order.number}` : "Novo pedido"}
           <span aria-hidden>·</span>
           {machine}
         </span>
         <p className="text-4xl font-black tracking-tight tabular-nums">{formatCurrencyBRL(total)}</p>
+        {batch && (
+          <p className="line-clamp-2 text-sm text-balance text-muted-foreground">
+            {batch.customerName} · {batch.orders.map(({ number }) => `#${number}`).join(", ")}
+          </p>
+        )}
         {step === "choose" && perInstallment && (
           <p className="text-sm text-muted-foreground">
             em {installments}x de {formatCurrencyBRL(perInstallment)}
@@ -315,7 +376,7 @@ function ChargeFlow({
               onFreeMachine={freeMachine}
               sending={sending || creating}
               onStart={start}
-              closeLabel={order ? "Cobrar depois" : "Voltar ao ticket"}
+              closeLabel={order || batch ? "Cobrar depois" : "Voltar ao ticket"}
               onClose={onClose}
             />
           ) : charge.status === "pending" ? (
@@ -332,7 +393,7 @@ function ChargeFlow({
               laterRef={laterRef}
               onClose={onClose}
             />
-          ) : charge.status === "approved" ? (
+          ) : charge.status === "approved" && !isGoingBack(charge) ? (
             <ApprovedStep charge={charge} machine={machine} held={held} onClose={onClose} />
           ) : (
             <EndedStep charge={charge} held={held} onRetry={() => setCharge(null)} onClose={onClose} />

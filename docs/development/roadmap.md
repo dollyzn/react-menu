@@ -21,10 +21,6 @@ picked from Product below, one PR at a time.
 
 - **Reviews**: the 5-star rating on the menu and store page is an
   intentional placeholder for a future review system (not backed by data).
-- **"Pagar depois": several orders on the card machine at once, the
-  screens.** The API is ready (ADR 0031, `/stores/:storeId/point/batches`):
-  left are the machine option when receiving several orders, following the
-  charge and the "Na maquininha" bar.
 
 ### What Pipo can't do yet
 
