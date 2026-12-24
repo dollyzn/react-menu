@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQueryParam } from "@/hooks/use-query-param";
 import { HandCoins, History, Plus, Radio } from "lucide-react";
-import type { PointCharge } from "@react-menu/contracts";
+import type { AnyPointCharge } from "@react-menu/contracts";
 import { buttonVariants } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useGetPayLaterSummaryQuery } from "@/redux/features/order/orderApi";
@@ -35,7 +35,7 @@ export default function OrdersPage() {
   // The tab's count (cheap); realtime order events refresh it.
   const { data: owed } = useGetPayLaterSummaryQuery(storeId, { skip: role !== "manager", pollingInterval: 120_000 });
   /** A charge on the card machine, opened from the "Na maquininha" bar. */
-  const [resuming, setResuming] = useState<PointCharge | null>(null);
+  const [resuming, setResuming] = useState<AnyPointCharge | null>(null);
 
   return (
     <div data-workspace className="flex flex-col gap-4 p-4 lg:p-6">
@@ -115,7 +115,6 @@ export default function OrdersPage() {
 
       <PointChargeDialog
         storeId={storeId}
-        order={resuming?.order ?? null}
         resume={resuming}
         onClose={() => setResuming(null)}
       />

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { inject } from '@adonisjs/core'
+import logger from '@adonisjs/core/services/logger'
 import db from '@adonisjs/lucid/services/db'
 import type { Infer } from '@vinejs/vine/types'
 import { DateTime } from 'luxon'
@@ -238,6 +239,7 @@ export default class PointService {
           'E_CHARGE_WAITING'
         )
       }
+      await this.assertNotInBatch(order, store, mine)
       return { payment: mine, resumed: true }
     }
     if (mine && !mine.orderId) await order.refresh()
@@ -278,7 +280,10 @@ export default class PointService {
 
     const gateway = store.mercadoPagoAccessToken ? 'mercado_pago' : 'fake'
     const existing = await Payment.query().where({ gateway, gatewayPaymentId: result.id }).first()
-    if (existing) return { payment: existing, resumed: true }
+    if (existing) {
+      await this.assertNotInBatch(order, store, existing)
+      return { payment: existing, resumed: true }
+    }
     const payment = await Payment.create({
       orderId: order.id,
       storeId: store.id,
@@ -342,7 +347,13 @@ export default class PointService {
         'E_IDEMPOTENCY_KEY_REUSED'
       )
     }
-    if (earlier?.gatewayPaymentId) return { payment: earlier, resumed: true }
+    if (earlier?.gatewayPaymentId) {
+      // Best effort: Mercado Pago has it, and the screen follows it from here.
+      await this.check(null, store, earlier).catch((error) =>
+        logger.warn({ err: error, paymentId: id }, 'could not read a charge sent before')
+      )
+      return { payment: earlier, resumed: true }
+    }
 
     for (const order of orders) {
       const waiting = await this.pending(order)
@@ -483,6 +494,12 @@ export default class PointService {
    * still waiting, it is over (the machine drops it too).
    */
   async settleExpired(payment: Payment) {
+    // A charge for several that paid none: its refund is asked again, in case
+    // the process stopped right after saying so (it is only made once).
+    if (!payment.orderId && payment.status === PaymentAttemptStatus.APPROVED) {
+      await this.payments.applyToBatch(payment, payment)
+      return
+    }
     if (payment.status !== PaymentAttemptStatus.PENDING) return
     await payment.load('store')
     const order = payment.orderId ? await Order.findOrFail(payment.orderId) : null
@@ -521,47 +538,33 @@ export default class PointService {
         status: PaymentAttemptStatus.PENDING,
       })
       .where('expiresAt', '>', DateTime.now().toSQL()!)
-      // The store's POS sees its own orders' charges; a partner, theirs (ADR 0024).
-      .whereHas('order', (orders) =>
-        partnerId ? orders.where('partner_id', partnerId) : orders.whereNull('partner_id')
-      )
+      // The store's POS sees its own orders' charges, the ones for several too
+      // (ADR 0031: never a partner's); a partner, theirs (ADR 0024).
+      .where((query) => {
+        query.whereHas('order', (orders) =>
+          partnerId ? orders.where('partner_id', partnerId) : orders.whereNull('partner_id')
+        )
+        if (!partnerId) query.orWhereNull('orderId')
+      })
       .preload('order')
+      .preload('shares', (shares) => shares.orderBy('id').preload('order'))
       .orderBy('createdAt', 'asc')
     if (!check) return charges
     const open: Payment[] = []
     for (const charge of charges) {
-      if (await this.stillPending(charge.order, store, charge)) open.push(charge)
-    }
-    return open
-  }
-
-  /**
-   * Charges for several orders waiting on the store's machines, oldest first
-   * (apart from `pendingCharges`, whose charges have one order each).
-   */
-  async pendingBatches(store: Store, { check = false }: { check?: boolean } = {}) {
-    const charges = await this.batches(store)
-      .where('status', PaymentAttemptStatus.PENDING)
-      .where('expiresAt', '>', DateTime.now().toSQL()!)
-      .orderBy('createdAt', 'asc')
-    if (!check) return charges
-    const open: Payment[] = []
-    for (const charge of charges) {
-      if (await this.stillPending(null, store, charge)) open.push(charge)
+      const order = charge.orderId ? charge.order : null
+      if (await this.stillPending(order, store, charge)) open.push(charge)
     }
     return open
   }
 
   /** One of the store's charges for several orders, with them. */
   async findBatch(store: Store, paymentId: string) {
-    return await this.batches(store).where('id', paymentId).firstOrFail()
-  }
-
-  private batches(store: Store) {
-    return Payment.query()
-      .where({ storeId: store.id, method: PaymentMethod.POINT })
+    return await Payment.query()
+      .where({ id: paymentId, storeId: store.id, method: PaymentMethod.POINT })
       .whereNull('orderId')
       .preload('shares', (shares) => shares.orderBy('id').preload('order'))
+      .firstOrFail()
   }
 
   /** Read again from Mercado Pago: a charge settled without a webhook frees the machine. */
@@ -656,9 +659,15 @@ export default class PointService {
       return payment
     }
     if (payment.status !== PaymentAttemptStatus.PENDING) return payment
-    payment.status = approve ? PaymentAttemptStatus.APPROVED : PaymentAttemptStatus.REJECTED
-    payment.statusDetail = approve ? 'accredited' : 'rejected_other_reason'
-    await payment.save()
+    const result = {
+      status: approve ? PaymentAttemptStatus.APPROVED : PaymentAttemptStatus.REJECTED,
+      statusDetail: approve ? 'accredited' : 'rejected_other_reason',
+    }
+    if (!order) {
+      await this.payments.applyToBatch(payment, result)
+      return payment
+    }
+    await payment.merge(result).save()
     await this.payments.settle(order, payment)
     return payment
   }

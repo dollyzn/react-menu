@@ -2,12 +2,14 @@
 
 import { AnimatePresence, motion } from "motion/react-sync";
 import { SmartphoneNfc } from "lucide-react";
-import type { PointCharge } from "@react-menu/contracts";
+import type { AnyPointCharge } from "@react-menu/contracts";
 import { Button } from "@/components/ui/button";
 import { useNow } from "@/hooks/use-now";
+import { useStoreRole } from "@/hooks/use-store-role";
 import { useGetPendingPointChargesQuery, type PointArea } from "@/redux/features/point/pointApi";
 import { usePointConfig } from "@/components/app/point/use-point-config";
 import { formatCurrencyBRL } from "@/utils/string";
+import { batchLabel } from "./charge-subject";
 
 /**
  * "Na maquininha": the store's charges still waiting on a card machine, so a
@@ -23,9 +25,11 @@ export function PendingChargesBar({
   storeId: string;
   /** The partner area: the partner's own charges (ADR 0024). */
   area?: PointArea;
-  onOpen: (charge: PointCharge) => void;
+  onOpen: (charge: AnyPointCharge) => void;
 }) {
   const config = usePointConfig(storeId, area);
+  // A charge for several "pagar depois" orders is the managers' to follow (ADR 0031).
+  const isManager = useStoreRole(storeId) === "manager";
   const enabled = Boolean(config?.available && config.terminals.length > 0);
   const { data: idle } = useGetPendingPointChargesQuery(
     { storeId, area },
@@ -65,7 +69,9 @@ export function PendingChargesBar({
                     <span className="flex flex-wrap items-baseline gap-x-2">
                       <span className="font-semibold">Na maquininha</span>
                       <span className="truncate text-muted-foreground">
-                        Pedido #{charge.order.number} · {charge.order.customerName}
+                        {charge.order
+                          ? `Pedido #${charge.order.number} · ${charge.order.customerName}`
+                          : batchLabel(charge)}
                       </span>
                     </span>
                     <span className="block text-xs text-muted-foreground tabular-nums">
@@ -75,9 +81,11 @@ export function PendingChargesBar({
                     </span>
                   </span>
                   <span className="text-base font-bold tabular-nums">{formatCurrencyBRL(charge.amount)}</span>
-                  <Button size="sm" variant="outline" className="border-primary/30 bg-background" onClick={() => onOpen(charge)}>
-                    Abrir
-                  </Button>
+                  {(charge.order || isManager) && (
+                    <Button size="sm" variant="outline" className="border-primary/30 bg-background" onClick={() => onOpen(charge)}>
+                      Abrir
+                    </Button>
+                  )}
                 </li>
               );
             })}

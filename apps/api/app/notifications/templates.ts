@@ -113,21 +113,31 @@ export const notificationTemplates = {
     }),
   }),
 
-  'order.refund_failed': defineTemplate<{
-    storeId: string
-    orderId: string
-    orderNumber: number
-  }>({
+  'order.refund_failed': defineTemplate<
+    | { storeId: string; orderId: string; orderNumber: number }
+    /** A machine charge for several orders (ADR 0031): only Mercado Pago can refund it. */
+    | {
+        storeId: string
+        charge: { id: string | null; amount: number; orderNumbers: number[] }
+      }
+  >({
     category: 'order',
     label: 'Estorno não concluído',
     description: 'Quando o estorno automático de um pedido falha e precisa de você.',
     defaults: { push: true, email: true },
     audience: 'staff',
-    render: ({ storeId, orderId, orderNumber }) => ({
-      title: `Reembolso do pedido #${orderNumber} não concluído`,
-      body: 'O reembolso automático falhou várias vezes. Tente "Reembolsar agora" no pedido ou faça pelo Mercado Pago.',
-      url: `/app/stores/${storeId}/orders?view=historico&pedido=${orderId}`,
-    }),
+    render: (data) =>
+      'charge' in data
+        ? {
+            title: `Reembolso de ${brl(data.charge.amount)} não concluído`,
+            body: `A cobrança dos pedidos ${data.charge.orderNumbers.map((number) => `#${number}`).join(', ')} na maquininha precisa voltar inteira para o cliente, e o reembolso automático falhou. Faça pelo Mercado Pago${data.charge.id ? ` (cobrança ${data.charge.id})` : ''}.`,
+            url: `/app/stores/${data.storeId}/orders?view=pagar-depois`,
+          }
+        : {
+            title: `Reembolso do pedido #${data.orderNumber} não concluído`,
+            body: 'O reembolso automático falhou várias vezes. Tente "Reembolsar agora" no pedido ou faça pelo Mercado Pago.',
+            url: `/app/stores/${data.storeId}/orders?view=historico&pedido=${data.orderId}`,
+          },
   }),
 
   'partner.order_ready': defineTemplate<{

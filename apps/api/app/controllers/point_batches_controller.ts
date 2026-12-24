@@ -1,26 +1,21 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import { inject } from '@adonisjs/core'
 import { created, ok, updated } from '#helpers/api_response'
-import type Payment from '#models/payment'
 import Store from '#models/store'
-import { pointChargeView } from '#payments/point_view'
+import { pointBatchView } from '#payments/point_view'
 import PointService from '#services/point_service'
 import { storeExistValidator, uuidValidator } from '#validators/common'
 import { pointBatchValidator, pointSimulateValidator } from '#validators/point'
 
-/** One card machine charge for several "pagar depois" orders (ADR 0031). */
+/**
+ * One card machine charge for several "pagar depois" orders (ADR 0031). The
+ * waiting ones are listed with the others (`PointController.pendingCharges`).
+ */
 @inject()
 export default class PointBatchesController {
   constructor(private point: PointService) {}
 
-  /** Waiting on the store's machines; `?check=1` also asks Mercado Pago. */
-  async index({ params, request }: HttpContext) {
-    const store = await this.loadStore(params)
-    const charges = await this.point.pendingBatches(store, { check: request.qs().check === '1' })
-    const terminals = await this.point.enabledTerminals(store)
-    return ok(charges.map((payment) => this.present(payment, terminals)))
-  }
-
+  /** Sends the sum of what they owe to a machine. */
   async store({ params, request }: HttpContext) {
     const store = await this.loadStore(params)
     const { orderIds, amount, ...input } = await request.validateUsing(pointBatchValidator)
@@ -60,27 +55,11 @@ export default class PointBatchesController {
 
   private async view(store: Store, paymentId: string, resumed = false) {
     const payment = await this.point.findBatch(store, paymentId)
-    return this.present(payment, await this.point.enabledTerminals(store), resumed)
-  }
-
-  private present(
-    payment: Payment,
-    terminals: { terminalId: string; name: string }[],
-    resumed = false
-  ) {
-    return {
-      ...pointChargeView(payment, {
-        terminals,
-        simulated: this.point.simulatable(payment),
-        resumed,
-      }),
-      customerName: payment.shares[0]?.order.customerName ?? '',
-      orders: payment.shares.map(({ order, amount }) => ({
-        id: order.id,
-        number: order.number,
-        amount,
-      })),
-    }
+    return pointBatchView(payment, {
+      terminals: await this.point.enabledTerminals(store),
+      simulated: this.point.simulatable(payment),
+      resumed,
+    })
   }
 
   private async loadStore(params: Record<string, string>) {

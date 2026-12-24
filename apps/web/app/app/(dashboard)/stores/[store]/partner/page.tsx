@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react-sync";
 import { toast } from "sonner";
 import { Minus, Pause, Phone, Plus, ReceiptText, SearchX, SmartphoneNfc, Store, Trash2, User } from "lucide-react";
-import type { PointCharge, PublicMenuItem } from "@react-menu/contracts";
+import type { AnyPointCharge, PublicMenuItem } from "@react-menu/contracts";
 import { ItemCustomizer } from "@/components/app/item-customizer/item-customizer";
 import { AnimatedPrice } from "@/components/app/animated-price";
 import { ResponsiveModal } from "@/components/app/responsive-modal";
@@ -64,8 +64,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
   const [ticketOpen, setTicketOpen] = useState(false);
   const [picking, setPicking] = useState<{ item: PublicMenuItem; session: number } | null>(null);
   const pickingShown = useLastValue(picking);
-  const [charging, setCharging] = useState<{ id: string; number: number; total: number } | null>(null);
-  const [resuming, setResuming] = useState<PointCharge | null>(null);
+  const [resuming, setResuming] = useState<AnyPointCharge | null>(null);
   const [selling, setSelling] = useState<{ total: number; create: () => Promise<{ id: string; number: number; total: number; status: "pending_payment" }> } | null>(null);
 
   const categories = useMemo(() => menu?.categories ?? [], [menu]);
@@ -177,10 +176,7 @@ function PartnerPos({ storeId }: { storeId: string }) {
           <PendingChargesBar
             storeId={storeId}
             area="partner"
-            onOpen={(charge) => {
-              setResuming(charge);
-              setCharging(charge.order);
-            }}
+            onOpen={setResuming}
           />
           <SearchInput
             value={query}
@@ -286,11 +282,9 @@ function PartnerPos({ storeId }: { storeId: string }) {
       <PointChargeDialog
         storeId={storeId}
         area="partner"
-        order={charging}
-        prepare={charging ? null : selling}
+        prepare={resuming ? null : selling}
         resume={resuming}
         onClose={() => {
-          setCharging(null);
           setSelling(null);
           setResuming(null);
         }}

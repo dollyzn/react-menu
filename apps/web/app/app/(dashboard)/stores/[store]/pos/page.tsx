@@ -5,7 +5,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react-sync";
 import { toast } from "sonner";
 import { ReceiptText } from "lucide-react";
-import type { Order, PointCharge, PublicMenuItem } from "@react-menu/contracts";
+import type { Order, AnyPointCharge, PublicMenuItem } from "@react-menu/contracts";
 import { ReceivePaymentDialog } from "@/components/app/payments/receive-payment-dialog";
 import { SendUnpaidDialog } from "@/components/app/payments/send-unpaid-dialog";
 import { ItemCustomizer } from "@/components/app/item-customizer/item-customizer";
@@ -217,9 +217,8 @@ export default function PosPage() {
   // Mercado Pago Point: a machine on lets the ticket be charged right after it is sent.
   const { data: point } = useGetPointConfigQuery(storeId);
   const canCharge = Boolean(point?.available && point.terminals.length > 0);
-  const [charging, setCharging] = useState<{ id: string; number: number; total: number } | null>(null);
   /** A charge already on the machine, opened from the "Na maquininha" bar. */
-  const [resuming, setResuming] = useState<PointCharge | null>(null);
+  const [resuming, setResuming] = useState<AnyPointCharge | null>(null);
 
   const categories = menu?.categories ?? [];
   const totalItems = categories.reduce((sum, category) => sum + category.items.length, 0);
@@ -385,10 +384,7 @@ export default function PosPage() {
           )}
           <PendingChargesBar
             storeId={storeId}
-            onOpen={(charge) => {
-              setResuming(charge);
-              setCharging(charge.order);
-            }}
+            onOpen={setResuming}
           />
           <SearchInput
             value={query}
@@ -558,11 +554,9 @@ export default function PosPage() {
 
       <PointChargeDialog
         storeId={storeId}
-        order={charging}
-        prepare={charging ? null : chargingTicket}
+        prepare={resuming ? null : chargingTicket}
         resume={resuming}
         onClose={() => {
-          setCharging(null);
           closeChargingTicket();
           setResuming(null);
         }}
