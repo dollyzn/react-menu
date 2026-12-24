@@ -3,14 +3,18 @@ import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
 import type CounterPaymentMethod from '#enums/counter_payment_method'
+import OrderStatus from '#enums/order_status'
 import PaymentStatus from '#enums/payment_status'
 import { money } from '#helpers/money'
 import Customer from '#models/customer'
 import Order from '#models/order'
+import OrderReceipt from '#models/order_receipt'
 import Payment from '#models/payment'
+import PaymentOrder from '#models/payment_order'
 import type User from '#models/user'
 import {
   assertCanPayLater,
+  assertChargeableTogether,
   assertExpected,
   assertNotPartnerOrder,
   assertPayLaterPhone,
@@ -106,13 +110,7 @@ export default class PayLaterService {
     input: { orderIds: string[]; method: CounterPaymentMethod; amount: number },
     actor: User
   ) {
-    const orders = await Order.query()
-      .where({ storeId })
-      .whereIn('id', input.orderIds)
-      .orderBy('id')
-    if (orders.length !== input.orderIds.length) {
-      throw new AppException('Pedido não encontrado.', 404, 'E_ORDER_NOT_FOUND')
-    }
+    const orders = await this.ordersIn(storeId, input.orderIds)
     if (orders.some((order) => !order.payLaterAt)) {
       throw new AppException(
         'Só pedidos marcados como “Pagar depois” são recebidos juntos.',
@@ -157,5 +155,98 @@ export default class PayLaterService {
     })
     for (const order of received) await this.events.afterChange(order)
     return { orders: received.length, amount }
+  }
+
+  /** These orders of the store, in id order (the order they are locked in); 404 if one isn't there. */
+  async ordersIn(storeId: string, orderIds: string[]) {
+    const orders = await Order.query().where({ storeId }).whereIn('id', orderIds).orderBy('id')
+    if (orders.length !== orderIds.length) {
+      throw new AppException('Pedido não encontrado.', 404, 'E_ORDER_NOT_FOUND')
+    }
+    return orders
+  }
+
+  /**
+   * Holds the orders for one card machine charge (ADR 0031): checked on the
+   * locked rows, then `payment` and each one's part are saved, so from here
+   * on no one else can receive or charge them. `amount` is the total on
+   * screen. Sending it to the machine comes after the commit.
+   */
+  async hold(orders: Order[], payment: Payment, amount: number) {
+    await db.transaction(async (trx) => {
+      for (const order of orders) {
+        await this.orders.lock(order, trx)
+        assertChargeableTogether(order)
+        const waiting = await Payment.waitingOnMachine(order.id, trx)
+        if (waiting && waiting.id !== payment.id) {
+          throw new AppException(
+            `O pedido #${order.number} já está em outra cobrança na maquininha. Termine ou cancele essa cobrança antes.`,
+            409,
+            'E_CHARGE_WAITING'
+          )
+        }
+      }
+      if (new Set(orders.map(debtorOf)).size > 1) {
+        throw new AppException(
+          'Escolha pedidos de um cliente só para receber juntos.',
+          422,
+          'E_MIXED_CUSTOMERS'
+        )
+      }
+      const due = money(orders.reduce((sum, order) => sum + order.amountDue, 0))
+      assertExpected(due, amount)
+      const isNew = !payment.$isPersisted
+      payment.amount = due
+      await payment.useTransaction(trx).save()
+      if (isNew) {
+        await PaymentOrder.createMany(
+          orders.map((order) => ({
+            paymentId: payment.id,
+            orderId: order.id,
+            amount: order.amountDue,
+          })),
+          { client: trx }
+        )
+      }
+    })
+  }
+
+  /**
+   * An approved charge for several orders: a receipt for each, or none. When
+   * any of them no longer owes its part (received another way after the
+   * charge ran out of time), nothing is recorded and the answer is false: a
+   * machine charge only goes back whole. The same approval told twice is a
+   * success.
+   */
+  async receiveCharge(payment: Payment) {
+    const shares = await PaymentOrder.query().where('paymentId', payment.id).orderBy('orderId')
+    const orders = await Order.query()
+      .whereIn(
+        'id',
+        shares.map((share) => share.orderId)
+      )
+      .orderBy('id')
+    const partOf = new Map(shares.map((share) => [share.orderId, share.amount]))
+    const result = await db.transaction(async (trx) => {
+      for (const order of orders) await this.orders.lock(order, trx)
+      const recorded = await OrderReceipt.query({ client: trx })
+        .where('paymentId', payment.id)
+        .first()
+      if (recorded) return 'repeated'
+      const owed = orders.every(
+        (order) =>
+          order.status === OrderStatus.COMPLETED &&
+          Math.abs(order.amountDue - partOf.get(order.id)!) < 0.005
+      )
+      if (!owed || orders.length === 0) return 'refused'
+      for (const order of orders) {
+        await this.orders.receive(order, { payment, share: partOf.get(order.id)! }, trx)
+      }
+      return 'received'
+    })
+    if (result === 'received') {
+      for (const order of orders) await this.events.afterChange(order)
+    }
+    return result !== 'refused'
   }
 }

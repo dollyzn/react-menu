@@ -33,7 +33,7 @@ export default class SendOrderReceipt extends AppJob<Payload> {
 
   async execute() {
     const payment = await Payment.find(this.payload.paymentId)
-    if (!payment?.payerEmail || payment.receiptSentAt) return
+    if (!payment?.payerEmail || !payment.orderId || payment.receiptSentAt) return
     if (payment.status !== PaymentAttemptStatus.APPROVED) return
 
     const order = await Order.query()

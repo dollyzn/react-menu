@@ -337,6 +337,8 @@ export default class OrderService {
     order: Order,
     meta: {
       payment?: Payment
+      /** The order's part of a charge for several orders (ADR 0031). */
+      share?: number
       mercadoPagoPaymentId?: string
       counterMethod?: CounterPaymentMethod
     },
@@ -345,7 +347,9 @@ export default class OrderService {
   ) {
     if (
       meta.payment &&
-      (await OrderReceipt.query({ client: trx }).where('paymentId', meta.payment.id).first())
+      (await OrderReceipt.query({ client: trx })
+        .where({ paymentId: meta.payment.id, orderId: order.id })
+        .first())
     ) {
       return false
     }
@@ -356,12 +360,13 @@ export default class OrderService {
     // An approval for more than is due (an older Pix paid after items were
     // added to an order already paid) isn't the order's: it goes back whole,
     // and what is due is received at the counter.
-    if (meta.payment && meta.payment.amount > due + 0.005) return false
+    const approved = meta.payment ? (meta.share ?? meta.payment.amount) : null
+    if (approved !== null && approved > due + 0.005) return false
     const first = order.amountPaid <= 0
     const method = meta.counterMethod
       ? PaymentMethod.COUNTER
       : (meta.payment?.method ?? order.paymentMethod)
-    const amount = meta.payment ? meta.payment.amount : due
+    const amount = approved ?? due
     await OrderReceipt.create(
       {
         orderId: order.id,
@@ -385,9 +390,12 @@ export default class OrderService {
         order.paidById = actor?.id ?? null
       }
     }
+    // A charge for several orders isn't this order's to refund: only its receipt knows it.
     const gatewayId =
       meta.mercadoPagoPaymentId ??
-      (meta.payment?.gateway === 'mercado_pago' ? meta.payment.gatewayPaymentId : null)
+      (meta.payment?.gateway === 'mercado_pago' && meta.share === undefined
+        ? meta.payment.gatewayPaymentId
+        : null)
     if (gatewayId && !order.mercadoPagoPaymentId) order.mercadoPagoPaymentId = gatewayId
     if (order.amountDue <= 0) {
       order.paymentStatus = PaymentStatus.PAID
@@ -535,7 +543,18 @@ export default class OrderService {
     if (order.status === OrderStatus.CANCELLED) {
       throw new AppException('Este pedido foi cancelado.', 409, 'E_ORDER_CANCELLED')
     }
-    if (order.paymentStatus !== PaymentStatus.PAID) return
+    if (order.paymentStatus !== PaymentStatus.PAID) {
+      // A charge for several orders is all or nothing (ADR 0031): receiving
+      // one of them now would send the whole charge back.
+      if (await Payment.waitingInBatch(order.id, trx)) {
+        throw new AppException(
+          `O pedido #${order.number} está numa cobrança de vários pedidos na maquininha. Termine ou cancele essa cobrança antes.`,
+          409,
+          'E_CHARGE_WAITING'
+        )
+      }
+      return
+    }
     const last = await OrderReceipt.query({ client: trx })
       .where('orderId', order.id)
       .orderBy('id', 'desc')

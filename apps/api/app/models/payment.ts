@@ -1,20 +1,23 @@
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
-import { BaseModel, belongsTo, column } from '@adonisjs/lucid/orm'
-import type { BelongsTo } from '@adonisjs/lucid/types/relations'
+import { BaseModel, belongsTo, column, hasMany } from '@adonisjs/lucid/orm'
+import type { BelongsTo, HasMany } from '@adonisjs/lucid/types/relations'
 import PaymentAttemptStatus from '#enums/payment_attempt_status'
 import PaymentMethod from '#enums/payment_method'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { decimal } from '#helpers/columns'
 import Order from '#models/order'
+import PaymentOrder from '#models/payment_order'
+import Store from '#models/store'
 
-/** One attempt to pay an order online (Pix or card) through a gateway. */
+/** One attempt to pay an order through a gateway: online (Pix or card) or on a card machine. */
 export default class Payment extends BaseModel {
   @column({ isPrimary: true })
   declare id: string
 
+  /** Null: a card machine charge for several orders (`shares`, ADR 0031). */
   @column()
-  declare orderId: string
+  declare orderId: string | null
 
   @column()
   declare storeId: string
@@ -75,19 +78,42 @@ export default class Payment extends BaseModel {
   @belongsTo(() => Order)
   declare order: BelongsTo<typeof Order>
 
+  @belongsTo(() => Store)
+  declare store: BelongsTo<typeof Store>
+
+  /** A charge for several orders: each one's part of it. */
+  @hasMany(() => PaymentOrder)
+  declare shares: HasMany<typeof PaymentOrder>
+
   /**
-   * The order's charge still waiting on a card machine, if any: pending and
-   * within its time (Mercado Pago drops it after; `SettlePointCharge` closes it).
+   * The charge still waiting on a card machine for the order, if any (its own
+   * or one for several orders, `orderId` null): pending and within its time
+   * (Mercado Pago drops it after; `SettlePointCharge` closes it).
    */
   static waitingOnMachine(orderId: string, client?: TransactionClientContract) {
     return Payment.query({ client })
-      .where({ orderId, method: PaymentMethod.POINT, status: PaymentAttemptStatus.PENDING })
+      .where({ method: PaymentMethod.POINT, status: PaymentAttemptStatus.PENDING })
+      .where((query) =>
+        query
+          .where('orderId', orderId)
+          .orWhereHas('shares', (shares) => shares.where('orderId', orderId))
+      )
       .where('expiresAt', '>', DateTime.now().toSQL()!)
       .orderBy('createdAt', 'desc')
       .first()
   }
 
-  /** Which of these orders have a charge waiting on a card machine (one query for a list). */
+  /** The charge for several orders (ADR 0031) that has this one and still waits, if any. */
+  static waitingInBatch(orderId: string, client?: TransactionClientContract) {
+    return Payment.query({ client })
+      .where({ method: PaymentMethod.POINT, status: PaymentAttemptStatus.PENDING })
+      .whereNull('orderId')
+      .whereHas('shares', (shares) => shares.where('orderId', orderId))
+      .where('expiresAt', '>', DateTime.now().toSQL()!)
+      .first()
+  }
+
+  /** Which of these orders have a charge of their own waiting on a card machine (one query for a list). */
   static async ordersWithChargeWaiting(orderIds: string[]) {
     if (orderIds.length === 0) return new Set<string>()
     const rows = await Payment.query()
@@ -95,7 +121,7 @@ export default class Payment extends BaseModel {
       .where({ method: PaymentMethod.POINT, status: PaymentAttemptStatus.PENDING })
       .where('expiresAt', '>', DateTime.now().toSQL()!)
       .select('orderId')
-    return new Set(rows.map((row) => row.orderId))
+    return new Set(rows.map((row) => row.orderId!))
   }
 
   /**

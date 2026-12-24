@@ -754,6 +754,24 @@ export interface PointChargeInput {
   installments?: number;
 }
 
+/** One charge for several "pagar depois" orders of a customer, all handed over (ADR 0031). */
+export interface PointBatchInput extends PointChargeInput {
+  /** Two or more. */
+  orderIds: string[];
+  /** The total on screen: 409 `E_AMOUNT_CHANGED` if what is due changed. */
+  amount: number;
+}
+
+/**
+ * A charge for several orders: it pays all of them, or goes back whole
+ * (`approved` with `statusDetail` `not_needed`: none was paid by it).
+ */
+export interface PointBatchCharge extends Omit<PointCharge, 'order'> {
+  customerName: string;
+  /** Each order and its part of the charge. */
+  orders: { id: string; number: number; amount: number }[];
+}
+
 /** A charge sent to a machine; the POS follows it until it settles. */
 export interface PointCharge {
   id: string;

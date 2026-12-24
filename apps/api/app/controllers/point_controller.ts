@@ -5,6 +5,7 @@ import { created, messageOnly, ok, updated } from '#helpers/api_response'
 import Store from '#models/store'
 import type Payment from '#models/payment'
 import type Order from '#models/order'
+import { pointChargeView } from '#payments/point_view'
 import OrderRepository from '#repositories/order_repository'
 import PointService from '#services/point_service'
 import PartnerService from '#services/partner_service'
@@ -21,35 +22,6 @@ import {
 } from '#validators/point'
 
 const terminalParam = vine.create(terminalIdRule)
-
-/** What the POS shows while a charge waits on the machine. */
-function charge(
-  payment: Payment,
-  order: Order,
-  extra: { simulated: boolean; terminalName: string | null; resumed?: boolean }
-) {
-  return {
-    id: payment.id,
-    order: {
-      id: order.id,
-      number: order.number,
-      // What this charge asks for: all of it, or what was added after it was paid.
-      total: payment.amount,
-      customerName: order.customerName,
-    },
-    status: payment.status,
-    statusDetail: payment.statusDetail,
-    terminalId: payment.pointTerminalId,
-    amount: payment.amount,
-    expiresAt: payment.expiresAt?.toISO() ?? null,
-    createdAt: payment.createdAt.toISO(),
-    /** "Simular" in the POS: the dev fake or the virtual machine (test credentials). */
-    simulated: extra.simulated,
-    terminalName: extra.terminalName,
-    /** The order already had this charge waiting: the POS picks it up again. */
-    resumed: extra.resumed ?? false,
-  }
-}
 
 /** Mercado Pago Point card machines (ADR 0020). */
 @inject()
@@ -180,13 +152,20 @@ export default class PointController {
     terminals: { terminalId: string; name: string }[],
     resumed = false
   ) {
-    const terminalName =
-      terminals.find((terminal) => terminal.terminalId === payment.pointTerminalId)?.name ?? null
-    return charge(payment, order, {
-      simulated: this.point.simulatable(payment),
-      terminalName,
-      resumed,
-    })
+    return {
+      ...pointChargeView(payment, {
+        terminals,
+        simulated: this.point.simulatable(payment),
+        resumed,
+      }),
+      order: {
+        id: order.id,
+        number: order.number,
+        // What this charge asks for: all of it, or what was added after it was paid.
+        total: payment.amount,
+        customerName: order.customerName,
+      },
+    }
   }
 
   private async store(params: Record<string, string>) {

@@ -22,8 +22,10 @@ import {
   pickTerminal,
   pointReference,
   type MercadoPagoTerminal,
+  type PointOrderInput,
   type PointPaymentType,
 } from '#payments/point'
+import PayLaterService from '#services/pay_later_service'
 import PaymentService from '#services/payment_service'
 import type { pointSettingsValidator } from '#validators/point'
 
@@ -48,6 +50,26 @@ export type PointChargeInput = {
 }
 
 /**
+ * The id of a charge for several orders comes from the request's key, so a
+ * retry finds the attempt already saved (as a version 8 UUID).
+ */
+function batchPaymentId(storeId: string, idempotencyKey: string) {
+  const hex = createHash('sha256').update(`${storeId}|${idempotencyKey}`).digest('hex')
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `8${hex.slice(13, 16)}`,
+    `8${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join('-')
+}
+
+/** The charge (its `shares` loaded) is for exactly these orders. */
+const sameOrders = (payment: Payment, orderIds: string[]) =>
+  payment.shares.length === orderIds.length &&
+  payment.shares.every((share) => orderIds.includes(share.orderId))
+
+/**
  * Mercado Pago Point (ADR 0020): the store's card machines, charged from
  * the POS on the same Orders API and account as the online checkout. The
  * charge waits on the machine; the "order" webhook (or a check from the POS)
@@ -57,7 +79,8 @@ export type PointChargeInput = {
 export default class PointService {
   constructor(
     private client: MercadoPagoClient,
-    private payments: PaymentService
+    private payments: PaymentService,
+    private payLater: PayLaterService
   ) {}
 
   /** Charging on a machine is possible: Mercado Pago set up (or the dev fake). */
@@ -206,9 +229,18 @@ export default class PointService {
   ): Promise<{ payment: Payment; resumed: boolean }> {
     assertChargeable(order)
     const mine = await this.pending(order)
-    if (mine && (await this.stillPending(order, store, mine))) {
+    if (mine && (await this.stillPending(mine.orderId ? order : null, store, mine))) {
+      // With other orders in one charge (ADR 0031): it isn't this order's to pick up.
+      if (!mine.orderId) {
+        throw new AppException(
+          `O pedido #${order.number} está numa cobrança de vários pedidos na maquininha. Termine ou cancele essa cobrança antes.`,
+          409,
+          'E_CHARGE_WAITING'
+        )
+      }
       return { payment: mine, resumed: true }
     }
+    if (mine && !mine.orderId) await order.refresh()
     // Reading that charge may have just found it paid (settle updates `order`).
     assertChargeable(order)
     // Held from the kitchen until paid ("Cozinha só depois do pagamento"):
@@ -216,11 +248,7 @@ export default class PointService {
     if (order.status === OrderStatus.PENDING_PAYMENT) {
       await this.payments.assertStillInStock(order, store)
     }
-    if (!store.pointPaymentTypes.includes(input.paymentType)) {
-      throw new AppException('Esta forma de pagamento não está ativa na maquininha.', 422)
-    }
-    const installments = input.paymentType === 'credit_card' ? (input.installments ?? 1) : 1
-    assertInstallments(installments, store.pointMaxInstallments, 'machine')
+    const installments = this.installmentsOf(store, input)
 
     // The order says which machines: a partner's order on the partner's
     // machines, the store's orders on the store's own (ADR 0024).
@@ -230,17 +258,7 @@ export default class PointService {
       Boolean(order.partnerId)
     )
 
-    // The machine takes one charge at a time (Mercado Pago refuses a second).
-    const busy = await Payment.waitingOnTerminal(store.id, terminal.terminalId)
-    await busy?.load('order')
-    if (busy && (await this.stillPending(busy.order, store, busy))) {
-      throw new AppException(
-        `A maquininha ${terminal.name} está com a cobrança do pedido #${busy.order.number} em aberto. Termine ou cancele essa cobrança antes.`,
-        409,
-        'E_TERMINAL_BUSY',
-        { orderId: busy.orderId, orderNumber: busy.order.number, paymentId: busy.id }
-      )
-    }
+    await this.assertTerminalFree(store, terminal)
 
     // The same key (a retry after a lost answer) sends the very same charge.
     const idempotencyKey = input.idempotencyKey ?? randomUUID()
@@ -248,30 +266,15 @@ export default class PointService {
     const result = store.mercadoPagoAccessToken
       ? await this.client.createPointOrder(
           store.mercadoPagoAccessToken,
-          {
-            type: 'point',
-            external_reference: pointReference(order.id, attempt),
-            expiration_time: `PT${CHARGE_TTL_MINUTES}M`,
-            description: `Pedido #${order.number} · ${store.name}`.slice(0, 150),
+          this.chargeBody(store, terminal.terminalId, input.paymentType, installments, {
+            reference: pointReference(order.id, attempt),
+            description: `Pedido #${order.number}`,
             // What is still to receive: all of it, or what was added after it was paid.
-            transactions: { payments: [{ amount: order.amountDue.toFixed(2) }] },
-            config: {
-              point: {
-                terminal_id: terminal.terminalId,
-                print_on_terminal: store.pointPrintTicket ? 'seller_ticket' : 'no_ticket',
-              },
-              payment_method: {
-                default_type: input.paymentType,
-                ...(input.paymentType === 'credit_card' && {
-                  default_installments: installments,
-                  installments_cost: 'seller' as const,
-                }),
-              },
-            },
-          },
+            amount: order.amountDue,
+          }),
           idempotencyKey
         )
-      : this.fakeCharge(order, attempt)
+      : this.fakeCharge(order.id, attempt)
 
     const gateway = store.mercadoPagoAccessToken ? 'mercado_pago' : 'fake'
     const existing = await Payment.query().where({ gateway, gatewayPaymentId: result.id }).first()
@@ -292,7 +295,187 @@ export default class PointService {
     // webhook told us how it ended.
     const { default: SettlePointCharge } = await import('#jobs/settle_point_charge')
     await SettlePointCharge.scheduleFor(payment)
+    await this.assertNotInBatch(order, store, payment)
     return { payment, resumed: false }
+  }
+
+  /**
+   * A charge for several orders may have taken this one while Mercado Pago
+   * answered (ADR 0031). Read under the order's lock, now that this charge is
+   * saved: whichever came second sees the other. This one is taken back.
+   */
+  private async assertNotInBatch(order: Order, store: Store, payment: Payment) {
+    const batch = await db.transaction(async (trx) => {
+      await trx.from('orders').where('id', order.id).forUpdate().select('id').first()
+      return await Payment.waitingInBatch(order.id, trx)
+    })
+    if (!batch) return
+    // Already on the machine's screen: only there can it be cancelled.
+    await this.cancel(store, payment)
+    throw new AppException(
+      `O pedido #${order.number} está numa cobrança de vários pedidos na maquininha. Termine ou cancele essa cobrança antes.`,
+      409,
+      'E_CHARGE_WAITING'
+    )
+  }
+
+  /**
+   * One charge for several "pagar depois" orders of a customer (ADR 0031).
+   * They are held and the attempt saved before it is sent, so no answer lost
+   * on the way leaves a charge we don't know: its webhook finds it by the
+   * reference, and a retry with the same key sends the very same charge.
+   * `amount` is the total on screen.
+   */
+  async chargeTogether(
+    store: Store,
+    orderIds: string[],
+    amount: number,
+    input: PointChargeInput
+  ): Promise<{ payment: Payment; resumed: boolean }> {
+    const orders = await this.payLater.ordersIn(store.id, orderIds)
+    const id = batchPaymentId(store.id, input.idempotencyKey ?? randomUUID())
+    const earlier = await Payment.query().where({ id, storeId: store.id }).preload('shares').first()
+    if (earlier && !sameOrders(earlier, orderIds)) {
+      throw new AppException(
+        'Esta Idempotency-Key já foi usada com outros dados.',
+        422,
+        'E_IDEMPOTENCY_KEY_REUSED'
+      )
+    }
+    if (earlier?.gatewayPaymentId) return { payment: earlier, resumed: true }
+
+    for (const order of orders) {
+      const waiting = await this.pending(order)
+      if (!waiting || waiting.id === id) continue
+      if (!(await this.stillPending(waiting.orderId ? order : null, store, waiting))) continue
+      await waiting.load('shares')
+      if (sameOrders(waiting, orderIds)) return { payment: waiting, resumed: true }
+      // `hold` refuses it, on the locked rows.
+      break
+    }
+
+    const installments = this.installmentsOf(store, input)
+    const terminal = pickTerminal(
+      await this.enabledTerminals(store, { partnerId: null }),
+      input.terminalId,
+      false
+    )
+    await this.assertTerminalFree(store, terminal, id)
+    if (!store.mercadoPagoAccessToken && !fakePaymentsEnabled()) {
+      throw new AppException('Maquininha indisponível nesta loja.', 422)
+    }
+
+    const payment = earlier ?? new Payment()
+    payment.merge({
+      id,
+      orderId: null,
+      storeId: store.id,
+      gateway: store.mercadoPagoAccessToken ? 'mercado_pago' : 'fake',
+      method: PaymentMethod.POINT,
+      status: PaymentAttemptStatus.PENDING,
+      statusDetail: 'created',
+      pointTerminalId: terminal.terminalId,
+      expiresAt: DateTime.now().plus({ minutes: CHARGE_TTL_MINUTES }),
+    })
+    await this.payLater.hold(orders, payment, amount)
+
+    try {
+      const { default: SettlePointCharge } = await import('#jobs/settle_point_charge')
+      await SettlePointCharge.scheduleFor(payment)
+      const result = store.mercadoPagoAccessToken
+        ? await this.client.createPointOrder(
+            store.mercadoPagoAccessToken,
+            this.chargeBody(store, terminal.terminalId, input.paymentType, installments, {
+              reference: pointReference(id, 'lote'),
+              description: `Pedidos ${orders.map((order) => `#${order.number}`).join(', ')}`,
+              amount: payment.amount,
+            }),
+            id
+          )
+        : this.fakeCharge(id, 'lote')
+      // Only the id: the webhook may already have said how it ended.
+      payment.gatewayPaymentId = result.id
+      await payment.save()
+    } catch (error) {
+      // Refused, or no answer: the orders are free again. If Mercado Pago did
+      // take it, a retry with the same key or the webhook brings it back.
+      const unanswered =
+        error instanceof AppException && error.code === 'E_PAYMENT_PROVIDER_UNAVAILABLE'
+      await Payment.query()
+        .where({ id, status: PaymentAttemptStatus.PENDING })
+        .whereNull('gatewayPaymentId')
+        .update({
+          status: PaymentAttemptStatus.REJECTED,
+          statusDetail: unanswered ? 'no_answer' : 'not_sent',
+        })
+      throw error
+    }
+    return { payment, resumed: false }
+  }
+
+  /** Installments for this charge, once the store's payment types and limit allow it. */
+  private installmentsOf(store: Store, input: PointChargeInput) {
+    if (!store.pointPaymentTypes.includes(input.paymentType)) {
+      throw new AppException('Esta forma de pagamento não está ativa na maquininha.', 422)
+    }
+    const installments = input.paymentType === 'credit_card' ? (input.installments ?? 1) : 1
+    assertInstallments(installments, store.pointMaxInstallments, 'machine')
+    return installments
+  }
+
+  /** The machine takes one charge at a time (Mercado Pago refuses a second). */
+  private async assertTerminalFree(
+    store: Store,
+    terminal: { terminalId: string; name: string },
+    except?: string
+  ) {
+    const busy = await Payment.waitingOnTerminal(store.id, terminal.terminalId)
+    if (!busy || busy.id === except) return
+    if (busy.orderId) await busy.load('order')
+    if (!(await this.stillPending(busy.orderId ? busy.order : null, store, busy))) return
+    if (!busy.orderId) {
+      throw new AppException(
+        `A maquininha ${terminal.name} está com uma cobrança de vários pedidos em aberto. Termine ou cancele essa cobrança antes.`,
+        409,
+        'E_TERMINAL_BUSY'
+      )
+    }
+    throw new AppException(
+      `A maquininha ${terminal.name} está com a cobrança do pedido #${busy.order.number} em aberto. Termine ou cancele essa cobrança antes.`,
+      409,
+      'E_TERMINAL_BUSY',
+      { orderId: busy.orderId, orderNumber: busy.order.number, paymentId: busy.id }
+    )
+  }
+
+  /** What Mercado Pago gets: how much, on which machine and how it charges. */
+  private chargeBody(
+    store: Store,
+    terminalId: string,
+    paymentType: PointPaymentType,
+    installments: number,
+    charge: { reference: string; description: string; amount: number }
+  ): PointOrderInput {
+    return {
+      type: 'point',
+      external_reference: charge.reference,
+      expiration_time: `PT${CHARGE_TTL_MINUTES}M`,
+      description: `${charge.description} · ${store.name}`.slice(0, 150),
+      transactions: { payments: [{ amount: charge.amount.toFixed(2) }] },
+      config: {
+        point: {
+          terminal_id: terminalId,
+          print_on_terminal: store.pointPrintTicket ? 'seller_ticket' : 'no_ticket',
+        },
+        payment_method: {
+          default_type: paymentType,
+          ...(paymentType === 'credit_card' && {
+            default_installments: installments,
+            installments_cost: 'seller' as const,
+          }),
+        },
+      },
+    }
   }
 
   /**
@@ -301,8 +484,9 @@ export default class PointService {
    */
   async settleExpired(payment: Payment) {
     if (payment.status !== PaymentAttemptStatus.PENDING) return
-    const order = await Order.query().where('id', payment.orderId).preload('store').firstOrFail()
-    await this.check(order, order.store, payment)
+    await payment.load('store')
+    const order = payment.orderId ? await Order.findOrFail(payment.orderId) : null
+    await this.check(order, payment.store, payment)
     if (payment.status !== PaymentAttemptStatus.PENDING) return
     payment.status = PaymentAttemptStatus.EXPIRED
     payment.statusDetail = 'expired'
@@ -316,7 +500,8 @@ export default class PointService {
    */
   async cancelWaiting(order: Order, store: Store) {
     const waiting = await this.pending(order)
-    if (!waiting) return
+    // One with other orders isn't this order's to take back.
+    if (!waiting?.orderId) return
     await this.cancel(store, waiting).catch(() => undefined)
   }
 
@@ -350,8 +535,37 @@ export default class PointService {
     return open
   }
 
+  /**
+   * Charges for several orders waiting on the store's machines, oldest first
+   * (apart from `pendingCharges`, whose charges have one order each).
+   */
+  async pendingBatches(store: Store, { check = false }: { check?: boolean } = {}) {
+    const charges = await this.batches(store)
+      .where('status', PaymentAttemptStatus.PENDING)
+      .where('expiresAt', '>', DateTime.now().toSQL()!)
+      .orderBy('createdAt', 'asc')
+    if (!check) return charges
+    const open: Payment[] = []
+    for (const charge of charges) {
+      if (await this.stillPending(null, store, charge)) open.push(charge)
+    }
+    return open
+  }
+
+  /** One of the store's charges for several orders, with them. */
+  async findBatch(store: Store, paymentId: string) {
+    return await this.batches(store).where('id', paymentId).firstOrFail()
+  }
+
+  private batches(store: Store) {
+    return Payment.query()
+      .where({ storeId: store.id, method: PaymentMethod.POINT })
+      .whereNull('orderId')
+      .preload('shares', (shares) => shares.orderBy('id').preload('order'))
+  }
+
   /** Read again from Mercado Pago: a charge settled without a webhook frees the machine. */
-  private async stillPending(order: Order, store: Store, payment: Payment) {
+  private async stillPending(order: Order | null, store: Store, payment: Payment) {
     await this.check(order, store, payment)
     return payment.status === PaymentAttemptStatus.PENDING
   }
@@ -372,7 +586,7 @@ export default class PointService {
    * Reads the charge from Mercado Pago now (the POS asks while it waits, in
    * case the webhook is slow or can't reach this server).
    */
-  async check(order: Order, store: Store, payment: Payment) {
+  async check(order: Order | null, store: Store, payment: Payment) {
     // The dev fake's charges change only through "Simular".
     if (payment.gateway !== 'fake') await this.payments.refresh(order, store, payment)
     return payment
@@ -381,10 +595,23 @@ export default class PointService {
   /** Takes a charge back before it is paid. */
   async cancel(store: Store, payment: Payment) {
     if (payment.status !== PaymentAttemptStatus.PENDING) return payment
-    if (payment.gateway === 'mercado_pago' && store.mercadoPagoAccessToken) {
+    // No id yet: it is on its way to Mercado Pago (up to 10 s), with nothing
+    // to cancel there. Older than that, the process died before the answer.
+    if (!payment.gatewayPaymentId && payment.updatedAt > DateTime.now().minus({ minutes: 1 })) {
+      throw new AppException(
+        'A cobrança ainda está sendo enviada para a maquininha. Tente de novo em instantes.',
+        409,
+        'E_CHARGE_SENDING'
+      )
+    }
+    if (
+      payment.gateway === 'mercado_pago' &&
+      store.mercadoPagoAccessToken &&
+      payment.gatewayPaymentId
+    ) {
       await this.client.cancelOrder(
         store.mercadoPagoAccessToken,
-        payment.gatewayPaymentId!,
+        payment.gatewayPaymentId,
         `cancel-${payment.gatewayPaymentId}`
       )
     }
@@ -407,7 +634,7 @@ export default class PointService {
    * settles it here; the virtual machine asks Mercado Pago to report the
    * result, which arrives like a real one (webhook, or the POS's check).
    */
-  async simulate(order: Order, store: Store, payment: Payment, approve: boolean) {
+  async simulate(order: Order | null, store: Store, payment: Payment, approve: boolean) {
     if (!this.simulatable(payment)) {
       throw new AppException('Simulação disponível só no modo de teste.', 404)
     }
@@ -436,8 +663,8 @@ export default class PointService {
     return payment
   }
 
-  private fakeCharge(order: Order, attempt: string): MercadoPagoOrder {
+  private fakeCharge(reference: string, attempt: string): MercadoPagoOrder {
     if (!fakePaymentsEnabled()) throw new AppException('Maquininha indisponível nesta loja.', 422)
-    return { id: `fake-point-${order.id}-${attempt}`, status: 'created', status_detail: 'created' }
+    return { id: `fake-point-${reference}-${attempt}`, status: 'created', status_detail: 'created' }
   }
 }

@@ -35,6 +35,8 @@ an accepted ADR, supersede it with a new one.
 | [0027](0027-pipo-feedback-and-usage.md) | Ratings of Pipo's answers, kept for review, and who uses Pipo | Accepted |
 | [0028](0028-sign-in-security-alerts.md) | Security e-mails about sign-ins, with the country from a local GeoIP database | Accepted |
 | [0029](0029-discounts.md) | Promotions, coupons and discounts by hand, priced by the API | Accepted |
+| [0030](0030-whatsapp-attendant.md) | WhatsApp attendant: answers, orders in the chat and an AI on the store's number | Accepted |
+| [0031](0031-point-batch-charges.md) | One card machine charge for several "pagar depois" orders, all or nothing | Accepted |
 
 ## Template
 
