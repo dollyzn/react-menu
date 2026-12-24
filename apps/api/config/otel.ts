@@ -41,14 +41,9 @@ export default defineConfig({
         const url = incoming.url ?? ''
         const safe = redactUrl(url)
         if (safe === url) return
+        // Stable HTTP conventions (SDK 3): a server span has url.path and url.query.
         const [path, query] = safe.split('?')
-        const full = `http://${incoming.headers.host ?? 'localhost'}${safe}`
-        span.setAttributes({
-          'http.target': safe,
-          'http.url': full,
-          'url.full': full,
-          'url.path': path,
-        })
+        span.setAttribute('url.path', path)
         if (query) span.setAttribute('url.query', query)
       },
     },

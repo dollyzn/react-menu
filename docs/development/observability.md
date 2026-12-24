@@ -23,6 +23,14 @@ strings (`token`, `code`, `state`, …) are masked in recorded URLs, on both
 sides. Client errors (4xx) are not counted as span errors; 5xx are, with the
 stack.
 
+The API and the worker use OpenTelemetry JS SDK 3 (`@adonisjs/otel` 2), with
+the stable semantic conventions only: request times are
+`http.server.request.duration` and `http.client.request.duration` in
+seconds (in Prometheus `http_server_request_duration_seconds_*`), spans carry
+`url.path`/`url.query`, not `http.target`/`http.url`. The web stays on SDK 2
+(`@vercel/otel`), so each app pins its own `@opentelemetry/api` (1.10 and
+1.9): never one override for the workspace.
+
 ## Grafana Cloud (production)
 
 1. Create a free account at grafana.com and a stack (pick the region closest
