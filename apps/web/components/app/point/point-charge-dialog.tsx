@@ -46,6 +46,25 @@ const STALE_BATCH = new Set([
   "E_MIXED_CUSTOMERS",
 ]);
 
+/**
+ * Sends a charge with its kept key. When that key's first answer was lost
+ * and the charge has ended since (refused, expired), the API gives that one
+ * back: nothing is on the machine, so a new one is sent.
+ */
+async function sendOnce(
+  scope: string,
+  input: PointChargeInput,
+  post: (idempotencyKey: string) => Promise<AnyPointCharge>
+) {
+  const sendWithKey = async () => {
+    const sent = await post(stableIdempotencyKey(scope, input));
+    releaseIdempotencyKey(scope);
+    return sent;
+  };
+  const sent = await sendWithKey();
+  return sent.status === "rejected" || sent.status === "expired" ? await sendWithKey() : sent;
+}
+
 type ChargeOrder = {
   id: string;
   number: number;
@@ -245,14 +264,10 @@ function ChargeFlow({
     // A dropped connection resent with the same key never charges twice.
     const scope = scopeOf([target.id]);
     try {
-      const sent = await send({
-        storeId,
-        area,
-        orderId: target.id,
-        input,
-        idempotencyKey: stableIdempotencyKey(scope, input),
-      }).unwrap();
-      releaseIdempotencyKey(scope);
+      const { id: orderId } = target;
+      const sent = await sendOnce(scope, input, (idempotencyKey) =>
+        send({ storeId, area, orderId, input, idempotencyKey }).unwrap()
+      );
       restart();
       setCharge(sent);
     } catch (err) {
@@ -273,12 +288,9 @@ function ChargeFlow({
     const input = { ...how, orderIds, amount: together.total };
     const scope = scopeOf(orderIds);
     try {
-      const sent = await sendTogether({
-        storeId,
-        input,
-        idempotencyKey: stableIdempotencyKey(scope, input),
-      }).unwrap();
-      releaseIdempotencyKey(scope);
+      const sent = await sendOnce(scope, input, (idempotencyKey) =>
+        sendTogether({ storeId, input, idempotencyKey }).unwrap()
+      );
       restart();
       setCharge(sent);
     } catch (err) {
