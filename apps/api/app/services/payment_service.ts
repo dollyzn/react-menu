@@ -389,12 +389,12 @@ export default class PaymentService {
       .first()
     if (!payment) return null
     // Open again: should recording what it says fail, the next check reads it.
-    return await payment
-      .merge({
-        gatewayPaymentId: result.gatewayPaymentId,
-        status: PaymentAttemptStatus.PENDING,
-      })
-      .save()
+    // Once only: another webhook may have been here, and even settled it.
+    await Payment.query().where('id', payment.id).whereNull('gatewayPaymentId').update({
+      gatewayPaymentId: result.gatewayPaymentId,
+      status: PaymentAttemptStatus.PENDING,
+    })
+    return await payment.refresh()
   }
 
   /** Development: approve the order's pending fake Pix. */
@@ -554,12 +554,22 @@ export default class PaymentService {
    */
   async applyToBatch(payment: Payment, result: Pick<GatewayPayment, 'status' | 'statusDetail'>) {
     if (result.status !== PaymentAttemptStatus.APPROVED) {
-      // Read before an approval but written after it: the approval stays. Only
-      // a refund comes after one.
+      // An answer read earlier may be written later: it never takes back how
+      // the charge ended (cancelled, refused, approved). Only a refund comes
+      // after an approval.
+      const over: Partial<Record<PaymentAttemptStatus, PaymentAttemptStatus[]>> = {
+        [PaymentAttemptStatus.PENDING]: [PaymentAttemptStatus.PENDING],
+        [PaymentAttemptStatus.REFUNDED]: Object.values(PaymentAttemptStatus),
+      }
       await Payment.query()
         .where('id', payment.id)
-        .if(result.status !== PaymentAttemptStatus.REFUNDED, (query) =>
-          query.whereNotIn('status', [PaymentAttemptStatus.APPROVED, PaymentAttemptStatus.REFUNDED])
+        .whereIn(
+          'status',
+          over[result.status] ?? [
+            PaymentAttemptStatus.PENDING,
+            PaymentAttemptStatus.REJECTED,
+            PaymentAttemptStatus.EXPIRED,
+          ]
         )
         .update({ status: result.status, statusDetail: result.statusDetail })
       await payment.refresh()

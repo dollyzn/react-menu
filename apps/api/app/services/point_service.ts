@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { inject } from '@adonisjs/core'
+import logger from '@adonisjs/core/services/logger'
 import db from '@adonisjs/lucid/services/db'
 import type { Infer } from '@vinejs/vine/types'
 import { DateTime } from 'luxon'
@@ -347,7 +348,11 @@ export default class PointService {
       )
     }
     if (earlier?.gatewayPaymentId) {
-      return { payment: await this.check(null, store, earlier), resumed: true }
+      // Best effort: Mercado Pago has it, and the screen follows it from here.
+      await this.check(null, store, earlier).catch((error) =>
+        logger.warn({ err: error, paymentId: id }, 'could not read a charge sent before')
+      )
+      return { payment: earlier, resumed: true }
     }
 
     for (const order of orders) {

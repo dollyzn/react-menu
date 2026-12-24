@@ -29,6 +29,10 @@ export const isForOrders = (charge: AnyPointCharge, ids: string[]) => {
   return charged.length === ids.length && charged.every((id) => ids.includes(id));
 };
 
+/** Never reached the machine, as far as we know: sending it again is the same charge. */
+export const isUnsent = (charge: AnyPointCharge) =>
+  charge.statusDetail === "no_answer" || charge.statusDetail === "not_sent";
+
 /**
  * The card went through, but the money wasn't needed (one of the orders was
  * received another way meanwhile): it pays nothing and goes back whole.

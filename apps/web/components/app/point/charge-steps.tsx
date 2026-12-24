@@ -24,7 +24,7 @@ import { useNow } from "@/hooks/use-now";
 import { cardRejection } from "@/lib/payment-methods";
 import { cn } from "@/lib/utils";
 import { formatCurrencyBRL } from "@/utils/string";
-import { batchLabel, isGoingBack } from "./charge-subject";
+import { batchLabel, isGoingBack, isUnsent } from "./charge-subject";
 
 /**
  * The steps of "Cobrar na maquininha" (`PointChargeDialog`): choose how,
@@ -391,7 +391,6 @@ export function EndedStep({
   onClose: () => void;
 }) {
   const goingBack = isGoingBack(charge);
-  const unsent = charge.statusDetail === "no_answer" || charge.statusDetail === "not_sent";
   return (
       <>
         <Outcome
@@ -399,7 +398,7 @@ export function EndedStep({
           title={
             goingBack
               ? "Pagamento devolvido"
-              : unsent
+              : isUnsent(charge)
                 ? "Cobrança não enviada"
                 : charge.status === "rejected"
                   ? "Pagamento recusado"

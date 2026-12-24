@@ -10,6 +10,7 @@ import Order from '#models/order'
 import OrderReceipt from '#models/order_receipt'
 import Payment from '#models/payment'
 import PaymentService from '#services/payment_service'
+import PointService from '#services/point_service'
 import MercadoPagoClient from '#payments/mercado_pago_client'
 import type { PointOrderInput } from '#payments/point'
 import { emptyDatabase } from '#tests/helpers/database'
@@ -423,6 +424,47 @@ test.group('Mercado Pago Point: several orders at once', (group) => {
     assert.equal(stale.status, 'approved')
     assert.lengthOf(await receiptsOf(ids[0]), 1)
     assert.deepEqual(fake.refunds, [])
+  })
+
+  test('a waiting answer read before the cancel does not hold the orders again', async ({
+    client,
+    assert,
+  }) => {
+    const { owed, charge, cash, api, manager } = await setup(client)
+    const ids = [await owed(1), await owed(2)]
+    const charged = await charge(ids, 18)
+    const stale = await Payment.findOrFail(charged.body().data.id)
+    await client.post(`${api}/point/batches/${stale.id}/cancel`).loginAs(manager)
+
+    const payments = await app.container.make(PaymentService)
+    await payments.applyToBatch(stale, { status: 'pending', statusDetail: 'created' })
+
+    assert.equal(stale.status, 'expired')
+    const received = await cash(ids[0])
+    received.assertStatus(200)
+  })
+
+  test('sent before, and Mercado Pago does not answer now: the retry still gets it back', async ({
+    client,
+    assert,
+  }) => {
+    const { owed, charge, store } = await setup(client)
+    const ids = [await owed(1), await owed(2)]
+    const sent = await charge(ids, 18, undefined, 'batch-key-3')
+    fake.getOrder = async () => {
+      throw new AppException('slow', 504, 'E_PAYMENT_PROVIDER_UNAVAILABLE')
+    }
+
+    // Past the middleware, whose stored answer may be gone.
+    const point = await app.container.make(PointService)
+    const retried = await point.chargeTogether(store, ids, 18, {
+      paymentType: 'debit_card',
+      idempotencyKey: 'batch-key-3',
+    })
+
+    assert.equal(retried.payment.id, sent.body().data.id)
+    assert.isTrue(retried.resumed)
+    assert.lengthOf(fake.charges, 1)
   })
 
   test('answer lost, paid, and the webhook fails: a retry reads it, never charges again', async ({

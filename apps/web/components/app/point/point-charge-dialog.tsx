@@ -27,7 +27,7 @@ import {
   type BusyMachine,
   type Choice,
 } from "./charge-steps";
-import { batchLabel, batchOf, isForOrders, isGoingBack, type ChargeBatch } from "./charge-subject";
+import { batchLabel, batchOf, isForOrders, isGoingBack, isUnsent, type ChargeBatch } from "./charge-subject";
 import { useFollowPointCharge } from "./use-follow-point-charge";
 
 /**
@@ -207,7 +207,15 @@ function ChargeFlow({
     waiting?.find((candidate) => candidate.statusDetail !== "sending" && isForOrders(candidate, ids)) ?? null;
   const charge = own ?? waitingHere;
 
-  const { restart } = useFollowPointCharge({ storeId, area, charge, onSettled: setCharge, onPaid });
+  /** Which request this is: kept until it is answered, so sending it again is the same charge. */
+  const scopeOf = (orderIds: string[]) => (batch ? `point-batch:${orderIds.toSorted().join()}` : `point:${orderIds[0]}`);
+  /** How it ended. The next one is a new charge, even if the answer to the first send was lost. */
+  const settle = (ended: AnyPointCharge) => {
+    if (ended.status !== "pending" && !isUnsent(ended)) releaseIdempotencyKey(scopeOf(ids));
+    setCharge(ended);
+  };
+
+  const { restart } = useFollowPointCharge({ storeId, area, charge, onSettled: settle, onPaid });
 
   const start = async () => {
     setError(null);
@@ -235,7 +243,7 @@ function ChargeFlow({
       }
     }
     // A dropped connection resent with the same key never charges twice.
-    const scope = `point:${target.id}`;
+    const scope = scopeOf([target.id]);
     try {
       const sent = await send({
         storeId,
@@ -263,7 +271,7 @@ function ChargeFlow({
     // Always in the same order: opened from the list or from the bar, a retry is the same request.
     const orderIds = ids.toSorted();
     const input = { ...how, orderIds, amount: together.total };
-    const scope = `point-batch:${orderIds.join()}`;
+    const scope = scopeOf(orderIds);
     try {
       const sent = await sendTogether({
         storeId,
@@ -308,7 +316,7 @@ function ChargeFlow({
     if (!charge) return;
     setError(null);
     try {
-      setCharge(await cancel({ storeId, area, orderId: charge.order?.id ?? null, paymentId: charge.id }).unwrap());
+      settle(await cancel({ storeId, area, orderId: charge.order?.id ?? null, paymentId: charge.id }).unwrap());
     } catch (err) {
       if (errorCode(err) === "E_CANCEL_ON_TERMINAL") {
         markOnTerminal(charge.id);
@@ -321,7 +329,7 @@ function ChargeFlow({
 
   const answer = async (approve: boolean) => {
     if (!charge) return;
-    setCharge(await simulate({ storeId, area, orderId: charge.order?.id ?? null, paymentId: charge.id, approve }).unwrap());
+    settle(await simulate({ storeId, area, orderId: charge.order?.id ?? null, paymentId: charge.id, approve }).unwrap());
   };
 
   const step = !charge ? "choose" : charge.status;
