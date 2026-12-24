@@ -6,16 +6,21 @@ import { trace } from "@opentelemetry/api";
  * be tightened and then enforced. Nothing is stored.
  */
 export async function POST(request: Request) {
-  const text = (await request.text()).slice(0, 4000);
+  // The Reporting API sends several reports in one request.
+  const text = (await request.text()).slice(0, 64_000);
   try {
     const body = JSON.parse(text) as Record<string, unknown> | Record<string, unknown>[];
-    const reports = Array.isArray(body) ? body.map((entry) => entry.body ?? entry) : [body["csp-report"] ?? body];
+    const reports = Array.isArray(body)
+      ? body.filter((entry) => !entry.type || entry.type === "csp-violation").map((entry) => entry.body ?? entry)
+      : [body["csp-report"] ?? body];
     for (const report of reports as Record<string, unknown>[]) {
       const violation = {
         directive: report["effective-directive"] ?? report.effectiveDirective ?? report["violated-directive"],
         blocked: report["blocked-uri"] ?? report.blockedURL,
         page: report["document-uri"] ?? report.documentURL,
         source: report["source-file"] ?? report.sourceFile,
+        // With 'report-sample': the first 40 characters of what was blocked.
+        sample: report["script-sample"] ?? report.sample,
       };
       console.warn("csp-report", JSON.stringify(violation));
       // A span of its own: the traces reach Grafana, the web's logs don't

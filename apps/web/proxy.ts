@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { env } from "./lib/env";
-import { contentSecurityPolicy, cspNonce } from "./lib/csp";
+import { REPORTING_ENDPOINTS, contentSecurityPolicy, cspNonce } from "./lib/csp";
 import { RETURN_PARAM, safeReturnPath } from "./lib/return-to";
 
 /** Staff pages that work without a session. */
@@ -53,6 +53,7 @@ function withCsp(req: NextRequest) {
   else headers.delete("x-panel");
   const response = NextResponse.next({ request: { headers } });
   response.headers.set("Content-Security-Policy-Report-Only", policy);
+  response.headers.set("Reporting-Endpoints", REPORTING_ENDPOINTS);
   return response;
 }
 
@@ -70,10 +71,9 @@ export async function proxy(req: NextRequest) {
   const isAuthPage = AUTH_PAGES.includes(path);
 
   if (!isAuthPage && !isLogged) {
-    // Keep where the link pointed: the login goes there afterwards. A link
-    // from another site (an e-mail) also lands here signed in, since the
-    // SameSite=Strict cookie isn't sent on that first request; the login
-    // page then finds the session and moves on (lib/return-to.ts).
+    // Keep where the link pointed: the login goes there afterwards
+    // (lib/return-to.ts). The SameSite=Lax cookie (ADR 0019) comes with a
+    // link from another site (an e-mail), so a signed-in person isn't sent here.
     const login = new URL("/app/login", req.url);
     const target = safeReturnPath(`${path}${req.nextUrl.search}`);
     if (target) login.searchParams.set(RETURN_PARAM, target);
@@ -92,7 +92,7 @@ export const config = {
   matcher: [
     {
       source:
-        "/((?!api|csp-report|_next/static|_next/image|favicon.ico|manifest.webmanifest|apple-touch-icon.png|favicon-16x16.png|favicon-96x96.png|favicon.svg|icon-192x192.png|icon-512x512.png|og-image.png|sitemap.xml|robots.txt|sw.js|offline.html|icons/|screenshots/).*)",
+        "/((?!api|csp-report|vitals|_next/static|_next/image|favicon.ico|manifest.webmanifest|apple-touch-icon.png|favicon-16x16.png|favicon-96x96.png|favicon.svg|icon-192x192.png|icon-512x512.png|og-image.png|sitemap.xml|robots.txt|sw.js|offline.html|icons/|screenshots/).*)",
       // Link prefetches don't render HTML: no policy needed.
       missing: [
         { type: "header", key: "next-router-prefetch" },

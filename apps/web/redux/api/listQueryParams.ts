@@ -7,14 +7,15 @@ export type StoreScopedListArg = {
   facets?: boolean;
 };
 
-/** Lista grande para selects / facetas (evita múltiplas requisições pequenas). */
+/** One big page for pickers and facets (instead of many small requests). */
 export function storeListPrefetchArg(storeId: string): StoreScopedListArg {
   return { storeId, pagination: { page: 1, pageSize: 500 } };
 }
 
 /**
- * Monta URL com query string para listagens na API (Lucid: `page`, `perPage`, `sort`, filtros).
- * Arrays nos filtros viram chaves repetidas (`category_name=A&category_name=B`).
+ * A store list's URL with its query string (`page`, `perPage`, `sort`, the
+ * filters). A filter with several values repeats its key
+ * (`category_name=A&category_name=B`).
  */
 export function buildStoreListUrl(
   storeId: string,

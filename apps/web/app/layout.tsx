@@ -18,6 +18,7 @@ import { HeadScripts } from "@/components/app/head-scripts";
 import { PendingWritesGuard } from "@/components/app/pending-writes-guard";
 import { ThemeColorSync } from "@/components/app/theme-color-sync";
 import { KeyboardWatcher } from "@/components/app/keyboard-watcher";
+import { WebVitals } from "@/components/app/web-vitals";
 import { THEME_COLORS } from "@/lib/theme-colors";
 
 const DESCRIPTION =
@@ -138,6 +139,7 @@ export default async function RootLayout({ children }: RootLayoutProps) {
                 <PendingWritesGuard />
                 <ThemeColorSync />
                 <KeyboardWatcher />
+                <WebVitals />
               </SessionProvider>
             </PushProvider>
           </ReduxProvider>

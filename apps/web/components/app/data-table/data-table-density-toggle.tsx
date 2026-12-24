@@ -3,7 +3,7 @@ import { Rows3 } from "lucide-react";
 import { Command, CommandGroup, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import type { DensityOption } from ".";
+import type { DensityOption } from "./types";
 import { FilterOptionRow, ToolbarTrigger, PopoverHeading } from "./data-table-filter-parts";
 
 /** Three rows drawn with the density's spacing, so the options read at a glance. */

@@ -1,7 +1,7 @@
 import type { RowData } from "@tanstack/react-table";
-import type { DataTableInstance } from ".";
+import type { DataTableInstance } from "./types";
 import { LayoutGrid, Table2 } from "lucide-react";
-import { ColumnsConfig, DensityOption, ViewMode } from ".";
+import type { ColumnsConfig, DensityOption, ViewMode } from "./types";
 
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";

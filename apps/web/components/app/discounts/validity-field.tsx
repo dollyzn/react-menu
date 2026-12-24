@@ -3,7 +3,7 @@
 import { addDays, endOfMonth, format, startOfDay } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { CalendarRange, ChevronsUpDown } from "lucide-react";
-import { DateRangePicker } from "@/components/app/data-table/data-table-date-range-filter";
+import { DateRangePicker } from "@/components/app/data-table/date-range-picker";
 import type { DatePreset } from "@/components/app/data-table/constants/date-preset";
 import { Button } from "@/components/ui/button";
 import { toLocalDate } from "@/lib/report-period";

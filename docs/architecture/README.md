@@ -140,7 +140,7 @@ Clients refetch after reconnecting, so a missed event never leaves stale UI.
 - Web without Docker: Next.js (`next build`/`next start`).
 - API: `node ace build`, then install production deps; in the monorepo use
   `pnpm deploy --filter @react-menu/api <dir>`. Run migrations on deploy.
-- The auth cookie is host-only and `SameSite=Strict`: serve web and API from
+- The auth cookie is host-only and `SameSite=Lax` (ADR 0019): serve web and API from
   the same host (reverse proxy routing `/api` and `/__transmit` to the API)
   so `proxy.ts` can see the cookie. Disable proxy buffering for
   `/__transmit/events` (SSE).

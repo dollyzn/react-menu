@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { test } from '@japa/runner'
 import app from '@adonisjs/core/services/app'
+import redis from '@adonisjs/redis/services/main'
+import { IF_STILL_OURS } from '#middleware/idempotency_middleware'
 import OrderChannel from '#enums/order_channel'
 import PaymentMethod from '#enums/payment_method'
 import StoreRole from '#enums/store_role'
@@ -181,5 +183,27 @@ test.group('Idempotency', (group) => {
       .json({ customer, paymentMethod: 'counter', lines: [{ itemId: carne.id, quantity: 1 }] })
     response.assertStatus(400)
     response.assertBodyContains({ code: 'E_IDEMPOTENCY_KEY_INVALID' })
+  })
+
+  test("an attempt that outlived its lock leaves the next attempt's alone", async ({ assert }) => {
+    const key = `idempotency:test:${randomUUID()}`
+    const ours = JSON.stringify({ state: 'processing', owner: 'ours' })
+    const theirs = JSON.stringify({ state: 'processing', owner: 'theirs' })
+    const done = JSON.stringify({ state: 'done', status: 200 })
+
+    // Our lock expired and another attempt took the key: neither kept nor dropped.
+    await redis.set(key, theirs, 'EX', 60)
+    await redis.eval(IF_STILL_OURS, 1, key, ours, done, 60)
+    assert.equal(await redis.get(key), theirs)
+    await redis.eval(IF_STILL_OURS, 1, key, ours, '', 60)
+    assert.equal(await redis.get(key), theirs)
+
+    // Still ours: the answer is kept, or the key freed.
+    await redis.set(key, ours, 'EX', 60)
+    await redis.eval(IF_STILL_OURS, 1, key, ours, done, 60)
+    assert.equal(await redis.get(key), done)
+    await redis.set(key, ours, 'EX', 60)
+    await redis.eval(IF_STILL_OURS, 1, key, ours, '', 60)
+    assert.isNull(await redis.get(key))
   })
 })

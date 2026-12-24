@@ -12,7 +12,7 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { Popover, PopoverContent } from "@/components/ui/popover";
-import type { FilterGroup, FilterOption } from ".";
+import type { FilterGroup, FilterOption } from "./types";
 import { FilterOptionRow, FilterTrigger, PopoverHeading, SEARCH_THRESHOLD, flattenOptions } from "./data-table-filter-parts";
 
 interface DataTableFacetedFilterProps<TData extends RowData, TValue> {

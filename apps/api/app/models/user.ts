@@ -33,6 +33,13 @@ const AuthFinder = withAuthFinder(() => hash.use('scrypt'), {
   passwordColumnName: 'password',
 })
 
+/** A person's place in a store: role and, for a partner's people, which partner. */
+export type StoreMembership = {
+  role: StoreRole
+  partnerId: string | null
+  partnerRole: PartnerMemberRole | null
+}
+
 export default class User extends compose(BaseModel, AuthFinder) {
   public static table = 'users'
 
@@ -148,17 +155,9 @@ export default class User extends compose(BaseModel, AuthFinder) {
     )
   }
 
+  /** A member of the store (its access not switched off), or a super user. */
   async hasStoreAccess(storeId: string): Promise<boolean> {
-    if (this.superUser) return true
-
-    const membership = await (this as User)
-      .related('activeStores')
-      .query()
-      .where('stores.id', storeId)
-      .select('stores.id')
-      .first()
-
-    return Boolean(membership)
+    return (await this.storeMembership(storeId)) !== null
   }
 
   /** The user's role in a store; super users act as managers everywhere. */
@@ -171,11 +170,22 @@ export default class User extends compose(BaseModel, AuthFinder) {
    * Role in a store and, for a partner (ADR 0024), the partner they work
    * for. Super users act as managers everywhere.
    */
-  async storeMembership(storeId: string): Promise<{
-    role: StoreRole
-    partnerId: string | null
-    partnerRole: PartnerMemberRole | null
-  } | null> {
+  storeMembership(storeId: string): Promise<StoreMembership | null> {
+    // One read per store for this instance, which lives for one request (the
+    // signed-in user): storeAccess, the role guards and the controllers ask it
+    // in turn. A failed read isn't kept.
+    let membership = this.memberships.get(storeId)
+    if (!membership) {
+      membership = this.readMembership(storeId)
+      membership.catch(() => this.memberships.delete(storeId))
+      this.memberships.set(storeId, membership)
+    }
+    return membership
+  }
+
+  private memberships = new Map<string, Promise<StoreMembership | null>>()
+
+  private async readMembership(storeId: string): Promise<StoreMembership | null> {
     if (this.superUser) return { role: StoreRole.MANAGER, partnerId: null, partnerRole: null }
 
     const row = await db

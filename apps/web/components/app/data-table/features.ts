@@ -31,7 +31,7 @@ import {
   type RowData,
   type Table as TanstackTable,
 } from "@tanstack/react-table";
-import type { DensityOption } from ".";
+import type { DensityOption } from "./types";
 
 export interface DataTableMeta {
   tableId: string;

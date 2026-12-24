@@ -7,11 +7,18 @@
  * (item photos, DiceBear avatars, card brands); frames too, since 3-D Secure
  * opens the card issuer's own page.
  */
+/** The Reporting-Endpoints name the policy's `report-to` uses. */
+export const CSP_REPORT_GROUP = "csp-endpoint";
+
+/** The `Reporting-Endpoints` header that goes with the policy. */
+export const REPORTING_ENDPOINTS = `${CSP_REPORT_GROUP}="/csp-report"`;
+
 export function contentSecurityPolicy(nonce: string, options: { dev: boolean; apiOrigin: string | null }) {
   const api = options.apiOrigin ? ` ${options.apiOrigin}` : "";
   const directives = [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${options.dev ? " 'unsafe-eval'" : ""}`,
+    // 'report-sample': a report carries the first characters of what was blocked.
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'report-sample'${options.dev ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:" + (options.dev ? " http:" : ""),
     "font-src 'self' data: https:",
@@ -28,6 +35,10 @@ export function contentSecurityPolicy(nonce: string, options: { dev: boolean; ap
     "base-uri 'self'",
     "form-action 'self' https:",
     "frame-ancestors 'none'",
+    // Reporting API (Chrome, Edge) through the Reporting-Endpoints header;
+    // report-uri for the browsers without it (Firefox, Safari), which Chrome
+    // ignores once report-to is there.
+    `report-to ${CSP_REPORT_GROUP}`,
     "report-uri /csp-report",
   ];
   return directives.join("; ");

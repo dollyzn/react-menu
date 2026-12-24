@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { CommandItem } from "@/components/ui/command";
 import { PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import type { FilterGroup, FilterOption } from ".";
+import type { DateRange } from "react-day-picker";
+import type { FilterGroup, FilterOption } from "./types";
 
 /** Options with search only when there are enough to need it. */
 export const SEARCH_THRESHOLD = 8;
@@ -15,6 +16,17 @@ export const SEARCH_THRESHOLD = 8;
 export const flattenOptions = (options: FilterOption[] | FilterGroup[] | undefined, grouped?: boolean) =>
   (grouped ? (options as FilterGroup[] | undefined)?.flatMap((group) => group.options) : (options as FilterOption[] | undefined)) ??
   [];
+
+/** A filter value that filters something (not empty, not a blank range). */
+export function hasValue(value: unknown) {
+  if (value === undefined || value === null || value === "") return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "object" && ("from" in value || "to" in value)) {
+    const range = value as DateRange;
+    return Boolean(range.from || range.to);
+  }
+  return true;
+}
 
 /** Shared look of every filter button: dashed when idle, tinted when active. */
 export const filterTriggerClassName = (active: boolean) =>

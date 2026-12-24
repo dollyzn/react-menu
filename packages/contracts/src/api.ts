@@ -41,6 +41,9 @@ export type ApiError = {
   error: string;
   code: ApiErrorCode;
   details?: unknown;
+  /** Server failures (5xx) only: the request's log id and, with OpenTelemetry on, its trace. */
+  requestId?: string;
+  traceId?: string;
 };
 
 /**

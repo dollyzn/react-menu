@@ -1,6 +1,6 @@
 # 0002. Sessions: opaque access tokens in an httpOnly cookie
 
-- Status: Accepted
+- Status: Accepted (the cookie is `SameSite=Lax` since ADR 0019)
 - Date: 2026-10-20
 
 ## Context

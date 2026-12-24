@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Kbd } from "@/components/ui/kbd";
 import { SearchInput } from "@/components/app/search-input";
 import { cn } from "@/lib/utils";
-import type { DataTableInstance } from ".";
+import type { DataTableInstance } from "./types";
 import { isKeyPress } from "@/lib/key-event";
 import { isEnter } from "@/lib/enter-key";
 
