@@ -3,21 +3,21 @@ import { cn } from "@/lib/utils";
 
 /**
  * What was written about an item and about its whole order, in one tinted box
- * so it isn't read past (kitchen, board, order detail). `order` notes are
- * labelled "Pedido", with the number when the box speaks of several orders.
+ * so it isn't read past (kitchen, board, order detail). The order's is
+ * labelled "Pedido:".
  */
 export function StaffNotes({
   item,
-  order = [],
+  order,
   size = "sm",
   className,
 }: {
   item?: string | null;
-  order?: { number?: number; text: string }[];
+  order?: string | null;
   size?: "sm" | "md" | "lg";
   className?: string;
 }) {
-  if (!item && order.length === 0) return null;
+  if (!item && !order) return null;
   return (
     <div
       className={cn(
@@ -35,11 +35,11 @@ export function StaffNotes({
       />
       <div className="flex min-w-0 flex-col gap-1 break-words">
         {item && <p>{item}</p>}
-        {order.map(({ number, text }) => (
-          <p key={number ?? "order"}>
-            <span className="font-medium text-warning">Pedido{number !== undefined && ` #${number}`}:</span> {text}
+        {order && (
+          <p>
+            <span className="font-medium text-warning">Pedido:</span> {order}
           </p>
-        ))}
+        )}
       </div>
     </div>
   );

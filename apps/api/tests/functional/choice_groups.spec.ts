@@ -660,7 +660,7 @@ test.group('Choice groups | renaming the item', (group) => {
     assert.equal(batch.name, 'Pastel de Pizza')
     assert.deepEqual(batch.addons, ['Escolha o queijo: Cheddar'])
     assert.deepEqual(batch.addonGroups, [{ group: 'Escolha o queijo', items: ['Cheddar'] }])
-    assert.equal(batch.units[0].orderNotes, 'Sem cebola em tudo')
+    assert.equal(batch.orderNotes, 'Sem cebola em tudo')
   })
 
   test('a group that appends to the name adds the pick at its end on the staff screens', async ({

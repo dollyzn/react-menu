@@ -18,7 +18,6 @@ export function OrderLines({
   notes?: string | null;
   className?: string;
 }) {
-  const order = notes ? [{ text: notes }] : [];
   const together = items.length === 1;
   return (
     <div className={cn("flex flex-col gap-1 text-sm", className)}>
@@ -29,12 +28,12 @@ export function OrderLines({
             <li key={line.id}>
               <span className="font-semibold tabular-nums">{line.quantity}×</span> {lineName(line)}
               {addons.length > 0 && <span className="text-muted-foreground"> + {addonLabels(addons).join(", ")}</span>}
-              <StaffNotes item={line.notes} order={together ? order : []} className="mt-1" />
+              <StaffNotes item={line.notes} order={together ? notes : null} className="mt-1" />
             </li>
           );
         })}
       </ul>
-      {!together && <StaffNotes order={order} className="mt-1" />}
+      {!together && <StaffNotes order={notes} className="mt-1" />}
     </div>
   );
 }

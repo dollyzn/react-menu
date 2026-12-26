@@ -14,6 +14,7 @@ function unit(orderIndex: number, name: string, extra: Partial<PendingUnit> = {}
     addons: [],
     picks: extra.addons ?? [],
     notes: null,
+    orderNotes: null,
     remaining: 1,
     ...extra,
   }
@@ -57,6 +58,20 @@ test.group('Production queue', () => {
     ])
 
     assert.deepEqual(summary(queue), ['2x Pastel de Queijo', '1x Pastel de Queijo'])
+  })
+
+  test("an order's note keeps its units together, apart from other orders'", ({ assert }) => {
+    const queue = buildProductionQueue([
+      unit(0, 'Carne'),
+      unit(1, 'Carne', { orderNotes: 'sem cebola em tudo' }),
+      unit(1, 'Carne', { orderNotes: 'sem cebola em tudo' }),
+      unit(2, 'Carne'),
+    ])
+
+    assert.deepEqual(summary(queue), ['2x Carne', '2x Carne'])
+    assert.isNull(queue[0].orderNotes)
+    assert.equal(queue[1].orderNotes, 'sem cebola em tudo')
+    assert.deepEqual([...new Set(queue[1].units.map((entry) => entry.orderId))], ['o1'])
   })
 
   test('different add-ons or notes are never mixed', ({ assert }) => {

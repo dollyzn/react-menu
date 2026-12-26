@@ -5,7 +5,7 @@ import type { ProductionBatch } from "@react-menu/contracts";
 import { IngredientBadge } from "@/components/app/ingredient-badge";
 import { StaffNotes } from "@/components/app/staff-notes";
 import { cn } from "@/lib/utils";
-import { LAYOUT_SPRING, batchId, fillingIcons, orderNotes } from "./batch";
+import { LAYOUT_SPRING, batchId, fillingIcons } from "./batch";
 
 /**
  * A batch in "Próximos": small, with the full add-on labels (so "Retirar:
@@ -58,7 +58,7 @@ export function NextBatch({ batch, index, morph }: { batch: ProductionBatch; ind
           {batch.addons.join(", ")}
         </p>
       )}
-      <StaffNotes item={batch.notes} order={orderNotes(batch)} size="md" className="mt-2" />
+      <StaffNotes item={batch.notes} order={batch.orderNotes} size="md" className="mt-2" />
       <p className="mt-1 text-sm text-muted-foreground tabular-nums">
         {batch.units
           .map(

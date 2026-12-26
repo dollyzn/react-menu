@@ -22,16 +22,20 @@ export type PendingUnit = {
   /** Every add-on, the ones in the name too: what makes two units the same. */
   picks: string[]
   notes: string | null
+  /** The note about its whole order. */
+  orderNotes: string | null
   /** Units of this line still to be made. */
   remaining: number
 }
 
 export type ProductionBatch = {
-  /** Identical units share a key: same item and add-ons, and no notes. */
+  /** Identical units share a key: same item and add-ons, and no notes (an order's note: same order). */
   key: string
   name: string
   addons: string[]
   notes: string | null
+  /** The note about the order (its units are then all from it). */
+  orderNotes: string | null
   quantity: number
   /** Where each unit goes, oldest order first. */
   units: { orderId: string; orderNumber: number; lineId: number; quantity: number }[]
@@ -40,12 +44,20 @@ export type ProductionBatch = {
 export const DEFAULT_LOOKAHEAD = 3
 export const MAX_KITCHEN_LOOKAHEAD = 5
 
-export function unitKey(unit: Pick<PendingUnit, 'itemId' | 'name' | 'picks' | 'notes' | 'lineId'>) {
+export function unitKey(
+  unit: Pick<
+    PendingUnit,
+    'orderId' | 'itemId' | 'name' | 'picks' | 'notes' | 'orderNotes' | 'lineId'
+  >
+) {
   // A line with notes ("sem cebola") is never mixed with others.
   if (unit.notes) return `line:${unit.lineId}`
   // The name too: a line renamed by its choice (display name) isn't batched
   // under one placed before the rename.
-  return `item:${unit.itemId ?? ''}|${unit.name}|${[...unit.picks].sort().join(',')}`
+  // An order with a note keeps its units apart from other orders' ("Fiz 1"
+  // marks the oldest one, which must not be told by another's note).
+  const order = unit.orderNotes ? `order:${unit.orderId}|` : ''
+  return `${order}item:${unit.itemId ?? ''}|${unit.name}|${[...unit.picks].sort().join(',')}`
 }
 
 /**
@@ -73,6 +85,7 @@ export function buildProductionQueue(
       name: head.name,
       addons: head.addons,
       notes: head.notes,
+      orderNotes: head.orderNotes,
       quantity: members.reduce((sum, unit) => sum + unit.remaining, 0),
       units: members.map((unit) => ({
         orderId: unit.orderId,

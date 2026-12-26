@@ -8,7 +8,7 @@ import { StaffNotes } from "@/components/app/staff-notes";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { formatQuantity } from "@/utils/units";
-import { LAYOUT_SPRING, batchId, fillingIcons, orderNotes } from "./batch";
+import { LAYOUT_SPRING, batchId, fillingIcons } from "./batch";
 
 /**
  * "Fazer agora": the batch the cook makes next, big, with what to set apart,
@@ -117,7 +117,7 @@ export function CurrentBatch({
           </dl>
         )}
 
-        <StaffNotes item={batch.notes} order={orderNotes(batch)} size="lg" className="mt-4" />
+        <StaffNotes item={batch.notes} order={batch.orderNotes} size="lg" className="mt-4" />
 
         {batch.ingredients.length > 0 && (
           <div className="mt-6">

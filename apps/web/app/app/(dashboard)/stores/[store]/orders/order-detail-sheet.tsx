@@ -151,7 +151,7 @@ export function OrderDetailSheet({
                         )}
                         <StaffNotes
                           item={line.notes}
-                          order={show.notes && show.items.length === 1 ? [{ text: show.notes }] : []}
+                          order={show.items.length === 1 ? show.notes : null}
                           className="mt-1"
                         />
                         <LinePromotion line={line} />
@@ -193,7 +193,7 @@ export function OrderDetailSheet({
                     </li>
                   )}
                 </ul>
-                {show.notes && show.items.length > 1 && <StaffNotes order={[{ text: show.notes }]} className="mt-2" />}
+                {show.items.length > 1 && <StaffNotes order={show.notes} className="mt-2" />}
               </section>
 
               {/* Paid in more than one go (items added later): each amount, how, and who took it. */}

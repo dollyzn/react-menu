@@ -23,11 +23,3 @@ export function fillingIcons(batch: ProductionBatch) {
     })
     .slice(0, 4);
 }
-
-/** The notes about whole orders in the batch, once per order; numbered only when it feeds several. */
-export function orderNotes(batch: ProductionBatch) {
-  const orders = new Map(batch.units.map((unit) => [unit.orderId, unit]));
-  return [...orders.values()].flatMap(({ orderNumber, orderNotes: text }) =>
-    text ? [{ number: orders.size > 1 ? orderNumber : undefined, text }] : []
-  );
-}

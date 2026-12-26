@@ -54,18 +54,20 @@ const wordsOf = (text: string) =>
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word && !FILLERS.has(word))
 
+/** The same word, or two forms of it: the first 5 letters ("cortar", "cortado"). */
+const sameWord = (a: string, b = '') =>
+  a === b || (a.length > 4 && b.length > 4 && a.slice(0, 5) === b.slice(0, 5))
+
 /**
- * Whether the pick alone says all its group does: "Cortado ao meio" of
- * "Cortar ao meio?" (same word: same first 4 letters), but not "Cebola" of
- * "Retirar", which at the end of the name would read as extra onion.
+ * Whether the pick alone says all its group does, by starting with the same
+ * words: "Cortado ao meio" of "Cortar ao meio?", but not "Cebola" of
+ * "Retirar", which at the end of the name would read as extra onion. In
+ * doubt, no: the pick is listed.
  */
 function saysGroup(pick: RenamingPick) {
   const group = wordsOf(pick.group ?? '')
   const said = wordsOf(pick.name)
-  if (group.length === 0) return false
-  return group.every((word) =>
-    said.some((other) => (word.length < 4 ? other === word : other.startsWith(word.slice(0, 4))))
-  )
+  return group.length > 0 && group.every((word, index) => sameWord(word, said[index]))
 }
 
 /**

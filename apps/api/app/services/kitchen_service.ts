@@ -31,7 +31,6 @@ export default class KitchenService {
         order.id,
         {
           partnerName: order.partner?.name ?? null,
-          orderNotes: order.notes,
           cancelRequested: order.cancelRequests.length > 0,
         },
       ])
@@ -55,6 +54,7 @@ export default class KitchenService {
         picks: addonLabels(line.addons),
         addonIds: line.addons.flatMap((addon) => (addon.addonId ? [addon.addonId] : [])),
         notes: line.notes,
+        orderNotes: order.notes,
         remaining: line.quantity - line.preparedQuantity,
       }))
     )

@@ -557,6 +557,8 @@ export type ProductionBatch = {
   /** The same add-ons by group, for the screen: the group once, then its picks; null = outside a group. */
   addonGroups: { group: string | null; items: string[] }[];
   notes: string | null;
+  /** What was written about the whole order at the checkout (the batch is then only its units). */
+  orderNotes: string | null;
   quantity: number;
   units: {
     orderId: string;
@@ -565,8 +567,6 @@ export type ProductionBatch = {
     quantity: number;
     /** Sold by a partner (ADR 0024): their name on the ticket. */
     partnerName: string | null;
-    /** What was written about the whole order at the checkout. */
-    orderNotes: string | null;
     /** Someone asked a manager to cancel the order: hold it. */
     cancelRequested: boolean;
   }[];
