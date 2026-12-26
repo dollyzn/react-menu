@@ -4,8 +4,8 @@ import { Check, ChevronsUpDown, ListFilter, Minus } from "lucide-react";
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react-sync";
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
-import { CommandItem } from "@/components/ui/command";
 import { PopoverTrigger } from "@/components/ui/popover";
+import type { ListOption } from "@/lib/option-search";
 import { cn } from "@/lib/utils";
 import type { DateRange } from "react-day-picker";
 import type { FilterGroup, FilterOption } from "./types";
@@ -150,41 +150,60 @@ export function PopoverHeading({ children, hint }: { children: React.ReactNode; 
   );
 }
 
+type RowOption = Pick<FilterOption, "label" | "icon" | "iconClassName" | "quantity" | "quantityStale"> & {
+  /** A second line under the label. */
+  description?: string;
+};
+
 /**
- * One option: the check on the left (square for multiple choice, round for a
- * single choice), the label without wrapping and the count on the right.
- * The theme's own trailing check is hidden: it pushed everything around.
+ * An option for an `OptionList`: the check on the left (square for multiple
+ * choice, round for a single choice), the label without wrapping and the
+ * count on the right. `action` rows ("Selecionar todos") leave the search.
  */
-export function FilterOptionRow({
+export function filterOption({
+  id,
+  option,
+  action = false,
+  selected,
+  multiple,
+  indeterminate = false,
+  text = option.label,
+  onSelect,
+}: {
+  id: string;
+  option: RowOption;
+  action?: boolean;
+  selected: boolean;
+  multiple: boolean;
+  indeterminate?: boolean;
+  /** What the search looks in, when it is more than the label. */
+  text?: string;
+  onSelect: () => void;
+}): ListOption {
+  return {
+    id,
+    text: action ? undefined : text,
+    selected,
+    onSelect,
+    // No rows behind it (with the other filters as they are): quieter.
+    className: cn("gap-2.5", option.quantity === 0 && !selected && "text-muted-foreground"),
+    content: <FilterOptionContent option={option} selected={selected} multiple={multiple} indeterminate={indeterminate} />,
+  };
+}
+
+function FilterOptionContent({
   option,
   selected,
   multiple,
   indeterminate,
-  value,
-  onSelect,
 }: {
-  option: Pick<FilterOption, "label" | "icon" | "iconClassName" | "quantity" | "quantityStale"> & {
-    /** A second line under the label. */
-    description?: string;
-  };
+  option: RowOption;
   selected: boolean;
   multiple: boolean;
-  indeterminate?: boolean;
-  value: string;
-  onSelect: () => void;
+  indeterminate: boolean;
 }) {
   return (
-    <CommandItem
-      value={value}
-      onSelect={onSelect}
-      data-checked={selected}
-      aria-selected={selected}
-      className={cn(
-        "cursor-pointer gap-2.5 py-1.5 transition-colors [&>svg:last-child]:hidden",
-        // No rows behind it (with the other filters as they are): quieter.
-        option.quantity === 0 && !selected && "text-muted-foreground"
-      )}
-    >
+    <>
       <span
         aria-hidden
         className={cn(
@@ -211,6 +230,6 @@ export function FilterOptionRow({
         <span className="flex-1 whitespace-nowrap">{option.label}</span>
       )}
       {option.quantity !== undefined && <FacetCount value={option.quantity} stale={option.quantityStale} />}
-    </CommandItem>
+    </>
   );
 }

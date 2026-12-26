@@ -160,6 +160,11 @@ test("managers connect providers and choose the chat's models", async ({ page })
 
   // Another model from the list, then made the default.
   await tab.getByRole("button", { name: "Adicionar modelo" }).click();
+  // Space on the empty search adds nothing; hyphens and spaces may be left out.
+  const models = page.getByPlaceholder("Buscar modelo…");
+  await models.press("Space");
+  await expect(models).toHaveValue(" ");
+  await models.fill("haiku55");
   await page.getByRole("option", { name: /Claude Haiku 5.5/ }).click();
   await expect(page.getByText("Claude Haiku 5.5 adicionado").first()).toBeVisible();
   await tab.getByRole("button", { name: "Opções de Claude Haiku 5.5" }).click();

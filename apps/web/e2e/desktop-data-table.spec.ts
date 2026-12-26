@@ -87,6 +87,7 @@ test("desktop tables: the menus' lists are searched and take the keyboard", asyn
   for (let step = 0; step < 3; step++) await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("option", { name: "Preço" })).toHaveAttribute("aria-selected", "false");
+  await expect(page.getByRole("option", { name: "Preço" })).toHaveAttribute("data-highlighted", "");
   await expect(page.getByRole("columnheader", { name: "Preço" })).toHaveCount(0);
   await shot(page, "desktop-table-8-columns");
   await page.getByRole("option", { name: "Mostrar todas" }).click();
@@ -98,6 +99,13 @@ test("desktop tables: the menus' lists are searched and take the keyboard", asyn
   await page.getByRole("button", { name: "Filtrar por categoria" }).click();
   const search = page.getByPlaceholder("Buscar categoria…");
   await expect(search).toBeFocused();
+  // Space on the empty field only types; "Selecionar todos" leaves the search.
+  await page.keyboard.press("Space");
+  await expect(search).toHaveValue(" ");
+  await expect(page.getByRole("option", { name: "Selecionar todos" })).toHaveAttribute("aria-selected", "false");
+  await search.fill("a");
+  await expect(options.first()).toHaveAttribute("data-highlighted", "");
+  await expect(page.getByRole("option", { name: "Selecionar todos" })).toHaveCount(0);
   await search.fill("nao existe");
   await expect(page.getByText("Nenhum resultado.")).toBeVisible();
   await search.fill("mini porcoes");

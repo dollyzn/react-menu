@@ -1,18 +1,10 @@
 import type { RowData } from "@tanstack/react-table";
 import { ArrowDown, ArrowDownUp, ArrowUp, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandKeys,
-  CommandList,
-  CommandSeparator,
-} from "@/components/ui/command";
+import { OptionList } from "@/components/app/option-list";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import type { DataTableInstance } from "./types";
-import { FilterOptionRow, PopoverHeading, SEARCH_THRESHOLD, ToolbarTrigger } from "./data-table-filter-parts";
+import { filterOption, PopoverHeading, SEARCH_THRESHOLD, ToolbarTrigger } from "./data-table-filter-parts";
 
 interface DataTableCardsSortSelectorProps<TData extends RowData> {
   table: DataTableInstance<TData>;
@@ -49,45 +41,53 @@ export default function DataTableCardsSortSelector<TData extends RowData>({
         }
       />
       <PopoverContent align="end" className="w-auto min-w-60 max-w-80 p-0" sideOffset={8}>
-        <Command>
-          <PopoverHeading>Ordenar</PopoverHeading>
-          {columns.length >= SEARCH_THRESHOLD ? <CommandInput placeholder="Buscar colunas…" /> : <CommandKeys label="Ordenar" />}
-          <CommandList className="max-h-[min(28rem,60vh)]">
-            <CommandEmpty>Nenhuma coluna encontrada.</CommandEmpty>
-            <CommandGroup heading="Coluna">
-              {columns.map((column) => (
-                <FilterOptionRow
-                  key={column.id}
-                  value={nameOf(column)}
-                  option={{ label: nameOf(column) }}
-                  multiple={false}
-                  selected={column === sorted}
-                  onSelect={() => column.toggleSorting(direction === "desc")}
-                />
-              ))}
-            </CommandGroup>
-            {sorted && (
-              <>
-                <CommandSeparator />
-                <CommandGroup heading="Direção">
-                  <FilterOptionRow
-                    value="__asc__"
-                    option={{ label: "Crescente", icon: ArrowUp, description: "A → Z, 0 → 9, antigos primeiro" }}
-                    multiple={false}
-                    selected={direction === "asc"}
-                    onSelect={() => sorted.toggleSorting(false)}
-                  />
-                  <FilterOptionRow
-                    value="__desc__"
-                    option={{ label: "Decrescente", icon: ArrowDown, description: "Z → A, 9 → 0, recentes primeiro" }}
-                    multiple={false}
-                    selected={direction === "desc"}
-                    onSelect={() => sorted.toggleSorting(true)}
-                  />
-                </CommandGroup>
-              </>
-            )}
-          </CommandList>
+        <OptionList
+          label="Ordenar"
+          heading={<PopoverHeading>Ordenar</PopoverHeading>}
+          searchPlaceholder={columns.length >= SEARCH_THRESHOLD ? "Buscar colunas…" : undefined}
+          empty="Nenhuma coluna encontrada."
+          separated
+          className="max-h-[min(28rem,60vh)]"
+          groups={[
+            {
+              id: "column",
+              heading: "Coluna",
+              options: columns.map((column) =>
+                filterOption({
+                  id: column.id,
+                  option: { label: nameOf(column) },
+                  multiple: false,
+                  selected: column === sorted,
+                  onSelect: () => column.toggleSorting(direction === "desc"),
+                })
+              ),
+            },
+            {
+              id: "direction",
+              heading: "Direção",
+              options: sorted
+                ? [
+                    filterOption({
+                      id: "__asc__",
+                      option: { label: "Crescente", icon: ArrowUp, description: "A → Z, 0 → 9, antigos primeiro" },
+                      action: true,
+                      multiple: false,
+                      selected: direction === "asc",
+                      onSelect: () => sorted.toggleSorting(false),
+                    }),
+                    filterOption({
+                      id: "__desc__",
+                      option: { label: "Decrescente", icon: ArrowDown, description: "Z → A, 9 → 0, recentes primeiro" },
+                      action: true,
+                      multiple: false,
+                      selected: direction === "desc",
+                      onSelect: () => sorted.toggleSorting(true),
+                    }),
+                  ]
+                : [],
+            },
+          ]}
+        >
           {sorted && (
             <div className="flex items-center justify-between gap-2 border-t px-2 py-1.5 text-xs text-muted-foreground">
               <span>Por {nameOf(sorted).toLowerCase()}</span>
@@ -96,7 +96,7 @@ export default function DataTableCardsSortSelector<TData extends RowData>({
               </Button>
             </div>
           )}
-        </Command>
+        </OptionList>
       </PopoverContent>
     </Popover>
   );

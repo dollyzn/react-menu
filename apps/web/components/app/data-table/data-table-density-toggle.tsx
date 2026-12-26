@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Rows3 } from "lucide-react";
-import { Command, CommandGroup, CommandKeys, CommandList } from "@/components/ui/command";
+import { OptionList } from "@/components/app/option-list";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import type { DensityOption } from "./types";
-import { FilterOptionRow, ToolbarTrigger, PopoverHeading } from "./data-table-filter-parts";
+import { filterOption, ToolbarTrigger, PopoverHeading } from "./data-table-filter-parts";
 
 /** Three rows drawn with the density's spacing, so the options read at a glance. */
 function glyph(gap: string) {
@@ -49,27 +49,28 @@ export function DataTableDensityToggle({ setDensity, currentDensity }: DataTable
         ariaLabel={`Densidade das linhas: ${current.label}`}
       />
       <PopoverContent align="end" className="w-64 p-0" sideOffset={8}>
-        <Command>
-          <PopoverHeading>Densidade das linhas</PopoverHeading>
-          <CommandKeys label="Densidade das linhas" />
-          <CommandList className="max-h-[min(28rem,60vh)]">
-            <CommandGroup>
-              {OPTIONS.map((option) => (
-                <FilterOptionRow
-                  key={option.value}
-                  value={option.value}
-                  option={option}
-                  multiple={false}
-                  selected={option.value === current.value}
-                  onSelect={() => {
+        <OptionList
+          label="Densidade das linhas"
+          heading={<PopoverHeading>Densidade das linhas</PopoverHeading>}
+          className="max-h-[min(28rem,60vh)]"
+          groups={[
+            {
+              id: "density",
+              options: OPTIONS.map((option) =>
+                filterOption({
+                  id: option.value,
+                  option,
+                  multiple: false,
+                  selected: option.value === current.value,
+                  onSelect: () => {
                     setDensity(option.value);
                     setOpen(false);
-                  }}
-                />
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
+                  },
+                })
+              ),
+            },
+          ]}
+        />
       </PopoverContent>
     </Popover>
   );
