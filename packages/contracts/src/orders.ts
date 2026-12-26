@@ -34,6 +34,8 @@ export type OrderItemAddon = {
   name: string;
   /** The choice group it was picked in ("Recheio extra"); null for a plain add-on. */
   groupName: string | null;
+  /** The line's `displayName` already says it: the staff screens don't list it again. */
+  inName: boolean;
   unitPrice: number;
 };
 
@@ -555,6 +557,8 @@ export type ProductionBatch = {
   /** The same add-ons by group, for the screen: the group once, then its picks; null = outside a group. */
   addonGroups: { group: string | null; items: string[] }[];
   notes: string | null;
+  /** What was written about the whole order at the checkout (the batch is then only its units). */
+  orderNotes: string | null;
   quantity: number;
   units: {
     orderId: string;

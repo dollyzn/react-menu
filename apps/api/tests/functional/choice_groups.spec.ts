@@ -586,16 +586,18 @@ test.group('Choice groups | renaming the item', (group) => {
     })
     placed.assertStatus(200)
 
-    // The kitchen reads the new name and still lists the choice.
+    // The kitchen reads the new name, which says the choice: not listed again.
     const kitchen = await client.get(`/api/v1/stores/${store.id}/kitchen/queue`).loginAs(manager)
     assert.equal(kitchen.body().data[0].name, 'Pastel de Carne com Cheddar')
-    assert.deepEqual(kitchen.body().data[0].addons, ['Escolha o queijo: Cheddar'])
+    assert.deepEqual(kitchen.body().data[0].addons, [])
+    assert.deepEqual(kitchen.body().data[0].addonGroups, [])
 
     // The board too; the item's own name is kept (receipts, reports).
     const board = await client.get(`/api/v1/stores/${store.id}/orders`).loginAs(manager)
     const line = board.body().data[0].items[0]
     assert.equal(line.name, 'Pastel de Carne com Queijo')
     assert.equal(line.displayName, 'Pastel de Carne com Cheddar')
+    assert.isTrue(line.addons[0].inName)
 
     // Cleared: later orders keep the item's name.
     const cleared = await client
@@ -621,6 +623,44 @@ test.group('Choice groups | renaming the item', (group) => {
       .preload('items')
       .firstOrFail()
     assert.isNull(order.items[0].displayName)
+  })
+
+  test("a choice the item's name has no word for stays listed; the order's note reaches the kitchen", async ({
+    client,
+    assert,
+  }) => {
+    const { store, manager, carne, mussarela, cheddar } = await storeWithCheeseChoice()
+    carne.name = 'Pastel de Pizza'
+    await carne.save()
+    const created = await client
+      .post(`/api/v1/stores/${store.id}/option-groups`)
+      .json({
+        name: 'Escolha o queijo',
+        minChoices: 1,
+        maxChoices: 1,
+        replacesInName: 'Queijo',
+        options: options([mussarela, cheddar], 0),
+      })
+      .loginAs(manager)
+    const groupId = created.body().data.id
+    await client
+      .put(`/api/v1/stores/${store.id}/items/${carne.id}`)
+      .json({ optionGroupIds: [groupId] })
+      .loginAs(manager)
+    const placed = await client.post(`/api/v1/public/menu/${store.slug}/orders`).json({
+      customer,
+      paymentMethod: 'counter',
+      notes: 'Sem cebola em tudo',
+      lines: [{ itemId: carne.id, quantity: 1, choices: [{ groupId, addonId: cheddar.id }] }],
+    })
+    placed.assertStatus(200)
+
+    const kitchen = await client.get(`/api/v1/stores/${store.id}/kitchen/queue`).loginAs(manager)
+    const [batch] = kitchen.body().data
+    assert.equal(batch.name, 'Pastel de Pizza')
+    assert.deepEqual(batch.addons, ['Escolha o queijo: Cheddar'])
+    assert.deepEqual(batch.addonGroups, [{ group: 'Escolha o queijo', items: ['Cheddar'] }])
+    assert.equal(batch.orderNotes, 'Sem cebola em tudo')
   })
 
   test('a group that appends to the name adds the pick at its end on the staff screens', async ({

@@ -1,6 +1,6 @@
 import type { OrderLineInput } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
-import { displayName } from '#orders/display_name'
+import { renameItem } from '#orders/display_name'
 import { money } from '#helpers/money'
 import { optionPrice, pickPrice } from '#models/option_group'
 import type Addon from '#models/addon'
@@ -46,7 +46,8 @@ export type PricedLine<I extends PricingItem = PricingItem> = {
   promotion: { id: string; name: string } | null
   /** What "Leve N, pague M" took off the line (`total` is net of it). */
   promotionDiscount: number
-  addons: { id: string; name: string; price: number; groupName: string | null }[]
+  /** `inName`: `displayName` already says the pick. */
+  addons: { id: string; name: string; price: number; groupName: string | null; inName: boolean }[]
   displayName: string | null
   quantity: number
   notes: string | null
@@ -162,7 +163,19 @@ export function priceLine<I extends PricingItem>(
     const [gb, ob] = rank(b)
     return ga - gb || oa - ob
   })
-  const addons = ranked.map((entry) => {
+  // "Pastel de Frango com Catupiry", "Pastel de Carne (Cortado ao meio)" on the
+  // staff screens (see OptionGroup.replacesInName and appendsToName).
+  const { displayName, inName } = renameItem(
+    item.name,
+    // In the saved order, so the same picks always read the same.
+    ranked.map(({ addon, group }) => ({
+      name: addon.name,
+      replaces: group?.replacesInName ?? null,
+      appends: group?.appendsToName ?? false,
+      group: group?.name,
+    }))
+  )
+  const addons = ranked.map((entry, index) => {
     const { addon, group } = entry
     if (!addon.isAvailable || unavailable.addons.has(addon.id)) {
       throw new AppException(`${addon.name} está indisponível no momento.`, 422, 'E_UNAVAILABLE')
@@ -172,6 +185,7 @@ export function priceLine<I extends PricingItem>(
       name: addon.name,
       price: priceOf.get(entry) ?? addon.price,
       groupName: group?.name ?? null,
+      inName: inName[index],
     }
   })
 
@@ -185,17 +199,7 @@ export function priceLine<I extends PricingItem>(
     promotion: promoted?.promotion ?? null,
     promotionDiscount: 0,
     addons,
-    // "Pastel de Frango com Catupiry", "Pastel de Carne (Cortado ao meio)" on the
-    // staff screens (see OptionGroup.replacesInName and appendsToName).
-    displayName: displayName(
-      item.name,
-      // In the saved order, so the same picks always read the same.
-      ranked.map(({ addon, group }) => ({
-        name: addon.name,
-        replaces: group?.replacesInName ?? null,
-        appends: group?.appendsToName ?? false,
-      }))
-    ),
+    displayName,
     quantity: line.quantity,
     notes: line.notes?.trim() || null,
     total: money(unitTotal * line.quantity),

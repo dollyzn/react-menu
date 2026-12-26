@@ -1,9 +1,10 @@
 "use client";
 
-import { ChefHat, Check, CheckCheck, MessageSquareWarning } from "lucide-react";
+import { ChefHat, Check, CheckCheck } from "lucide-react";
 import { motion } from "motion/react-sync";
 import type { ProductionBatch } from "@react-menu/contracts";
 import { IngredientBadge } from "@/components/app/ingredient-badge";
+import { StaffNotes } from "@/components/app/staff-notes";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { formatQuantity } from "@/utils/units";
@@ -116,13 +117,7 @@ export function CurrentBatch({
           </dl>
         )}
 
-        {batch.notes && (
-          // The tinted box, with the note in the main text color: the gold text alone read faint.
-          <p className="mt-4 flex items-start gap-2.5 rounded-2xl border border-warning/50 bg-warning/15 p-4 text-2xl font-semibold text-foreground">
-            <MessageSquareWarning className="mt-0.5 size-7 shrink-0 text-warning" />{" "}
-            {batch.notes}
-          </p>
-        )}
+        <StaffNotes item={batch.notes} order={batch.orderNotes} size="lg" className="mt-4" />
 
         {batch.ingredients.length > 0 && (
           <div className="mt-6">

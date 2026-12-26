@@ -1,7 +1,8 @@
 "use client";
 
 import { Icons } from "@/components/app/icons";
-import { lineName } from "@/lib/order-line";
+import { addonsBesidesName, lineName } from "@/lib/order-line";
+import { StaffNotes } from "@/components/app/staff-notes";
 import { useState } from "react";
 import type { Order } from "@react-menu/contracts";
 import { format, parseISO } from "date-fns";
@@ -145,12 +146,14 @@ export function OrderDetailSheet({
                         <p className="font-medium">
                           <span className="tabular-nums">{line.quantity}×</span> {lineName(line)}
                         </p>
-                        {line.addons.length > 0 && (
-                          <p className="text-xs text-muted-foreground">+ {addonLabels(line.addons).join(", ")}</p>
+                        {addonsBesidesName(line).length > 0 && (
+                          <p className="text-xs text-muted-foreground">+ {addonLabels(addonsBesidesName(line)).join(", ")}</p>
                         )}
-                        {line.notes && (
-                          <p className="text-xs font-medium text-warning">“{line.notes}”</p>
-                        )}
+                        <StaffNotes
+                          item={line.notes}
+                          order={show.items.length === 1 ? show.notes : null}
+                          className="mt-1"
+                        />
                         <LinePromotion line={line} />
                         <LineDiscount line={line} showReason />
                         {line.addedAt && (
@@ -190,7 +193,7 @@ export function OrderDetailSheet({
                     </li>
                   )}
                 </ul>
-                {show.notes && <p className="mt-2 rounded-lg bg-muted px-3 py-2 text-sm">{show.notes}</p>}
+                {show.items.length > 1 && <StaffNotes order={show.notes} className="mt-2" />}
               </section>
 
               {/* Paid in more than one go (items added later): each amount, how, and who took it. */}

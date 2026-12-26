@@ -51,8 +51,7 @@ export function RecentDeliveries({ orders }: { orders: Order[] }) {
                     </span>
                   )}
                 </p>
-                <OrderLines items={order.items} className="mt-1 gap-0.5" />
-                {order.notes && <p className="mt-2 rounded-lg bg-muted px-2 py-1 text-xs">{order.notes}</p>}
+                <OrderLines items={order.items} notes={order.notes} className="mt-1" />
               </div>
             </li>
           ))}
