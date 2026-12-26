@@ -62,7 +62,7 @@ export function DataTableFacetedFilter<TData extends RowData, TValue>({
       filterOption({
         id: String(option.value),
         option,
-        text: `${option.label} ${prefix}`,
+        text: `${option.label} ${prefix} ${option.keywords ?? ""}`,
         multiple: true,
         selected: selectedValues.has(String(option.value)),
         onSelect: () => toggle(String(option.value)),

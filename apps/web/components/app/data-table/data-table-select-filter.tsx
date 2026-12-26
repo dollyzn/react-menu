@@ -51,7 +51,7 @@ export function DataTableSelectFilter<TData extends RowData, TValue>({
       filterOption({
         id: String(option.value),
         option,
-        text: `${option.label} ${prefix}`,
+        text: `${option.label} ${prefix} ${option.keywords ?? ""}`,
         multiple: false,
         selected: selectedValue === String(option.value),
         onSelect: () => choose(String(option.value)),

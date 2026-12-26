@@ -440,8 +440,21 @@ test("an answer is rated, the store sees the totals and the platform reviews it"
   await page.waitForURL("**/app/admin/pipo", { timeout: 60_000 });
   await expect(page.getByRole("heading", { name: "Qualidade do Pipo" })).toBeVisible();
   await expect(page.getByText("Respostas úteis")).toBeVisible();
+  // Enough models for the filter to have a search: the list's answer gains some.
+  await page.route("**/admin/assistant/feedback?**", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const facets = body.data?.meta?.facets ?? body.meta?.facets;
+    if (facets) for (const id of [...Array(12).keys()]) facets.model[id < 2 ? `google:gemini-${id}` : `openai:gpt-${id}`] = 1;
+    await route.fulfill({ response, json: body });
+  });
   await page.getByRole("tab", { name: "Avaliações" }).click();
   const reviews = page.getByRole("tabpanel", { name: "Avaliações" });
+  await reviews.getByRole("button", { name: "Filtrar por modelo" }).click();
+  await page.getByPlaceholder("Buscar modelo…").fill("google");
+  await expect(page.getByRole("option")).toHaveText([/gemini-0/, /gemini-1/]);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
   await reviews.getByText(question).first().click();
   const detail = page.getByRole("dialog", { name: "Não ajudou" });
   await expect(detail.getByText("O total da semana veio diferente do relatório.")).toBeVisible();
