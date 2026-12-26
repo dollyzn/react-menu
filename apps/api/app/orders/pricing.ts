@@ -172,6 +172,7 @@ export function priceLine<I extends PricingItem>(
       name: addon.name,
       replaces: group?.replacesInName ?? null,
       appends: group?.appendsToName ?? false,
+      group: group?.name,
     }))
   )
   const addons = ranked.map((entry, index) => {

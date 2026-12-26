@@ -2,7 +2,13 @@
  * A pick of a choice group, with the word of the item's name it replaces (if
  * any) or whether it goes at the end of the name.
  */
-export type RenamingPick = { name: string; replaces: string | null; appends?: boolean }
+export type RenamingPick = {
+  name: string
+  replaces: string | null
+  appends?: boolean
+  /** The group's name ("Cortar ao meio?"). */
+  group?: string | null
+}
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -23,13 +29,53 @@ export function displayName(itemName: string, picks: RenamingPick[]): string | n
   return renameItem(itemName, picks).displayName
 }
 
+/** Words that say nothing by themselves ("sem" and "com" do). */
+const FILLERS = new Set([
+  'a',
+  'o',
+  'as',
+  'os',
+  'ao',
+  'aos',
+  'de',
+  'da',
+  'do',
+  'em',
+  'no',
+  'na',
+  'e',
+])
+
+const wordsOf = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word && !FILLERS.has(word))
+
+/**
+ * Whether the pick alone says all its group does: "Cortado ao meio" of
+ * "Cortar ao meio?" (same word: same first 4 letters), but not "Cebola" of
+ * "Retirar", which at the end of the name would read as extra onion.
+ */
+function saysGroup(pick: RenamingPick) {
+  if (!pick.group) return false
+  const said = wordsOf(pick.name)
+  return wordsOf(pick.group).every((word) =>
+    said.some((other) => (word.length < 4 ? other === word : other.startsWith(word.slice(0, 4))))
+  )
+}
+
 /**
  * The name (`displayName`) and, per pick, whether it says it (`inName`): the
- * staff screens list the others. A pick whose word isn't in the item's name
- * isn't in it, and neither is one picked twice (the name says it once), so
- * nothing the kitchen has to know goes missing.
+ * staff screens list the others. Not in it: a pick whose word isn't in the
+ * item's name, one picked twice (the name says it once), and one at the end
+ * that needs its group's name to be understood.
  */
 export function renameItem(itemName: string, picks: RenamingPick[]) {
+  const ruleOf = (pick: RenamingPick) =>
+    pick.appends ? 'end' : `word:${pick.replaces?.trim().toLowerCase() ?? ''}`
   const byWord = new Map<string, { word: string; names: string[] }>()
   const appended: string[] = []
   for (const pick of picks) {
@@ -39,32 +85,32 @@ export function renameItem(itemName: string, picks: RenamingPick[]) {
     }
     const word = pick.replaces?.trim()
     if (!word) continue
-    const entry = byWord.get(word.toLowerCase()) ?? { word, names: [] }
+    const entry = byWord.get(ruleOf(pick)) ?? { word, names: [] }
     if (!entry.names.includes(pick.name)) entry.names.push(pick.name)
-    byWord.set(word.toLowerCase(), entry)
+    byWord.set(ruleOf(pick), entry)
   }
 
+  // Each word gives way to a mark, filled in at the end: a pick that reads
+  // like another group's word is never replaced in turn.
   let name = itemName
-  const replaced: string[] = []
-  for (const [key, { word, names }] of byWord) {
+  const placed = new Map<string, string>()
+  for (const [rule, { word }] of byWord) {
     const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, 'iu')
-    name = name.replace(pattern, () => {
-      replaced.push(key)
-      return joinNames(names)
-    })
+    const mark = String.fromCharCode(0xe000 + placed.size)
+    if (!pattern.test(name)) continue
+    name = name.replace(pattern, mark)
+    placed.set(rule, mark)
+  }
+  for (const [rule, mark] of placed) {
+    name = name.replace(mark, () => joinNames(byWord.get(rule)!.names))
   }
   if (appended.length) name = `${name} (${joinNames(appended)})`
 
-  const sameRule = (a: RenamingPick, b: RenamingPick) =>
-    a.name === b.name && Boolean(a.appends) === Boolean(b.appends) && a.replaces === b.replaces
   const inName = picks.map((pick) => {
-    const entered = pick.appends || replaced.includes(pick.replaces?.trim().toLowerCase() ?? '')
-    // `includes`: another group's word may have replaced this pick in turn.
-    return (
-      entered &&
-      name.includes(pick.name) &&
-      picks.filter((other) => sameRule(pick, other)).length === 1
-    )
+    const once =
+      picks.filter((other) => other.name === pick.name && ruleOf(other) === ruleOf(pick)).length ===
+      1
+    return once && (pick.appends ? saysGroup(pick) : placed.has(ruleOf(pick)))
   })
   return { displayName: name === itemName ? null : name, inName }
 }

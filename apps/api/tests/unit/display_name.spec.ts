@@ -52,7 +52,8 @@ test.group('displayName', () => {
 
 test.group('renameItem | which picks the name says', () => {
   const cheese = (name: string) => ({ name, replaces: 'Queijo' })
-  const cut = { name: 'Cortado ao meio', replaces: null, appends: true }
+  const end = (group: string, name: string) => ({ name, replaces: null, appends: true, group })
+  const cut = end('Cortar ao meio?', 'Cortado ao meio')
   const extra = (name: string) => ({ name, replaces: null })
 
   test('the replaced word and the pick at the end', ({ assert }) => {
@@ -90,10 +91,29 @@ test.group('renameItem | which picks the name says', () => {
     )
   })
 
-  test("a pick another group's word replaced in turn", ({ assert }) => {
+  test("a pick that reads like another group's word isn't replaced in turn", ({ assert }) => {
     assert.deepEqual(
-      renameItem('Pastel de Queijo', [cheese('Creme'), { name: 'Chocolate', replaces: 'Creme' }]),
-      { displayName: 'Pastel de Chocolate', inName: [false, true] }
+      renameItem('Pastel de Carne', [
+        { name: 'Queijo', replaces: 'Carne' },
+        { name: 'Queijo Coalho', replaces: 'Queijo' },
+      ]),
+      { displayName: 'Pastel de Queijo', inName: [true, false] }
     )
+  })
+
+  test('the same pick in two groups of the same word, whatever the capitals', ({ assert }) => {
+    assert.deepEqual(
+      renameItem('Pastel de Queijo', [cheese('Cheddar'), { name: 'Cheddar', replaces: ' queijo' }]),
+      { displayName: 'Pastel de Cheddar', inName: [false, false] }
+    )
+  })
+
+  test('at the end, a pick that needs its group stays listed', ({ assert }) => {
+    const told = (group: string, name: string) =>
+      renameItem('Pastel de Carne', [end(group, name)]).inName[0]
+    assert.isTrue(told('Cortar ao meio?', 'Cortado ao meio'))
+    assert.isFalse(told('Retirar', 'Cebola'))
+    assert.isFalse(told('Sem cebola?', 'Cebola'))
+    assert.isFalse(told('Molho à parte', 'Molho branco'))
   })
 })
