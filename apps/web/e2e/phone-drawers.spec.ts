@@ -261,11 +261,20 @@ test.describe("POS on a phone: adding to an order in the queue", () => {
     await ticket.getByRole("button", { name: "Parar de adicionar ao pedido" }).tap();
     await expect(adding).toBeHidden();
     await expect(ticket).toBeVisible();
+    // A new order's line takes a discount: closing the drawers doesn't lose it.
+    await ticket.getByRole("button", { name: "Dar desconto em Pastel de vento" }).tap();
+    const discount = page.getByRole("dialog", { name: "Desconto em Pastel de vento" });
+    await discount.getByRole("button", { name: "Valor em R$" }).tap();
+    await discount.getByRole("textbox", { name: "Valor do desconto" }).pressSequentially("200");
+    await discount.getByRole("textbox", { name: "Valor do desconto" }).press("Enter");
+    await expect(discount).toBeHidden();
+    await expect(ticket).toContainText(/Desconto −R\$\s2,00/);
     await page.goBack();
     await expect(ticket).toBeHidden();
     await expect(page).toHaveURL(/\/pos$/);
     await page.getByRole("button", { name: /Comanda \(1\)/ }).tap();
     await expect(ticket).toBeVisible();
+    await expect(ticket).toContainText(/Desconto −R\$\s2,00/);
     await expect(adding).toBeHidden();
   });
 

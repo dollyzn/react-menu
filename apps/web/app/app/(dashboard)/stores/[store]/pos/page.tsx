@@ -61,9 +61,9 @@ export default function PosPage() {
   /**
    * Left "adding" with a drawer open (phones: the X on the ticket, the card
    * machine's dialog): it counts at once, the URL follows when they close.
+   * Kept while the page lives: an entry under a drawer may still have the order.
    */
   const [left, setLeft] = useState<string | null>(null);
-  if (left && !orderInUrl) setLeft(null);
   const addingTo = orderInUrl === left ? null : orderInUrl;
   const { data: todays, refetch: refetchTodays } = useGetOrdersQuery({ storeId }, { skip: !addingTo });
   const target = addingTo ? (todays?.find((order) => order.id === addingTo) ?? null) : null;
