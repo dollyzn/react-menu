@@ -1,3 +1,4 @@
+import { plural } from "@/lib/plural";
 import type { DashboardToday, PayLaterSummary, SalesReport } from "@react-menu/contracts";
 import { formatWhen } from "@/lib/opening-hours";
 import { formatCurrencyBRL } from "@/utils/string";
@@ -29,9 +30,6 @@ const theWeekdayBefore = (date: string) => {
   const day = new Date(`${date}T12:00:00Z`).getUTCDay();
   return `${day === 0 || day === 6 ? "o" : "a"} ${weekdayLong(date)} anterior`;
 };
-
-const plural = (value: number, one: string, many: string) =>
-  `${value.toLocaleString("pt-BR")} ${value === 1 ? one : many}`;
 
 /**
  * The day's milestones reached so far, the most telling first: today
