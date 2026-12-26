@@ -192,6 +192,11 @@ test("managers connect providers and choose the chat's models", async ({ page })
   await page.reload();
   await tab.getByRole("button", { name: "Adicionar modelo" }).click();
   await expect(page.getByText("Perguntando ao provedor…").first()).toBeVisible();
+  // Nothing matches yet: it still says a provider is being asked.
+  await models.fill("zzz");
+  await expect(page.getByRole("option")).toHaveCount(0);
+  await expect(page.getByText("Perguntando ao provedor…")).toBeVisible();
+  await models.fill("");
   const chosen = page.getByRole("option", { name: /GPT-6.2 Sol/ });
   for (let step = 0; step < 8 && (await chosen.getAttribute("data-highlighted")) === null; step++) {
     await page.keyboard.press("ArrowDown");

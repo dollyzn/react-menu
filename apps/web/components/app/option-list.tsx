@@ -7,6 +7,8 @@ import { InputGroup, InputGroupAddon } from "@/components/ui/input-group";
 import { searchOptions, type ListOptionGroup } from "@/lib/option-search";
 import { cn } from "@/lib/utils";
 
+const HEADING = "px-2 py-1.5 text-xs font-medium text-muted-foreground";
+
 /**
  * A list to pick from inside a popover (the tables' filters, columns,
  * density and sort, Pipo's models), on Base UI's `Autocomplete`, always
@@ -43,6 +45,8 @@ export function OptionList({
   const shown = searchOptions(groups, search);
   const options = new Map(shown.flatMap((group) => group.options.map((option) => [option.id, option] as const)));
   const lines = separated && !search.trim();
+  // Base UI leaves out a group without options: what it has to say goes under the list.
+  const notes = shown.filter((group) => group.options.length === 0);
   return (
     <Autocomplete.Root
       inline
@@ -82,7 +86,7 @@ export function OptionList({
         )}
         {empty && (
           <Autocomplete.Empty>
-            {!shown.some((group) => group.note) && <p className="py-6 text-center text-sm">{empty}</p>}
+            {notes.length === 0 && <p className="py-6 text-center text-sm">{empty}</p>}
           </Autocomplete.Empty>
         )}
         <Autocomplete.List
@@ -96,7 +100,7 @@ export function OptionList({
               className={cn("overflow-hidden p-1", lines && "not-last:border-b")}
             >
               {group.heading && (
-                <Autocomplete.GroupLabel className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+                <Autocomplete.GroupLabel className={HEADING}>
                   {group.heading}
                 </Autocomplete.GroupLabel>
               )}
@@ -125,6 +129,12 @@ export function OptionList({
             </Autocomplete.Group>
           )}
         </Autocomplete.List>
+        {notes.map((group) => (
+          <div key={group.id} className="p-1">
+            {group.heading && <p className={HEADING}>{group.heading}</p>}
+            {group.note}
+          </div>
+        ))}
         {children}
       </div>
     </Autocomplete.Root>
