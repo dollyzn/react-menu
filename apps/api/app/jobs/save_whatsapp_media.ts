@@ -7,8 +7,7 @@ import WhatsAppAttendantService from '#services/whatsapp_attendant_service'
 import WhatsAppMediaService from '#services/whatsapp_media_service'
 import { MediaTooLargeError } from '#whatsapp/client'
 
-/** `storeId` is missing only in jobs queued before it was added. */
-type Payload = { storeId?: string; inboundId: number }
+type Payload = { storeId: string; inboundId: number }
 
 /**
  * Keeps a customer's audio or photo that no turn will read (a person has
@@ -38,10 +37,8 @@ export default class SaveWhatsAppMedia extends AppJob<Payload> {
   }
 
   async execute() {
-    const storeId = await this.storeId()
-    const row = storeId
-      ? await this.conversations.inboundInStore(storeId, this.payload.inboundId)
-      : null
+    const { storeId, inboundId } = this.payload
+    const row = await this.conversations.inboundInStore(storeId, inboundId)
     if (!row) return
     try {
       await this.media.bytesOf(row)
@@ -57,16 +54,10 @@ export default class SaveWhatsAppMedia extends AppJob<Payload> {
   protected notifyFailureByEmail = false
 
   async failed(error: Error) {
-    const storeId = await this.storeId()
-    if (storeId) {
-      await this.conversations.mediaFailedInStore(storeId, this.payload.inboundId)
-      const row = await this.conversations.inboundInStore(storeId, this.payload.inboundId)
-      if (row) await this.attendant.mediaChanged(row)
-    }
+    const { storeId, inboundId } = this.payload
+    await this.conversations.mediaFailedInStore(storeId, inboundId)
+    const row = await this.conversations.inboundInStore(storeId, inboundId)
+    if (row) await this.attendant.mediaChanged(row)
     await super.failed(error)
-  }
-
-  private async storeId() {
-    return this.payload.storeId ?? (await this.conversations.storeOfInbound(this.payload.inboundId))
   }
 }

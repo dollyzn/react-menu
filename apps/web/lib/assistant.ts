@@ -1,4 +1,4 @@
-import { BUSINESS_TIMEZONE } from "@/lib/opening-hours";
+import { businessToday } from "@/lib/report-period";
 import type { UIMessage } from "ai";
 import {
   Ban,
@@ -314,10 +314,7 @@ export type AssistantPrefs = {
 export const STALE_CONVERSATION_MS = 3 * 60 * 60 * 1000;
 /** The business day turns at 5am: a store open past midnight is still on the same day. */
 const DAY_TURNS_MS = 5 * 60 * 60 * 1000;
-const businessDay = (ms: number) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(
-    new Date(ms - DAY_TURNS_MS)
-  );
+const businessDay = (ms: number) => businessToday(new Date(ms - DAY_TURNS_MS));
 
 type When = string | number | null | undefined;
 const msOf = (at: When) => {
