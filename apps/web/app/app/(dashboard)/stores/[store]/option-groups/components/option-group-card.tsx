@@ -5,7 +5,7 @@ import type { OptionGroup } from "@react-menu/contracts";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { groupRule } from "./option-group-dialog";
+import { groupRule } from "@/lib/group-rule";
 import { OptionChips } from "./columns";
 import { RowActions } from "./table-row-actions";
 

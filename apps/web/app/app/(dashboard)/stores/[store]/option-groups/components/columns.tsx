@@ -10,7 +10,7 @@ import DataTableColumnCell from "@/components/app/data-table/data-table-column-c
 import { cellButtonSize } from "@/components/app/data-table/density";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrencyBRL } from "@/utils/string";
-import { groupRule } from "./option-group-dialog";
+import { groupRule } from "@/lib/group-rule";
 import { RowActions } from "./table-row-actions";
 import { OptionGroupCard } from "./option-group-card";
 import { pickPricesLabel } from "@/lib/choice-pricing";
