@@ -33,8 +33,8 @@ function goBack(steps: number) {
   window.history.go(-steps);
 }
 
-/** No layer on screen and none of our steps back in flight. */
-const allClosed = () => layers.size === 0 && deciding.size === 0 && pendingBacks === 0;
+/** No layer on screen and none of our steps back in flight or about to start. */
+const allClosed = () => layers.size === 0 && deciding.size === 0 && pendingBacks === 0 && !flushQueued;
 
 /** Runs what waited for the layers to close, when nothing of theirs is left to happen. */
 function settle() {
@@ -182,6 +182,7 @@ export function useAfterDrawers() {
   }, []);
 
   return useCallback((navigate: () => void) => {
+    if (!mounted.current) return;
     if (allClosed()) return navigate();
     afterClose.push(() => {
       if (mounted.current) navigate();

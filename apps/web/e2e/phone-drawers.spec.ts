@@ -190,6 +190,18 @@ test.describe("POS on a phone: adding to an order in the queue", () => {
     return { store, order, ticket, adding, openTicket, addItem };
   }
 
+  /** An item with an add-on: its card opens the customizer (a drawer). */
+  async function addItemWithAddon(page: Page, store: { id: string; slug: string }) {
+    const [category] = (await (await page.request.get(`${API_URL}/api/v1/public/menu/${store.slug}?preview=1`)).json())
+      .data.categories;
+    const addon = await storeApi(page, store.id).post("/addons", { name: "Queijo", price: 2 });
+    await storeApi(page, store.id).post(`/categories/${category.id}/items`, {
+      name: "Pastel com queijo",
+      price: 12,
+      addonIds: [addon.id],
+    });
+  }
+
   for (const method of ["Dinheiro", "Pix", "Crédito", "Débito", null]) {
     test(`${method ? `paid in ${method}` : "left to receive"}, it goes back to the board`, async ({ page }) => {
       const { order, ticket, addItem } = await orderToAddTo(page, "Adicionar");
@@ -270,14 +282,7 @@ test.describe("POS on a phone: adding to an order in the queue", () => {
 
   test("an item picked while the others were being added stays, on a new order", async ({ page }) => {
     const { store, order, ticket, adding, addItem } = await orderToAddTo(page, "Adicionar enquanto");
-    const [category] = (await (await page.request.get(`${API_URL}/api/v1/public/menu/${store.slug}?preview=1`)).json())
-      .data.categories;
-    const addon = await storeApi(page, store.id).post("/addons", { name: "Queijo", price: 2 });
-    await storeApi(page, store.id).post(`/categories/${category.id}/items`, {
-      name: "Pastel com queijo",
-      price: 12,
-      addonIds: [addon.id],
-    });
+    await addItemWithAddon(page, store);
     await page.reload();
     await addItem();
     let answer = () => {};
@@ -303,16 +308,30 @@ test.describe("POS on a phone: adding to an order in the queue", () => {
 
   test("an item picked while the board loads stays, on a new order", async ({ page }) => {
     const { store, order, ticket, adding, openTicket, addItem } = await orderToAddTo(page, "Adicionar lento");
+    await addItemWithAddon(page, store);
+    await page.reload();
     await addItem();
     // The board never comes: a very slow connection.
     await page.route(new RegExp(`/stores/${store.id}/orders\\?.*_rsc=`), () => {});
     await ticket.getByRole("button", { name: "Adicionar e receber depois" }).tap();
     await expect(page.getByText(new RegExp(`^Adicionado ao pedido #${order.number}`))).toBeVisible();
     await expect(ticket).toBeHidden();
+    await page.getByRole("button", { name: /^Pastel com queijo R\$/ }).tap();
+    const picking = page.getByRole("dialog", { name: "Pastel com queijo" });
+    // By keyboard: Next's "Rendering" badge (development only) sits over the button.
+    await picking.getByRole("button", { name: /^Adicionar/ }).press("Enter");
+    await expect(picking).toBeHidden();
     await openTicket();
     await expect(adding).toBeHidden();
     await expect(ticket.getByRole("combobox", { name: "Nome do cliente" })).toBeVisible();
     await expect(page).toHaveURL(/\/pos$/);
+    // No entry with the order is left under the drawers: back closes the ticket, then leaves the POS.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.goBack();
+    await expect(ticket).toBeHidden();
+    await expect(page).toHaveURL(/\/pos$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/orders$/);
   });
 
   test("the card machine's drawer doesn't follow the finger, wherever the drag starts", async ({ page }) => {

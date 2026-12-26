@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams, usePathname, useSearchParams } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react-sync";
 import { toast } from "sonner";
 import { ReceiptText } from "lucide-react";
@@ -54,6 +54,7 @@ export default function PosPage() {
    * the queue (`?pedido=`): the ticket then adds to it instead of creating
    * one. It comes from today's board (attendants have no order detail).
    */
+  const router = useRouter();
   const pathname = usePathname();
   const afterDrawers = useAfterDrawers();
   const orderInUrl = useSearchParams().get("pedido");
@@ -302,6 +303,8 @@ export default function PosPage() {
 
   /** Leaves "adding": the ticket stays, as a new order to the same customer. */
   const startNew = (order: Order | null) => {
+    // From the "já entrou em preparo" toast, on another page: the ticket is gone, the POS opens.
+    if (window.location.pathname !== pathname) return router.push(pathname);
     if (order) {
       fillCustomer(order.customerName, order.customerPhone ? formatPhoneBR(order.customerPhone) : "");
     }
