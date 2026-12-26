@@ -71,8 +71,12 @@ export default function PosPage() {
   // started it: nothing is sent, so a quick tap never becomes a separate order.
   const blocked = Boolean(addingTo) && !addTo;
   const leaveAdding = () => {
+    const pos = `/app/stores/${storeId}/pos`;
     setLeft(orderInUrl);
-    afterDrawers(() => router.replace(`/app/stores/${storeId}/pos`));
+    // The address at once, for a reload with the drawer still open. With the
+    // entry's own state the router isn't told, and the drawer keeps its entry.
+    window.history.replaceState(window.history.state, "", pos);
+    afterDrawers(() => router.replace(pos));
   };
 
   const [query, setQuery] = useState("");

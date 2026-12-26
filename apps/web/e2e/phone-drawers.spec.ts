@@ -223,6 +223,14 @@ test.describe("POS on a phone: adding to an order in the queue", () => {
     const charging = page.getByRole("dialog", { name: /Cobrar/ });
     await charging.getByRole("button", { name: /^Cobrar R\$/ }).tap();
     await expect(charging).toHaveAccessibleName(`Cobrar pedido #${order.number}`);
+    // Back doesn't close it, however slow the page is to load.
+    await page.route(/\/pos\?_rsc=/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await route.continue();
+    });
+    await page.goBack();
+    await page.waitForTimeout(1200);
+    await expect(charging).toBeVisible();
     await charging.getByRole("button", { name: "Simular aprovação" }).tap();
     await charging.getByRole("button", { name: "Concluir" }).tap();
     await expect(charging).toBeHidden();
@@ -249,6 +257,50 @@ test.describe("POS on a phone: adding to an order in the queue", () => {
     await expect(page).toHaveURL(/\/pos$/);
     await page.getByRole("button", { name: /Comanda \(1\)/ }).tap();
     await expect(ticket).toBeVisible();
+    await expect(adding).toBeHidden();
+  });
+
+  test("left with the X, a reload with the ticket open doesn't add again", async ({ page }) => {
+    const { ticket, adding, addItem, openTicket } = await orderToAddTo(page, "Adicionar recarregar");
+    await addItem();
+    await ticket.getByRole("button", { name: "Parar de adicionar ao pedido" }).tap();
+    await expect(adding).toBeHidden();
+    await expect(page).toHaveURL(/\/pos$/);
+    await page.reload();
+    await openTicket();
+    await expect(adding).toBeHidden();
+  });
+
+  test("an item picked while the others were being added stays, on a new order", async ({ page }) => {
+    const { store, order, ticket, adding, addItem } = await orderToAddTo(page, "Adicionar enquanto");
+    const [category] = (await (await page.request.get(`${API_URL}/api/v1/public/menu/${store.slug}?preview=1`)).json())
+      .data.categories;
+    const addon = await storeApi(page, store.id).post("/addons", { name: "Queijo", price: 2 });
+    await storeApi(page, store.id).post(`/categories/${category.id}/items`, {
+      name: "Pastel com queijo",
+      price: 12,
+      addonIds: [addon.id],
+    });
+    await page.reload();
+    await addItem();
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(new RegExp(`/orders/${order.id}/items$`), async (route) => {
+      await held;
+      await route.continue();
+    });
+    await ticket.getByRole("button", { name: "Adicionar e receber depois" }).tap();
+    await page.goBack();
+    await expect(ticket).toBeHidden();
+    await page.getByRole("button", { name: /^Pastel com queijo R\$/ }).tap();
+    const picking = page.getByRole("dialog", { name: "Pastel com queijo" });
+    await expect(picking).toBeVisible();
+    answer();
+    await expect(page.getByText(new RegExp(`^Adicionado ao pedido #${order.number}`))).toBeVisible();
+    await picking.getByRole("button", { name: /^Adicionar/ }).tap();
+    await expect(page).toHaveURL(/\/pos$/);
+    await page.getByRole("button", { name: /Comanda \(1\)/ }).tap();
+    await expect(ticket).toContainText("Pastel com queijo");
     await expect(adding).toBeHidden();
   });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { CounterPaymentMethod, ManualDiscountInput, Order } from "@react-menu/contracts";
@@ -75,6 +75,10 @@ export function usePosSend({
   const afterDrawers = useAfterDrawers();
   const { lines, customerName, customerPhone, total, count, emptyTicket, clearLines, couponCode, discount, surcharge } =
     ticket;
+  const linesNow = useRef(lines);
+  useEffect(() => {
+    linesNow.current = lines;
+  });
   const [createOrder, { isLoading: creating }] = useCreatePosOrderMutation();
   const [addItems, { isLoading: adding }] = useAddOrderItemsMutation();
   const [markPayLater] = useMarkPayLaterMutation();
@@ -247,8 +251,11 @@ export function usePosSend({
         `Adicionado ao pedido #${order.number} · ${counterMethod ? `pago ${paidWith(counterMethod)}` : "receber depois"}`,
         POS_TOAST
       );
-      // On phones the ticket and the payment are drawers, still closing here.
-      afterDrawers(() => router.push(`/app/stores/${storeId}/orders`));
+      // On phones the ticket and the payment are drawers, still closing here. An
+      // item picked while it was sending stays, on a ticket of its own.
+      afterDrawers((waited) =>
+        waited && linesNow.current.length > 0 ? leaveAdding() : router.push(`/app/stores/${storeId}/orders`)
+      );
     } catch (error) {
       if (addRefused(error, order)) return;
       // Someone else changed what is due: the dialog shows the new amount.

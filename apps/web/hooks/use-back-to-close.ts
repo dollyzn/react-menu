@@ -9,12 +9,14 @@ const KEY = "backLayer";
 /** How long a layer has to close after back before its entry comes back. */
 const REFUSED_AFTER_MS = 150;
 
-type Layer = { id: string; close: () => void; unmounted: boolean };
+type Layer = { id: string; close: () => void };
 /** A history entry a layer pushed; `live` until its layer closed another way. */
 type Entry = { id: string; live: boolean };
 
 /** The open layers by id. */
 const layers = new Map<string, Layer>();
+/** Layers back was pressed on, still on screen: they close, or refuse and stay. */
+const deciding = new Set<string>();
 /** Our entries above the page's own, in history order (the last is the newest). */
 const entries: Entry[] = [];
 /** Our own steps back, not seen yet: their popstate is ours, not the user's. */
@@ -22,7 +24,7 @@ let pendingBacks = 0;
 /** Entries to push once those steps landed (going back is async). */
 const waiting: (() => void)[] = [];
 /** Navigations to do once no layer is open and our steps back landed. */
-const afterClose: (() => void)[] = [];
+const afterClose: ((waited: boolean) => void)[] = [];
 let listening = false;
 let flushQueued = false;
 
@@ -31,13 +33,16 @@ function goBack(steps: number) {
   window.history.go(-steps);
 }
 
+/** No layer on screen and none of our steps back in flight. */
+const allClosed = () => layers.size === 0 && deciding.size === 0 && pendingBacks === 0;
+
 /** Runs what waited for the layers to close, when nothing of theirs is left to happen. */
 function settle() {
-  if (layers.size > 0 || pendingBacks > 0 || afterClose.length === 0) return;
+  if (!allClosed() || afterClose.length === 0) return;
   const runs = afterClose.splice(0);
   // After every popstate listener: Next's own comes after ours and would
   // drop a navigation started here.
-  window.setTimeout(() => runs.forEach((run) => run()));
+  window.setTimeout(() => runs.forEach((run) => run(true)));
 }
 
 /** Pushes the layer's entry, after our steps back in flight. */
@@ -100,11 +105,12 @@ function onPopState(event: PopStateEvent) {
     const layer = layers.get(entry.id);
     if (!entry.live || !layer) continue;
     layers.delete(layer.id);
+    deciding.add(layer.id);
     layer.close();
     // Refused (busy, or a modal that only its buttons close): its entry comes
     // back, so the next back is still caught here instead of leaving the page.
     window.setTimeout(() => {
-      if (layer.unmounted) return;
+      if (!deciding.delete(layer.id)) return; // it closed
       layers.set(layer.id, layer);
       pushEntry(layer);
     }, REFUSED_AFTER_MS);
@@ -140,12 +146,12 @@ export function useBackToClose(open: boolean, close: () => void) {
       window.addEventListener("popstate", onPopState);
       listening = true;
     }
-    const layer: Layer = { id: randomId(), close: () => closeRef.current(), unmounted: false };
+    const layer: Layer = { id: randomId(), close: () => closeRef.current() };
     layers.set(layer.id, layer);
     pushEntry(layer);
 
     return () => {
-      layer.unmounted = true;
+      deciding.delete(layer.id);
       // Not there: closed by back, its entry is gone already.
       if (layers.delete(layer.id)) {
         const entry = entries.find((item) => item.id === layer.id);
@@ -164,7 +170,8 @@ export function useBackToClose(open: boolean, close: () => void) {
  * A drawer that closes steps back in the history, and Next drops a navigation
  * still loading when that happens: a `router.push` right after closing one
  * left the page where it was. With no drawer open (computers) it runs at once;
- * a page left meanwhile doesn't navigate anymore.
+ * `waited` says it didn't (the page may have changed since); a page left
+ * meanwhile doesn't navigate anymore.
  */
 export function useAfterDrawers() {
   const mounted = useRef(false);
@@ -175,10 +182,10 @@ export function useAfterDrawers() {
     };
   }, []);
 
-  return useCallback((navigate: () => void) => {
-    if (layers.size === 0 && pendingBacks === 0) return navigate();
-    afterClose.push(() => {
-      if (mounted.current) navigate();
+  return useCallback((navigate: (waited: boolean) => void) => {
+    if (allClosed()) return navigate(false);
+    afterClose.push((waited) => {
+      if (mounted.current) navigate(waited);
     });
   }, []);
 }
