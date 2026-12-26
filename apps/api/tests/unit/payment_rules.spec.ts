@@ -1,9 +1,16 @@
 import { test } from '@japa/runner'
 import OrderStatus from '#enums/order_status'
+import PaymentAttemptStatus from '#enums/payment_attempt_status'
 import PaymentStatus from '#enums/payment_status'
 import type Store from '#models/store'
 import { assertAwaitingPayment, assertInstallments, chargeFor } from '#payments/checkout'
-import { assertChargeable, pickTerminal } from '#payments/point'
+import {
+  assertChargeable,
+  batchPaymentId,
+  isForOrders,
+  pickTerminal,
+  statusesBefore,
+} from '#payments/point'
 import { refusalOf } from '#tests/helpers/errors'
 
 /** A store passing 4% on credit and 2% on debit to the customer. */
@@ -105,5 +112,29 @@ test.group('card machine rules', () => {
     }
     assert.match(missing(false)!, /Nenhuma maquininha ativa nesta loja/)
     assert.match(missing(true)!, /emprestada a este parceiro/)
+  })
+})
+
+test.group('one machine charge for several orders', () => {
+  test('its id comes from the key, per store, as a UUID', ({ assert }) => {
+    const id = batchPaymentId('store-1', 'key-1')
+    assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/)
+    assert.equal(batchPaymentId('store-1', 'key-1'), id)
+    assert.notEqual(batchPaymentId('store-2', 'key-1'), id)
+  })
+
+  test('it is for exactly its orders', ({ assert }) => {
+    const charge = { shares: [{ orderId: 'a' }, { orderId: 'b' }] }
+    assert.isTrue(isForOrders(charge, ['b', 'a']))
+    assert.isFalse(isForOrders(charge, ['a']))
+    assert.isFalse(isForOrders(charge, ['a', 'c']))
+  })
+
+  test('an answer read earlier never takes back how it ended', ({ assert }) => {
+    const { PENDING, APPROVED, REJECTED, EXPIRED, REFUNDED } = PaymentAttemptStatus
+    assert.deepEqual(statusesBefore(PENDING), [PENDING])
+    assert.sameMembers(statusesBefore(REJECTED), [PENDING, REJECTED, EXPIRED])
+    assert.notInclude(statusesBefore(EXPIRED), APPROVED)
+    assert.include(statusesBefore(REFUNDED), APPROVED)
   })
 })

@@ -5,7 +5,13 @@ import OrderStatus from '#enums/order_status'
 import PaymentMethod from '#enums/payment_method'
 import PaymentStatus from '#enums/payment_status'
 import { orderFlow, type FlowInput } from '#orders/flow'
-import { assertCanPayLater, assertDiscardable, customerPhone } from '#orders/guards'
+import {
+  assertCanPayLater,
+  assertChargeableTogether,
+  assertDiscardable,
+  assertOneCustomer,
+  customerPhone,
+} from '#orders/guards'
 import { refusalOf } from '#tests/helpers/errors'
 
 const pos = (extra: Partial<FlowInput> = {}): FlowInput => ({
@@ -122,5 +128,33 @@ test.group('order guards', () => {
     assert.isUndefined(
       refusalOf(() => assertCanPayLater({ ...waiting, payLaterAt: DateTime.now() }))
     )
+  })
+})
+
+test.group('several "pagar depois" orders together', () => {
+  const owed = {
+    number: 7,
+    status: OrderStatus.COMPLETED,
+    paymentStatus: PaymentStatus.PENDING,
+    payLaterAt: DateTime.now(),
+    partnerId: null,
+  }
+
+  test('one machine charge takes only orders handed over and still owed', ({ assert }) => {
+    const refused = (extra: Partial<Parameters<typeof assertChargeableTogether>[0]>) =>
+      refusalOf(() => assertChargeableTogether({ ...owed, ...extra }))
+    assert.isUndefined(refused({}))
+    assert.equal(refused({ payLaterAt: null }), 'E_NOT_PAY_LATER')
+    assert.equal(refused({ paymentStatus: PaymentStatus.PAID }), 'E_ALREADY_PAID')
+    assert.equal(refused({ status: OrderStatus.READY }), 'E_NOT_DELIVERED')
+    assert.equal(refused({ partnerId: 'partner' }), 'E_PARTNER_ORDER')
+  })
+
+  test('they belong to one customer: the phone, or the name without one', ({ assert }) => {
+    const ana = { customerPhone: phone, customerName: 'Ana' }
+    const refused = (...orders: Parameters<typeof assertOneCustomer>[0]) =>
+      refusalOf(() => assertOneCustomer(orders))
+    assert.isUndefined(refused(ana, { ...ana, customerName: 'Ana Maria' }))
+    assert.equal(refused(ana, { customerPhone: null, customerName: 'Ana' }), 'E_MIXED_CUSTOMERS')
   })
 })

@@ -13,12 +13,15 @@ import Order from '#models/order'
 import Payment from '#models/payment'
 import PointTerminal from '#models/point_terminal'
 import type Store from '#models/store'
+import { inBatchCharge } from '#orders/guards'
 import { assertInstallments } from '#payments/checkout'
 import { fakePaymentsEnabled } from '#payments/fake_gateway'
 import MercadoPagoClient, { type MercadoPagoOrder } from '#payments/mercado_pago_client'
 import {
   SANDBOX_TERMINAL,
   assertChargeable,
+  batchPaymentId,
+  isForOrders,
   describeTerminal,
   pickTerminal,
   pointReference,
@@ -49,26 +52,6 @@ export type PointChargeInput = {
   installments?: number
   idempotencyKey?: string
 }
-
-/**
- * The id of a charge for several orders comes from the request's key, so a
- * retry finds the attempt already saved (as a version 8 UUID).
- */
-function batchPaymentId(storeId: string, idempotencyKey: string) {
-  const hex = createHash('sha256').update(`${storeId}|${idempotencyKey}`).digest('hex')
-  return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    `8${hex.slice(13, 16)}`,
-    `8${hex.slice(17, 20)}`,
-    hex.slice(20, 32),
-  ].join('-')
-}
-
-/** The charge (its `shares` loaded) is for exactly these orders. */
-const sameOrders = (payment: Payment, orderIds: string[]) =>
-  payment.shares.length === orderIds.length &&
-  payment.shares.every((share) => orderIds.includes(share.orderId))
 
 /**
  * Mercado Pago Point (ADR 0020): the store's card machines, charged from
@@ -232,13 +215,7 @@ export default class PointService {
     const mine = await this.pending(order)
     if (mine && (await this.stillPending(mine.orderId ? order : null, store, mine))) {
       // With other orders in one charge (ADR 0031): it isn't this order's to pick up.
-      if (!mine.orderId) {
-        throw new AppException(
-          `O pedido #${order.number} está numa cobrança de vários pedidos na maquininha. Termine ou cancele essa cobrança antes.`,
-          409,
-          'E_CHARGE_WAITING'
-        )
-      }
+      if (!mine.orderId) throw inBatchCharge(order)
       await this.assertNotInBatch(order, store, mine)
       return { payment: mine, resumed: true }
     }
@@ -317,11 +294,7 @@ export default class PointService {
     if (!batch) return
     // Already on the machine's screen: only there can it be cancelled.
     await this.cancel(store, payment)
-    throw new AppException(
-      `O pedido #${order.number} está numa cobrança de vários pedidos na maquininha. Termine ou cancele essa cobrança antes.`,
-      409,
-      'E_CHARGE_WAITING'
-    )
+    throw inBatchCharge(order)
   }
 
   /**
@@ -340,7 +313,7 @@ export default class PointService {
     const orders = await this.payLater.ordersIn(store.id, orderIds)
     const id = batchPaymentId(store.id, input.idempotencyKey ?? randomUUID())
     const earlier = await Payment.query().where({ id, storeId: store.id }).preload('shares').first()
-    if (earlier && !sameOrders(earlier, orderIds)) {
+    if (earlier && !isForOrders(earlier, orderIds)) {
       throw new AppException(
         'Esta Idempotency-Key já foi usada com outros dados.',
         422,
@@ -360,7 +333,7 @@ export default class PointService {
       if (!waiting || waiting.id === id) continue
       if (!(await this.stillPending(waiting.orderId ? order : null, store, waiting))) continue
       await waiting.load('shares')
-      if (sameOrders(waiting, orderIds)) return { payment: waiting, resumed: true }
+      if (isForOrders(waiting, orderIds)) return { payment: waiting, resumed: true }
       // `hold` refuses it, on the locked rows.
       break
     }

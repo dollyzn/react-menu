@@ -1,11 +1,11 @@
-import { randomInt, randomUUID } from 'node:crypto'
+import { randomInt } from 'node:crypto'
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
 import db from '@adonisjs/lucid/services/db'
-import redis from '@adonisjs/redis/services/main'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { DateTime } from 'luxon'
 import AppException from '#exceptions/app_exception'
+import { claimKey } from '#helpers/redis_claim'
 import WhatsAppAccount, { type TemplateState } from '#models/whatsapp_account'
 import WhatsAppAccountRepository from '#repositories/whatsapp_account_repository'
 import type Store from '#models/store'
@@ -617,25 +617,15 @@ function storeKey(storeId: string) {
  * (Redis, 2 min at most); answers how to let it go.
  */
 async function claim(key: string) {
-  const owner = randomUUID()
-  const claimed = await redis.set(key, owner, 'EX', 120, 'NX')
-  if (!claimed) {
+  const release = await claimKey(key, 120)
+  if (!release) {
     throw new AppException(
       'O WhatsApp está sendo conectado ou atualizado em outra tela. Aguarde e atualize a página.',
       409,
       'E_WHATSAPP_CONNECTING'
     )
   }
-  return async () => {
-    await redis
-      .eval(
-        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
-        1,
-        key,
-        owner
-      )
-      .catch((error) => logger.warn({ err: error, key }, 'could not release the connect lock'))
-  }
+  return release
 }
 
 function notConnected() {
