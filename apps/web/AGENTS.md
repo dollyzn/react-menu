@@ -186,6 +186,13 @@ Read the root `AGENTS.md` first. This file only covers the web app.
   scroller and stretches the page (the promotions' struck-through price below
   the fold and the POS ticket's lines gave the whole desktop POS a scroll;
   `e2e/pos-layout.spec.ts`).
+- Lists to pick from inside a popover (the tables' filters, columns, density
+  and sort, Pipo's "add model") use `components/ui/command.tsx`: shadcn's
+  Command API over Base UI's `Autocomplete` (`inline`, always open), not
+  `cmdk`. Each `CommandItem` hides itself when its `value` doesn't have every
+  word typed; a list without a search field gets a `CommandKeys`, or the
+  arrows and Enter do nothing. `components/ui/scroll-area.tsx` is Base UI's
+  too: no Radix package is left, don't add one back.
 - Search fields use `components/app/search-input.tsx` (one clear button,
   Escape clears).
 - Base UI `Select` shows the raw value in the trigger unless the root gets

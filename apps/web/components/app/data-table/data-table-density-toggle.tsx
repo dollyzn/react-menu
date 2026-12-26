@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Rows3 } from "lucide-react";
-import { Command, CommandGroup, CommandList } from "@/components/ui/command";
+import { Command, CommandGroup, CommandKeys, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import type { DensityOption } from "./types";
@@ -51,6 +51,7 @@ export function DataTableDensityToggle({ setDensity, currentDensity }: DataTable
       <PopoverContent align="end" className="w-64 p-0" sideOffset={8}>
         <Command>
           <PopoverHeading>Densidade das linhas</PopoverHeading>
+          <CommandKeys label="Densidade das linhas" />
           <CommandList className="max-h-[min(28rem,60vh)]">
             <CommandGroup>
               {OPTIONS.map((option) => (

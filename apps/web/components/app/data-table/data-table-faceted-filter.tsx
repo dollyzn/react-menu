@@ -8,6 +8,7 @@ import {
   CommandEmpty,
   CommandGroup,
   CommandInput,
+  CommandKeys,
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
@@ -82,7 +83,11 @@ export function DataTableFacetedFilter<TData extends RowData, TValue>({
       <PopoverContent className="w-auto min-w-56 max-w-80 p-0" align="start" sideOffset={8}>
         <Command>
           <PopoverHeading hint={count > 0 ? `${count} ${count === 1 ? "selecionado" : "selecionados"}` : undefined}>{columnName}</PopoverHeading>
-          {all.length >= SEARCH_THRESHOLD && <CommandInput placeholder={`Buscar ${columnName.toLowerCase()}…`} />}
+          {all.length >= SEARCH_THRESHOLD ? (
+            <CommandInput placeholder={`Buscar ${columnName.toLowerCase()}…`} />
+          ) : (
+            <CommandKeys label={columnName} />
+          )}
           <CommandList>
             <CommandEmpty>Nenhum resultado.</CommandEmpty>
             {all.length > 1 && (

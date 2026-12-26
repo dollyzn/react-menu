@@ -6,6 +6,7 @@ import {
   CommandEmpty,
   CommandGroup,
   CommandInput,
+  CommandKeys,
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
@@ -50,7 +51,7 @@ export default function DataTableCardsSortSelector<TData extends RowData>({
       <PopoverContent align="end" className="w-auto min-w-60 max-w-80 p-0" sideOffset={8}>
         <Command>
           <PopoverHeading>Ordenar</PopoverHeading>
-          {columns.length >= SEARCH_THRESHOLD && <CommandInput placeholder="Buscar colunas…" />}
+          {columns.length >= SEARCH_THRESHOLD ? <CommandInput placeholder="Buscar colunas…" /> : <CommandKeys label="Ordenar" />}
           <CommandList className="max-h-[min(28rem,60vh)]">
             <CommandEmpty>Nenhuma coluna encontrada.</CommandEmpty>
             <CommandGroup heading="Coluna">

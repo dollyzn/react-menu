@@ -178,6 +178,7 @@ export function FilterOptionRow({
       value={value}
       onSelect={onSelect}
       data-checked={selected}
+      aria-selected={selected}
       className={cn(
         "cursor-pointer gap-2.5 py-1.5 transition-colors [&>svg:last-child]:hidden",
         // No rows behind it (with the other filters as they are): quieter.

@@ -3,7 +3,7 @@ import type { Column } from "@/components/app/data-table/features";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandList } from "@/components/ui/command";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandKeys, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import type { FilterGroup, FilterOption } from "./types";
 import { FilterOptionRow, FilterTrigger, PopoverHeading, SEARCH_THRESHOLD, flattenOptions } from "./data-table-filter-parts";
@@ -64,7 +64,11 @@ export function DataTableSelectFilter<TData extends RowData, TValue>({
       <PopoverContent className="w-auto min-w-56 max-w-80 p-0" align="start" sideOffset={8}>
         <Command>
           <PopoverHeading>{columnName}</PopoverHeading>
-          {all.length >= SEARCH_THRESHOLD && <CommandInput placeholder={`Buscar ${columnName.toLowerCase()}…`} />}
+          {all.length >= SEARCH_THRESHOLD ? (
+            <CommandInput placeholder={`Buscar ${columnName.toLowerCase()}…`} />
+          ) : (
+            <CommandKeys label={columnName} />
+          )}
           <CommandList>
             <CommandEmpty>Nenhum resultado.</CommandEmpty>
             {grouped
