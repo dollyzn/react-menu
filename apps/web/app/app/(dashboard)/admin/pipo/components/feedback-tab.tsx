@@ -174,7 +174,7 @@ export function FeedbackTab({ onOpen }: { onOpen: (id: string) => void }) {
     { key: "rating", filterOptions: ratingOptions },
     { key: "status", filterOptions: statusOptions },
     { key: "reasons", title: "Motivos", filterOptions: reasonOptions },
-    { key: "model", filterOptions: models.map((id) => ({ value: id, label: modelParts(id).model })) },
+    { key: "model", filterOptions: models.map((id) => ({ value: id, label: modelParts(id).model, keywords: id })) },
   ];
 
   const renderCard = (row: Row<AssistantFeedbackRow>) => {

@@ -4,6 +4,8 @@ import type { DataTableFeatures, VisibilityState } from "./features";
 export interface FilterOption {
   label: string;
   value: string;
+  /** Also found by these words, not shown (a model by its provider). */
+  keywords?: string;
   quantity?: number;
   /** The count is from other filters: the new one is loading (shown dimmed). */
   quantityStale?: boolean;
