@@ -60,9 +60,10 @@ const wordsOf = (text: string) =>
  * "Retirar", which at the end of the name would read as extra onion.
  */
 function saysGroup(pick: RenamingPick) {
-  if (!pick.group) return false
+  const group = wordsOf(pick.group ?? '')
   const said = wordsOf(pick.name)
-  return wordsOf(pick.group).every((word) =>
+  if (group.length === 0) return false
+  return group.every((word) =>
     said.some((other) => (word.length < 4 ? other === word : other.startsWith(word.slice(0, 4))))
   )
 }

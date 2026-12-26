@@ -12,6 +12,7 @@ function unit(orderIndex: number, name: string, extra: Partial<PendingUnit> = {}
     itemId: name,
     name,
     addons: [],
+    picks: extra.addons ?? [],
     notes: null,
     remaining: 1,
     ...extra,
@@ -46,6 +47,16 @@ test.group('Production queue', () => {
 
     assert.equal(queue[0].name, 'Queijo')
     assert.deepEqual(summary(queue), ['1x Queijo', '2x Carne'])
+  })
+
+  test('different picks are never mixed, even when the name reads the same', ({ assert }) => {
+    const queue = buildProductionQueue([
+      unit(0, 'Pastel de Queijo'),
+      unit(1, 'Pastel de Queijo', { picks: ['Escolha o queijo: Queijo'] }),
+      unit(2, 'Pastel de Queijo'),
+    ])
+
+    assert.deepEqual(summary(queue), ['2x Pastel de Queijo', '1x Pastel de Queijo'])
   })
 
   test('different add-ons or notes are never mixed', ({ assert }) => {

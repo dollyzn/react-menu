@@ -17,7 +17,10 @@ export type PendingUnit = {
   lineId: number
   itemId: string | null
   name: string
+  /** The add-ons to list: not the picks the name says. */
   addons: string[]
+  /** Every add-on, the ones in the name too: what makes two units the same. */
+  picks: string[]
   notes: string | null
   /** Units of this line still to be made. */
   remaining: number
@@ -37,14 +40,12 @@ export type ProductionBatch = {
 export const DEFAULT_LOOKAHEAD = 3
 export const MAX_KITCHEN_LOOKAHEAD = 5
 
-export function unitKey(
-  unit: Pick<PendingUnit, 'itemId' | 'name' | 'addons' | 'notes' | 'lineId'>
-) {
+export function unitKey(unit: Pick<PendingUnit, 'itemId' | 'name' | 'picks' | 'notes' | 'lineId'>) {
   // A line with notes ("sem cebola") is never mixed with others.
   if (unit.notes) return `line:${unit.lineId}`
   // The name too: a line renamed by its choice (display name) isn't batched
   // under one placed before the rename.
-  return `item:${unit.itemId ?? ''}|${unit.name}|${[...unit.addons].sort().join(',')}`
+  return `item:${unit.itemId ?? ''}|${unit.name}|${[...unit.picks].sort().join(',')}`
 }
 
 /**

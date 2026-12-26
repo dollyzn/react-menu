@@ -52,6 +52,7 @@ export default class KitchenService {
         name: line.displayName ?? line.name,
         addons: addonLabels(line.addons.filter((addon) => !addon.inName)),
         addonGroups: addonGroups(line.addons.filter((addon) => !addon.inName)),
+        picks: addonLabels(line.addons),
         addonIds: line.addons.flatMap((addon) => (addon.addonId ? [addon.addonId] : [])),
         notes: line.notes,
         remaining: line.quantity - line.preparedQuantity,
