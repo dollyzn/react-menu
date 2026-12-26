@@ -60,6 +60,56 @@ test("desktop tables: the search is a field, filters are always there and the pa
   await expect(range).toHaveText(`1–10 de ${total}`);
 });
 
+test("desktop tables: the menus' lists are searched and take the keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await signIn(page);
+  const store = page.url().match(/\/app\/stores\/[^/?#]+/)![0];
+  await page.goto(`${store}/items`);
+  const toTable = page.getByRole("button", { name: "Exibir como tabela" });
+  if (await toTable.isVisible()) await toTable.click();
+
+  // A short list has no search: the arrows and Enter pick all the same.
+  const density = page.getByRole("button", { name: /^Densidade das linhas/ });
+  await density.click();
+  const options = page.getByRole("option");
+  await expect(options).toHaveCount(5);
+  await expect(page.getByRole("option", { name: /^Padrão/ })).toHaveAttribute("aria-selected", "true");
+  await expect(options.first()).toHaveAttribute("data-highlighted", "");
+  await shot(page, "desktop-table-7-density");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(density).toHaveAccessibleName("Densidade das linhas: Confortável");
+  await expect(options).toHaveCount(0);
+
+  // Hiding a column with the keyboard: the menu stays for the next one.
+  await page.getByRole("button", { name: "Colunas", exact: true }).click();
+  await expect(options.first()).toHaveAccessibleName("Mostrar todas");
+  for (let step = 0; step < 3; step++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option", { name: "Preço" })).toHaveAttribute("aria-selected", "false");
+  await expect(page.getByRole("columnheader", { name: "Preço" })).toHaveCount(0);
+  await shot(page, "desktop-table-8-columns");
+  await page.getByRole("option", { name: "Mostrar todas" }).click();
+  await expect(page.getByRole("option", { name: "Preço" })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await expect(options).toHaveCount(0);
+
+  // A long list is searched by any of its words, accents aside; what was typed stays after a pick.
+  await page.getByRole("button", { name: "Filtrar por categoria" }).click();
+  const search = page.getByPlaceholder("Buscar categoria…");
+  await expect(search).toBeFocused();
+  await search.fill("nao existe");
+  await expect(page.getByText("Nenhum resultado.")).toBeVisible();
+  await search.fill("mini porcoes");
+  await expect(options).toHaveCount(1);
+  await expect(page.getByText("Nenhum resultado.")).toBeHidden();
+  await shot(page, "desktop-table-9-search");
+  await page.keyboard.press("Enter");
+  await expect(options).toHaveAttribute("aria-selected", "true");
+  await expect(search).toHaveValue("mini porcoes");
+  await expect(page).toHaveURL(/f\.category\.name/);
+});
+
 test("desktop tables: a row that opens something takes the keyboard", async ({ page }) => {
   // Two orders, so there are rows to move between.
   const api = await playwrightRequest.newContext({ baseURL: API_URL });
@@ -117,6 +167,12 @@ test("desktop tables: the first and last columns stay while the rest scrolls sid
     .poll(() => innermost.evaluate((el) => getComputedStyle(el).boxShadow.split("inset").length - 1))
     .toBe(2);
   await shot(page, "desktop-table-5-pinned");
+  // The bars show while the pointer is over the table.
+  const bar = page.locator("[data-slot=scroll-area-scrollbar][data-orientation=horizontal]").first();
+  await headers.nth(2).hover();
+  await expect(bar).toHaveCSS("opacity", "1");
+  await page.getByRole("heading", { name: "Itens" }).hover();
+  await expect(bar).toHaveCSS("opacity", "0");
   // Items pin the name too, right after the checkbox.
   const name = headers.nth(1);
   await expect(name).toHaveCSS("position", "sticky");
