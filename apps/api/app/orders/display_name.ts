@@ -65,7 +65,9 @@ const sameWord = (a: string, b = '') =>
  * doubt, no: the pick is listed.
  */
 function saysGroup(pick: RenamingPick) {
-  const group = wordsOf(pick.group ?? '')
+  // A symbol may mean something ("🚫 Cebola"): only words and plain punctuation.
+  if (!pick.group || !/^[\p{L}\p{N}\s?!.,:]+$/u.test(pick.group)) return false
+  const group = wordsOf(pick.group)
   const said = wordsOf(pick.name)
   return group.length > 0 && group.every((word, index) => sameWord(word, said[index]))
 }

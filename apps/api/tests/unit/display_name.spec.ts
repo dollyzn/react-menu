@@ -114,6 +114,8 @@ test.group('renameItem | which picks the name says', () => {
     assert.isTrue(told('Cortar ao meio?', 'Cortado ao meio'))
     assert.isFalse(told('Retirar', 'Cebola'))
     assert.isFalse(told('🚫', 'Cebola'))
+    assert.isFalse(told('🚫 Cebola', 'Cebola'))
+    assert.isFalse(told('- Cebola', 'Cebola'))
     assert.isFalse(told('Sem', 'Queijo sem lactose'))
     assert.isFalse(told('Tirar', 'Tiras de bacon'))
     assert.isFalse(told('Sem cebola?', 'Cebola'))
