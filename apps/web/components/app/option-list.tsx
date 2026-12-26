@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { SearchIcon } from "lucide-react";
 import { InputGroup, InputGroupAddon } from "@/components/ui/input-group";
-import { searchOptions, type ListOptionGroup } from "@/lib/option-search";
+import { keepFirst, searchOptions, type ListOptionGroup } from "@/lib/option-search";
 import { cn } from "@/lib/utils";
 
 const HEADING = "px-2 py-1.5 text-xs font-medium text-muted-foreground";
@@ -15,7 +15,7 @@ const HEADING = "px-2 py-1.5 text-xs font-medium text-muted-foreground";
  * open: the first option starts highlighted, and the arrows and Enter move
  * and pick. With `searchPlaceholder` it has a search field (`searchOptions`).
  * The options go as data (`items`), so the highlight stays on its option
- * when others arrive above it.
+ * when others arrive.
  */
 export function OptionList({
   label,
@@ -42,7 +42,13 @@ export function OptionList({
   children?: React.ReactNode;
 }) {
   const [search, setSearch] = useState("");
-  const shown = searchOptions(groups, search);
+  const found = searchOptions(groups, search);
+  // Base UI follows an option the user moved to, but the first one, highlighted by itself, only by
+  // its place: until something else is typed it stays first, and what arrives later comes after it.
+  const [first, setFirst] = useState<{ search: string; id: string } | null>(null);
+  const shown = first?.search === search ? keepFirst(found, first.id) : found;
+  const top = shown.find((group) => group.options.length > 0)?.options[0].id;
+  if (top !== undefined && (first?.search !== search || first.id !== top)) setFirst({ search, id: top });
   const options = new Map(shown.flatMap((group) => group.options.map((option) => [option.id, option] as const)));
   const lines = separated && !search.trim();
   // Base UI leaves out a group without options: what it has to say goes under the list.

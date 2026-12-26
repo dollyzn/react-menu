@@ -179,15 +179,16 @@ test("managers connect providers and choose the chat's models", async ({ page })
   await second.getByRole("button", { name: "Testar e conectar" }).click();
   await expect(second).toBeHidden();
   let answer: () => void = () => undefined;
-  const held = new Promise<void>((resolve) => (answer = resolve));
+  let held = new Promise<void>((resolve) => (answer = resolve));
   await page.route("**/assistant-settings/models", async (route) => {
     if (route.request().postDataJSON()?.provider !== "anthropic") return route.continue();
     const response = await route.fetch();
     const body = await response.json();
-    body.data.push({ ...body.data[0], id: "claude-late-1", name: "Chegou depois" });
+    body.data.push({ ...body.data[0], id: "claude-late-1", name: "G que chegou depois" });
     await held;
     await route.fulfill({ response, json: body });
   });
+  const late = page.getByRole("option", { name: /G que chegou depois/ });
   // A fresh page: the first provider's list was already read above.
   await page.reload();
   await tab.getByRole("button", { name: "Adicionar modelo" }).click();
@@ -203,10 +204,23 @@ test("managers connect providers and choose the chat's models", async ({ page })
   }
   await expect(chosen).toHaveAttribute("data-highlighted", "");
   answer();
-  await expect(page.getByRole("option", { name: /Chegou depois/ })).toBeVisible();
+  await expect(late).toBeVisible();
   await expect(chosen).toHaveAttribute("data-highlighted", "");
   await page.keyboard.press("Enter");
   await expect(page.getByText("GPT-6.2 Sol adicionado").first()).toBeVisible();
+
+  // The same for the first match of a search, highlighted by itself.
+  held = new Promise<void>((resolve) => (answer = resolve));
+  await page.reload();
+  await tab.getByRole("button", { name: "Adicionar modelo" }).click();
+  await models.fill("g");
+  const best = page.getByRole("option", { name: /GPT-6.1 Terra/ });
+  await expect(best).toHaveAttribute("data-highlighted", "");
+  answer();
+  await expect(late).toBeVisible();
+  await expect(best).toHaveAttribute("data-highlighted", "");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("GPT-6.1 Terra adicionado").first()).toBeVisible();
   await page.unroute("**/assistant-settings/models");
   await tab.getByRole("button", { name: /^Opções de .*OpenAI/ }).click();
   await page.getByRole("menuitem", { name: "Desconectar" }).click();
