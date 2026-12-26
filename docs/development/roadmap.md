@@ -77,13 +77,6 @@ access), one's own account and security, deleting the store.
   is set up in production and a Pix and a card payment (Brick, 3-D Secure)
   went through, and a week of real traffic shows no reports, switch the
   header to `Content-Security-Policy`.
-- **The last Radix pieces in the web.** The drawers moved to Base UI
-  (2026-12, PR #193); two remain: `components/ui/scroll-area.tsx`
-  (`@radix-ui/react-scroll-area`, used only by the data table) and `cmdk` in
-  `components/ui/command.tsx` (the data table's filters, view and sort menus, and the assistant settings'
-  "add model" list), which carries Radix's Dialog. Move the scroll area to Base UI's
-  `ScrollArea` (shadcn's base registry) and the command list to a Base UI
-  `Combobox`/`Autocomplete`, then drop both packages.
 - Ace commands that end before Redis connects (e.g. `--help`) crash with
   "Connection is closed" (exit 1): `@boringnode/transmit` starts its bus
   `subscribe` with `void` and never catches it. Reported in

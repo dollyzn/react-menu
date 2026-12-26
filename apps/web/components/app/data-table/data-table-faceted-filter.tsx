@@ -3,17 +3,10 @@ import type { Column } from "@/components/app/data-table/features";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandList,
-  CommandSeparator,
-} from "@/components/ui/command";
+import { OptionList } from "@/components/app/option-list";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import type { FilterGroup, FilterOption } from "./types";
-import { FilterOptionRow, FilterTrigger, PopoverHeading, SEARCH_THRESHOLD, flattenOptions } from "./data-table-filter-parts";
+import { filterOption, FilterTrigger, PopoverHeading, SEARCH_THRESHOLD, flattenOptions } from "./data-table-filter-parts";
 
 interface DataTableFacetedFilterProps<TData extends RowData, TValue> {
   column?: Column<TData, TValue>;
@@ -64,50 +57,52 @@ export function DataTableFacetedFilter<TData extends RowData, TValue>({
   const labelOf = (value: string) => all.find((o) => String(o.value) === value)?.label ?? value;
   const summary = count === 0 ? undefined : count <= 2 ? [...selectedValues].map(labelOf).join(", ") : `${count} selecionados`;
 
-  const renderOptions = (list: FilterOption[], prefix = "") =>
-    list.map((option) => (
-      <FilterOptionRow
-        key={String(option.value)}
-        value={`${prefix}${option.label} ${option.value}`}
-        option={option}
-        multiple
-        selected={selectedValues.has(String(option.value))}
-        onSelect={() => toggle(String(option.value))}
-      />
-    ));
+  const optionsOf = (list: FilterOption[], prefix = "") =>
+    list.map((option) =>
+      filterOption({
+        id: String(option.value),
+        option,
+        text: `${option.label} ${prefix} ${option.keywords ?? ""}`,
+        multiple: true,
+        selected: selectedValues.has(String(option.value)),
+        onSelect: () => toggle(String(option.value)),
+      })
+    );
+  const selectAll = filterOption({
+    id: "__all__",
+    option: { label: "Selecionar todos" },
+    action: true,
+    multiple: true,
+    selected: allSelected,
+    indeterminate: count > 0 && !allSelected,
+    onSelect: () => setSelection(allSelected ? new Set() : new Set(all.map((o) => String(o.value)))),
+  });
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <FilterTrigger label={columnName} active={count > 0} loading={loading} summary={summary} />
       <PopoverContent className="w-auto min-w-56 max-w-80 p-0" align="start" sideOffset={8}>
-        <Command>
-          <PopoverHeading hint={count > 0 ? `${count} ${count === 1 ? "selecionado" : "selecionados"}` : undefined}>{columnName}</PopoverHeading>
-          {all.length >= SEARCH_THRESHOLD && <CommandInput placeholder={`Buscar ${columnName.toLowerCase()}…`} />}
-          <CommandList>
-            <CommandEmpty>Nenhum resultado.</CommandEmpty>
-            {all.length > 1 && (
-              <>
-                <CommandGroup>
-                  <FilterOptionRow
-                    value="__all__"
-                    option={{ label: "Selecionar todos" }}
-                    multiple
-                    selected={allSelected}
-                    indeterminate={count > 0 && !allSelected}
-                    onSelect={() => setSelection(allSelected ? new Set() : new Set(all.map((o) => String(o.value))))}
-                  />
-                </CommandGroup>
-                <CommandSeparator />
-              </>
-            )}
-            {grouped
-              ? (options as FilterGroup[])?.map((group, index) => (
-                  <CommandGroup key={`${group.group}_${index}`} heading={group.group}>
-                    {renderOptions(group.options ?? [], `${group.group} `)}
-                  </CommandGroup>
-                ))
-              : <CommandGroup>{renderOptions((options as FilterOption[]) ?? [])}</CommandGroup>}
-          </CommandList>
+        <OptionList
+          label={columnName}
+          heading={
+            <PopoverHeading hint={count > 0 ? `${count} ${count === 1 ? "selecionado" : "selecionados"}` : undefined}>
+              {columnName}
+            </PopoverHeading>
+          }
+          searchPlaceholder={all.length >= SEARCH_THRESHOLD ? `Buscar ${columnName.toLowerCase()}…` : undefined}
+          empty="Nenhum resultado."
+          separated={!grouped}
+          groups={[
+            { id: "__all__", options: all.length > 1 ? [selectAll] : [] },
+            ...(grouped
+              ? ((options as FilterGroup[]) ?? []).map((group, index) => ({
+                  id: `${group.group}_${index}`,
+                  heading: group.group,
+                  options: optionsOf(group.options ?? [], group.group),
+                }))
+              : [{ id: "options", options: optionsOf((options as FilterOption[]) ?? []) }]),
+          ]}
+        >
           {count > 0 && (
             <div className="flex justify-end border-t px-2 py-1.5">
               <Button variant="ghost" size="xs" onClick={() => setSelection(new Set())}>
@@ -115,7 +110,7 @@ export function DataTableFacetedFilter<TData extends RowData, TValue>({
               </Button>
             </div>
           )}
-        </Command>
+        </OptionList>
       </PopoverContent>
     </Popover>
   );

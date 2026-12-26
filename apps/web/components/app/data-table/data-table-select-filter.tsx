@@ -3,10 +3,10 @@ import type { Column } from "@/components/app/data-table/features";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandList } from "@/components/ui/command";
+import { OptionList } from "@/components/app/option-list";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import type { FilterGroup, FilterOption } from "./types";
-import { FilterOptionRow, FilterTrigger, PopoverHeading, SEARCH_THRESHOLD, flattenOptions } from "./data-table-filter-parts";
+import { filterOption, FilterTrigger, PopoverHeading, SEARCH_THRESHOLD, flattenOptions } from "./data-table-filter-parts";
 
 interface DataTableSelectFilterProps<TData extends RowData, TValue> {
   column?: Column<TData, TValue>;
@@ -46,35 +46,37 @@ export function DataTableSelectFilter<TData extends RowData, TValue>({
   const columnName = column?.columnDef.meta?.name || title || "";
   const selectedLabel = all.find((o) => String(o.value) === selectedValue)?.label;
 
-  const renderOptions = (list: FilterOption[], prefix = "") =>
-    list.map((option) => (
-      <FilterOptionRow
-        key={String(option.value)}
-        value={`${prefix}${option.label} ${option.value}`}
-        option={option}
-        multiple={false}
-        selected={selectedValue === String(option.value)}
-        onSelect={() => choose(String(option.value))}
-      />
-    ));
+  const optionsOf = (list: FilterOption[], prefix = "") =>
+    list.map((option) =>
+      filterOption({
+        id: String(option.value),
+        option,
+        text: `${option.label} ${prefix} ${option.keywords ?? ""}`,
+        multiple: false,
+        selected: selectedValue === String(option.value),
+        onSelect: () => choose(String(option.value)),
+      })
+    );
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <FilterTrigger label={columnName} active={selectedValue !== undefined} loading={loading} summary={selectedLabel} />
       <PopoverContent className="w-auto min-w-56 max-w-80 p-0" align="start" sideOffset={8}>
-        <Command>
-          <PopoverHeading>{columnName}</PopoverHeading>
-          {all.length >= SEARCH_THRESHOLD && <CommandInput placeholder={`Buscar ${columnName.toLowerCase()}…`} />}
-          <CommandList>
-            <CommandEmpty>Nenhum resultado.</CommandEmpty>
-            {grouped
-              ? (options as FilterGroup[])?.map((group, index) => (
-                  <CommandGroup key={`${group.group}_${index}`} heading={group.group}>
-                    {renderOptions(group.options ?? [], `${group.group} `)}
-                  </CommandGroup>
-                ))
-              : <CommandGroup>{renderOptions((options as FilterOption[]) ?? [])}</CommandGroup>}
-          </CommandList>
+        <OptionList
+          label={columnName}
+          heading={<PopoverHeading>{columnName}</PopoverHeading>}
+          searchPlaceholder={all.length >= SEARCH_THRESHOLD ? `Buscar ${columnName.toLowerCase()}…` : undefined}
+          empty="Nenhum resultado."
+          groups={
+            grouped
+              ? ((options as FilterGroup[]) ?? []).map((group, index) => ({
+                  id: `${group.group}_${index}`,
+                  heading: group.group,
+                  options: optionsOf(group.options ?? [], group.group),
+                }))
+              : [{ id: "options", options: optionsOf((options as FilterOption[]) ?? []) }]
+          }
+        >
           {selectedValue !== undefined && (
             <div className="flex justify-end border-t px-2 py-1.5">
               <Button variant="ghost" size="xs" onClick={() => choose(undefined)}>
@@ -82,7 +84,7 @@ export function DataTableSelectFilter<TData extends RowData, TValue>({
               </Button>
             </div>
           )}
-        </Command>
+        </OptionList>
       </PopoverContent>
     </Popover>
   );

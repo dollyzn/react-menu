@@ -401,10 +401,6 @@ export function DataTable<TData extends RowData>({
         {isTable ? (
           <ScrollArea
             ref={scroller}
-            // The bars show on hover and while scrolling: always there, the
-            // thin vertical one read as a stray line beside the last column.
-            type="hover"
-            scrollHideDelay={700}
             className={cn(
               // The header stays while a long page scrolls inside; the bars
               // pass over the pinned columns, never under them.
