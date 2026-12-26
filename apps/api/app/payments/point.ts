@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto'
 import AppException from '#exceptions/app_exception'
 import OrderStatus from '#enums/order_status'
+import PaymentAttemptStatus from '#enums/payment_attempt_status'
 import PaymentStatus from '#enums/payment_status'
 import type Order from '#models/order'
 
@@ -52,6 +54,38 @@ export type PointOrderInput = {
 export const pointReference = (orderId: string, attempt: string) => `${orderId}_${attempt}`
 export const orderIdOf = (reference: string | null | undefined) =>
   reference ? reference.split('_')[0] : null
+
+/**
+ * The id of a charge for several orders (ADR 0031) comes from the request's
+ * key, so a retry finds the attempt already saved (as a version 8 UUID).
+ */
+export function batchPaymentId(storeId: string, idempotencyKey: string) {
+  const hex = createHash('sha256').update(`${storeId}|${idempotencyKey}`).digest('hex')
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `8${hex.slice(13, 16)}`,
+    `8${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join('-')
+}
+
+/** The charge (its `shares` loaded) is for exactly these orders. */
+export const isForOrders = (payment: { shares: { orderId: string }[] }, orderIds: string[]) =>
+  payment.shares.length === orderIds.length &&
+  payment.shares.every((share) => orderIds.includes(share.orderId))
+
+/**
+ * The statuses an answer about a charge for several orders may be written
+ * over: one read earlier may arrive later, and it never takes back how the
+ * charge ended (cancelled, refused, approved). Only a refund comes after an
+ * approval. (An approval is written by `PayLaterService.receiveCharge`.)
+ */
+export function statusesBefore(next: PaymentAttemptStatus) {
+  if (next === PaymentAttemptStatus.PENDING) return [PaymentAttemptStatus.PENDING]
+  if (next === PaymentAttemptStatus.REFUNDED) return Object.values(PaymentAttemptStatus)
+  return [PaymentAttemptStatus.PENDING, PaymentAttemptStatus.REJECTED, PaymentAttemptStatus.EXPIRED]
+}
 
 /** "NEWLAND_N950__N950NCB123456789" → "NEWLAND N950" and its serial, for people. */
 export function describeTerminal(id: string) {

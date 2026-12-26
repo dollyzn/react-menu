@@ -24,6 +24,7 @@ import FakeGateway, { fakePaymentsEnabled } from '#payments/fake_gateway'
 import type { GatewayPayment, PaymentGateway } from '#payments/gateway'
 import MercadoPagoClient, { isValidWebhookSignature } from '#payments/mercado_pago_client'
 import MercadoPagoGateway from '#payments/mercado_pago_gateway'
+import { statusesBefore } from '#payments/point'
 import type { paymentSettingsValidator } from '#validators/payment'
 import OrderService from '#services/order_service'
 import InventoryService from '#services/inventory_service'
@@ -554,23 +555,9 @@ export default class PaymentService {
    */
   async applyToBatch(payment: Payment, result: Pick<GatewayPayment, 'status' | 'statusDetail'>) {
     if (result.status !== PaymentAttemptStatus.APPROVED) {
-      // An answer read earlier may be written later: it never takes back how
-      // the charge ended (cancelled, refused, approved). Only a refund comes
-      // after an approval.
-      const over: Partial<Record<PaymentAttemptStatus, PaymentAttemptStatus[]>> = {
-        [PaymentAttemptStatus.PENDING]: [PaymentAttemptStatus.PENDING],
-        [PaymentAttemptStatus.REFUNDED]: Object.values(PaymentAttemptStatus),
-      }
       await Payment.query()
         .where('id', payment.id)
-        .whereIn(
-          'status',
-          over[result.status] ?? [
-            PaymentAttemptStatus.PENDING,
-            PaymentAttemptStatus.REJECTED,
-            PaymentAttemptStatus.EXPIRED,
-          ]
-        )
+        .whereIn('status', statusesBefore(result.status))
         .update({ status: result.status, statusDetail: result.statusDetail })
       await payment.refresh()
       return

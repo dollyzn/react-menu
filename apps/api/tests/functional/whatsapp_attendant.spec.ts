@@ -362,8 +362,7 @@ test.group('WhatsApp attendant', (group) => {
       .update({ created_at: DateTime.now().minus({ seconds: 6 }).toJSDate() })
     const conversation = await WhatsAppConversation.findByOrFail('storeId', account.storeId)
     const before = meta.graph.sent.length
-    // A job queued before its payload carried the store still answers.
-    await runJob(RunAttendantTurn, { conversationId: conversation.id })
+    await runJob(RunAttendantTurn, { storeId: account.storeId, conversationId: conversation.id })
     assert.isAbove(meta.graph.sent.length, before)
     assert.equal(await count(WhatsAppInboundMessage.query().where('status', 'handled')), 2)
 
@@ -1843,14 +1842,6 @@ test.group('WhatsApp attendant', (group) => {
     // No sales yet: the contact panel's numbers start at zero.
     assert.deepInclude(detail.body().data.customer, { orders: 0, spent: 0, averageTicket: null })
 
-    // A job queued before its payload carried the store: found through the message.
-    meta.graph.media.set('voice-2', Buffer.from('fake-ogg-2'))
-    await customerSays(client, account, { type: 'audio', audio: { id: 'voice-2', voice: true } })
-    const older = await WhatsAppInboundMessage.findByOrFail('mediaId', 'voice-2')
-    await runJob(SaveWhatsAppMedia, { inboundId: older.id })
-    await older.refresh()
-    assert.isNotNull(older.text)
-
     const heard = await client.get(`/api/v1/${voice.media.path}`).loginAs(attendant)
     heard.assertStatus(200)
     assert.include(heard.header('content-type'), 'audio/ogg')
@@ -1882,8 +1873,8 @@ test.group('WhatsApp attendant', (group) => {
 
     // Kept 30 days.
     const media = await app.container.make(WhatsAppMediaService)
-    // The photo and the two audios.
-    assert.equal(await media.prune(DateTime.now().plus({ days: 31 })), 3)
+    // The photo and the audio.
+    assert.equal(await media.prune(DateTime.now().plus({ days: 31 })), 2)
   })
 
   test('a reply that didn’t go says why and is sent again once, only by the store', async ({

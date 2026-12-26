@@ -1,8 +1,6 @@
-import { randomUUID } from 'node:crypto'
 import { inject } from '@adonisjs/core'
-import logger from '@adonisjs/core/services/logger'
-import redis from '@adonisjs/redis/services/main'
 import env from '#start/env'
+import { claimKey } from '#helpers/redis_claim'
 import { DateTime } from 'luxon'
 import OrderStatus from '#enums/order_status'
 import { broadcastOrderTracking } from '#helpers/realtime'
@@ -52,27 +50,6 @@ function orderNotice(order: Order): { notice: NoticeKind; key: string } | null {
       return { notice: 'cancelled', key: `order:${order.id}:cancelled` }
     default:
       return null
-  }
-}
-
-/**
- * Held while one delivery of a customer's message answers it (Redis, a
- * minute at most); null when another delivery holds it. Answers how to let
- * it go.
- */
-async function claimMessage(storeId: string, wamid: string) {
-  const key = `whatsapp:follow:${storeId}:${wamid}`
-  const owner = randomUUID()
-  if (!(await redis.set(key, owner, 'EX', 60, 'NX'))) return null
-  return async () => {
-    await redis
-      .eval(
-        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
-        1,
-        key,
-        owner
-      )
-      .catch((error) => logger.warn({ err: error, key }, 'could not release a follow claim'))
   }
 }
 
@@ -154,7 +131,7 @@ export default class WhatsAppNoticeService {
 
     // One delivery of a message at a time: Meta may deliver it again while
     // the first is still answering (a slow send, a timeout on its side).
-    const release = await claimMessage(account.storeId, message.id)
+    const release = await claimKey(`whatsapp:follow:${account.storeId}:${message.id}`, 60)
     if (!release) return true
     try {
       await this.answerFollow(account, message, waId, phone)

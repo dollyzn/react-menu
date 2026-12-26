@@ -18,6 +18,8 @@ import {
   assertChargeableTogether,
   assertExpected,
   assertNotPartnerOrder,
+  assertOneCustomer,
+  assertPayLater,
   assertPayLaterPhone,
   customerPhone,
   debtorOf,
@@ -113,20 +115,8 @@ export default class PayLaterService {
     actor: User
   ) {
     const orders = await this.ordersIn(storeId, input.orderIds)
-    if (orders.some((order) => !order.payLaterAt)) {
-      throw new AppException(
-        'Só pedidos marcados como “Pagar depois” são recebidos juntos.',
-        422,
-        'E_NOT_PAY_LATER'
-      )
-    }
-    if (new Set(orders.map(debtorOf)).size > 1) {
-      throw new AppException(
-        'Escolha pedidos de um cliente só para receber juntos.',
-        422,
-        'E_MIXED_CUSTOMERS'
-      )
-    }
+    for (const order of orders) assertPayLater(order)
+    assertOneCustomer(orders)
     let amount = 0
     const received = await db.transaction(async (trx) => {
       for (const order of orders) {
@@ -188,13 +178,7 @@ export default class PayLaterService {
           )
         }
       }
-      if (new Set(orders.map(debtorOf)).size > 1) {
-        throw new AppException(
-          'Escolha pedidos de um cliente só para receber juntos.',
-          422,
-          'E_MIXED_CUSTOMERS'
-        )
-      }
+      assertOneCustomer(orders)
       const due = money(orders.reduce((sum, order) => sum + order.amountDue, 0))
       assertExpected(due, amount)
       const isNew = !payment.$isPersisted
@@ -225,6 +209,7 @@ export default class PayLaterService {
   async receiveCharge(payment: Payment, detail: string | null) {
     const shares = await PaymentOrder.query().where('paymentId', payment.id).orderBy('orderId')
     const orders = await Order.query()
+      .where({ storeId: payment.storeId })
       .whereIn(
         'id',
         shares.map((share) => share.orderId)

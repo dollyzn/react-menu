@@ -69,6 +69,16 @@ export function assertExpected(due: number, expected: number | undefined) {
 export const debtorOf = (order: Pick<Order, 'customerPhone' | 'customerName'>) =>
   order.customerPhone ?? `name:${order.customerName}`
 
+/** Orders received together belong to one customer. */
+export function assertOneCustomer(orders: Pick<Order, 'customerPhone' | 'customerName'>[]) {
+  if (new Set(orders.map(debtorOf)).size <= 1) return
+  throw new AppException(
+    'Escolha pedidos de um cliente só para receber juntos.',
+    422,
+    'E_MIXED_CUSTOMERS'
+  )
+}
+
 /** The phone typed for an order: digits with the country code, null when left empty. */
 export function customerPhone(raw?: string | null) {
   if (!raw) return null
@@ -125,6 +135,24 @@ export function assertCanPayLater(order: Pick<Order, 'status' | 'paymentStatus' 
   }
 }
 
+/** Only orders marked "pagar depois" are received together. */
+export function assertPayLater(order: Pick<Order, 'payLaterAt'>) {
+  if (order.payLaterAt) return
+  throw new AppException(
+    'Só pedidos marcados como “Pagar depois” são recebidos juntos.',
+    422,
+    'E_NOT_PAY_LATER'
+  )
+}
+
+/** Refused while the order waits on the machine with others (ADR 0031): that charge is all or nothing. */
+export const inBatchCharge = (order: Pick<Order, 'number'>) =>
+  new AppException(
+    `O pedido #${order.number} está numa cobrança de vários pedidos na maquininha. Termine ou cancele essa cobrança antes.`,
+    409,
+    'E_CHARGE_WAITING'
+  )
+
 /**
  * Several orders on one card machine charge (ADR 0031): only ones handed
  * over. Mercado Pago gives a machine charge back whole, never in part, and
@@ -134,13 +162,7 @@ export function assertChargeableTogether(
   order: Pick<Order, 'number' | 'status' | 'paymentStatus' | 'payLaterAt' | 'partnerId'>
 ) {
   assertNotPartnerOrder(order)
-  if (!order.payLaterAt) {
-    throw new AppException(
-      'Só pedidos marcados como “Pagar depois” são recebidos juntos.',
-      422,
-      'E_NOT_PAY_LATER'
-    )
-  }
+  assertPayLater(order)
   if (order.paymentStatus === PaymentStatus.PAID) {
     throw new AppException(`O pedido #${order.number} já está pago.`, 409, 'E_ALREADY_PAID')
   }

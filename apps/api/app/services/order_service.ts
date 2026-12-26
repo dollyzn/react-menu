@@ -31,6 +31,7 @@ import {
   assertInQueue,
   assertNotPartnerOrder,
   customerPhone,
+  inBatchCharge,
 } from '#orders/guards'
 import { ACTIVE_STATUSES, canTransition } from '#orders/order_state'
 import {
@@ -547,11 +548,7 @@ export default class OrderService {
       // A charge for several orders is all or nothing (ADR 0031): receiving
       // one of them now would send the whole charge back.
       if (await Payment.waitingInBatch(order.id, trx)) {
-        throw new AppException(
-          `O pedido #${order.number} está numa cobrança de vários pedidos na maquininha. Termine ou cancele essa cobrança antes.`,
-          409,
-          'E_CHARGE_WAITING'
-        )
+        throw inBatchCharge(order)
       }
       return
     }

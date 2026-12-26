@@ -1,12 +1,6 @@
 import { Avatar, AvatarBadge, AvatarFallback } from "@/components/ui/avatar";
+import { initialsOf } from "@/lib/initials";
 import { cn } from "@/lib/utils";
-
-/** Up to two initials of a WhatsApp profile's name; a phone icon's worth without one. */
-export function initialsOf(name: string | null) {
-  const words = (name ?? "").replace(/[^\p{L}\s]/gu, " ").trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return "?";
-  return (words[0][0] + (words.length > 1 ? words.at(-1)![0] : "")).toUpperCase();
-}
 
 /** The customer's initials on the WhatsApp tone; a dot while a person has the conversation. */
 export function ConversationAvatar({
