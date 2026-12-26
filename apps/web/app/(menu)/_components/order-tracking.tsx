@@ -3,49 +3,27 @@
 import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react-sync";
-import {
-  Ban,
-  Bell,
-  BellRing,
-  Clock,
-  Phone,
-  RotateCcw,
-  Check,
-  ChefHat,
-  MapPin,
-  PartyPopper,
-  ReceiptText,
-  ShoppingBag,
-} from "lucide-react";
-import type { OrderStatus, OrderTrackingEvent, PublicOrder } from "@react-menu/contracts";
-import { BorderBeam } from "@/components/ui/border-beam";
-import { Confetti, type ConfettiRef } from "@/components/ui/confetti";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Icons } from "@/components/app/icons";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useAppDispatch } from "@/redux/hooks";
-import { baseApi } from "@/redux/api/baseApi";
-import { useGetPublicOrderQuery } from "@/redux/features/public/publicApi";
-import { getTransmit } from "@/lib/transmit";
-import { formatCurrencyBRL } from "@/utils/string";
-import { hasOrderDiscount, LineDiscount, LinePromotion, OrderDiscountLines } from "@/components/app/discounts/order-discount-lines";
-import { cn } from "@/lib/utils";
-import { InstallAppCard } from "@/components/app/pwa/install-app";
 import { format, parseISO } from "date-fns";
-import { CustomerShell } from "./customer-shell";
-import { PaymentPanel } from "./payment-panel";
-import { RecentOrdersButton } from "./recent-orders";
+import { Ban, Clock, MapPin, Phone, RotateCcw } from "lucide-react";
+import type { OrderStatus } from "@react-menu/contracts";
+import { InstallAppCard } from "@/components/app/pwa/install-app";
+import { BorderBeam } from "@/components/ui/border-beam";
+import { Button } from "@/components/ui/button";
+import { Confetti, type ConfettiRef } from "@/components/ui/confetti";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
+import { useGetPublicOrderQuery } from "@/redux/features/public/publicApi";
 import { useReorder } from "../_lib/customer-orders";
+import { reachedAt } from "../_lib/reached-at";
+import { useOrderRealtime } from "../_lib/use-order-realtime";
 import { useReadyAlert } from "../_lib/use-ready-alert";
-import { addonLabels } from "@/lib/addon-label";
-import { publicOrderTag } from "@/redux/features/public/publicTags";
-
-const STEPS: { status: OrderStatus; label: string; icon: typeof Check }[] = [
-  { status: "received", label: "Pedido recebido", icon: ReceiptText },
-  { status: "preparing", label: "Em preparo", icon: ChefHat },
-  { status: "ready", label: "Pronto para retirada", icon: ShoppingBag },
-  { status: "completed", label: "Retirado", icon: PartyPopper },
-];
+import { CustomerShell } from "./customer-shell";
+import { OrderSummary } from "./order-summary";
+import { OrderTimeline } from "./order-timeline";
+import { PaymentPanel } from "./payment-panel";
+import { ReadyAlertButton } from "./ready-alert-button";
+import { RecentOrdersButton } from "./recent-orders";
+import { WhatsAppFollow } from "./whatsapp-follow";
 
 const HEADLINES: Record<OrderStatus, { title: string; subtitle: string }> = {
   pending_payment: { title: "Falta pagar", subtitle: "Assim que o pagamento for aprovado, a cozinha começa." },
@@ -57,33 +35,15 @@ const HEADLINES: Record<OrderStatus, { title: string; subtitle: string }> = {
 };
 
 export function OrderTracking({ token }: { token: string }) {
-  const dispatch = useAppDispatch();
   const confettiRef = useRef<ConfettiRef>(null);
   const previousStatus = useRef<OrderStatus | null>(null);
   const { data: order, isLoading, isError, fulfilledTimeStamp } = useGetPublicOrderQuery(token, {
     pollingInterval: 30_000,
     skipPollingIfUnfocused: true,
   });
+  useOrderRealtime(token);
   const readyAlert = useReadyAlert(order?.status, order?.number, token);
   const reorder = useReorder();
-
-  // Realtime hint: refetch the order whenever the store updates it.
-  useEffect(() => {
-    const transmit = getTransmit();
-    const subscription = transmit.subscription(`orders/${token}`);
-    const stop = subscription.onMessage<OrderTrackingEvent>(() =>
-      dispatch(baseApi.util.invalidateTags([publicOrderTag(token)]))
-    );
-    subscription.create().catch(() => undefined);
-    // Back online: the events missed meanwhile aren't replayed, so read it again.
-    const refresh = () => dispatch(baseApi.util.invalidateTags([publicOrderTag(token)]));
-    window.addEventListener("online", refresh);
-    return () => {
-      stop();
-      window.removeEventListener("online", refresh);
-      if (subscription.handlerCount === 0) void subscription.delete();
-    };
-  }, [dispatch, token]);
 
   useEffect(() => {
     if (!order) return;
@@ -119,7 +79,6 @@ export function OrderTracking({ token }: { token: string }) {
   }
 
   const headline = HEADLINES[order.status];
-  const at = (status: OrderStatus) => order.timeline.findLast((entry) => entry.status === status)?.at;
   // Live: from when it was read, the kitchen's queue ahead and its own pastries, fried.
   // Otherwise the store's fixed estimate from when it reached the kitchen.
   const inKitchen = order.status === "received" || order.status === "preparing";
@@ -129,10 +88,9 @@ export function OrderTracking({ token }: { token: string }) {
     : format(
         wait
           ? new Date(fulfilledTimeStamp! + wait.minutes * 60_000)
-          : new Date(parseISO(at("received") ?? order.createdAt).getTime() + order.store.pickupEtaMinutes * 60_000),
+          : new Date(parseISO(reachedAt(order, "received") ?? order.createdAt).getTime() + order.store.pickupEtaMinutes * 60_000),
         "HH:mm"
       );
-  const currentStep = STEPS.findIndex((step) => step.status === order.status);
   const isReady = order.status === "ready";
 
   return (
@@ -175,128 +133,14 @@ export function OrderTracking({ token }: { token: string }) {
 
         {order.whatsapp && <WhatsAppFollow follow={order.whatsapp} />}
 
-        {readyAlert.supported && (order.status === "received" || order.status === "preparing") && (
-          <div className="mt-4">
-            {readyAlert.armed ? (
-              <div className="flex flex-col items-center gap-1">
-                <p role="status" className="inline-flex items-start gap-1.5 text-left text-sm text-success">
-                  <BellRing className="mt-0.5 size-4 shrink-0" />
-                  {readyAlert.mode === "push"
-                    ? "Vamos te avisar quando ficar pronto, mesmo com o celular bloqueado."
-                    : "Vamos te avisar por aqui: deixe esta página aberta."}
-                </p>
-                <Button variant="link" size="xs" className="text-muted-foreground" onClick={() => void readyAlert.disarm()}>
-                  Não avisar
-                </Button>
-              </div>
-            ) : (
-              <Button
-                variant="outline"
-                className="rounded-full"
-                loading={readyAlert.arming}
-                onClick={() => void readyAlert.arm()}
-              >
-                <Bell /> Avisar quando ficar pronto
-              </Button>
-            )}
-          </div>
-        )}
-
+        {readyAlert.supported && inKitchen && <ReadyAlertButton alert={readyAlert} />}
       </motion.section>
 
       {order.status === "pending_payment" && <PaymentPanel order={order} />}
 
-      {order.status !== "cancelled" && order.status !== "pending_payment" && (
-        <ol className="mt-6" aria-label="Andamento do pedido">
-          {STEPS.map((step, index) => {
-            const done = index < currentStep || order.status === "completed";
-            const active = index === currentStep && order.status !== "completed";
-            return (
-              <li key={step.status} className="relative flex gap-4 pb-6 last:pb-0">
-                {index < STEPS.length - 1 && (
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "absolute top-10 left-5 h-[calc(100%-2.5rem)] w-0.5 -translate-x-1/2 rounded-full",
-                      done ? "bg-primary" : "bg-border"
-                    )}
-                  />
-                )}
-                <motion.span
-                  animate={active ? { scale: [1, 1.08, 1] } : { scale: 1 }}
-                  transition={active ? { repeat: Infinity, duration: 1.6 } : undefined}
-                  className={cn(
-                    "relative flex size-10 shrink-0 items-center justify-center rounded-full border-2",
-                    done && "border-primary bg-primary text-primary-foreground",
-                    active && "border-primary bg-primary/10 text-primary",
-                    !done && !active && "border-border text-muted-foreground"
-                  )}
-                >
-                  {done ? <Check className="size-5" /> : <step.icon className="size-5" />}
-                </motion.span>
-                <div className="pt-2">
-                  <p className={cn("font-medium", !done && !active && "text-muted-foreground")}>{step.label}</p>
-                  {(done || active) && at(step.status) ? (
-                    <p className="text-xs text-muted-foreground tabular-nums">
-                      {active ? "Agora · " : ""}
-                      {format(parseISO(at(step.status)!), "HH:mm")}
-                    </p>
-                  ) : (
-                    active && <p className="text-xs text-muted-foreground">Agora</p>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      )}
+      {order.status !== "cancelled" && order.status !== "pending_payment" && <OrderTimeline order={order} />}
 
-      <section className="mt-6 rounded-2xl border bg-card">
-        <h2 className="border-b px-4 py-3 text-sm font-semibold">Resumo</h2>
-        <ul className="divide-y">
-          {order.items.map((line, index) => (
-            <li key={index} className="flex justify-between gap-3 px-4 py-3 text-sm">
-              <div>
-                <p className="font-medium">
-                  {line.quantity}× {line.name}
-                </p>
-                {line.addons.length > 0 && (
-                  <p className="text-xs text-muted-foreground">+ {addonLabels(line.addons).join(", ")}</p>
-                )}
-                {line.notes && <p className="text-xs text-muted-foreground italic">“{line.notes}”</p>}
-                <LinePromotion line={line} />
-                <LineDiscount line={line} />
-              </div>
-              <span className="tabular-nums">{formatCurrencyBRL(line.total)}</span>
-            </li>
-          ))}
-        </ul>
-        <OrderDiscountLines order={order} className="border-t px-4 pt-3" />
-        <div className={cn("flex justify-between px-4 py-3 font-semibold", !hasOrderDiscount(order) && "border-t")}>
-          <span>Total</span>
-          <span className="tabular-nums">{formatCurrencyBRL(order.total)}</span>
-        </div>
-        <p className="border-t px-4 py-3 text-xs text-muted-foreground">
-          {/* Paid, then something was added at the counter: that part is paid there. */}
-          {order.paymentStatus === "pending" && order.amountDue > 0 && order.amountDue < order.total
-            ? `Falta pagar ${formatCurrencyBRL(order.amountDue)} na retirada`
-            : order.paymentMethod === "counter"
-            ? order.paymentStatus === "paid"
-              ? "Pago no balcão"
-              : "Pagamento na retirada"
-            : order.paymentStatus === "paid"
-              ? `Pago online${order.paymentMethod === "pix" ? " com Pix" : order.paymentMethod === "card" ? " com cartão" : ""}${
-                  order.payment?.status === "approved" && order.payment.fee > 0
-                    ? ` · + ${formatCurrencyBRL(order.payment.fee)} de taxa do cartão (total ${formatCurrencyBRL(
-                        order.payment.amount + order.payment.fee
-                      )})`
-                    : ""
-                }`
-              : order.paymentStatus === "refunded"
-                ? "Pagamento devolvido"
-                : "Pagamento online pendente"}
-        </p>
-      </section>
+      <OrderSummary order={order} />
 
       {(order.status === "completed" || order.status === "cancelled") && (
         <Button
@@ -332,37 +176,5 @@ export function OrderTracking({ token }: { token: string }) {
         className="mt-6"
       />
     </CustomerShell>
-  );
-}
-
-/**
- * "Acompanhar pelo WhatsApp" (ADR 0025): the store's chat with the message
- * written; sending it turns the notices on for this order (the store finds
- * it by the number it came from). Once followed, it says so: the page
- * refetches on the order's realtime event.
- */
-function WhatsAppFollow({ follow }: { follow: NonNullable<PublicOrder["whatsapp"]> }) {
-  if (follow.following) {
-    return (
-      <p role="status" className="mt-4 inline-flex items-center gap-1.5 text-sm text-success">
-        <Icons.whatsapp className="size-4 shrink-0" /> Você vai receber os avisos pelo WhatsApp.
-      </p>
-    );
-  }
-  return (
-    <div className="mt-4 flex flex-col items-center gap-1.5">
-      <a
-        href={follow.link}
-        target="_blank"
-        rel="noopener noreferrer"
-        className={cn(
-          buttonVariants({ size: "lg" }),
-          "h-11 rounded-full bg-whatsapp text-whatsapp-foreground hover:bg-whatsapp-hover"
-        )}
-      >
-        <Icons.whatsapp /> Acompanhar pelo WhatsApp
-      </a>
-      <p className="text-xs text-muted-foreground">Abre a conversa com a loja com a mensagem pronta: é só enviar.</p>
-    </div>
   );
 }
