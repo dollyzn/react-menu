@@ -34,6 +34,8 @@ export type OrderItemAddon = {
   name: string;
   /** The choice group it was picked in ("Recheio extra"); null for a plain add-on. */
   groupName: string | null;
+  /** The line's `displayName` already says it: the staff screens don't list it again. */
+  inName: boolean;
   unitPrice: number;
 };
 
@@ -563,6 +565,8 @@ export type ProductionBatch = {
     quantity: number;
     /** Sold by a partner (ADR 0024): their name on the ticket. */
     partnerName: string | null;
+    /** What was written about the whole order at the checkout. */
+    orderNotes: string | null;
     /** Someone asked a manager to cancel the order: hold it. */
     cancelRequested: boolean;
   }[];

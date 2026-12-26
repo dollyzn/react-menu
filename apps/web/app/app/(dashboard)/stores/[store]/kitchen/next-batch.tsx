@@ -3,8 +3,9 @@
 import { motion } from "motion/react-sync";
 import type { ProductionBatch } from "@react-menu/contracts";
 import { IngredientBadge } from "@/components/app/ingredient-badge";
+import { StaffNotes } from "@/components/app/staff-notes";
 import { cn } from "@/lib/utils";
-import { LAYOUT_SPRING, batchId, fillingIcons } from "./batch";
+import { LAYOUT_SPRING, batchId, fillingIcons, orderNotes } from "./batch";
 
 /**
  * A batch in "Próximos": small, with the full add-on labels (so "Retirar:
@@ -51,18 +52,13 @@ export function NextBatch({ batch, index, morph }: { batch: ProductionBatch; ind
           </span>
         )}
       </div>
-      {(batch.addons.length > 0 || batch.notes) && (
+      {batch.addons.length > 0 && (
         <p className="mt-1 text-sm text-foreground/80">
           {/* Small: the full labels, so "Retirar: Cebola" never reads as extra onion. */}
           {batch.addons.join(", ")}
-          {batch.notes && (
-            <span className="font-medium text-warning">
-              {" "}
-              “{batch.notes}”
-            </span>
-          )}
         </p>
       )}
+      <StaffNotes item={batch.notes} order={orderNotes(batch)} size="md" className="mt-2" />
       <p className="mt-1 text-sm text-muted-foreground tabular-nums">
         {batch.units
           .map(

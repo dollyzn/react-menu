@@ -523,6 +523,7 @@ export default class OrderService {
           addonId: addon.id,
           name: addon.name,
           groupName: addon.groupName,
+          inName: addon.inName,
           unitPrice: addon.price,
         })),
         { client: trx }

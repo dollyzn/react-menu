@@ -20,6 +20,16 @@ function joinNames(names: string[]) {
  * when nothing changes (no such group, or the word isn't in the name).
  */
 export function displayName(itemName: string, picks: RenamingPick[]): string | null {
+  return renameItem(itemName, picks).displayName
+}
+
+/**
+ * The name (`displayName`) and, per pick, whether it says it (`inName`): the
+ * staff screens list the others. A pick whose word isn't in the item's name
+ * isn't in it, and neither is one picked twice (the name says it once), so
+ * nothing the kitchen has to know goes missing.
+ */
+export function renameItem(itemName: string, picks: RenamingPick[]) {
   const byWord = new Map<string, { word: string; names: string[] }>()
   const appended: string[] = []
   for (const pick of picks) {
@@ -35,10 +45,26 @@ export function displayName(itemName: string, picks: RenamingPick[]): string | n
   }
 
   let name = itemName
-  for (const { word, names } of byWord.values()) {
+  const replaced: string[] = []
+  for (const [key, { word, names }] of byWord) {
     const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, 'iu')
-    name = name.replace(pattern, () => joinNames(names))
+    name = name.replace(pattern, () => {
+      replaced.push(key)
+      return joinNames(names)
+    })
   }
   if (appended.length) name = `${name} (${joinNames(appended)})`
-  return name === itemName ? null : name
+
+  const sameRule = (a: RenamingPick, b: RenamingPick) =>
+    a.name === b.name && Boolean(a.appends) === Boolean(b.appends) && a.replaces === b.replaces
+  const inName = picks.map((pick) => {
+    const entered = pick.appends || replaced.includes(pick.replaces?.trim().toLowerCase() ?? '')
+    // `includes`: another group's word may have replaced this pick in turn.
+    return (
+      entered &&
+      name.includes(pick.name) &&
+      picks.filter((other) => sameRule(pick, other)).length === 1
+    )
+  })
+  return { displayName: name === itemName ? null : name, inName }
 }

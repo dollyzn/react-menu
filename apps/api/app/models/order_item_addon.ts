@@ -62,6 +62,10 @@ export default class OrderItemAddon extends BaseModel {
   @column()
   declare groupName: string | null
 
+  /** The line's `displayName` already says it: the staff screens don't list it again. */
+  @column()
+  declare inName: boolean
+
   @column(decimal)
   declare unitPrice: number
 }

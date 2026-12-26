@@ -31,6 +31,7 @@ export default class KitchenService {
         order.id,
         {
           partnerName: order.partner?.name ?? null,
+          orderNotes: order.notes,
           cancelRequested: order.cancelRequests.length > 0,
         },
       ])
@@ -46,10 +47,11 @@ export default class KitchenService {
         orderIndex,
         lineId: line.id,
         itemId: line.itemId,
-        // "Pastel de Frango com Catupiry" when a choice renames it.
+        // "Pastel de Frango com Catupiry" when a choice renames it; the picks
+        // the name says aren't listed again.
         name: line.displayName ?? line.name,
-        addons: addonLabels(line.addons),
-        addonGroups: addonGroups(line.addons),
+        addons: addonLabels(line.addons.filter((addon) => !addon.inName)),
+        addonGroups: addonGroups(line.addons.filter((addon) => !addon.inName)),
         addonIds: line.addons.flatMap((addon) => (addon.addonId ? [addon.addonId] : [])),
         notes: line.notes,
         remaining: line.quantity - line.preparedQuantity,

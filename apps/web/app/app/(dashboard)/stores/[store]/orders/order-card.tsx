@@ -193,8 +193,7 @@ export function OrderCard({
         </p>
       )}
       <CancelRequestBanner order={order} storeId={storeId} canDecide={manager} />
-      <OrderLines items={order.items} className="mt-3" />
-      {order.notes && <p className="mt-2 rounded-lg bg-muted px-2 py-1 text-xs">{order.notes}</p>}
+      <OrderLines items={order.items} notes={order.notes} className="mt-3" />
 
       {order.status === "preparing" && totalUnits > 0 && (
         <div className="mt-3 flex flex-col gap-1">

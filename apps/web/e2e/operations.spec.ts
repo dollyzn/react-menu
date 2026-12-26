@@ -868,11 +868,22 @@ test("kitchen: add-ons by group, the group once and each pick on its own", async
   const pastry = items.find((item: { name: string }) => item.name === "Pastel de Frango com Queijo");
   const cheese = pastry.optionGroups.find((group: Group) => group.name === "Escolha o queijo") as Group;
   const cheddar = cheese.options.find((option) => option.name === "Cheddar")!;
+  const filling = pastry.optionGroups.find((group: Group) => group.name === "Recheio extra") as Group;
+  const extra = filling.options[0];
   await api.post(`/api/v1/stores/${menu.store.id}/orders`, {
     data: {
       customer: { name: "Cozinha" },
       counterMethod: "cash",
-      lines: [{ itemId: pastry.id, quantity: 1, choices: [{ groupId: cheese.id, addonId: cheddar.id }] }],
+      lines: [
+        {
+          itemId: pastry.id,
+          quantity: 1,
+          choices: [
+            { groupId: cheese.id, addonId: cheddar.id },
+            { groupId: filling.id, addonId: extra.id },
+          ],
+        },
+      ],
     },
   });
   await api.dispose();
@@ -881,9 +892,12 @@ test("kitchen: add-ons by group, the group once and each pick on its own", async
   await signIn(page, DEMO_STAFF.kitchen);
   await page.goto(`/app/stores/${menu.store.id}/kitchen`);
   const now = page.getByText("Fazer agora").locator("xpath=ancestor::*[contains(@class,'flex-col')][1]");
-  await expect(now.getByRole("term").filter({ hasText: "Escolha o queijo" })).toBeVisible();
-  await expect(now.getByRole("definition").filter({ hasText: /^Cheddar$/ })).toBeVisible();
-  await expect(now.getByText("Escolha o queijo: Cheddar")).toHaveCount(0);
+  await expect(now.getByRole("term").filter({ hasText: "Recheio extra" })).toBeVisible();
+  await expect(now.getByRole("definition").filter({ hasText: extra.name })).toBeVisible();
+  await expect(now.getByText(`Recheio extra: ${extra.name}`)).toHaveCount(0);
+  // The name says the cheese: not listed again.
+  await expect(now.getByRole("heading", { name: "Pastel de Frango com Cheddar" })).toBeVisible();
+  await expect(now.getByText("Escolha o queijo")).toHaveCount(0);
 });
 
 test("POS: an item whose stock runs out shows sold out without a reload", async ({ page }) => {

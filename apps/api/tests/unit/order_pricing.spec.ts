@@ -60,7 +60,7 @@ test.group('Order pricing', () => {
     )
     assert.equal(line.total, 37.5)
     assert.deepEqual(line.addons, [
-      { id: 'catupiry', name: 'catupiry', price: 2.5, groupName: null },
+      { id: 'catupiry', name: 'catupiry', price: 2.5, groupName: null, inName: false },
     ])
     assert.equal(line.notes, 'sem cebola')
   })
