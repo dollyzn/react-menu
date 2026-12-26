@@ -24,7 +24,7 @@ let pendingBacks = 0;
 /** Entries to push once those steps landed (going back is async). */
 const waiting: (() => void)[] = [];
 /** Navigations to do once no layer is open and our steps back landed. */
-const afterClose: ((waited: boolean) => void)[] = [];
+const afterClose: (() => void)[] = [];
 let listening = false;
 let flushQueued = false;
 
@@ -42,7 +42,7 @@ function settle() {
   const runs = afterClose.splice(0);
   // After every popstate listener: Next's own comes after ours and would
   // drop a navigation started here.
-  window.setTimeout(() => runs.forEach((run) => run(true)));
+  window.setTimeout(() => runs.forEach((run) => run()));
 }
 
 /** Pushes the layer's entry, after our steps back in flight. */
@@ -170,8 +170,7 @@ export function useBackToClose(open: boolean, close: () => void) {
  * A drawer that closes steps back in the history, and Next drops a navigation
  * still loading when that happens: a `router.push` right after closing one
  * left the page where it was. With no drawer open (computers) it runs at once;
- * `waited` says it didn't (the page may have changed since); a page left
- * meanwhile doesn't navigate anymore.
+ * a page left meanwhile doesn't navigate anymore.
  */
 export function useAfterDrawers() {
   const mounted = useRef(false);
@@ -182,10 +181,10 @@ export function useAfterDrawers() {
     };
   }, []);
 
-  return useCallback((navigate: (waited: boolean) => void) => {
-    if (allClosed()) return navigate(false);
-    afterClose.push((waited) => {
-      if (mounted.current) navigate(waited);
+  return useCallback((navigate: () => void) => {
+    if (allClosed()) return navigate();
+    afterClose.push(() => {
+      if (mounted.current) navigate();
     });
   }, []);
 }

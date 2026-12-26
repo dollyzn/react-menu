@@ -223,14 +223,11 @@ test.describe("POS on a phone: adding to an order in the queue", () => {
     const charging = page.getByRole("dialog", { name: /Cobrar/ });
     await charging.getByRole("button", { name: /^Cobrar R\$/ }).tap();
     await expect(charging).toHaveAccessibleName(`Cobrar pedido #${order.number}`);
-    // Back doesn't close it, however slow the page is to load.
-    await page.route(/\/pos\?_rsc=/, async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      await route.continue();
-    });
+    // Back doesn't close it, nor brings the order back to the address (a reload would add to it).
     await page.goBack();
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(500);
     await expect(charging).toBeVisible();
+    await expect(page).toHaveURL(/\/pos$/);
     await charging.getByRole("button", { name: "Simular aprovação" }).tap();
     await charging.getByRole("button", { name: "Concluir" }).tap();
     await expect(charging).toBeHidden();
@@ -302,6 +299,20 @@ test.describe("POS on a phone: adding to an order in the queue", () => {
     await page.getByRole("button", { name: /Comanda \(1\)/ }).tap();
     await expect(ticket).toContainText("Pastel com queijo");
     await expect(adding).toBeHidden();
+  });
+
+  test("an item picked while the board loads stays, on a new order", async ({ page }) => {
+    const { store, order, ticket, adding, openTicket, addItem } = await orderToAddTo(page, "Adicionar lento");
+    await addItem();
+    // The board never comes: a very slow connection.
+    await page.route(new RegExp(`/stores/${store.id}/orders\\?.*_rsc=`), () => {});
+    await ticket.getByRole("button", { name: "Adicionar e receber depois" }).tap();
+    await expect(page.getByText(new RegExp(`^Adicionado ao pedido #${order.number}`))).toBeVisible();
+    await expect(ticket).toBeHidden();
+    await openTicket();
+    await expect(adding).toBeHidden();
+    await expect(ticket.getByRole("combobox", { name: "Nome do cliente" })).toBeVisible();
+    await expect(page).toHaveURL(/\/pos$/);
   });
 
   test("the card machine's drawer doesn't follow the finger, wherever the drag starts", async ({ page }) => {

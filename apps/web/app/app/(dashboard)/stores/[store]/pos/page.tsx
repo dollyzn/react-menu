@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react-sync";
 import { toast } from "sonner";
 import { ReceiptText } from "lucide-react";
@@ -54,7 +54,7 @@ export default function PosPage() {
    * the queue (`?pedido=`): the ticket then adds to it instead of creating
    * one. It comes from today's board (attendants have no order detail).
    */
-  const router = useRouter();
+  const pathname = usePathname();
   const afterDrawers = useAfterDrawers();
   const orderInUrl = useSearchParams().get("pedido");
   /**
@@ -71,13 +71,23 @@ export default function PosPage() {
   // started it: nothing is sent, so a quick tap never becomes a separate order.
   const blocked = Boolean(addingTo) && !addTo;
   const leaveAdding = () => {
-    const pos = `/app/stores/${storeId}/pos`;
     setLeft(orderInUrl);
-    // The address at once, for a reload with the drawer still open. With the
-    // entry's own state the router isn't told, and the drawer keeps its entry.
-    window.history.replaceState(window.history.state, "", pos);
-    afterDrawers(() => router.replace(pos));
+    // No navigation to wait for (or to be dropped): the page is the same one.
+    afterDrawers(() => window.history.replaceState(null, "", pathname));
   };
+  useEffect(() => {
+    if (!left) return;
+    // Meanwhile a reload must not add again: the entry on screen loses the order
+    // too, now and when back lands on another. With the entry's own state the
+    // router isn't told, and the drawer keeps its entry.
+    const dropOrder = () => {
+      if (new URLSearchParams(window.location.search).get("pedido") !== left) return;
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    };
+    dropOrder();
+    window.addEventListener("popstate", dropOrder);
+    return () => window.removeEventListener("popstate", dropOrder);
+  }, [left]);
 
   const [query, setQuery] = useState("");
   const [categoryId, setCategoryId] = useState<number | "all">("all");

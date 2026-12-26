@@ -75,9 +75,15 @@ export function usePosSend({
   const afterDrawers = useAfterDrawers();
   const { lines, customerName, customerPhone, total, count, emptyTicket, clearLines, couponCode, discount, surcharge } =
     ticket;
-  const linesNow = useRef(lines);
+  /**
+   * The items went into the order and the board is on its way. An item picked
+   * until it comes is for someone else: the POS stays, on a new order.
+   */
+  const goingToBoard = useRef(false);
   useEffect(() => {
-    linesNow.current = lines;
+    if (!goingToBoard.current || lines.length === 0) return;
+    goingToBoard.current = false;
+    leaveAdding();
   });
   const [createOrder, { isLoading: creating }] = useCreatePosOrderMutation();
   const [addItems, { isLoading: adding }] = useAddOrderItemsMutation();
@@ -251,11 +257,11 @@ export function usePosSend({
         `Adicionado ao pedido #${order.number} · ${counterMethod ? `pago ${paidWith(counterMethod)}` : "receber depois"}`,
         POS_TOAST
       );
-      // On phones the ticket and the payment are drawers, still closing here. An
-      // item picked while it was sending stays, on a ticket of its own.
-      afterDrawers((waited) =>
-        waited && linesNow.current.length > 0 ? leaveAdding() : router.push(`/app/stores/${storeId}/orders`)
-      );
+      goingToBoard.current = true;
+      // On phones the ticket and the payment are drawers, still closing here.
+      afterDrawers(() => {
+        if (goingToBoard.current) router.push(`/app/stores/${storeId}/orders`);
+      });
     } catch (error) {
       if (addRefused(error, order)) return;
       // Someone else changed what is due: the dialog shows the new amount.
