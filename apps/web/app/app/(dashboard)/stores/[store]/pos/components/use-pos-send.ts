@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { CounterPaymentMethod, ManualDiscountInput, Order } from "@react-menu/contracts";
 import type { UnpaidConfirm } from "@/components/app/payments/send-unpaid-dialog";
 import { paidWith } from "@/components/app/payments/counter-methods";
 import { linesInput, POS_TOAST, type TicketLine } from "@/components/app/pos/ticket-lines";
+import { useAfterDrawers } from "@/hooks/use-back-to-close";
 import { useLastValue } from "@/hooks/use-last-value";
 import { releaseIdempotencyKey, stableIdempotencyKey } from "@/lib/idempotency";
 import {
@@ -71,8 +72,19 @@ export function usePosSend({
   closeTicket: () => void;
 }) {
   const router = useRouter();
+  const afterDrawers = useAfterDrawers();
   const { lines, customerName, customerPhone, total, count, emptyTicket, clearLines, couponCode, discount, surcharge } =
     ticket;
+  /**
+   * The items went into the order and the board is on its way. An item picked
+   * until it comes is for someone else: the POS stays, on a new order.
+   */
+  const goingToBoard = useRef(false);
+  useEffect(() => {
+    if (!goingToBoard.current || lines.length === 0) return;
+    goingToBoard.current = false;
+    leaveAdding();
+  });
   const [createOrder, { isLoading: creating }] = useCreatePosOrderMutation();
   const [addItems, { isLoading: adding }] = useAddOrderItemsMutation();
   const [markPayLater] = useMarkPayLaterMutation();
@@ -245,7 +257,11 @@ export function usePosSend({
         `Adicionado ao pedido #${order.number} · ${counterMethod ? `pago ${paidWith(counterMethod)}` : "receber depois"}`,
         POS_TOAST
       );
-      router.push(`/app/stores/${storeId}/orders`);
+      goingToBoard.current = true;
+      // On phones the ticket and the payment are drawers, still closing here.
+      afterDrawers(() => {
+        if (goingToBoard.current) router.push(`/app/stores/${storeId}/orders`);
+      });
     } catch (error) {
       if (addRefused(error, order)) return;
       // Someone else changed what is due: the dialog shows the new amount.

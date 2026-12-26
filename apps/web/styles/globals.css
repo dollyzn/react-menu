@@ -516,6 +516,8 @@
 html:has([data-slot="drawer-content"]) {
   scrollbar-gutter: auto !important;
   overflow-y: hidden !important;
+  /* Pulling down over a drawer never reloads the page (Android's pull-to-refresh). */
+  overscroll-behavior-y: none;
 }
 html:has([data-slot="drawer-content"]) body {
   width: auto !important;

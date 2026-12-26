@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react-sync";
 import { toast } from "sonner";
 import { ReceiptText } from "lucide-react";
@@ -17,6 +17,7 @@ import { useGetPublicMenuQuery } from "@/redux/features/public/publicApi";
 import { useGetOrdersQuery } from "@/redux/features/order/orderApi";
 import { useGetStoreByIdQuery } from "@/redux/features/store/storeApi";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
+import { useAfterDrawers } from "@/hooks/use-back-to-close";
 import { useLastValue } from "@/hooks/use-last-value";
 import { PointChargeDialog } from "@/components/app/point/point-charge-dialog";
 import { PendingChargesBar } from "@/components/app/point/pending-charges-bar";
@@ -54,14 +55,40 @@ export default function PosPage() {
    * one. It comes from today's board (attendants have no order detail).
    */
   const router = useRouter();
-  const addingTo = useSearchParams().get("pedido");
+  const pathname = usePathname();
+  const afterDrawers = useAfterDrawers();
+  const orderInUrl = useSearchParams().get("pedido");
+  /**
+   * Left "adding" with a drawer open (phones: the X on the ticket, the card
+   * machine's dialog): it counts at once, the URL follows when they close.
+   * Kept while the page lives: an entry under a drawer may still have the order.
+   */
+  const [left, setLeft] = useState<string | null>(null);
+  const addingTo = orderInUrl === left ? null : orderInUrl;
   const { data: todays, refetch: refetchTodays } = useGetOrdersQuery({ storeId }, { skip: !addingTo });
   const target = addingTo ? (todays?.find((order) => order.id === addingTo) ?? null) : null;
   const addTo = target?.status === "received" ? target : null;
   // Opened to add, but the order isn't loaded yet, is gone or the kitchen
   // started it: nothing is sent, so a quick tap never becomes a separate order.
   const blocked = Boolean(addingTo) && !addTo;
-  const leaveAdding = () => router.replace(`/app/stores/${storeId}/pos`);
+  const leaveAdding = () => {
+    setLeft(orderInUrl);
+    // No navigation to wait for (or to be dropped): the page is the same one.
+    afterDrawers(() => window.history.replaceState(null, "", pathname));
+  };
+  useEffect(() => {
+    if (!left) return;
+    // Meanwhile a reload must not add again: the entry on screen loses the order
+    // too, now and when back lands on another. With the entry's own state the
+    // router isn't told, and the drawer keeps its entry.
+    const dropOrder = () => {
+      if (new URLSearchParams(window.location.search).get("pedido") !== left) return;
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    };
+    dropOrder();
+    window.addEventListener("popstate", dropOrder);
+    return () => window.removeEventListener("popstate", dropOrder);
+  }, [left]);
 
   const [query, setQuery] = useState("");
   const [categoryId, setCategoryId] = useState<number | "all">("all");
@@ -276,6 +303,8 @@ export default function PosPage() {
 
   /** Leaves "adding": the ticket stays, as a new order to the same customer. */
   const startNew = (order: Order | null) => {
+    // From the "já entrou em preparo" toast, on another page: the ticket is gone, the POS opens.
+    if (window.location.pathname !== pathname) return router.push(pathname);
     if (order) {
       fillCustomer(order.customerName, order.customerPhone ? formatPhoneBR(order.customerPhone) : "");
     }

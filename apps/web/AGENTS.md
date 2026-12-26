@@ -159,7 +159,10 @@ Read the root `AGENTS.md` first. This file only covers the web app.
   closed by its buttons steps back over it, so nothing is left behind. Entries count only while they sit right under the current one: a drawer
   open during a navigation (the bag when the order is placed) leaves its entry
   behind, and the next drawer forgets it, or closing that one would step back
-  over it and leave the page (`e2e/phone-drawers.spec.ts`). A
+  over it and leave the page (`e2e/phone-drawers.spec.ts`). Navigating right
+  after closing a drawer goes through `useAfterDrawers()` (same file): Next
+  drops a navigation still loading when the drawer steps back (the POS stayed
+  on "Adicionando ao pedido" after the sale). A
   drawer opened by the URL takes it over and drops the param before its entry
   is pushed (the bag's `?sacola=1`, in an effect: opened while rendering, the
   development remount's cleanup closed it), or back would open it again.
