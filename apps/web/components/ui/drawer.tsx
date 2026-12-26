@@ -146,6 +146,9 @@ function DrawerContent({
       <DrawerPrimitive.Viewport
         data-slot="drawer-viewport"
         data-modal={modal}
+        // Local: not dismissible, swiping does nothing. On the viewport, not the
+        // content: a drag from just above the sheet moved it too.
+        {...(dismissible ? {} : { "data-base-ui-swipe-ignore": "" })}
         className="pointer-events-none fixed inset-0 z-50 select-none data-[modal=true]:pointer-events-auto"
       >
         <DrawerPrimitive.Popup
@@ -189,8 +192,6 @@ function DrawerContent({
             className={cn(
               "flex min-h-0 flex-1 flex-col overflow-hidden overscroll-contain rounded-[inherit] transition-opacity duration-300 ease-[cubic-bezier(0.45,1.005,0,1.005)] select-text group-data-nested-drawer-open/drawer-popup:opacity-0 group-data-nested-drawer-swiping/drawer-popup:opacity-100 group-data-swiping/drawer-popup:select-none"
             )}
-            // Local: not dismissible, swiping it does nothing.
-            {...(dismissible ? {} : { "data-base-ui-swipe-ignore": "" })}
           >
             {children}
           </DrawerPrimitive.Content>

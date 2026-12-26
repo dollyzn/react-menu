@@ -1,10 +1,11 @@
+import type { Page } from "@playwright/test";
 import { test, expect, signIn, createStoreViaApi, storeApi } from "./fixtures";
 import { API_URL } from "../playwright.config";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
 /** A store of its own with one item (the demo store's menu is changed by other specs). */
-async function storeWithItem(page: import("@playwright/test").Page, name: string) {
+async function storeWithItem(page: Page, name: string) {
   const store = await createStoreViaApi(page, name);
   const category = await storeApi(page, store.id).post("/categories", { name: "Pastéis" });
   await storeApi(page, store.id).post(`/categories/${category.id}/items`, { name: "Pastel de vento", price: 10 });
@@ -153,4 +154,125 @@ test("the menu on a phone: after an order placed from the bag, closing an item s
   await page.waitForTimeout(500);
   await expect(page).toHaveURL(new RegExp(`/${store.slug}$`));
   await expect(page.getByRole("button", { name: /Ver sacola/ })).toBeVisible();
+});
+
+test.describe("POS on a phone: adding to an order in the queue", () => {
+  const FAKE_TERMINAL = "FAKE_POINT__TESTE";
+
+  /** A store with an order waiting, on its board, and how its menu's "Adicionar itens" opens the POS. */
+  async function orderToAddTo(page: Page, name: string) {
+    const store = await storeWithItem(page, name);
+    const menu = (await (await page.request.get(`${API_URL}/api/v1/public/menu/${store.slug}?preview=1`)).json()).data;
+    const item = menu.categories[0].items[0] as { id: string };
+    const order = (await storeApi(page, store.id).post("/orders", {
+      customer: { name: "Quer mais" },
+      counterMethod: "cash",
+      lines: [{ itemId: item.id, quantity: 1 }],
+    })) as { id: string; number: number };
+    await page.context().clearCookies();
+    await signIn(page);
+    await page.goto(`/app/stores/${store.id}/orders`, { timeout: 30_000 });
+
+    const ticket = page.getByRole("dialog", { name: "Comanda" });
+    const adding = ticket.getByText(`Adicionando ao pedido #${order.number}`);
+    const openTicket = async () => {
+      await page.getByRole("button", { name: /^Pastel de vento R\$/ }).tap();
+      await page.getByRole("button", { name: /Comanda \(\d+\)/ }).tap();
+      await expect(ticket).toBeVisible();
+    };
+    const addItem = async () => {
+      await page.getByRole("button", { name: `Mais ações do pedido ${order.number}` }).tap();
+      await page.getByRole("menuitem", { name: "Adicionar itens" }).tap();
+      await expect(page).toHaveURL(/\/pos\?pedido=/);
+      await openTicket();
+      await expect(adding).toBeVisible();
+    };
+    return { store, order, ticket, adding, openTicket, addItem };
+  }
+
+  for (const method of ["Dinheiro", "Pix", "Crédito", "Débito", null]) {
+    test(`${method ? `paid in ${method}` : "left to receive"}, it goes back to the board`, async ({ page }) => {
+      const { order, ticket, addItem } = await orderToAddTo(page, "Adicionar");
+      await addItem();
+      if (method) {
+        await ticket.getByRole("group", { name: "Adicionar pago em" }).getByRole("button", { name: method }).tap();
+        const paying = page.getByRole("dialog", { name: `Adicionar ao pedido #${order.number}` });
+        if (method === "Dinheiro") {
+          await paying.getByRole("textbox", { name: "Valor recebido em dinheiro" }).fill("1000");
+        }
+        await paying.getByRole("button", { name: new RegExp(`^Adicionar · ${method}`) }).tap();
+      } else {
+        await ticket.getByRole("button", { name: "Adicionar e receber depois" }).tap();
+      }
+      await expect(page.getByText(new RegExp(`^Adicionado ao pedido #${order.number}`))).toBeVisible();
+      // The drawers stepping back over their history entries used to drop this navigation:
+      // the POS stayed on the order, and the next ticket was added to it too.
+      await expect(page).toHaveURL(/\/orders$/);
+      await page.waitForTimeout(500);
+      await expect(page).toHaveURL(/\/orders$/);
+      await expect(page.getByRole("article").filter({ hasText: `#${order.number}` })).toBeVisible();
+    });
+  }
+
+  test("on the card machine, the next ticket is a new order", async ({ page }) => {
+    const { store, order, ticket, adding, openTicket, addItem } = await orderToAddTo(page, "Adicionar maquininha");
+    await storeApi(page, store.id).post("/point/terminals", { terminalId: FAKE_TERMINAL, name: "Caixa" });
+    await page.reload();
+    await addItem();
+    await ticket.getByRole("button", { name: "Adicionar e cobrar na maquininha" }).tap();
+    const charging = page.getByRole("dialog", { name: /Cobrar/ });
+    await charging.getByRole("button", { name: /^Cobrar R\$/ }).tap();
+    await expect(charging).toHaveAccessibleName(`Cobrar pedido #${order.number}`);
+    await charging.getByRole("button", { name: "Simular aprovação" }).tap();
+    await charging.getByRole("button", { name: "Concluir" }).tap();
+    await expect(charging).toBeHidden();
+    await expect(page).toHaveURL(/\/pos$/);
+    await openTicket();
+    await expect(adding).toBeHidden();
+    await expect(ticket.getByRole("combobox", { name: "Nome do cliente" })).toBeVisible();
+    // Back closes the ticket, then leaves the POS: never into the order again.
+    await page.goBack();
+    await expect(ticket).toBeHidden();
+    await expect(page).toHaveURL(/\/pos$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/orders$/);
+  });
+
+  test("left with the X, back closes the ticket without adding again", async ({ page }) => {
+    const { ticket, adding, addItem } = await orderToAddTo(page, "Adicionar parar");
+    await addItem();
+    await ticket.getByRole("button", { name: "Parar de adicionar ao pedido" }).tap();
+    await expect(adding).toBeHidden();
+    await expect(ticket).toBeVisible();
+    await page.goBack();
+    await expect(ticket).toBeHidden();
+    await expect(page).toHaveURL(/\/pos$/);
+    await page.getByRole("button", { name: /Comanda \(1\)/ }).tap();
+    await expect(ticket).toBeVisible();
+    await expect(adding).toBeHidden();
+  });
+
+  test("the card machine's drawer doesn't follow the finger, wherever the drag starts", async ({ page }) => {
+    const { store, ticket, addItem } = await orderToAddTo(page, "Adicionar arrastar");
+    await storeApi(page, store.id).post("/point/terminals", { terminalId: FAKE_TERMINAL, name: "Caixa" });
+    await page.reload();
+    await addItem();
+    await ticket.getByRole("button", { name: "Adicionar e cobrar na maquininha" }).tap();
+    const charging = page.getByRole("dialog", { name: /Cobrar/ });
+    await expect(charging).toBeVisible();
+    await page.waitForTimeout(700); // it slides in
+    const at = (await charging.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    // On its content, on its top edge and just above it (how a sheet is grabbed).
+    for (const start of [at.y + 60, at.y + 1, at.y - 8]) {
+      const touch = (type: "touchStart" | "touchMove", y: number) =>
+        cdp.send("Input.dispatchTouchEvent", { type, touchPoints: [{ x: 195, y }] });
+      await touch("touchStart", start);
+      for (let moved = 10; moved <= 200; moved += 10) await touch("touchMove", start + moved);
+      expect.soft((await charging.boundingBox())!.y, `dragged from ${start - at.y}px`).toBe(at.y);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await page.waitForTimeout(600);
+      await expect(charging).toBeVisible();
+    }
+  });
 });

@@ -7,6 +7,7 @@ import type { CounterPaymentMethod, ManualDiscountInput, Order } from "@react-me
 import type { UnpaidConfirm } from "@/components/app/payments/send-unpaid-dialog";
 import { paidWith } from "@/components/app/payments/counter-methods";
 import { linesInput, POS_TOAST, type TicketLine } from "@/components/app/pos/ticket-lines";
+import { useAfterDrawers } from "@/hooks/use-back-to-close";
 import { useLastValue } from "@/hooks/use-last-value";
 import { releaseIdempotencyKey, stableIdempotencyKey } from "@/lib/idempotency";
 import {
@@ -71,6 +72,7 @@ export function usePosSend({
   closeTicket: () => void;
 }) {
   const router = useRouter();
+  const afterDrawers = useAfterDrawers();
   const { lines, customerName, customerPhone, total, count, emptyTicket, clearLines, couponCode, discount, surcharge } =
     ticket;
   const [createOrder, { isLoading: creating }] = useCreatePosOrderMutation();
@@ -245,7 +247,8 @@ export function usePosSend({
         `Adicionado ao pedido #${order.number} · ${counterMethod ? `pago ${paidWith(counterMethod)}` : "receber depois"}`,
         POS_TOAST
       );
-      router.push(`/app/stores/${storeId}/orders`);
+      // On phones the ticket and the payment are drawers, still closing here.
+      afterDrawers(() => router.push(`/app/stores/${storeId}/orders`));
     } catch (error) {
       if (addRefused(error, order)) return;
       // Someone else changed what is due: the dialog shows the new amount.

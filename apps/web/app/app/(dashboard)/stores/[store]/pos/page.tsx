@@ -17,6 +17,7 @@ import { useGetPublicMenuQuery } from "@/redux/features/public/publicApi";
 import { useGetOrdersQuery } from "@/redux/features/order/orderApi";
 import { useGetStoreByIdQuery } from "@/redux/features/store/storeApi";
 import { formatCurrencyBRL, formatPhoneBR } from "@/utils/string";
+import { useAfterDrawers } from "@/hooks/use-back-to-close";
 import { useLastValue } from "@/hooks/use-last-value";
 import { PointChargeDialog } from "@/components/app/point/point-charge-dialog";
 import { PendingChargesBar } from "@/components/app/point/pending-charges-bar";
@@ -54,14 +55,25 @@ export default function PosPage() {
    * one. It comes from today's board (attendants have no order detail).
    */
   const router = useRouter();
-  const addingTo = useSearchParams().get("pedido");
+  const afterDrawers = useAfterDrawers();
+  const orderInUrl = useSearchParams().get("pedido");
+  /**
+   * Left "adding" with a drawer open (phones: the X on the ticket, the card
+   * machine's dialog): it counts at once, the URL follows when they close.
+   */
+  const [left, setLeft] = useState<string | null>(null);
+  if (left && !orderInUrl) setLeft(null);
+  const addingTo = orderInUrl === left ? null : orderInUrl;
   const { data: todays, refetch: refetchTodays } = useGetOrdersQuery({ storeId }, { skip: !addingTo });
   const target = addingTo ? (todays?.find((order) => order.id === addingTo) ?? null) : null;
   const addTo = target?.status === "received" ? target : null;
   // Opened to add, but the order isn't loaded yet, is gone or the kitchen
   // started it: nothing is sent, so a quick tap never becomes a separate order.
   const blocked = Boolean(addingTo) && !addTo;
-  const leaveAdding = () => router.replace(`/app/stores/${storeId}/pos`);
+  const leaveAdding = () => {
+    setLeft(orderInUrl);
+    afterDrawers(() => router.replace(`/app/stores/${storeId}/pos`));
+  };
 
   const [query, setQuery] = useState("");
   const [categoryId, setCategoryId] = useState<number | "all">("all");

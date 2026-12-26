@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { randomId } from "@/lib/idempotency";
 
 /** Marks the history entries the open layers pushed. */
@@ -21,12 +21,23 @@ const entries: Entry[] = [];
 let pendingBacks = 0;
 /** Entries to push once those steps landed (going back is async). */
 const waiting: (() => void)[] = [];
+/** Navigations to do once no layer is open and our steps back landed. */
+const afterClose: (() => void)[] = [];
 let listening = false;
 let flushQueued = false;
 
 function goBack(steps: number) {
   pendingBacks += 1;
   window.history.go(-steps);
+}
+
+/** Runs what waited for the layers to close, when nothing of theirs is left to happen. */
+function settle() {
+  if (layers.size > 0 || pendingBacks > 0 || afterClose.length === 0) return;
+  const runs = afterClose.splice(0);
+  // After every popstate listener: Next's own comes after ours and would
+  // drop a navigation started here.
+  window.setTimeout(() => runs.forEach((run) => run()));
 }
 
 /** Pushes the layer's entry, after our steps back in flight. */
@@ -54,8 +65,7 @@ function pushEntry(layer: Layer) {
  * `replaceState(null, …)`) the entries stay, and a back that lands on one
  * steps over it then.
  */
-function flush() {
-  flushQueued = false;
+function stepBack() {
   const top = entries.at(-1);
   if (!top || top.live || window.history.state?.[KEY] !== top.id) return;
   let steps = 0;
@@ -66,10 +76,17 @@ function flush() {
   goBack(steps);
 }
 
+function flush() {
+  flushQueued = false;
+  stepBack();
+  settle();
+}
+
 function onPopState(event: PopStateEvent) {
   if (pendingBacks > 0) {
     pendingBacks -= 1;
     if (pendingBacks === 0) waiting.splice(0).forEach((push) => push());
+    settle();
     return;
   }
   // Where the user landed: the page itself, or one of our entries. Only the
@@ -129,14 +146,39 @@ export function useBackToClose(open: boolean, close: () => void) {
 
     return () => {
       layer.unmounted = true;
-      if (!layers.delete(layer.id)) return; // closed by back: its entry is gone already
-      const entry = entries.find((item) => item.id === layer.id);
-      if (!entry) return; // never pushed (still waiting)
-      entry.live = false;
+      // Not there: closed by back, its entry is gone already.
+      if (layers.delete(layer.id)) {
+        const entry = entries.find((item) => item.id === layer.id);
+        if (entry) entry.live = false; // none: never pushed (still waiting)
+      }
       if (!flushQueued) {
         flushQueued = true;
         queueMicrotask(flush);
       }
     };
   }, [open]);
+}
+
+/**
+ * Navigates once the open drawers closed: `afterDrawers(() => router.push(…))`.
+ * A drawer that closes steps back in the history, and Next drops a navigation
+ * still loading when that happens: a `router.push` right after closing one
+ * left the page where it was. With no drawer open (computers) it runs at once;
+ * a page left meanwhile doesn't navigate anymore.
+ */
+export function useAfterDrawers() {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  return useCallback((navigate: () => void) => {
+    if (layers.size === 0 && pendingBacks === 0) return navigate();
+    afterClose.push(() => {
+      if (mounted.current) navigate();
+    });
+  }, []);
 }
