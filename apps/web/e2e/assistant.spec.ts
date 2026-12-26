@@ -171,6 +171,43 @@ test("managers connect providers and choose the chat's models", async ({ page })
   await page.getByRole("menuitem", { name: "Usar como padrão" }).click();
   await expect(page.getByText("Claude Haiku 5.5 é o padrão").first()).toBeVisible();
 
+  // Another provider: its models are there while the first one's are still asked. The ones that
+  // arrive above don't take the highlight, so Enter adds the model chosen.
+  await tab.getByRole("button", { name: "Conectar" }).first().click();
+  const second = page.getByRole("dialog", { name: /^Conectar/ });
+  await second.getByLabel("Chave da API").fill("fake-e2e-key-456");
+  await second.getByRole("button", { name: "Testar e conectar" }).click();
+  await expect(second).toBeHidden();
+  let answer: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/assistant-settings/models", async (route) => {
+    if (route.request().postDataJSON()?.provider !== "anthropic") return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    body.data.push({ ...body.data[0], id: "claude-late-1", name: "Chegou depois" });
+    await held;
+    await route.fulfill({ response, json: body });
+  });
+  // A fresh page: the first provider's list was already read above.
+  await page.reload();
+  await tab.getByRole("button", { name: "Adicionar modelo" }).click();
+  await expect(page.getByText("Perguntando ao provedor…").first()).toBeVisible();
+  const chosen = page.getByRole("option", { name: /GPT-6.2 Sol/ });
+  for (let step = 0; step < 8 && (await chosen.getAttribute("data-highlighted")) === null; step++) {
+    await page.keyboard.press("ArrowDown");
+  }
+  await expect(chosen).toHaveAttribute("data-highlighted", "");
+  answer();
+  await expect(page.getByRole("option", { name: /Chegou depois/ })).toBeVisible();
+  await expect(chosen).toHaveAttribute("data-highlighted", "");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("GPT-6.2 Sol adicionado").first()).toBeVisible();
+  await page.unroute("**/assistant-settings/models");
+  await tab.getByRole("button", { name: /^Opções de .*OpenAI/ }).click();
+  await page.getByRole("menuitem", { name: "Desconectar" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
+  await expect(page.getByText(/OpenAI.* desconectado/).first()).toBeVisible();
+
   // Disconnecting removes the key and its models.
   await tab.getByRole("button", { name: "Opções de Claude (Anthropic)" }).click();
   await page.getByRole("menuitem", { name: "Desconectar" }).click();
