@@ -33,7 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { groupRule } from "../../option-groups/components/option-group-dialog";
+import { groupRule } from "@/lib/group-rule";
 
 const NAME_MAX = 120;
 const DESC_MAX = 500;

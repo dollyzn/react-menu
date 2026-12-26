@@ -2,7 +2,7 @@
 
 import { Table } from "@/components/app/data-table/features";
 import { useParams } from "next/navigation";
-import { BulkEditDialog } from "@/components/app/bulk-edit-dialog";
+import { BulkEditDialog } from "@/components/app/bulk-edit/bulk-edit-dialog";
 import { useBulkUpdateAddonsByStoreIdMutation } from "@/redux/features/addon/addonApi";
 import { unselectIds } from "@/components/app/delete-dialogs";
 import { BulkDeleteAddonDialog } from "./bulk-delete-addon-dialog";
