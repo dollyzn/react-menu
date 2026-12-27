@@ -89,7 +89,16 @@ test.group('Store assistant at the counter', (group) => {
       quantity: 2,
       notes: 'bem passado',
       orderNotes: 'chego às 19h',
-      orders: [{ number: order.number, quantity: 2, partnerName: null, cancelRequested: false }],
+      orders: [
+        {
+          id: order.id,
+          number: order.number,
+          date: null,
+          quantity: 2,
+          partnerName: null,
+          cancelRequested: false,
+        },
+      ],
     })
 
     const denied = await call(say.tool('kitchen_queue', {}), attendant)
@@ -306,7 +315,18 @@ test.group('Store assistant at the counter', (group) => {
       owed: 36,
       extras: '1× Coca-Cola',
     })
-    await approve()
+    // A surcharge added since: it would leave owing more than the card says.
+    const surcharge = (value: number | null) =>
+      client
+        .put(`/api/v1/stores/${store.id}/orders/${order.id}/surcharge`)
+        .json({ surcharge: value ? { type: 'amount', value } : null })
+        .loginAs(manager)
+    const added = await surcharge(10)
+    added.assertStatus(200)
+    assert.include(errorOf(await approve()), 'mudou depois do cartão')
+    await surcharge(null)
+    const again = await call(say.tool('deliver_order', { number: order.number }), attendant)
+    await again.approve()
     await order.refresh()
     assert.include(
       { received: order.amountPaid, status: order.status },
@@ -354,6 +374,95 @@ test.group('Store assistant at the counter', (group) => {
     const held = await call(say.tool('deliver_order', { number: sold.number }), attendant)
     assert.isUndefined(previewOf(held.stream))
     assert.include(errorOf(held.stream), 'pedido de cancelamento')
+  })
+
+  test('the queue keeps apart orders of the same number and batches of the same item', async ({
+    client,
+    assert,
+  }) => {
+    const { manager, call, sell } = await setup(client)
+    const yesterday = DateTime.now().setZone('America/Sao_Paulo').minus({ days: 1 }).toISODate()!
+    const left = await sell()
+    await Order.query().where('id', left.id).update({ business_date: yesterday, number: 2 })
+    for (let index = 0; index < 5; index++) await sell()
+
+    const { stream } = await call(say.tool('kitchen_queue', {}), manager)
+    const { batches, units } = outputsByTool(stream).get('kitchen_queue')
+    assert.equal(units, 12)
+    assert.isAbove(batches.length, 1)
+    assert.equal(new Set(batches.map((batch: any) => batch.key)).size, batches.length)
+    const twos = batches
+      .flatMap((batch: any) => batch.orders)
+      .filter((order: any) => order.number === 2)
+    assert.sameMembers(
+      twos.map((order: any) => order.date),
+      [yesterday, null]
+    )
+  })
+
+  test('a card approved after midnight still acts on the order it showed', async ({
+    client,
+    assert,
+  }) => {
+    const { manager, attendant, call, sell, make } = await setup(client)
+    const yesterday = DateTime.now().setZone('America/Sao_Paulo').minus({ days: 1 }).toISODate()!
+    const ana = await sell()
+    await make(ana)
+    const pay = { number: ana.number, method: 'cash', deliver: true }
+    const card = await call(say.tool('receive_payment', pay), attendant)
+    const gone = await sell({ customer: { name: 'Caio' } })
+    const cancel = await call(say.tool('cancel_order', { number: gone.number }), manager)
+
+    // The day turned: the same numbers are now other people's orders.
+    for (const [order, name] of [
+      [ana, 'Bia'],
+      [gone, 'Davi'],
+    ] as const) {
+      const next = await sell({ customer: { name } })
+      await Order.query().where('id', order.id).update({ business_date: yesterday })
+      await Order.query().where('id', next.id).update({ number: order.number })
+    }
+
+    const done = await card.approve()
+    assert.isUndefined(errorOf(done))
+    // The card isn't drawn again.
+    assert.isUndefined(previewOf(done))
+    assert.isUndefined(errorOf(await cancel.approve()))
+    const states = await Order.query().orderBy('createdAt')
+    assert.deepEqual(
+      states.map((order) => [order.customerName, order.status, order.amountPaid]),
+      [
+        ['Ana', 'completed', 36],
+        ['Caio', 'cancelled', 0],
+        ['Bia', 'received', 0],
+        ['Davi', 'received', 0],
+      ]
+    )
+  })
+
+  test('only drinks, held for the machine: paid in cash and taken at once', async ({
+    client,
+    assert,
+  }) => {
+    const { coca, attendant, call, sell } = await setup(client)
+    const drinks = await sell({ lines: [{ itemId: coca.id, quantity: 1 }] })
+    const pastry = await sell()
+    await Order.query().whereIn('id', [drinks.id, pastry.id]).update({ status: 'pending_payment' })
+    const pay = (order: Order) =>
+      say.tool('receive_payment', { number: order.number, method: 'cash', deliver: true })
+
+    const kitchen = await call(pay(pastry), attendant)
+    assert.isUndefined(previewOf(kitchen.stream))
+    assert.include(errorOf(kitchen.stream), 'receba sem entregar')
+
+    const { stream, approve } = await call(pay(drinks), attendant)
+    assert.deepInclude(previewOf(stream), { toKitchen: false, deliver: true, amount: 6 })
+    assert.isUndefined(errorOf(await approve()))
+    await drinks.refresh()
+    assert.include(
+      { status: drinks.status, paid: drinks.amountPaid },
+      { status: 'completed', paid: 6 }
+    )
   })
 
   test("another store's order is never found by its number", async ({ client, assert }) => {

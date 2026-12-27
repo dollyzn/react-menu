@@ -59,13 +59,15 @@ export type ToolDefinition = {
   /**
    * Writes wait for the person's approval: `preview` reads what will change
    * (shown on the approval card), `apply` runs after the yes, with the
-   * `state` the preview kept.
+   * `state` the preview kept. `preview` runs again when the answer comes, as
+   * a check, with that state in `saved` (null the first time).
    */
   approval?: {
     preview: (
       input: any,
       ctx: ToolContext,
-      toolCallId: string
+      toolCallId: string,
+      saved?: any
     ) => Promise<{ preview: AssistantApprovalPreview; state: unknown }>
     apply: (input: any, ctx: ToolContext, state: any) => Promise<unknown>
   }
@@ -136,6 +138,20 @@ export async function orderOnScreen(ctx: ToolContext, ref: { number: number; dat
     )
   }
   return order
+}
+
+/**
+ * The order of a write's card: by its number the first time, then the very
+ * order the card showed (after midnight the number is another day's).
+ */
+export async function orderOfCard(
+  ctx: ToolContext,
+  ref: { number: number; date?: string },
+  saved: { orderId: string } | null | undefined
+) {
+  if (!saved?.orderId) return await orderOnScreen(ctx, ref)
+  const orders = await app.container.make(OrderRepository)
+  return await orders.findInStore(ctx.store.id, saved.orderId)
 }
 
 /** The same name to a person: case and the spaces around it don't count. */

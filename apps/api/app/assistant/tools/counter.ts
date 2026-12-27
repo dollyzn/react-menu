@@ -1,11 +1,13 @@
 import app from '@adonisjs/core/services/app'
 import vine from '@vinejs/vine'
 import type { Infer } from '@vinejs/vine/types'
+import { DateTime } from 'luxon'
 import type { AssistantKitchenQueue } from '@react-menu/contracts'
 import AppException from '#exceptions/app_exception'
 import { COUNTER_PAYMENT_METHODS } from '#enums/counter_payment_method'
 import OrderStatus from '#enums/order_status'
 import PaymentStatus from '#enums/payment_status'
+import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { brl } from '#helpers/money'
 import type Order from '#models/order'
 import { assertNotPartnerOrder } from '#orders/guards'
@@ -23,7 +25,7 @@ import {
   managers,
   noInput,
   object,
-  orderOnScreen,
+  orderOfCard,
   orderRef,
 } from '#assistant/tools/shared'
 
@@ -35,25 +37,34 @@ const MAX_BATCHES = 30
 export const kitchenQueue: ToolDefinition = {
   name: 'kitchen_queue',
   description:
-    'Fila da cozinha agora, na ordem de fazer e agrupada em lotes iguais como na tela da Cozinha: o que falta fazer, quantas unidades, adicionais, observações e de quais pedidos. Use para "o que falta fazer", "quantos pastéis de carne na fila". Para o andamento por pedido, use orders_now.',
+    'Fila da cozinha agora, na ordem de fazer e agrupada em lotes iguais como na tela da Cozinha: o que falta fazer, quantas unidades, adicionais, observações e de quais pedidos (date só vem nos que sobraram de outro dia: passe essa data às outras ferramentas). Use para "o que falta fazer", "quantos pastéis de carne na fila". Para o andamento por pedido, use orders_now.',
   inputSchema: object({}),
   validate: (input) => noInput.validate(input),
   roles: managers,
   async run(_input, ctx): Promise<AssistantKitchenQueue> {
     const kitchen = await app.container.make(KitchenService)
     const queue = await kitchen.queue(ctx.store.id)
+    // Numbers start again each day, and an order left from yesterday is still here.
+    const orders = await app.container.make(OrderRepository)
+    const today = DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()
+    const days = await orders.businessDatesInStore(ctx.store.id, [
+      ...new Set(queue.flatMap((batch) => batch.units.map((unit) => unit.orderId))),
+    ])
     return {
       units: queue.reduce((sum, batch) => sum + batch.quantity, 0),
       total: queue.length,
       batches: queue.slice(0, MAX_BATCHES).map((batch) => {
         // Two lines of one order in the same batch read as one.
-        const orders = new Map<number, AssistantKitchenQueue['batches'][number]['orders'][number]>()
+        const owners = new Map<string, AssistantKitchenQueue['batches'][number]['orders'][number]>()
         for (const unit of batch.units) {
-          const known = orders.get(unit.orderNumber)
+          const known = owners.get(unit.orderId)
           if (known) known.quantity += unit.quantity
           else {
-            orders.set(unit.orderNumber, {
+            const day = days.get(unit.orderId)
+            owners.set(unit.orderId, {
+              id: unit.orderId,
               number: unit.orderNumber,
+              date: day && day !== today ? day : null,
               quantity: unit.quantity,
               partnerName: unit.partnerName,
               cancelRequested: unit.cancelRequested,
@@ -61,13 +72,14 @@ export const kitchenQueue: ToolDefinition = {
           }
         }
         return {
-          key: batch.key,
+          // Equal items far apart are two batches with one key: the lines tell them apart.
+          key: `${batch.key}#${batch.units.map((unit) => unit.lineId).join(',')}`,
           name: batch.name,
           quantity: batch.quantity,
           addons: batch.addons,
           notes: batch.notes,
           orderNotes: batch.orderNotes,
-          orders: [...orders.values()],
+          orders: [...owners.values()],
         }
       }),
     }
@@ -128,6 +140,11 @@ function assertUnpaid(order: Order) {
   }
 }
 
+/** Held for its payment with nothing for the kitchen (drinks): receiving it makes it ready. */
+const readyOncePaid = (order: Order) =>
+  order.status === OrderStatus.PENDING_PAYMENT &&
+  order.items.every((line) => !line.requiresPreparation)
+
 const numberField = {
   type: 'integer',
   description: 'O número do pedido (#12 → 12).',
@@ -144,8 +161,8 @@ export const markOrderReady: ToolDefinition = {
   validate: (input) => markReadyInput.validate(input),
   roles: managers,
   approval: {
-    async preview(input: Infer<typeof markReadyInput>, ctx, toolCallId) {
-      const order = await orderOnScreen(ctx, input)
+    async preview(input: Infer<typeof markReadyInput>, ctx, toolCallId, saved) {
+      const order = await orderOfCard(ctx, input, saved)
       const units = unitsToFinish(order)
       const left = new Map(units.map((unit) => [unit.lineId, unit.quantity]))
       return {
@@ -194,8 +211,8 @@ export const deliverOrder: ToolDefinition = {
   validate: (input) => deliverInput.validate(input),
   roles: everyone,
   approval: {
-    async preview(input: Infer<typeof deliverInput>, ctx, toolCallId) {
-      const order = await orderOnScreen(ctx, input)
+    async preview(input: Infer<typeof deliverInput>, ctx, toolCallId, saved) {
+      const order = await orderOfCard(ctx, input, saved)
       assertDeliverable(order)
       const paid = order.paymentStatus === PaymentStatus.PAID
       if (!paid && !order.payLaterAt) {
@@ -216,11 +233,15 @@ export const deliverOrder: ToolDefinition = {
           // "Pagar depois" goes unpaid: the card says how much stays open.
           owed: paid ? 0 : order.amountDue,
         },
-        state: { orderId: order.id },
+        state: { orderId: order.id, owed: paid ? 0 : order.amountDue },
       }
     },
-    async apply(_input, ctx, state: { orderId: string }) {
+    async apply(_input, ctx, state: { orderId: string; owed: number }) {
+      const repository = await app.container.make(OrderRepository)
       const orders = await app.container.make(OrderService)
+      const before = await repository.findInStore(ctx.store.id, state.orderId)
+      // It would leave owing more than the card said (a surcharge added since).
+      if (before.amountDue > state.owed) throw new ToolError(CHANGED_SINCE)
       const order = await orders.complete(ctx.store.id, state.orderId, ctx.user)
       return { number: order.number, status: order.status }
     },
@@ -259,15 +280,22 @@ export const receivePayment: ToolDefinition = {
   validate: (input) => receiveInput.validate(input),
   roles: everyone,
   approval: {
-    async preview(input: Infer<typeof receiveInput>, ctx, toolCallId) {
-      const order = await orderOnScreen(ctx, input)
+    async preview(input: Infer<typeof receiveInput>, ctx, toolCallId, saved) {
+      const order = await orderOfCard(ctx, input, saved)
       assertUnpaid(order)
       assertNotPartnerOrder(order)
       // Cancelled, or inside a charge waiting on the machine: the panel's own reasons.
       const orders = await app.container.make(OrderService)
       await orders.assertReceivable(order, input.method)
       const deliver = input.deliver ?? false
-      if (deliver) assertDeliverable(order)
+      // Only drinks, held for its payment: ready as soon as it is received.
+      const readyNow = readyOncePaid(order)
+      if (deliver && order.status === OrderStatus.PENDING_PAYMENT && !readyNow) {
+        throw new ToolError(
+          `O pedido #${order.number} só vai para a cozinha depois do pagamento: receba sem entregar (deliver: false).`
+        )
+      }
+      if (deliver && !readyNow) assertDeliverable(order)
       return {
         preview: {
           kind: 'receive_payment',
@@ -278,7 +306,7 @@ export const receivePayment: ToolDefinition = {
           amount: order.amountDue,
           alreadyPaid: order.amountPaid,
           // Held for its payment: receiving sends it to the kitchen.
-          toKitchen: order.status === OrderStatus.PENDING_PAYMENT,
+          toKitchen: order.status === OrderStatus.PENDING_PAYMENT && !readyNow,
           deliver,
           items: itemsLine(order),
           extras: deliver ? extrasOf(order) : null,

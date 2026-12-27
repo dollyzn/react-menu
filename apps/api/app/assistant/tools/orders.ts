@@ -24,7 +24,7 @@ import {
   noInput,
   object,
   onBoard,
-  orderByNumber,
+  orderOfCard,
   orderOnScreen,
   orderRef,
   period,
@@ -225,8 +225,8 @@ export const cancelOrder: ToolDefinition = {
   validate: (input) => cancelOrderInput.validate(input),
   roles: managers,
   approval: {
-    async preview(input: Infer<typeof cancelOrderInput>, ctx, toolCallId) {
-      const order = await orderByNumber(ctx, input.number, input.date)
+    async preview(input: Infer<typeof cancelOrderInput>, ctx, toolCallId, saved) {
+      const order = await orderOfCard(ctx, input, saved)
       if (order.status === OrderStatus.CANCELLED)
         throw new ToolError(`O pedido #${order.number} já está cancelado.`)
       if (order.status === OrderStatus.COMPLETED) {

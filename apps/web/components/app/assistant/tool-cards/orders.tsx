@@ -87,8 +87,9 @@ export function KitchenQueueCard({ data }: { data: AssistantKitchenQueue }) {
                 <StaffNotes item={batch.notes} order={batch.orderNotes} className="my-0.5 text-xs" />
                 <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground tabular-nums">
                   {batch.orders.map((order) => (
-                    <span key={order.number}>
+                    <span key={order.id}>
                       #{order.number}
+                      {order.date && ` de ${formatDay(order.date)}`}
                       {batch.orders.length > 1 && ` (${order.quantity})`}
                       {order.partnerName && <span className="text-partner"> {order.partnerName}</span>}
                       {order.cancelRequested && <span className="font-medium text-destructive"> cancelamento pedido</span>}

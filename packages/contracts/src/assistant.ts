@@ -707,7 +707,15 @@ export interface AssistantKitchenQueue {
     addons: string[];
     notes: string | null;
     orderNotes: string | null;
-    orders: { number: number; quantity: number; partnerName: string | null; cancelRequested: boolean }[];
+    orders: {
+      id: string;
+      number: number;
+      /** Only when it is left from another day (numbers start again each day). */
+      date: string | null;
+      quantity: number;
+      partnerName: string | null;
+      cancelRequested: boolean;
+    }[];
   }[];
 }
 
