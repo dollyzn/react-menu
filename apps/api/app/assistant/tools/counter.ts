@@ -1,4 +1,5 @@
 import app from '@adonisjs/core/services/app'
+import logger from '@adonisjs/core/services/logger'
 import vine from '@vinejs/vine'
 import type { Infer } from '@vinejs/vine/types'
 import { DateTime } from 'luxon'
@@ -322,11 +323,12 @@ export const receivePayment: ToolDefinition = {
       const repository = await app.container.make(OrderRepository)
       const orders = await app.container.make(OrderService)
       const order = await repository.findInStore(ctx.store.id, state.orderId)
-      // Received by someone else since the card, even the same way: never "recebi".
+      // Received by someone else since the card, even the same way: never
+      // "recebi" (`refuseRepeat` checks it again on the locked order).
       assertUnpaid(order)
       await orders.markPaid(
         order,
-        { counterMethod: input.method, expected: state.amount },
+        { counterMethod: input.method, expected: state.amount, refuseRepeat: true },
         ctx.user
       )
       const received = { number: order.number, amount: state.amount, method: input.method }
@@ -335,9 +337,15 @@ export const receivePayment: ToolDefinition = {
         const delivered = await orders.complete(ctx.store.id, state.orderId, ctx.user)
         return { ...received, status: delivered.status, notDelivered: null }
       } catch (error) {
-        // The money is in: say so, and why the order stayed.
-        if (!(error instanceof AppException)) throw error
-        return { ...received, status: order.status, notDelivered: error.message }
+        // The money is in, whatever stopped the hand-over: never an error
+        // that reads as "not received".
+        const known = error instanceof AppException
+        if (!known) logger.error({ err: error, orderId: order.id }, 'Pipo: hand-over failed')
+        return {
+          ...received,
+          status: order.status,
+          notDelivered: known ? error.message : 'algo deu errado ao entregar. Tente de novo.',
+        }
       }
     },
   },

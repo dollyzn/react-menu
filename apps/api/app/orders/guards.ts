@@ -145,6 +145,14 @@ export function assertPayLater(order: Pick<Order, 'payLaterAt'>) {
   )
 }
 
+/** Paid already: receiving again would charge the customer twice. */
+export const alreadyPaid = () =>
+  new AppException(
+    'Este pedido já foi pago. Confira antes de receber de novo.',
+    409,
+    'E_ALREADY_PAID'
+  )
+
 /** Refused while the order waits on the machine with others (ADR 0031): that charge is all or nothing. */
 export const inBatchCharge = (order: Pick<Order, 'number'>) =>
   new AppException(

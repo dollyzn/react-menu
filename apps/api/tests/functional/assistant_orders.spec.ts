@@ -296,6 +296,57 @@ test.group('Store assistant at the counter', (group) => {
     )
   })
 
+  test('once the money is in, a hand-over that breaks never reads as "not received"', async ({
+    client,
+    assert,
+    cleanup,
+  }) => {
+    const { attendant, call, sell, make } = await setup(client)
+    const order = await sell()
+    await make(order)
+    const pay = { number: order.number, method: 'pix', deliver: true }
+    const { approve } = await call(say.tool('receive_payment', pay), attendant)
+
+    const complete = OrderService.prototype.complete
+    cleanup(() => {
+      OrderService.prototype.complete = complete
+    })
+    OrderService.prototype.complete = async () => {
+      throw new Error('Connection terminated unexpectedly')
+    }
+    const done = await approve()
+    assert.isUndefined(errorOf(done))
+    const output = done.find((chunk) => chunk.type === 'tool-output-available')?.output
+    assert.include(output, { amount: 36, status: 'ready' })
+    // What broke stays in the log.
+    assert.include(output.notDelivered, 'algo deu errado')
+    await order.refresh()
+    assert.include(
+      { received: order.amountPaid, status: order.status },
+      { received: 36, status: 'ready' }
+    )
+  })
+
+  test('received on the board while Pipo waited for the order: refused, one receipt', async ({
+    client,
+    assert,
+  }) => {
+    const { manager, attendant, sell } = await setup(client)
+    const order = await sell()
+    const orders = await app.container.make(OrderService)
+    // Read before the board's payment, as when both wait for the same order.
+    const seen = await Order.findOrFail(order.id)
+    await orders.markPaid(order, { counterMethod: 'cash', expected: 36 }, manager)
+    const cash = { counterMethod: 'cash', expected: 36 } as const
+    await assert.rejects(
+      () => orders.markPaid(seen, { ...cash, refuseRepeat: true }, attendant),
+      /já foi pago/
+    )
+    // The board's own repeat (a lost answer) is still a success.
+    await orders.markPaid(await Order.findOrFail(order.id), cash, manager)
+    assert.lengthOf(await db.from('order_receipts').where('order_id', order.id), 1)
+  })
+
   test('"pagar depois" leaves unpaid, saying how much; a cancellation asked holds the order', async ({
     client,
     assert,
