@@ -2,11 +2,13 @@
 
 import type {
   AssistantFoundOrders,
+  AssistantKitchenQueue,
   AssistantOrderDetails,
   AssistantOrdersNow,
   AssistantPayLater,
 } from "@react-menu/contracts";
 import { RankedList } from "@/components/app/ranked-list";
+import { StaffNotes } from "@/components/app/staff-notes";
 import { Badge } from "@/components/ui/badge";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -16,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { formatCurrencyBRL } from "@/utils/string";
 import { ResultCard, time } from "./result-card";
 
-/** Pipo's cards about orders: the board now, a search, one order, what is owed. */
+/** Pipo's cards about orders: the board now, the kitchen's queue, a search, one order, what is owed. */
 
 export function OrdersNowCard({ data }: { data: AssistantOrdersNow }) {
   const late = data.orders.filter((order) => order.late).length;
@@ -57,6 +59,48 @@ export function OrdersNowCard({ data }: { data: AssistantOrdersNow }) {
           ))}
         </ItemGroup>
       )}
+    </ResultCard>
+  );
+}
+
+/** What to make, in the kitchen's order: the batch, its notes and whose it is. */
+export function KitchenQueueCard({ data }: { data: AssistantKitchenQueue }) {
+  const shown = data.batches.slice(0, 8);
+  const more = data.total - shown.length;
+  return (
+    <ResultCard
+      title="Fila da cozinha"
+      description={`${data.units} ${data.units === 1 ? "unidade" : "unidades"} para fazer · ${data.total} ${data.total === 1 ? "lote" : "lotes"}`}
+    >
+      {data.batches.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Nada para fazer agora.</p>
+      ) : (
+        <ItemGroup className="gap-1">
+          {shown.map((batch) => (
+            <Item key={batch.key} variant="muted" size="xs" className="items-start">
+              <span className="shrink-0 text-sm font-semibold tabular-nums">{batch.quantity}×</span>
+              <ItemContent className="min-w-0">
+                <ItemTitle className="w-full">
+                  <span className="min-w-0 break-words">{batch.name}</span>
+                </ItemTitle>
+                {batch.addons.length > 0 && <ItemDescription className="line-clamp-none">{batch.addons.join(", ")}</ItemDescription>}
+                <StaffNotes item={batch.notes} order={batch.orderNotes} className="my-0.5 text-xs" />
+                <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground tabular-nums">
+                  {batch.orders.map((order) => (
+                    <span key={order.number}>
+                      #{order.number}
+                      {batch.orders.length > 1 && ` (${order.quantity})`}
+                      {order.partnerName && <span className="text-partner"> {order.partnerName}</span>}
+                      {order.cancelRequested && <span className="font-medium text-destructive"> cancelamento pedido</span>}
+                    </span>
+                  ))}
+                </p>
+              </ItemContent>
+            </Item>
+          ))}
+        </ItemGroup>
+      )}
+      {more > 0 && <p className="text-xs text-muted-foreground">E mais {more} {more === 1 ? "lote" : "lotes"} na tela da Cozinha.</p>}
     </ResultCard>
   );
 }
@@ -146,6 +190,7 @@ export function OrderDetailsCard({ data }: { data: AssistantOrderDetails }) {
           </li>
         ))}
       </ul>
+      <StaffNotes order={data.notes} />
       <div className="flex justify-between border-t pt-2 text-sm">
         <span className="text-muted-foreground">
           {data.amountDue > 0 ? `Falta receber ${formatCurrencyBRL(data.amountDue)}` : "Pago"}

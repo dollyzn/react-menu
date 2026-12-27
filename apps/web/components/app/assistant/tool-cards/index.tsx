@@ -10,6 +10,7 @@ import type {
   AssistantStoreStatus,
   AssistantTools,
   AssistantItemSales,
+  AssistantKitchenQueue,
   AssistantMenuItems,
   AssistantOrdersNow,
   AssistantPayLater,
@@ -20,7 +21,7 @@ import type {
   AssistantRecipes,
 } from "@react-menu/contracts";
 import { DiscountsCard, MenuItemsCard, OptionGroupsCard } from "./menu";
-import { FoundOrdersCard, OrderDetailsCard, OrdersNowCard, PayLaterCard } from "./orders";
+import { FoundOrdersCard, KitchenQueueCard, OrderDetailsCard, OrdersNowCard, PayLaterCard } from "./orders";
 import { ItemSalesCard, SalesCard, TodayCard } from "./sales";
 import { RecipesCard, StockCard } from "./stock";
 import { CancelRequestsCard, PartnersCard, StoreStatusCard, WhatsAppCard } from "./store";
@@ -36,6 +37,8 @@ export function ToolResult({ name, output }: { name: AssistantToolName; output: 
       return <StockCard data={output as AssistantStockForecast} />;
     case "orders_now":
       return <OrdersNowCard data={output as AssistantOrdersNow} />;
+    case "kitchen_queue":
+      return <KitchenQueueCard data={output as AssistantKitchenQueue} />;
     case "find_orders":
       return <FoundOrdersCard data={output as AssistantFoundOrders} />;
     case "pay_later_open":

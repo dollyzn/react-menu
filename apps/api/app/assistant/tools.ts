@@ -14,6 +14,12 @@ import {
   ordersNow,
   payLaterOpen,
 } from '#assistant/tools/orders'
+import {
+  deliverOrder,
+  kitchenQueue,
+  markOrderReady,
+  receivePayment,
+} from '#assistant/tools/counter'
 import { createMenuItems, menuItems, updateItemDetails, updateItems } from '#assistant/tools/menu'
 import { setOpeningHours, setPickupTime, setStoreStatus, storeStatus } from '#assistant/tools/store'
 import { recipes, setRecipe } from '#assistant/tools/recipes'
@@ -84,6 +90,10 @@ export const TOOLS: ToolDefinition[] = [
   createCoupon,
   pauseDiscount,
   setOpeningHours,
+  kitchenQueue,
+  markOrderReady,
+  receivePayment,
+  deliverOrder,
 ]
 
 /**

@@ -1,5 +1,5 @@
 import { couponsTag, promotionsTag } from "@/redux/features/discount/discountApi";
-import { kitchenTag, ordersTag } from "@/redux/features/order/orderTags";
+import { kitchenTag, ordersTag, payLaterTag } from "@/redux/features/order/orderTags";
 import { requestsTag, salesTag } from "@/redux/features/partner/partnersApi";
 import { catalogTags } from "@/redux/features/catalog/catalogTags";
 import { attendantTag, whatsappTag } from "@/redux/features/whatsapp/whatsappTags";
@@ -28,6 +28,8 @@ export const panelTagsAfterWrite = (storeId: string) => [
   // Recipes (Pipo's set_recipe): every item's and add-on's.
   recipesTag(storeId),
   ordersTag(storeId),
+  // "Pagar depois": received, handed over or cancelled.
+  payLaterTag(storeId),
   // Partners (ADR 0024): a settlement, a cancellation answered.
   salesTag(storeId),
   requestsTag(storeId),

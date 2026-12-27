@@ -1,5 +1,6 @@
 import type { OpeningInterval, StoreStatus } from './entities.ts';
 import type {
+  CounterPaymentMethod,
   IngredientBadge,
   IngredientUnit,
   OrderChannel,
@@ -284,6 +285,29 @@ export type AssistantTools = {
   cancel_order: {
     input: { number: number; date?: string };
     output: { number: number; status: OrderStatus; refunding: boolean };
+  };
+  /** What the kitchen has to make, as its screen groups it (managers). */
+  kitchen_queue: { input: Record<string, never>; output: AssistantKitchenQueue };
+  /** Everything left of an order made (managers). */
+  mark_order_ready: {
+    input: { number: number; date?: string };
+    output: { number: number; status: OrderStatus };
+  };
+  /** Paid at the counter, all that is due; `deliver` hands it over too. */
+  receive_payment: {
+    input: { number: number; date?: string; method: CounterPaymentMethod; deliver?: boolean };
+    output: {
+      number: number;
+      amount: number;
+      method: CounterPaymentMethod;
+      status: OrderStatus;
+      /** Received, but the order stayed: why. */
+      notDelivered: string | null;
+    };
+  };
+  deliver_order: {
+    input: { number: number; date?: string };
+    output: { number: number; status: OrderStatus };
   };
   /** Partners (ADR 0024): sales and commission per partner in a period. */
   partners: { input: { from?: string; to?: string }; output: AssistantPartners };
@@ -670,6 +694,23 @@ export interface AssistantStoreStatus {
 /** One day's intervals ("HH:mm"; closing before opening crosses midnight). */
 export type AssistantDayIntervals = { opens: string; closes: string }[];
 
+/** `kitchen_queue`: batches in the order to make them (the first 30). */
+export interface AssistantKitchenQueue {
+  /** Units left to make, every batch counted. */
+  units: number;
+  /** How many batches there are. */
+  total: number;
+  batches: {
+    key: string;
+    name: string;
+    quantity: number;
+    addons: string[];
+    notes: string | null;
+    orderNotes: string | null;
+    orders: { number: number; quantity: number; partnerName: string | null; cancelRequested: boolean }[];
+  }[];
+}
+
 export interface AssistantOrderDetails {
   id: string;
   number: number;
@@ -785,6 +826,44 @@ export type AssistantApprovalPreview =
       total: number;
       amountPaid: number;
       items: string;
+    }
+  | {
+      kind: 'order_ready';
+      toolCallId: string;
+      number: number;
+      customerName: string;
+      partnerName: string | null;
+      /** Someone asked a manager to cancel it. */
+      cancelRequested: boolean;
+      /** What is left to make. */
+      items: string;
+    }
+  | {
+      kind: 'receive_payment';
+      toolCallId: string;
+      number: number;
+      customerName: string;
+      method: CounterPaymentMethod;
+      /** What is due now; `alreadyPaid` came before (items added after paying). */
+      amount: number;
+      alreadyPaid: number;
+      /** Held for its payment: receiving sends it to the kitchen. */
+      toKitchen: boolean;
+      deliver: boolean;
+      items: string;
+      /** Handed over with it: what the kitchen never sees (drinks). */
+      extras: string | null;
+    }
+  | {
+      kind: 'deliver_order';
+      toolCallId: string;
+      number: number;
+      customerName: string;
+      partnerName: string | null;
+      items: string;
+      extras: string | null;
+      /** "Pagar depois": what stays open. */
+      owed: number;
     }
   | {
       kind: 'option_group';

@@ -28,14 +28,10 @@ Pipo (ADR 0023) reads and changes much of the store, but not all of it.
 Gaps found on 2026-12-21, each a tool (or a group of tools) to add one PR
 at a time, through the same services as the panel:
 
-- **Orders and POS** (most used at the counter): move an order (preparing,
-  ready, delivered), create a POS order or add items to one, a discount by
-  hand or a surcharge, record a payment, mark "Pagar depois" and receive it
-  (one or several orders of a customer), retry a refund that failed, look
-  up customers, the kitchen queue.
-- **Attendants**: they use only `menu_items`, `orders_now` and
-  `store_status`; give them `find_orders` and `order_details` (their own
-  board), and the order moves above when they exist.
+- **Orders and POS** (most used at the counter): create a POS order or add
+  items to one, a discount by hand or a surcharge, mark "Pagar depois" and
+  receive several orders of a customer at once, retry a refund that failed,
+  look up customers, mark only part of an order as made.
 - **Store operation**: the frying time (`fryMinutes`), the stalled-order
   alert, stock tracking on/off, paying at the counter on/off, the
   attendants' discount limit, kitchen batching lookahead; the profile

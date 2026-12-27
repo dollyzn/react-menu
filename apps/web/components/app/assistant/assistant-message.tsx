@@ -196,7 +196,8 @@ function inputSummary(part: AssistantToolPart) {
   const to = day(input.to ?? input.baseTo);
   const range = from && to ? (from === to ? from : `${from} a ${to}`) : null;
   const text = typeof input.query === "string" ? input.query : typeof input.search === "string" && input.search ? input.search : null;
-  return [text && `“${text}”`, range].filter(Boolean).join(" · ") || null;
+  const order = typeof input.number === "number" ? `#${input.number}` : null;
+  return [order, text && `“${text}”`, range].filter(Boolean).join(" · ") || null;
 }
 
 /** One tool call as a step (Tool pattern): running, done, failed or declined. */
