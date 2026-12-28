@@ -27,6 +27,7 @@ import { orderFlow } from '#orders/flow'
 import {
   assertDiscardable,
   assertDiscountable,
+  alreadyPaid,
   assertExpected,
   assertInQueue,
   assertNotPartnerOrder,
@@ -306,11 +307,19 @@ export default class OrderService {
       counterMethod?: CounterPaymentMethod
       /** At the counter: the amount the cashier saw and took (checked against what is due). */
       expected?: number
+      /**
+       * Already paid the same way is refused too, instead of read as a retry
+       * (Pipo: another person may have just received it on the board).
+       */
+      refuseRepeat?: boolean
     } = {},
     actor?: User
   ) {
     if (meta.counterMethod) await this.assertReceivable(order, meta.counterMethod)
-    if (order.paymentStatus === PaymentStatus.PAID) return order
+    if (order.paymentStatus === PaymentStatus.PAID) {
+      if (meta.refuseRepeat) throw alreadyPaid()
+      return order
+    }
     if (meta.counterMethod) assertNotPartnerOrder(order)
     let wasAwaitingPayment = false
 
@@ -318,7 +327,10 @@ export default class OrderService {
       await this.lock(order, trx)
       // Paid or cancelled while the cashier had it open: say so, never "received".
       if (meta.counterMethod) await this.assertReceivable(order, meta.counterMethod, trx)
-      if (order.paymentStatus === PaymentStatus.PAID) return false
+      if (order.paymentStatus === PaymentStatus.PAID) {
+        if (meta.refuseRepeat) throw alreadyPaid()
+        return false
+      }
       if (meta.counterMethod) assertExpected(order.amountDue, meta.expected)
       wasAwaitingPayment = order.status === OrderStatus.PENDING_PAYMENT
       return await this.receive(order, meta, trx, actor)
@@ -558,11 +570,7 @@ export default class OrderService {
       .orderBy('id', 'desc')
       .first()
     if (last?.counterMethod !== method) {
-      throw new AppException(
-        'Este pedido já foi pago. Confira antes de receber de novo.',
-        409,
-        'E_ALREADY_PAID'
-      )
+      throw alreadyPaid()
     }
   }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment } from "react";
-import { ArrowRight, ChevronRight } from "lucide-react";
+import { ArrowRight, ChevronRight, CupSoda } from "lucide-react";
 import type { AssistantApprovalPreview } from "@react-menu/contracts";
 import { stockRows } from "./stock-entries";
 import { Badge } from "@/components/ui/badge";
@@ -153,6 +153,25 @@ export function ApprovalPreview({ preview }: { preview: AssistantApprovalPreview
         <div className="flex justify-between gap-3 text-xs">
           <span className="min-w-0">{preview.items}</span>
           <span className="shrink-0 font-medium tabular-nums">{formatCurrencyBRL(preview.total)}</span>
+        </div>
+      );
+    case "order_ready":
+      return (
+        <p className="text-xs">
+          <span className="text-muted-foreground">Falta fazer:</span> {preview.items}
+        </p>
+      );
+    case "receive_payment":
+    case "deliver_order":
+      return (
+        <div className="flex flex-col gap-1.5 text-xs">
+          <p>{preview.items}</p>
+          {preview.extras && (
+            <p className="flex items-start gap-1.5 font-medium">
+              <CupSoda aria-hidden className="mt-px size-3.5 shrink-0 text-warning" />
+              <span className="min-w-0">Não passa pela cozinha, confira se vai junto: {preview.extras}</span>
+            </p>
+          )}
         </div>
       );
     case "item_details":

@@ -139,6 +139,34 @@ function plan(q: string): StreamPart[] {
       ...say.tool('whatsapp_status', {}),
     ]
   }
+  // "Marca o pedido 12 como pronto", "recebe o pedido 12 no pix e entrega", "entrega o pedido 12".
+  const number = Number(q.match(/pedido #?(\d+)/)?.[1])
+  if (number) {
+    if (/\bmarca .*pronto/.test(q)) {
+      return [...say.text('Confira:'), ...say.tool('mark_order_ready', { number })]
+    }
+    if (/\b(recebe|pagou)\b/.test(q)) {
+      const method = /pix/.test(q)
+        ? 'pix'
+        : /credito/.test(q)
+          ? 'credit'
+          : /debito/.test(q)
+            ? 'debit'
+            : 'cash'
+      const deliver = /entrega|levou/.test(q)
+      return [
+        ...say.text('Confira o pagamento:'),
+        ...say.tool('receive_payment', { number, method, deliver }),
+      ]
+    }
+    if (/\bentrega\b/.test(q)) {
+      return [...say.text('Confira a entrega:'), ...say.tool('deliver_order', { number })]
+    }
+    return say.tool('order_details', { number })
+  }
+  if (/cozinha/.test(q)) {
+    return [...say.reasoning('Olho a fila da cozinha.'), ...say.tool('kitchen_queue', {})]
+  }
   // Not "horário de pico" (a sales question).
   if (/horario de (funcionamento|cada dia)|(abre|fecha) .*(domingo|segunda)/.test(q)) {
     // "Abre também no domingo, das 18h às 23h" / "Fecha na segunda-feira".
@@ -322,6 +350,16 @@ function summarize(results: ToolResult[]) {
             : 'A loja não controla estoque.'
         case 'orders_now':
           return `${data.orders.length} pedidos abertos, ${data.orders.filter((row: any) => row.late).length} passando do tempo.`
+        case 'kitchen_queue':
+          return `${data.units} unidades para fazer.`
+        case 'mark_order_ready':
+          return `Pronto: o pedido **#${data.number}** está pronto para retirada.`
+        case 'receive_payment':
+          return data.notDelivered
+            ? `Recebi ${brl(data.amount)} do pedido **#${data.number}**, mas não entreguei: ${data.notDelivered}`
+            : `Pronto: ${brl(data.amount)} recebidos do pedido **#${data.number}**${data.status === 'completed' ? ', já entregue' : ''}.`
+        case 'deliver_order':
+          return `Pronto: pedido **#${data.number}** entregue.`
         case 'pay_later_open':
           return `${data.count} pedidos em fiado, ${brl(data.total)} no total.`
         case 'menu_items':

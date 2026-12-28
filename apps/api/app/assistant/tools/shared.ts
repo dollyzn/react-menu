@@ -3,11 +3,14 @@ import vine from '@vinejs/vine'
 import type { JSONSchema7 } from 'ai'
 import { DateTime } from 'luxon'
 import type { AssistantApprovalPreview } from '@react-menu/contracts'
+import OrderChannel from '#enums/order_channel'
+import OrderStatus from '#enums/order_status'
 import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { MAX_REPORT_DAYS } from '#reports/sales'
 import AppException from '#exceptions/app_exception'
 import type Order from '#models/order'
+import { ACTIVE_STATUSES } from '#orders/order_state'
 import OrderRepository from '#repositories/order_repository'
 import type { ToolContext } from '#assistant/types'
 
@@ -36,8 +39,12 @@ export function period(from: string, to: string) {
 /** A failure the model should read and explain (not a crash). */
 export class ToolError extends Error {}
 
-export const itemsLine = (order: Order) =>
-  order.items.map((line) => `${line.quantity}× ${line.displayName ?? line.name}`).join(', ')
+/** "2× Pastel de Carne, 1× Coca-Cola", with the names the staff screens show. */
+export const linesText = (
+  lines: { quantity: number; name: string; displayName: string | null }[]
+) => lines.map((line) => `${line.quantity}× ${line.displayName ?? line.name}`).join(', ')
+
+export const itemsLine = (order: Order) => linesText(order.items)
 
 export type ToolDefinition = {
   name: string
@@ -52,13 +59,15 @@ export type ToolDefinition = {
   /**
    * Writes wait for the person's approval: `preview` reads what will change
    * (shown on the approval card), `apply` runs after the yes, with the
-   * `state` the preview kept.
+   * `state` the preview kept. `preview` runs again when the answer comes, as
+   * a check, with that state in `saved` (null the first time).
    */
   approval?: {
     preview: (
       input: any,
       ctx: ToolContext,
-      toolCallId: string
+      toolCallId: string,
+      saved?: any
     ) => Promise<{ preview: AssistantApprovalPreview; state: unknown }>
     apply: (input: any, ctx: ToolContext, state: any) => Promise<unknown>
   }
@@ -101,6 +110,48 @@ export async function orderByNumber(ctx: ToolContext, number: number, date?: str
   const order = await orders.findByNumberInStore(ctx.store.id, number, day)
   if (!order) throw new ToolError(`Não achei o pedido #${number} de ${day}.`)
   return order
+}
+
+/**
+ * Still on today's board: not handed over nor cancelled, and not an online
+ * order whose payment hasn't come (POS and partner orders held for the
+ * machine are there).
+ */
+export const onBoard = (order: Pick<Order, 'status' | 'channel'>) =>
+  order.status === OrderStatus.PENDING_PAYMENT
+    ? order.channel !== OrderChannel.ONLINE
+    : ACTIVE_STATUSES.includes(order.status as (typeof ACTIVE_STATUSES)[number])
+
+/**
+ * An order by its number, as far as the person's own screens go: managers
+ * have the whole history, attendants only today's board.
+ */
+export async function orderOnScreen(ctx: ToolContext, ref: { number: number; date?: string }) {
+  if (ctx.role === StoreRole.MANAGER) return await orderByNumber(ctx, ref.number, ref.date)
+  if (ref.date && ref.date !== DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()) {
+    throw new ToolError('Sem permissão: pedidos de outros dias ficam com os gerentes da loja.')
+  }
+  const order = await orderByNumber(ctx, ref.number)
+  if (!onBoard(order)) {
+    throw new ToolError(
+      `Sem permissão: o pedido #${order.number} não está no quadro de hoje (já foi entregue, cancelado ou espera o pagamento online), e só os gerentes veem os que saíram dele.`
+    )
+  }
+  return order
+}
+
+/**
+ * The order of a write's card: by its number the first time, then the very
+ * order the card showed (after midnight the number is another day's).
+ */
+export async function orderOfCard(
+  ctx: ToolContext,
+  ref: { number: number; date?: string },
+  saved: { orderId: string } | null | undefined
+) {
+  if (!saved?.orderId) return await orderOnScreen(ctx, ref)
+  const orders = await app.container.make(OrderRepository)
+  return await orders.findInStore(ctx.store.id, saved.orderId)
 }
 
 /** The same name to a person: case and the spaces around it don't count. */

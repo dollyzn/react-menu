@@ -10,6 +10,7 @@ import {
   CodeBlockLine,
   CodeBlockTitle,
 } from "@/components/ui/code-block";
+import { COUNTER_METHODS } from "@/components/app/payments/counter-methods";
 import { useHighlightedCode } from "@/hooks/use-highlighted-code";
 import { formatCurrencyBRL } from "@/utils/string";
 
@@ -28,6 +29,8 @@ const PARAM_LABELS: Record<string, string> = {
   status: "Status",
   number: "Pedido",
   date: "Dia",
+  method: "Forma de pagamento",
+  deliver: "Entregar junto",
   minutes: "Minutos",
   summary: "Resumo",
   itemId: "Item",
@@ -77,6 +80,9 @@ export function formatParam(key: string, value: unknown): string {
   if (typeof value === "boolean") return value ? "sim" : "não";
   if (typeof value === "number" && key === "price") return formatCurrencyBRL(value);
   if (key === "number" && typeof value === "number") return `#${value}`;
+  if (key === "method" && typeof value === "string" && Object.hasOwn(COUNTER_METHODS, value)) {
+    return COUNTER_METHODS[value as keyof typeof COUNTER_METHODS].label;
+  }
   if (Array.isArray(value) && key === "movements") return value.length === 1 ? "1 insumo" : `${value.length} insumos`;
   if (Array.isArray(value)) return value.length === 1 ? "1 item" : `${value.length} itens`;
   if (typeof value === "object") return "…";

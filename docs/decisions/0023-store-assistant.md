@@ -44,8 +44,9 @@ are built for the Vercel AI SDK's UI message protocol (`useChat`).
   or taken off items; a group is shared, so the tools say how many items
   use it). The same tool list goes to everyone and
   each call checks the role again, so attendants get "Sem permissão" instead
-  of data. Attendants get what their screens show: today's orders, the menu
-  and whether the store is open; stock, reports and opening or closing the
+  of data. Attendants get what their screens show: today's board (an order's
+  details, receiving its payment at the counter, handing it over), the menu
+  and whether the store is open; other days, the kitchen's queue, stock, reports and opening or closing the
   store are the managers', as in the panel. Inputs are validated with VineJS. Phone numbers leave masked.
 - **Writes wait for approval.** `toolApproval` stops the turn and the panel
   shows what will change (a `data-approval` part, read from the database).

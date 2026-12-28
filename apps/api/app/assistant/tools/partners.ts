@@ -19,7 +19,7 @@ import {
   managers,
   noInput,
   object,
-  orderByNumber,
+  orderOfCard,
   orderRef,
   period,
   sameName,
@@ -223,8 +223,8 @@ export const answerCancelRequest: ToolDefinition = {
   validate: (input) => answerRequestInput.validate(input),
   roles: managers,
   approval: {
-    async preview(input: Infer<typeof answerRequestInput>, ctx, toolCallId) {
-      const order = await orderByNumber(ctx, input.number, input.date)
+    async preview(input: Infer<typeof answerRequestInput>, ctx, toolCallId, saved) {
+      const order = await orderOfCard(ctx, input, saved)
       const request = order.cancelRequests[0]
       if (!request) {
         throw new ToolError(`O pedido #${order.number} não tem pedido de cancelamento esperando.`)

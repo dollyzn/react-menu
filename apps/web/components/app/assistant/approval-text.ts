@@ -1,5 +1,6 @@
 import type { AssistantApprovalPreview } from "@react-menu/contracts";
 import { STOCK_TYPE, stockKinds, stockRows } from "./stock-entries";
+import { paidWith } from "@/components/app/payments/counter-methods";
 import { formatCurrencyBRL } from "@/utils/string";
 import { formatDay } from "@/lib/report-period";
 import { DAY_NAMES, intervalsText } from "@/lib/opening-hours";
@@ -36,6 +37,12 @@ export function approvalTitle(preview: AssistantApprovalPreview) {
         : `Mudar o horário de ${preview.days.length} dias`;
     case "cancel_order":
       return `Cancelar o pedido #${preview.number} (${preview.customerName})`;
+    case "order_ready":
+      return `Marcar o pedido #${preview.number} (${preview.customerName}) como pronto`;
+    case "receive_payment":
+      return `Receber ${formatCurrencyBRL(preview.amount)} ${paidWith(preview.method)}${preview.deliver ? " e entregar" : ""}: pedido #${preview.number} (${preview.customerName})`;
+    case "deliver_order":
+      return `Entregar o pedido #${preview.number} (${preview.customerName})`;
     case "settle_partner":
       return `Marcar ${formatCurrencyBRL(preview.total)} de comissão de ${preview.partnerName} como pago`;
     case "cancel_request":
@@ -109,6 +116,23 @@ export function approvalDescription(preview: AssistantApprovalPreview) {
       return preview.amountPaid > 0
         ? `Já foram pagos ${formatCurrencyBRL(preview.amountPaid)}: o que entrou online ou na maquininha volta sozinho; dinheiro do balcão se devolve à mão.`
         : "O estoque dos itens volta. Não dá para desfazer.";
+    case "order_ready":
+      return preview.cancelRequested
+        ? "Atenção: pediram o cancelamento deste pedido e um gerente ainda não respondeu."
+        : "Tudo o que falta sai da fila da cozinha e o pedido vai para Prontos.";
+    case "receive_payment":
+      return [
+        preview.alreadyPaid > 0 && `Já foram recebidos ${formatCurrencyBRL(preview.alreadyPaid)}; este é o restante.`,
+        preview.toKitchen && "O pedido vai para a cozinha.",
+        "Só registra o que o cliente já pagou no balcão, em seu nome: não cobra na maquininha.",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    case "deliver_order":
+      if (preview.owed > 0) return `Vai sem pagar: ${formatCurrencyBRL(preview.owed)} continuam em Pagar depois. Não dá para desfazer.`;
+      return preview.partnerName
+        ? `Já está pago. Entregue a ${preview.partnerName}, que leva ao cliente. Não dá para desfazer.`
+        : "Já está pago. Não dá para desfazer.";
     case "item_details":
       return "Muda no cardápio online e no PDV.";
     case "option_group": {

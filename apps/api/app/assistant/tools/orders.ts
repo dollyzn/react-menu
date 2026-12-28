@@ -23,7 +23,9 @@ import {
   money,
   noInput,
   object,
-  orderByNumber,
+  onBoard,
+  orderOfCard,
+  orderOnScreen,
   orderRef,
   period,
 } from '#assistant/tools/shared'
@@ -48,11 +50,7 @@ export const ordersNow: ToolDefinition = {
         OrderStatus.READY,
       ],
     })
-    // Unpaid online orders aren't on the board; POS and partner orders held
-    // for the machine are.
-    const open = today.filter(
-      (order) => order.status !== OrderStatus.PENDING_PAYMENT || order.channel !== 'online'
-    )
+    const open = today.filter(onBoard)
     const eta = ctx.store.pickupEtaMinutes
     const counts: AssistantOrdersNow['counts'] = {}
     for (const order of open) counts[order.status] = (counts[order.status] ?? 0) + 1
@@ -167,7 +165,7 @@ const maskPhone = (phone: string | null) => (phone ? `•• ${phone.slice(-4)}`
 export const orderDetails: ToolDefinition = {
   name: 'order_details',
   description:
-    'Detalhes de um pedido pelo número (de hoje, ou de outro dia com date): cliente, itens com adicionais e observações, status e quando mudou, canal, forma de pagamento, total, quanto já foi pago e quanto falta.',
+    'Detalhes de um pedido pelo número (de hoje, ou de outro dia com date): cliente, itens com adicionais e observações, status e quando mudou, canal, forma de pagamento, total, quanto já foi pago e quanto falta. Atendentes: só os pedidos que estão no quadro de hoje.',
   inputSchema: object(
     {
       number: { type: 'integer', description: 'O número do pedido (#12 → 12).' },
@@ -176,9 +174,9 @@ export const orderDetails: ToolDefinition = {
     ['number']
   ),
   validate: (input) => orderDetailsInput.validate(input),
-  roles: managers,
+  roles: everyone,
   async run(input: Infer<typeof orderDetailsInput>, ctx): Promise<AssistantOrderDetails> {
-    const order = await orderByNumber(ctx, input.number, input.date)
+    const order = await orderOnScreen(ctx, input)
     return {
       id: order.id,
       number: order.number,
@@ -227,8 +225,8 @@ export const cancelOrder: ToolDefinition = {
   validate: (input) => cancelOrderInput.validate(input),
   roles: managers,
   approval: {
-    async preview(input: Infer<typeof cancelOrderInput>, ctx, toolCallId) {
-      const order = await orderByNumber(ctx, input.number, input.date)
+    async preview(input: Infer<typeof cancelOrderInput>, ctx, toolCallId, saved) {
+      const order = await orderOfCard(ctx, input, saved)
       if (order.status === OrderStatus.CANCELLED)
         throw new ToolError(`O pedido #${order.number} já está cancelado.`)
       if (order.status === OrderStatus.COMPLETED) {

@@ -25,7 +25,15 @@ import Store from '#models/store'
 import AssistantModels from '#assistant/models'
 import type { AssistantProvider } from '@react-menu/contracts'
 import { say, type ModelCall } from '#assistant/scripted_model'
-import { chunks, testModel } from '#tests/helpers/assistant'
+import {
+  answer,
+  ask,
+  type Chunk,
+  chunks,
+  outputsByTool,
+  setupAssistant as setup,
+  streamOf,
+} from '#tests/helpers/assistant'
 import { DENIED_REASON, SKIPPED_REASON } from '#assistant/messages'
 import { createMenuStore, createUser, linkUser } from '#tests/helpers/fixtures'
 import { emptyDatabase } from '#tests/helpers/database'
@@ -35,32 +43,16 @@ import WhatsAppAccount from '#models/whatsapp_account'
 import Coupon from '#models/coupon'
 import Promotion from '#models/promotion'
 
-type Chunk = Record<string, any>
 const today = () => DateTime.now().setZone('America/Sao_Paulo').toISODate()!
 
-/** Status, stream and field of awaited values (the lint rule forbids `(await x).y`). */
+/** Status and field of awaited values (the lint rule forbids `(await x).y`). */
 async function statusOf(request: PromiseLike<{ status(): number }>) {
   const response = await request
   return response.status()
 }
-async function streamOf(request: PromiseLike<{ text(): string }>) {
-  const response = await request
-  return chunks(response.text())
-}
 async function field<T, K extends keyof T>(value: Promise<T>, key: K) {
   const resolved = await value
   return resolved[key]
-}
-
-/** The outputs of a stream by tool name: the tools of one step finish in any order. */
-function outputsByTool(stream: Chunk[]) {
-  const nameOf = (id: string) =>
-    stream.find((c) => c.type === 'tool-input-available' && c.toolCallId === id)!.toolName
-  return new Map<string, any>(
-    stream
-      .filter((chunk) => chunk.type === 'tool-output-available')
-      .map((chunk) => [nameOf(chunk.toolCallId), chunk.output])
-  )
 }
 
 /** The tool results the model read in a call. */
@@ -68,41 +60,6 @@ const toolResults = (call: ModelCall) =>
   call.prompt.flatMap((message) =>
     message.role === 'tool' ? message.content.filter((part) => part.type === 'tool-result') : []
   ) as { toolName: string; output: { type: string; value?: any; reason?: string } }[]
-
-async function setup() {
-  const menu = await createMenuStore()
-  const manager = await createUser()
-  const attendant = await createUser()
-  const cook = await createUser()
-  await linkUser(menu.store, manager, StoreRole.MANAGER)
-  await linkUser(menu.store, attendant, StoreRole.ATTENDANT)
-  await linkUser(menu.store, cook, StoreRole.KITCHEN)
-  return { ...menu, manager, attendant, cook, ...testModel() }
-}
-
-const ask = (text: string, id: string = randomUUID()) => ({
-  id,
-  message: { id: randomUUID(), role: 'user', parts: [{ type: 'text', text }] },
-})
-
-/** The assistant's message answering its waiting writes. */
-function answer(id: string, first: Chunk[], approved: boolean) {
-  return {
-    id,
-    message: {
-      id: first.find((chunk) => chunk.type === 'start')!.messageId,
-      role: 'assistant',
-      parts: first
-        .filter((chunk) => chunk.type === 'tool-approval-request')
-        .map((request) => ({
-          type: 'tool-x',
-          toolCallId: request.toolCallId,
-          state: 'approval-responded',
-          approval: { id: request.approvalId, approved },
-        })),
-    },
-  }
-}
 
 test.group('Store assistant', (group) => {
   group.each.setup(() => emptyDatabase)

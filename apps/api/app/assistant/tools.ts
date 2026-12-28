@@ -14,6 +14,12 @@ import {
   ordersNow,
   payLaterOpen,
 } from '#assistant/tools/orders'
+import {
+  deliverOrder,
+  kitchenQueue,
+  markOrderReady,
+  receivePayment,
+} from '#assistant/tools/counter'
 import { createMenuItems, menuItems, updateItemDetails, updateItems } from '#assistant/tools/menu'
 import { setOpeningHours, setPickupTime, setStoreStatus, storeStatus } from '#assistant/tools/store'
 import { recipes, setRecipe } from '#assistant/tools/recipes'
@@ -84,6 +90,10 @@ export const TOOLS: ToolDefinition[] = [
   createCoupon,
   pauseDiscount,
   setOpeningHours,
+  kitchenQueue,
+  markOrderReady,
+  receivePayment,
+  deliverOrder,
 ]
 
 /**
@@ -156,8 +166,10 @@ export function buildTools(ctx: ToolContext, hooks: ApprovalHooks) {
         // Someone who can't write gets "Sem permissão" from execute, not a card.
         if (!allowed) return 'not-applicable'
         try {
-          const { preview, state } = await approval.preview(input, ctx, toolCallId)
-          hooks.show(toolCallId, preview, state)
+          // Checked again when the answer comes: the card stays as the person read it.
+          const saved = hooks.stateOf(toolCallId)
+          const { preview, state } = await approval.preview(input, ctx, toolCallId, saved)
+          if (saved === null) hooks.show(toolCallId, preview, state)
           return 'user-approval'
         } catch (error) {
           // Nothing to approve (an item that isn't there): the call fails with the reason.
