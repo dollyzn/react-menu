@@ -10,6 +10,7 @@ import PaymentStatus from '#enums/payment_status'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { containingName } from '#helpers/like'
 import { money } from '#helpers/money'
+import { digitsOfPhone } from '#helpers/phone'
 import Order from '#models/order'
 import OrderItem from '#models/order_item'
 import OrderStatusHistory from '#models/order_status_history'
@@ -57,9 +58,9 @@ function matchingSearch(search: string) {
  * whoever has order #521), nor digits in the middle of a phone.
  */
 function matchingCustomer(customer: string) {
-  const isPhone = /^[\d\s()+.•-]*\d[\s()+.•-]*$/.test(customer)
+  const digits = digitsOfPhone(customer)
   return (match: ModelQueryBuilderContract<typeof Order>) => {
-    if (isPhone) match.where('customer_phone', 'like', `%${customer.replace(/\D/g, '')}`)
+    if (digits) match.where('customer_phone', 'like', `%${digits}`)
     else match.whereRaw(...containingName('customer_name', customer))
   }
 }

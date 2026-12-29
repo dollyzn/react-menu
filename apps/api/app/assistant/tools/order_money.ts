@@ -11,6 +11,7 @@ import type Order from '#models/order'
 import { assertCanPayLater, assertNotPartnerOrder } from '#orders/guards'
 import { foldAccents } from '#helpers/like'
 import { brl } from '#helpers/money'
+import { digitsOfPhone } from '#helpers/phone'
 import OrderRepository from '#repositories/order_repository'
 import OrderService, { type OrderAdjustment } from '#services/order_service'
 import PayLaterService from '#services/pay_later_service'
@@ -229,6 +230,9 @@ const whoOwes = (order: Order) => ({
   phone: maskPhone(order.customerPhone),
 })
 
+const debtorLabel = (order: Order) =>
+  `${order.customerName} ${maskPhone(order.customerPhone) ?? ''}`
+
 const receiveInput = vine.create(
   vine.object({
     customer: vine.string().trim().minLength(1).maxLength(80),
@@ -243,24 +247,45 @@ const receiveInput = vine.create(
 /** Orders one receipt takes at most, as on the panel. */
 const MAX_TOGETHER = 100
 
-/** The one customer a name (or the end of a phone) means, or which ones it could be. */
+/** What the masked phones show: fewer digits could be an order's number, or anyone's. */
+const PHONE_END = 4
+
+/**
+ * The one customer a name (or the end of a phone) means. Never a guess: with
+ * several, or only someone whose name has it in the middle, the person says who.
+ */
 async function debtorNamed(ctx: ToolContext, search: string) {
+  const digits = digitsOfPhone(search)
+  if (digits && digits.length < PHONE_END) {
+    throw new ToolError(
+      `"${search}" não diz qual é o cliente: use o nome ou os ${PHONE_END} últimos dígitos do telefone (pay_later_open mostra de quem é cada pedido).`
+    )
+  }
   const repository = await app.container.make(OrderRepository)
   const { data } = await repository.listPayLaterCustomersInStore(ctx.store.id, {
     customer: search,
     perPage: 50,
   })
   if (data.length === 0) throw new ToolError(`Não achei fiado em aberto de "${search}".`)
-  // "Ana" is Ana, not Mariana, when there is one; "marcia" is Márcia.
-  const name = foldAccents(search.trim())
+  const list = (debtors: typeof data) =>
+    debtors
+      .slice(0, 8)
+      .map((row) => `${row.name}${row.phone ? ` (${maskPhone(row.phone)})` : ''}: ${brl(row.due)}`)
+      .join('; ')
+
+  // "marcia" is Márcia, and "Ana" is Ana (or Ana Souza), never Mariana.
+  const name = foldAccents(search)
   const exact = data.filter((debtor) => foldAccents(debtor.name.trim()) === name)
-  const [debtor, other] = exact.length > 0 ? exact : data
-  if (!other) return debtor
-  const names = (exact.length > 0 ? exact : data)
-    .slice(0, 8)
-    .map((row) => `${row.name}${row.phone ? ` (${maskPhone(row.phone)})` : ''}: ${brl(row.due)}`)
+  const byWord = data.filter((debtor) => ` ${foldAccents(debtor.name)}`.includes(` ${name}`))
+  const meant = digits ? data : exact.length > 0 ? exact : byWord
+  if (meant.length === 0) {
+    throw new ToolError(
+      `Não achei fiado em aberto de "${search}". Parecido: ${list(data)}. Pergunte se é essa pessoa e use o nome completo.`
+    )
+  }
+  if (meant.length === 1) return meant[0]
   throw new ToolError(
-    `Mais de um cliente com fiado bate com "${search}": ${names.join('; ')}. Pergunte qual e use o nome completo ou os últimos dígitos do telefone.`
+    `Mais de um cliente com fiado bate com "${search}": ${list(meant)}. Pergunte qual e use o nome completo ou os últimos dígitos do telefone.`
   )
 }
 
@@ -289,7 +314,8 @@ export const receivePayLater: ToolDefinition = {
     {
       customer: {
         type: 'string',
-        description: 'O nome do cliente, ou os últimos dígitos do telefone dele.',
+        description:
+          'O nome do cliente, ou os 4 últimos dígitos do telefone dele. Nunca o número de um pedido.',
       },
       orders: {
         type: 'array',
@@ -348,19 +374,27 @@ export const receivePayLater: ToolDefinition = {
             due: order.amountDue,
           })),
         },
-        state: { orderIds: open.map((order) => order.id), amount },
+        state: {
+          orderIds: open.map((order) => order.id),
+          amount,
+          owedBy: Object.fromEntries(open.map((order) => [order.id, debtorLabel(order)])),
+        },
       }
     },
     async apply(
       input: Infer<typeof receiveInput>,
       ctx,
-      state: { orderIds: string[]; amount: number }
+      state: { orderIds: string[]; amount: number; owedBy: Record<string, string> }
     ) {
       const payLater = await app.container.make(PayLaterService)
       const result = await payLater.receive(
         ctx.store.id,
         { orderIds: state.orderIds, method: input.method, amount: state.amount },
-        ctx.user
+        ctx.user,
+        // Who to charge was corrected on the panel since: not the debt on the card.
+        (locked) => {
+          if (debtorLabel(locked) !== state.owedBy[locked.id]) throw new ToolError(CHANGED_SINCE)
+        }
       )
       // Someone received them the same way meanwhile: never "recebi".
       if (result.orders === 0) throw new ToolError('Esses pedidos já foram recebidos.')

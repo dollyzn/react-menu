@@ -57,3 +57,7 @@ export function formatPhone(phone: string) {
     return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`
   return phone
 }
+
+/** The digits of a text written as a phone, or as the end of one ("•• 4521"); null for a name. */
+export const digitsOfPhone = (text: string) =>
+  /^[\d\s()+.•-]*$/.test(text) ? text.replace(/\D/g, '') || null : null

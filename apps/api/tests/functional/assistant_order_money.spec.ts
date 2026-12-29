@@ -292,12 +292,40 @@ test.group('Store assistant and the money of an order', (group) => {
     const receive = (customer: string) =>
       call(say.tool('receive_pay_later', { customer, method: 'cash', orders: [] }), manager)
 
-    for (const digits of ['521', '4521', '•• 4521', '(75) 99999-4521']) {
+    for (const digits of ['4521', '•• 4521', '(75) 99999-4521']) {
       const card = await receive(digits)
       assert.include(previewOf(card.stream), { customerName: 'Ana', amount: 36 }, digits)
     }
+    const short = await receive('521')
+    assert.isUndefined(previewOf(short.stream))
+    assert.include(errorOf(short.stream), 'não diz qual é o cliente')
     const middle = await receive('94521888')
     assert.include(errorOf(middle.stream), 'Não achei fiado em aberto')
+  })
+
+  test('nobody else pays: a name inside another is asked, a corrected customer refused', async ({
+    client,
+    assert,
+  }) => {
+    const { manager, call, sell } = await counterChat(client)
+    const order = await sell({
+      payLater: true,
+      customer: { name: 'Mariana', phone: '75988887777' },
+    })
+    const receive = (customer: string) =>
+      call(say.tool('receive_pay_later', { customer, method: 'cash' }), manager)
+
+    // Ana owes nothing.
+    const ana = await receive('Ana')
+    assert.isUndefined(previewOf(ana.stream))
+    assert.include(errorOf(ana.stream), 'Parecido: Mariana (•• 7777)')
+
+    const card = await receive('mari')
+    assert.include(previewOf(card.stream), { customerName: 'Mariana', amount: 36 })
+    await order.merge({ customerName: 'Bia', customerPhone: '5575999994521' }).save()
+    assert.include(errorOf(await card.approve()), 'mudou depois do cartão')
+    await order.refresh()
+    assert.equal(order.amountPaid, 0)
   })
 
   test('a search adds up everyone it found, listed or not; an empty one is no search', async ({
