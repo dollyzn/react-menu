@@ -18,7 +18,7 @@ import type {
   WhatsAppTemplateStatus,
 } from './whatsapp.ts';
 import type { AssistantMessageFeedback } from './assistant_feedback.ts';
-import type { DiscountStatus, DiscountType } from './discounts.ts';
+import type { DiscountStatus, DiscountType, ManualDiscountInput } from './discounts.ts';
 
 /**
  * Store assistant (`/stores/:id/assistant`). The chat itself streams the AI
@@ -196,7 +196,7 @@ export type AssistantTools = {
     input: { from: string; to: string; search?: string; status?: OrderStatus[] };
     output: AssistantFoundOrders;
   };
-  pay_later_open: { input: Record<string, never>; output: AssistantPayLater };
+  pay_later_open: { input: { search?: string }; output: AssistantPayLater };
   menu_items: { input: { search?: string; category?: string }; output: AssistantMenuItems };
   update_items: {
     input: {
@@ -308,6 +308,21 @@ export type AssistantTools = {
   deliver_order: {
     input: { number: number; date?: string };
     output: { number: number; status: OrderStatus };
+  };
+  /** A discount and a surcharge by hand (ADR 0029), before anything is received; value 0 takes it off. */
+  adjust_order_total: {
+    input: { number: number; date?: string; discount?: ManualDiscountInput; surcharge?: ManualDiscountInput };
+    output: { number: number; total: number; discount: number; surcharge: number };
+  };
+  /** An unpaid order becomes "Pagar depois"; `deliver` hands it over too. */
+  mark_pay_later: {
+    input: { number: number; date?: string; deliver?: boolean };
+    output: { number: number; owed: number; status: OrderStatus; notDelivered: string | null };
+  };
+  /** A customer's open "Pagar depois" orders (all, or `orders`) received at once (managers). */
+  receive_pay_later: {
+    input: { customer: string; orders?: { number: number; date: string }[]; method: CounterPaymentMethod };
+    output: { orders: number; amount: number; method: CounterPaymentMethod };
   };
   /** Partners (ADR 0024): sales and commission per partner in a period. */
   partners: { input: { from?: string; to?: string }; output: AssistantPartners };
@@ -570,12 +585,18 @@ export interface AssistantFoundOrders {
 export interface AssistantPayLater {
   count: number;
   total: number;
+  /** What was searched: count and total are then of what it found. Absent on older answers. */
+  search?: string | null;
+  /** How many customers owe (or were found); the list has the first 12. */
+  customers?: number;
   debtors: {
     name: string;
     /** Last digits only ("•• 4521"): the full number stays in the panel. */
     phone: string | null;
     orders: number;
     due: number;
+    /** Their open orders, oldest first (the first 20). */
+    list?: { number: number; date: string; due: number }[];
   }[];
 }
 
@@ -731,6 +752,11 @@ export interface AssistantOrderDetails {
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   payLater: boolean;
+  /** What makes the total up (absent on older answers); `discount` is the one by hand. */
+  subtotal?: number;
+  couponDiscount?: number;
+  discount?: number;
+  surcharge?: number;
   total: number;
   amountPaid: number;
   amountDue: number;
@@ -872,6 +898,38 @@ export type AssistantApprovalPreview =
       extras: string | null;
       /** "Pagar depois": what stays open. */
       owed: number;
+    }
+  | {
+      kind: 'adjust_order';
+      toolCallId: string;
+      number: number;
+      customerName: string;
+      /** In R$, whatever way they were given. */
+      before: { discount: number; surcharge: number; total: number };
+      after: { discount: number; surcharge: number; total: number };
+      discountReason: string | null;
+      surchargeReason: string | null;
+    }
+  | {
+      kind: 'pay_later';
+      toolCallId: string;
+      number: number;
+      customerName: string;
+      /** Last digits only. */
+      customerPhone: string | null;
+      owed: number;
+      deliver: boolean;
+      items: string;
+      extras: string | null;
+    }
+  | {
+      kind: 'receive_pay_later';
+      toolCallId: string;
+      customerName: string;
+      customerPhone: string | null;
+      method: CounterPaymentMethod;
+      amount: number;
+      orders: { number: number; date: string; due: number }[];
     }
   | {
       kind: 'option_group';

@@ -145,6 +145,25 @@ function plan(q: string): StreamPart[] {
     if (/\bmarca .*pronto/.test(q)) {
       return [...say.text('Confira:'), ...say.tool('mark_order_ready', { number })]
     }
+    if (/pagar depois|fiado/.test(q)) {
+      const deliver = /entrega|levou/.test(q)
+      return [...say.text('Confira:'), ...say.tool('mark_pay_later', { number, deliver })]
+    }
+    // "Dá 10% de desconto no pedido 12 e cobra 2 reais de embalagem".
+    const off = q.match(/(\d+) ?(%|reais) de desconto/)
+    const added = q.match(/cobra (\d+) reais de (\w+)/)
+    if (off || added) {
+      const discount = off && { type: off[2] === '%' ? 'percent' : 'amount', value: Number(off[1]) }
+      const surcharge = added && { type: 'amount', value: Number(added[1]), reason: added[2] }
+      return [
+        ...say.text('Confira o valor:'),
+        ...say.tool('adjust_order_total', {
+          number,
+          ...(discount && { discount }),
+          ...(surcharge && { surcharge }),
+        }),
+      ]
+    }
     if (/\b(recebe|pagou)\b/.test(q)) {
       const method = /pix/.test(q)
         ? 'pix'
@@ -185,6 +204,15 @@ function plan(q: string): StreamPart[] {
     return [
       ...say.text(`Vou ${status === 'open' ? 'abrir' : 'fechar'} a loja. Confira:`),
       ...say.tool('set_store_status', { status }),
+    ]
+  }
+  // "Recebe o fiado da Ana no pix".
+  const debtor = q.match(/recebe o fiado d[aeo] (.+?) (no pix|em dinheiro)/)
+  if (debtor) {
+    const method = debtor[2] === 'no pix' ? 'pix' : 'cash'
+    return [
+      ...say.text('Confira o recebimento:'),
+      ...say.tool('receive_pay_later', { customer: debtor[1], method }),
     ]
   }
   if (/fiado|devendo|pagar depois/.test(q)) {
@@ -360,6 +388,14 @@ function summarize(results: ToolResult[]) {
             : `Pronto: ${brl(data.amount)} recebidos do pedido **#${data.number}**${data.status === 'completed' ? ', já entregue' : ''}.`
         case 'deliver_order':
           return `Pronto: pedido **#${data.number}** entregue.`
+        case 'adjust_order_total':
+          return `Pronto: o pedido **#${data.number}** agora custa ${brl(data.total)}.`
+        case 'mark_pay_later':
+          return data.notDelivered
+            ? `O pedido **#${data.number}** ficou para pagar depois, mas não entreguei: ${data.notDelivered}`
+            : `Pronto: o pedido **#${data.number}** ficou para pagar depois${data.status === 'completed' ? ' e foi entregue' : ''}.`
+        case 'receive_pay_later':
+          return `Pronto: ${brl(data.amount)} recebidos de ${data.orders} pedido(s).`
         case 'pay_later_open':
           return `${data.count} pedidos em fiado, ${brl(data.total)} no total.`
         case 'menu_items':

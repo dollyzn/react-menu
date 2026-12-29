@@ -146,20 +146,51 @@ export function FoundOrdersCard({ data }: { data: AssistantFoundOrders }) {
 
 export function PayLaterCard({ data }: { data: AssistantPayLater }) {
   return (
-    <ResultCard title="Fiado em aberto" description={`${data.count} pedidos · ${formatCurrencyBRL(data.total)} a receber`}>
+    <ResultCard
+      title={data.search ? `Fiado em aberto: “${data.search}”` : "Fiado em aberto"}
+      description={`${data.count} ${data.count === 1 ? "pedido" : "pedidos"} · ${formatCurrencyBRL(data.total)} a receber`}
+    >
       <RankedList
         label="Quem deve mais"
         limit={6}
-        empty="Ninguém está devendo."
+        empty={data.search ? "Nenhum fiado em aberto com essa busca." : "Ninguém está devendo."}
         rows={data.debtors.map((debtor) => ({
           key: `${debtor.name}-${debtor.phone}`,
           label: debtor.phone ? `${debtor.name} · ${debtor.phone}` : debtor.name,
           amount: debtor.due,
           value: formatCurrencyBRL(debtor.due),
-          detail: debtor.orders === 1 ? "1 pedido" : `${debtor.orders} pedidos`,
+          detail:
+            debtor.list && debtor.list.length <= 2
+              ? debtor.list.map((order) => `#${order.number} de ${formatDay(order.date)}`).join(", ")
+              : debtor.orders === 1
+                ? "1 pedido"
+                : `${debtor.orders} pedidos`,
         }))}
       />
     </ResultCard>
+  );
+}
+
+/** What was taken off or added to the lines' subtotal, when something was. */
+function OrderAdjustments({ data }: { data: AssistantOrderDetails }) {
+  const rows = [
+    { label: "Cupom", value: -(data.couponDiscount ?? 0) },
+    { label: "Desconto", value: -(data.discount ?? 0) },
+    { label: "Acréscimo", value: data.surcharge ?? 0 },
+  ].filter((row) => row.value !== 0);
+  if (rows.length === 0) return null;
+  return (
+    <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 border-t pt-2 text-xs text-muted-foreground tabular-nums">
+      {rows.map((row) => (
+        <div key={row.label} className="contents">
+          <dt>{row.label}</dt>
+          <dd className="text-right">
+            {row.value < 0 ? "−" : "+"}
+            {formatCurrencyBRL(Math.abs(row.value))}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -192,6 +223,7 @@ export function OrderDetailsCard({ data }: { data: AssistantOrderDetails }) {
         ))}
       </ul>
       <StaffNotes order={data.notes} />
+      <OrderAdjustments data={data} />
       <div className="flex justify-between border-t pt-2 text-sm">
         <span className="text-muted-foreground">
           {data.amountDue > 0 ? `Falta receber ${formatCurrencyBRL(data.amountDue)}` : "Pago"}

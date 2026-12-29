@@ -48,19 +48,22 @@ export default class PayLaterService {
    * Turns an unpaid order into "Pagar depois" (sent as "receber depois", the
    * customer will settle another day). Name and phone are who to charge: the
    * order's, or corrected now (also on an order already "pagar depois").
-   * Repeating it is a success.
+   * Repeating it is a success. `assertSeen` checks the locked order against
+   * what the person approved (Pipo's card), before anything changes.
    */
   async mark(
     storeId: string,
     orderId: string,
     input: { name?: string | null; phone?: string | null },
-    actor?: User
+    actor?: User,
+    assertSeen?: (order: Order) => void
   ) {
     const order = await this.orderRepo.findInStore(storeId, orderId)
     assertNotPartnerOrder(order)
     const given = customerPhone(input.phone)
     const changed = await db.transaction(async (trx) => {
       await this.orders.lock(order, trx)
+      assertSeen?.(order)
       assertCanPayLater(order)
       const name = input.name?.trim() || order.customerName
       const phone = given ?? order.customerPhone

@@ -147,7 +147,7 @@ export default class Payment extends BaseModel {
    */
   static async assertNoChargeWaiting(
     orderId: string,
-    client: TransactionClientContract,
+    client: TransactionClientContract | undefined,
     message: string
   ) {
     if (await Payment.waitingOnMachine(orderId, client)) {

@@ -21,3 +21,19 @@ const escapeLike = (text: string) => text.replace(/[\\%_]/g, (char) => `\\${char
 export const sameText = (column: string, value: string) =>
   // `??`: the column is bound as an identifier (quoted by Knex), never pasted.
   ['lower(??) = lower(?)', [column, value]] as [string, string[]]
+
+const ACCENTED = 'áàâãäéèêëíìîïóòôõöúùûüç'
+const PLAIN = 'aaaaaeeeeiiiiooooouuuuc'
+/** Lowercase, without Portuguese accents: how names are compared in a search. */
+export const foldAccents = (text: string) =>
+  [...text.toLowerCase()].map((char) => PLAIN[ACCENTED.indexOf(char)] ?? char).join('')
+
+/**
+ * `column` containing `text`, ignoring case and Portuguese accents: people
+ * type "marcia" to find "Márcia". For `whereRaw`.
+ */
+export const containingName = (column: string, text: string) =>
+  [
+    `translate(lower(??), '${ACCENTED}', '${PLAIN}') like ?`,
+    [column, containing(foldAccents(text))],
+  ] as [string, string[]]

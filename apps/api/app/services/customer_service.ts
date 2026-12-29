@@ -1,12 +1,5 @@
 import db from '@adonisjs/lucid/services/db'
-import { containing } from '#helpers/like'
-
-const ACCENTED = 'áàâãäéèêëíìîïóòôõöúùûüç'
-const PLAIN = 'aaaaaeeeeiiiiooooouuuuc'
-/** Lowercase without Portuguese accents, in SQL and in JS alike. */
-const FOLD_SQL = `translate(lower(c.name), '${ACCENTED}', '${PLAIN}')`
-const fold = (value: string) =>
-  [...value.toLowerCase()].map((ch) => PLAIN[ACCENTED.indexOf(ch)] ?? ch).join('')
+import { containingName } from '#helpers/like'
 
 export type CustomerSuggestion = {
   id: string
@@ -33,7 +26,7 @@ export default class CustomerService {
       .leftJoin('orders as o', 'o.customer_id', 'c.id')
       .where('c.store_id', storeId)
       .where((match) => {
-        match.whereRaw(`${FOLD_SQL} like ?`, [containing(fold(text))])
+        match.whereRaw(...containingName('c.name', text))
         if (digits.length >= 3) match.orWhere('c.phone', 'like', `%${digits}%`)
       })
       .groupBy('c.id', 'c.name', 'c.phone')

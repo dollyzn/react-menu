@@ -31,6 +31,10 @@ const PARAM_LABELS: Record<string, string> = {
   date: "Dia",
   method: "Forma de pagamento",
   deliver: "Entregar junto",
+  discount: "Desconto",
+  surcharge: "Acréscimo",
+  customer: "Cliente",
+  orders: "Pedidos",
   minutes: "Minutos",
   summary: "Resumo",
   itemId: "Item",
@@ -84,7 +88,12 @@ export function formatParam(key: string, value: unknown): string {
     return COUNTER_METHODS[value as keyof typeof COUNTER_METHODS].label;
   }
   if (Array.isArray(value) && key === "movements") return value.length === 1 ? "1 insumo" : `${value.length} insumos`;
+  if (Array.isArray(value) && key === "orders") return value.length === 1 ? "1 pedido" : `${value.length} pedidos`;
   if (Array.isArray(value)) return value.length === 1 ? "1 item" : `${value.length} itens`;
+  if ((key === "discount" || key === "surcharge") && typeof value === "object" && "value" in value) {
+    const { type, value: size } = value as { type?: string; value: number };
+    return size === 0 ? "tirar" : type === "percent" ? `${size}%` : formatCurrencyBRL(size);
+  }
   if (typeof value === "object") return "…";
   return String(value);
 }
