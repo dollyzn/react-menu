@@ -20,6 +20,7 @@ import {
   markOrderReady,
   receivePayment,
 } from '#assistant/tools/counter'
+import { adjustOrderTotal, markPayLater, receivePayLater } from '#assistant/tools/order_money'
 import { createMenuItems, menuItems, updateItemDetails, updateItems } from '#assistant/tools/menu'
 import { setOpeningHours, setPickupTime, setStoreStatus, storeStatus } from '#assistant/tools/store'
 import { recipes, setRecipe } from '#assistant/tools/recipes'
@@ -94,6 +95,9 @@ export const TOOLS: ToolDefinition[] = [
   markOrderReady,
   receivePayment,
   deliverOrder,
+  adjustOrderTotal,
+  markPayLater,
+  receivePayLater,
 ]
 
 /**

@@ -15,17 +15,18 @@ import { assertNotPartnerOrder } from '#orders/guards'
 import OrderRepository from '#repositories/order_repository'
 import KitchenService from '#services/kitchen_service'
 import OrderService from '#services/order_service'
+import type { ToolContext } from '#assistant/types'
 import {
   CHANGED_SINCE,
   type ToolDefinition,
   ToolError,
-  dateField,
   everyone,
   itemsLine,
   linesText,
   managers,
   noInput,
   object,
+  orderFields,
   orderOfCard,
   orderRef,
 } from '#assistant/tools/shared'
@@ -88,7 +89,7 @@ export const kitchenQueue: ToolDefinition = {
 }
 
 /** Items the kitchen never sees (drinks): to pick up at the counter before handing over. */
-const extrasOf = (order: Order) =>
+export const extrasOf = (order: Order) =>
   linesText(order.items.filter((line) => !line.requiresPreparation)) || null
 
 /** What the kitchen still has to make of an order, by line. */
@@ -113,7 +114,7 @@ function assertInStore(order: Order) {
 }
 
 /** Ready to leave the store: made, and nobody asked to cancel it. */
-function assertDeliverable(order: Order) {
+export function assertDeliverable(order: Order) {
   assertInStore(order)
   if (order.status !== OrderStatus.READY) {
     throw new ToolError(`O pedido #${order.number} ainda não está pronto para entregar.`)
@@ -122,6 +123,26 @@ function assertDeliverable(order: Order) {
     throw new ToolError(
       `Há um pedido de cancelamento do #${order.number} aguardando um gerente. Resolva antes de entregar.`
     )
+  }
+}
+
+/**
+ * Hands an order over after another change of the same card (paid, "pagar
+ * depois"). That change is saved, whatever stops the hand-over: never an
+ * error that reads as if nothing was done.
+ */
+export async function handOver(ctx: ToolContext, order: Order) {
+  try {
+    const orders = await app.container.make(OrderService)
+    const delivered = await orders.complete(ctx.store.id, order.id, ctx.user)
+    return { status: delivered.status, notDelivered: null }
+  } catch (error) {
+    const known = error instanceof AppException
+    if (!known) logger.error({ err: error, orderId: order.id }, 'Pipo: hand-over failed')
+    return {
+      status: order.status,
+      notDelivered: known ? error.message : 'algo deu errado ao entregar. Tente de novo.',
+    }
   }
 }
 
@@ -146,19 +167,13 @@ const readyOncePaid = (order: Order) =>
   order.status === OrderStatus.PENDING_PAYMENT &&
   order.items.every((line) => !line.requiresPreparation)
 
-const numberField = {
-  type: 'integer',
-  description: 'O número do pedido (#12 → 12).',
-} as const
-const orderDate = dateField('Opcional: o dia do pedido (AAAA-MM-DD); padrão hoje.')
-
 const markReadyInput = vine.create(vine.object(orderRef))
 
 export const markOrderReady: ToolDefinition = {
   name: 'mark_order_ready',
   description:
     'Marca como pronto tudo o que falta de um pedido que está na cozinha (na fila ou em preparo): ele sai da fila da cozinha e vai para "Prontos". Não serve para só uma parte do pedido (isso é na tela da Cozinha). Pede aprovação.',
-  inputSchema: object({ number: numberField, date: orderDate }, ['number']),
+  inputSchema: object(orderFields, ['number']),
   validate: (input) => markReadyInput.validate(input),
   roles: managers,
   approval: {
@@ -208,7 +223,7 @@ export const deliverOrder: ToolDefinition = {
   name: 'deliver_order',
   description:
     'Entrega ao cliente (ou ao parceiro) um pedido pronto e já pago, ou em "Pagar depois". Se ainda falta receber, use receive_payment com deliver. Pede aprovação.',
-  inputSchema: object({ number: numberField, date: orderDate }, ['number']),
+  inputSchema: object(orderFields, ['number']),
   validate: (input) => deliverInput.validate(input),
   roles: everyone,
   approval: {
@@ -263,8 +278,7 @@ export const receivePayment: ToolDefinition = {
     'Registra que o cliente pagou no balcão tudo o que falta de um pedido: dinheiro, Pix direto da loja, crédito ou débito numa máquina de fora do sistema. Não cobra na maquininha integrada (isso é no quadro ou no PDV) nem recebe parte do valor. Com deliver, entrega o pedido pronto na mesma aprovação. Só chame sabendo como foi pago: se a pessoa não disse, pergunte. Pede aprovação.',
   inputSchema: object(
     {
-      number: numberField,
-      date: orderDate,
+      ...orderFields,
       method: {
         type: 'string',
         enum: COUNTER_PAYMENT_METHODS,
@@ -333,20 +347,7 @@ export const receivePayment: ToolDefinition = {
       )
       const received = { number: order.number, amount: state.amount, method: input.method }
       if (!input.deliver) return { ...received, status: order.status, notDelivered: null }
-      try {
-        const delivered = await orders.complete(ctx.store.id, state.orderId, ctx.user)
-        return { ...received, status: delivered.status, notDelivered: null }
-      } catch (error) {
-        // The money is in, whatever stopped the hand-over: never an error
-        // that reads as "not received".
-        const known = error instanceof AppException
-        if (!known) logger.error({ err: error, orderId: order.id }, 'Pipo: hand-over failed')
-        return {
-          ...received,
-          status: order.status,
-          notDelivered: known ? error.message : 'algo deu errado ao entregar. Tente de novo.',
-        }
-      }
+      return { ...received, ...(await handOver(ctx, order)) }
     },
   },
 }

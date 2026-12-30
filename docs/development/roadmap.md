@@ -29,9 +29,9 @@ Gaps found on 2026-12-21, each a tool (or a group of tools) to add one PR
 at a time, through the same services as the panel:
 
 - **Orders and POS** (most used at the counter): create a POS order or add
-  items to one, a discount by hand or a surcharge, mark "Pagar depois" and
-  receive several orders of a customer at once, retry a refund that failed,
-  look up customers, mark only part of an order as made.
+  items to one, a discount on one line, "Pagar depois" for an order without
+  a phone (typed on the board: it isn't sent to the model), retry a refund
+  that failed, look up customers, mark only part of an order as made.
 - **Store operation**: the frying time (`fryMinutes`), the stalled-order
   alert, stock tracking on/off, paying at the counter on/off, the
   attendants' discount limit, kitchen batching lookahead; the profile

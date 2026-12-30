@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import app from '@adonisjs/core/services/app'
 import StoreRole from '#enums/store_role'
+import Order from '#models/order'
 import type Store from '#models/store'
+import type User from '#models/user'
+import OrderService from '#services/order_service'
 import AssistantModels from '#assistant/models'
 import { say, scriptedModel, type ModelCall, type StreamPart } from '#assistant/scripted_model'
 import { createMenuStore, createUser, linkUser } from '#tests/helpers/fixtures'
@@ -95,4 +98,53 @@ export function answer(id: string, first: Chunk[], approved: boolean) {
         })),
     },
   }
+}
+
+/** The card, the refusal and the result of a chat's only tool call. */
+export const previewOf = (stream: Chunk[]) =>
+  stream.find((chunk) => chunk.type === 'data-approval')?.data
+export const errorOf = (stream: Chunk[]) =>
+  stream.find((chunk) => chunk.type === 'tool-output-error')?.errorText as string | undefined
+export const outputOf = (stream: Chunk[]) =>
+  stream.find((chunk) => chunk.type === 'tool-output-available')?.output
+
+/** The assistant at the counter: orders sold and made, a tool called and its card approved. */
+export async function counterChat(client: any) {
+  const menu = await setupAssistant()
+  const chat = (body: object, who: User) =>
+    streamOf(client.post(`/api/v1/stores/${menu.store.id}/assistant/chat`).json(body).loginAs(who))
+  /** One tool call: its stream, and the answer to its card. */
+  const call = async (tool: StreamPart[], who: User) => {
+    menu.turns.push(tool)
+    const body = ask('Pedido')
+    const stream = await chat(body, who)
+    return { stream, approve: () => chat(answer(body.id, stream, true), who) }
+  }
+  /** An order from the POS: two "Pastel de Carne" and a Coca-Cola (R$ 36), unpaid by default. */
+  const sell = async (extra: object = {}) => {
+    const response = await client
+      .post(`/api/v1/stores/${menu.store.id}/orders`)
+      .json({
+        customer: { name: 'Ana' },
+        lines: [
+          { itemId: menu.carne.id, quantity: 2, notes: 'bem passado' },
+          { itemId: menu.coca.id, quantity: 1 },
+        ],
+        ...extra,
+      })
+      .loginAs(menu.manager)
+    response.assertStatus(200)
+    return await Order.findOrFail(response.body().data.id)
+  }
+  const make = async (order: Order) => {
+    const lines = await order.related('items').query().where('requiresPreparation', true)
+    const orders = await app.container.make(OrderService)
+    await orders.prepareUnits(
+      menu.store.id,
+      lines.map((line) => ({ lineId: line.id, quantity: line.quantity })),
+      menu.cook
+    )
+    await order.refresh()
+  }
+  return { ...menu, call, sell, make }
 }

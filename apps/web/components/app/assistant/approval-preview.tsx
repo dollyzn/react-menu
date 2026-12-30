@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { groupRule, nameRuleLabel } from "@/lib/group-rule";
+import { formatDay } from "@/lib/report-period";
 import { cn } from "@/lib/utils";
 import { formatCurrencyBRL } from "@/utils/string";
 import { formatQuantity } from "@/utils/units";
@@ -161,6 +162,46 @@ export function ApprovalPreview({ preview }: { preview: AssistantApprovalPreview
           <span className="text-muted-foreground">Falta fazer:</span> {preview.items}
         </p>
       );
+    case "adjust_order": {
+      const { before, after } = preview;
+      const rows = [
+        { label: "Desconto", before: before.discount, after: after.discount, reason: preview.discountReason },
+        { label: "Acréscimo", before: before.surcharge, after: after.surcharge, reason: preview.surchargeReason },
+      ].filter((row) => row.before > 0 || row.after > 0);
+      return (
+        <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 text-xs">
+          {rows.map((row) => (
+            <Fragment key={row.label}>
+              <dt className="min-w-0 text-muted-foreground">
+                {row.label}
+                {row.reason && <span className="break-words"> · {row.reason}</span>}
+              </dt>
+              <dd className="text-right">
+                <PriceChange before={row.before} after={row.after} />
+              </dd>
+            </Fragment>
+          ))}
+          <dt className="border-t pt-1.5 font-medium">Total</dt>
+          <dd className="border-t pt-1.5 text-right">
+            <PriceChange before={before.total} after={after.total} />
+          </dd>
+        </dl>
+      );
+    }
+    case "receive_pay_later":
+      return (
+        <ul className="flex max-h-48 flex-col gap-1.5 overflow-y-auto text-xs">
+          {preview.orders.map((order) => (
+            <li key={`${order.date}-${order.number}`} className="flex justify-between gap-3 tabular-nums">
+              <span>
+                #{order.number} <span className="text-muted-foreground">de {formatDay(order.date)}</span>
+              </span>
+              <span className="font-medium">{formatCurrencyBRL(order.due)}</span>
+            </li>
+          ))}
+        </ul>
+      );
+    case "pay_later":
     case "receive_payment":
     case "deliver_order":
       return (

@@ -103,6 +103,15 @@ export const orderRef = {
   date: isoDate.clone().optional(),
 }
 
+/** `orderRef` as the model reads it. */
+export const orderFields = {
+  number: { type: 'integer', description: 'O número do pedido (#12 → 12).' },
+  date: dateField('Opcional: o dia do pedido (AAAA-MM-DD); padrão hoje.'),
+} satisfies Record<string, JSONSchema7>
+
+/** A customer's phone as the model (and the card) may see it: the last digits. */
+export const maskPhone = (phone: string | null) => (phone ? `•• ${phone.slice(-4)}` : null)
+
 /** A store's order by its number on a business day (numbers start again each day). */
 export async function orderByNumber(ctx: ToolContext, number: number, date?: string) {
   const day = date ?? DateTime.now().setZone(BUSINESS_TIMEZONE).toISODate()!

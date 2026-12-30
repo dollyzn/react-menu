@@ -11,7 +11,7 @@ import OrderStatus from '#enums/order_status'
 import PaymentMethod from '#enums/payment_method'
 import PaymentStatus from '#enums/payment_status'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
-import { money } from '#helpers/money'
+import { brl, money } from '#helpers/money'
 import Customer from '#models/customer'
 import Item from '#models/item'
 import Order from '#models/order'
@@ -95,6 +95,12 @@ export type CreateOrderInput = {
    */
   whatsappFollowing?: string
 } & OrderDiscounts
+
+/** What the staff change by hand of an order's total: null takes it off, left out stays. */
+export type OrderAdjustment = {
+  discount?: ManualDiscountInput | null
+  surcharge?: SurchargeInput | null
+}
 
 /**
  * What changes a new order's money besides the promotions (ADR 0029): a
@@ -969,37 +975,44 @@ export default class OrderService {
     actor: User,
     manager: boolean
   ) {
+    return await this.adjust(storeId, orderId, { discount: input }, actor, manager)
+  }
+
+  /**
+   * A surcharge on an order already sent, before anything is received
+   * ("Adicionar valor" on the board): packaging, a service fee. Replaces the
+   * one it had (null takes it off); any front-of-house member, no limit.
+   */
+  async setSurcharge(storeId: string, orderId: string, input: SurchargeInput | null, actor: User) {
+    return await this.adjust(storeId, orderId, { surcharge: input }, actor, false)
+  }
+
+  /**
+   * The discount and the surcharge of an order changed together (Pipo sends
+   * both on one card). `seen`: the total before and after that the person
+   * approved; anything else is refused (409 `E_AMOUNT_CHANGED`).
+   */
+  async adjust(
+    storeId: string,
+    orderId: string,
+    input: OrderAdjustment,
+    actor: User,
+    manager: boolean,
+    seen?: { before: number; after: number }
+  ) {
     const order = await this.orders.findInStore(storeId, orderId)
     assertNotPartnerOrder(order)
     const changed = await db.transaction(async (trx) => {
       await this.lock(order, trx)
-      const base = money(order.subtotal - order.couponDiscount)
-      const amount = input ? manualDiscountAmount(input, base) : 0
-      const reason = amount > 0 ? input?.reason || null : null
-      // The same discount again (a retry, even after it left the order at
-      // zero and paid): nothing changes.
-      if (amount === order.manualDiscount && reason === order.manualDiscountReason) return false
-      assertDiscountable(order)
-      await Payment.assertNoChargeWaiting(
-        order.id,
-        trx,
-        'Há uma cobrança na maquininha para este pedido. Termine ou cancele essa cobrança antes de dar desconto.'
-      )
-      const store = await Store.findOrFail(storeId, { client: trx })
-      if (input) {
-        // The lines' discounts given at the POS count in the same limit.
-        const lineDiscount = money(order.items.reduce((sum, line) => sum + line.discount, 0))
-        assertManualDiscountAllowed({
-          amount: money(amount + lineDiscount),
-          subtotal: money(order.subtotal + lineDiscount),
-          manager,
-          limitPercent: store.attendantDiscountLimit,
-        })
+      const before = order.total
+      if (!(await this.applyAdjustment(order, input, actor, manager, trx))) return false
+      if (seen && (before !== seen.before || order.total !== seen.after)) {
+        throw new AppException(
+          `O valor do pedido mudou para ${brl(before)}. Confira e confirme de novo.`,
+          409,
+          'E_AMOUNT_CHANGED'
+        )
       }
-      order.manualDiscount = amount
-      order.manualDiscountReason = reason
-      order.manualDiscountById = amount > 0 ? actor.id : null
-      order.total = orderTotals(order.subtotal, order.couponDiscount, amount, order.surcharge).total
       await order.useTransaction(trx).save()
       if (order.total <= 0) await this.settleFree(order, trx, actor)
       return true
@@ -1009,40 +1022,98 @@ export default class OrderService {
   }
 
   /**
-   * A surcharge on an order already sent, before anything is received
-   * ("Adicionar valor" on the board): packaging, a service fee. Replaces the
-   * one it had (null takes it off); any front-of-house member, no limit.
+   * What `adjust` would do to an order just read, with the same refusals and
+   * nothing saved: its totals before and after (null: it is already so).
    */
-  async setSurcharge(storeId: string, orderId: string, input: SurchargeInput | null, actor: User) {
-    const order = await this.orders.findInStore(storeId, orderId)
+  async previewAdjustment(order: Order, input: OrderAdjustment, actor: User, manager: boolean) {
     assertNotPartnerOrder(order)
-    const changed = await db.transaction(async (trx) => {
-      await this.lock(order, trx)
-      const amount = input ? surchargeAmount(input, order.subtotal) : 0
-      const reason = amount > 0 ? input?.reason || null : null
-      // The same surcharge again (a retry): nothing changes.
-      if (amount === order.surcharge && reason === order.surchargeReason) return false
-      assertDiscountable(order, 'adicional')
-      await Payment.assertNoChargeWaiting(
-        order.id,
-        trx,
-        'Há uma cobrança na maquininha para este pedido. Termine ou cancele essa cobrança antes de mudar o valor.'
-      )
-      order.surcharge = amount
-      order.surchargeReason = reason
-      order.surchargeById = amount > 0 ? actor.id : null
-      order.total = orderTotals(
-        order.subtotal,
-        order.couponDiscount,
-        order.manualDiscount,
-        amount
-      ).total
-      await order.useTransaction(trx).save()
-      if (order.total <= 0) await this.settleFree(order, trx, actor)
-      return true
+    const totals = () => ({
+      discount: order.manualDiscount,
+      surcharge: order.surcharge,
+      total: order.total,
     })
-    if (changed) await this.events.afterChange(order)
-    return await this.orders.findInStore(storeId, orderId)
+    const before = totals()
+    if (!(await this.applyAdjustment(order, input, actor, manager))) return null
+    return { before, after: totals() }
+  }
+
+  /** Changes the order in memory, checked; false when it is already so (a retry). */
+  private async applyAdjustment(
+    order: Order,
+    input: OrderAdjustment,
+    actor: User,
+    manager: boolean,
+    trx?: TransactionClientContract
+  ) {
+    const discounted = await this.applyDiscount(order, input.discount, actor, manager, trx)
+    const surcharged = await this.applySurcharge(order, input.surcharge, actor, trx)
+    order.total = orderTotals(
+      order.subtotal,
+      order.couponDiscount,
+      order.manualDiscount,
+      order.surcharge
+    ).total
+    return discounted || surcharged
+  }
+
+  private async applyDiscount(
+    order: Order,
+    input: ManualDiscountInput | null | undefined,
+    actor: User,
+    manager: boolean,
+    trx?: TransactionClientContract
+  ) {
+    if (input === undefined) return false
+    const base = money(order.subtotal - order.couponDiscount)
+    const amount = input ? manualDiscountAmount(input, base) : 0
+    const reason = amount > 0 ? input?.reason || null : null
+    // The same discount again (a retry, even after it left the order at
+    // zero and paid): nothing changes.
+    if (amount === order.manualDiscount && reason === order.manualDiscountReason) return false
+    assertDiscountable(order)
+    await Payment.assertNoChargeWaiting(
+      order.id,
+      trx,
+      'Há uma cobrança na maquininha para este pedido. Termine ou cancele essa cobrança antes de dar desconto.'
+    )
+    const store = await Store.findOrFail(order.storeId, { client: trx })
+    if (input) {
+      // The lines' discounts given at the POS count in the same limit.
+      const lineDiscount = money(order.items.reduce((sum, line) => sum + line.discount, 0))
+      assertManualDiscountAllowed({
+        amount: money(amount + lineDiscount),
+        subtotal: money(order.subtotal + lineDiscount),
+        manager,
+        limitPercent: store.attendantDiscountLimit,
+      })
+    }
+    order.manualDiscount = amount
+    order.manualDiscountReason = reason
+    order.manualDiscountById = amount > 0 ? actor.id : null
+    return true
+  }
+
+  private async applySurcharge(
+    order: Order,
+    input: SurchargeInput | null | undefined,
+    actor: User,
+    trx?: TransactionClientContract
+  ) {
+    if (input === undefined) return false
+    const amount = input ? surchargeAmount(input, order.subtotal) : 0
+    const reason = amount > 0 ? input?.reason || null : null
+    // The same surcharge again (a retry): nothing changes.
+    if (amount === order.surcharge && reason === order.surchargeReason) return false
+    assertDiscountable(order, 'adicional')
+    await Payment.assertNoChargeWaiting(
+      order.id,
+      trx,
+      'Há uma cobrança na maquininha para este pedido. Termine ou cancele essa cobrança antes de mudar o valor.'
+    )
+    order.surcharge = amount
+    order.surchargeReason = reason
+    order.surchargeById = amount > 0 ? actor.id : null
+    return true
   }
 
   /** Nothing left to pay: paid with no receipt, and to the kitchen if it was waiting. */

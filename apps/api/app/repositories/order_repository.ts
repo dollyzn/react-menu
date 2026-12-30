@@ -8,8 +8,9 @@ import OrderChannel from '#enums/order_channel'
 import OrderStatus from '#enums/order_status'
 import PaymentStatus from '#enums/payment_status'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
-import { containing } from '#helpers/like'
+import { containingName } from '#helpers/like'
 import { money } from '#helpers/money'
+import { digitsOfPhone } from '#helpers/phone'
 import Order from '#models/order'
 import OrderItem from '#models/order_item'
 import OrderStatusHistory from '#models/order_status_history'
@@ -39,15 +40,28 @@ const debtorColumns = () => [
 ]
 
 /**
- * The staff's order search: part of the customer's name; "#12" or "12" the
- * order number; 4+ digits part of the phone.
+ * The staff's order search: part of the customer's name, with or without
+ * accents; "#12" or "12" the order number; 4+ digits part of the phone.
  */
 function matchingSearch(search: string) {
   const digits = search.replace(/\D/g, '')
   return (match: ModelQueryBuilderContract<typeof Order>) => {
-    match.whereILike('customer_name', containing(search))
+    match.whereRaw(...containingName('customer_name', search))
     if (/^#?\d{1,5}$/.test(search)) match.orWhere('number', Number(digits))
     if (digits.length >= 4) match.orWhere('customer_phone', 'like', `%${digits}%`)
+  }
+}
+
+/**
+ * Who a manager means when naming a customer to Pipo: part of the name or,
+ * for a number, the end of the phone. Never an order's number ("521" isn't
+ * whoever has order #521), nor digits in the middle of a phone.
+ */
+function matchingCustomer(customer: string) {
+  const digits = digitsOfPhone(customer)
+  return (match: ModelQueryBuilderContract<typeof Order>) => {
+    if (digits) match.where('customer_phone', 'like', `%${digits}`)
+    else match.whereRaw(...containingName('customer_name', customer))
   }
 }
 
@@ -491,23 +505,33 @@ export default class OrderRepository {
   /**
    * "Pagar depois" still open, by customer (one per phone, or per name
    * without one, as in the summary): what each owes and since when, with
-   * their open orders oldest first. The search finds a customer by name,
-   * phone or an order's number.
+   * their open orders oldest first. `search` finds a customer by name,
+   * phone or an order's number; `customer` only by name or the phone's end.
+   * `found`: the orders and what is owed on every page, not only this one.
    */
   async listPayLaterCustomersInStore(
     storeId: string,
-    filters: { search?: string; sort?: PayLaterCustomerSort; page?: number; perPage?: number } = {}
+    filters: {
+      search?: string
+      customer?: string
+      sort?: PayLaterCustomerSort
+      page?: number
+      perPage?: number
+    } = {}
   ) {
     const search = filters.search?.trim()
+    const customer = filters.customer?.trim()
     const page = filters.page ?? 1
     const perPage = filters.perPage ?? 20
     // The search only finds the customers: what they owe counts all their open orders.
-    const hits = search
-      ? await this.openPayLater(storeId)
-          .where(matchingSearch(search))
-          .select(db.raw(`distinct ${DEBTOR} as debtor`))
-          .pojo<{ debtor: string }>()
-      : null
+    const hits =
+      search || customer
+        ? await this.openPayLater(storeId)
+            .if(search, (query) => query.where(matchingSearch(search!)))
+            .if(customer, (query) => query.where(matchingCustomer(customer!)))
+            .select(db.raw(`distinct ${DEBTOR} as debtor`))
+            .pojo<{ debtor: string }>()
+        : null
     const found = hits?.map((row) => row.debtor) ?? null
     const matching = () =>
       this.openPayLater(storeId).if(found, (query) =>
@@ -527,9 +551,13 @@ export default class OrderRepository {
       .limit(perPage)
       .offset((page - 1) * perPage)
       .pojo<{ debtor: string; name: string; phone: string | null; due: string; since: Date }>()
-    const [{ total }] = await matching()
-      .select(db.raw(`count(distinct ${DEBTOR})::int as total`))
-      .pojo<{ total: number }>()
+    const [{ total, count, due }] = await matching()
+      .select(
+        db.raw(`count(distinct ${DEBTOR})::int as total`),
+        db.raw('count(*)::int as count'),
+        db.raw('coalesce(sum(total - amount_paid), 0) as due')
+      )
+      .pojo<{ total: number; count: number; due: string }>()
     const keys = rows.map((row) => row.debtor)
     const orders = keys.length
       ? await this.openPayLater(storeId)
@@ -549,6 +577,7 @@ export default class OrderRepository {
         since: DateTime.fromJSDate(new Date(row.since)).toISO()!,
         orders: orders.filter((open) => debtorOf(open) === row.debtor),
       })),
+      found: { orders: Number(count), due: money(Number(due)) },
       meta: {
         total: Number(total),
         perPage,

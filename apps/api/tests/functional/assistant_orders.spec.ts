@@ -3,7 +3,7 @@ import db from '@adonisjs/lucid/services/db'
 import { test } from '@japa/runner'
 import { DateTime } from 'luxon'
 import AssistantModels from '#assistant/models'
-import { say, type StreamPart } from '#assistant/scripted_model'
+import { say } from '#assistant/scripted_model'
 import { receivePayment } from '#assistant/tools/counter'
 import OrderChannel from '#enums/order_channel'
 import PaymentMethod from '#enums/payment_method'
@@ -11,64 +11,12 @@ import StoreRole from '#enums/store_role'
 import Order from '#models/order'
 import OrderCancelRequest from '#models/order_cancel_request'
 import StorePartner from '#models/store_partner'
-import type User from '#models/user'
 import OrderService from '#services/order_service'
-import {
-  answer,
-  ask,
-  type Chunk,
-  outputsByTool,
-  setupAssistant,
-  streamOf,
-} from '#tests/helpers/assistant'
+import { counterChat, errorOf, outputsByTool, previewOf } from '#tests/helpers/assistant'
 import { emptyDatabase } from '#tests/helpers/database'
 import { createMenuStore } from '#tests/helpers/fixtures'
 
 /** Pipo at the counter: the kitchen's queue, ready, received, handed over. */
-
-const previewOf = (stream: Chunk[]) => stream.find((chunk) => chunk.type === 'data-approval')?.data
-const errorOf = (stream: Chunk[]) =>
-  stream.find((chunk) => chunk.type === 'tool-output-error')?.errorText as string | undefined
-
-async function setup(client: any) {
-  const menu = await setupAssistant()
-  const chat = (body: object, who: User) =>
-    streamOf(client.post(`/api/v1/stores/${menu.store.id}/assistant/chat`).json(body).loginAs(who))
-  /** One tool call: its stream, and the answer to its card. */
-  const call = async (tool: StreamPart[], who: User) => {
-    menu.turns.push(tool)
-    const body = ask('Pedido')
-    const stream = await chat(body, who)
-    return { stream, approve: () => chat(answer(body.id, stream, true), who) }
-  }
-  /** An order from the POS: two "Pastel de Carne" and a Coca-Cola (R$ 36), unpaid by default. */
-  const sell = async (extra: object = {}) => {
-    const response = await client
-      .post(`/api/v1/stores/${menu.store.id}/orders`)
-      .json({
-        customer: { name: 'Ana' },
-        lines: [
-          { itemId: menu.carne.id, quantity: 2, notes: 'bem passado' },
-          { itemId: menu.coca.id, quantity: 1 },
-        ],
-        ...extra,
-      })
-      .loginAs(menu.manager)
-    response.assertStatus(200)
-    return await Order.findOrFail(response.body().data.id)
-  }
-  const make = async (order: Order) => {
-    const lines = await order.related('items').query().where('requiresPreparation', true)
-    const orders = await app.container.make(OrderService)
-    await orders.prepareUnits(
-      menu.store.id,
-      lines.map((line) => ({ lineId: line.id, quantity: line.quantity })),
-      menu.cook
-    )
-    await order.refresh()
-  }
-  return { ...menu, call, sell, make }
-}
 
 test.group('Store assistant at the counter', (group) => {
   group.each.setup(() => emptyDatabase)
@@ -78,7 +26,7 @@ test.group('Store assistant at the counter', (group) => {
     client,
     assert,
   }) => {
-    const { manager, attendant, call, sell } = await setup(client)
+    const { manager, attendant, call, sell } = await counterChat(client)
     const order = await sell({ notes: 'chego às 19h' })
 
     const queue = await call(say.tool('kitchen_queue', {}), manager)
@@ -116,7 +64,7 @@ test.group('Store assistant at the counter', (group) => {
     client,
     assert,
   }) => {
-    const { manager, attendant, call, sell } = await setup(client)
+    const { manager, attendant, call, sell } = await counterChat(client)
     const order = await sell()
     const yesterday = DateTime.now().setZone('America/Sao_Paulo').minus({ days: 1 }).toISODate()!
     const details = (date?: string) => say.tool('order_details', { number: order.number, date })
@@ -140,7 +88,7 @@ test.group('Store assistant at the counter', (group) => {
   })
 
   test('an order is marked ready as the card showed, managers only', async ({ client, assert }) => {
-    const { manager, attendant, call, sell } = await setup(client)
+    const { manager, attendant, call, sell } = await counterChat(client)
     const order = await sell()
     const tool = say.tool('mark_order_ready', { number: order.number })
 
@@ -169,7 +117,7 @@ test.group('Store assistant at the counter', (group) => {
   })
 
   test('items added or made since the card stop "pronto"', async ({ client, assert }) => {
-    const { store, queijo, manager, call, sell, make } = await setup(client)
+    const { store, queijo, manager, call, sell, make } = await counterChat(client)
     const order = await sell()
     const tool = say.tool('mark_order_ready', { number: order.number })
 
@@ -192,7 +140,7 @@ test.group('Store assistant at the counter', (group) => {
     client,
     assert,
   }) => {
-    const { attendant, call, sell, make } = await setup(client)
+    const { attendant, call, sell, make } = await counterChat(client)
     const order = await sell()
     const pay = { number: order.number, method: 'pix', deliver: true }
 
@@ -236,7 +184,7 @@ test.group('Store assistant at the counter', (group) => {
     client,
     assert,
   }) => {
-    const { store, queijo, manager, call, sell } = await setup(client)
+    const { store, queijo, manager, call, sell } = await counterChat(client)
     const order = await sell()
     const tool = say.tool('receive_payment', { number: order.number, method: 'cash' })
     const receipts = () => db.from('order_receipts').where('order_id', order.id)
@@ -267,7 +215,7 @@ test.group('Store assistant at the counter', (group) => {
     client,
     assert,
   }) => {
-    const { store, manager, call, sell, make } = await setup(client)
+    const { store, manager, call, sell, make } = await counterChat(client)
     const order = await sell()
     await make(order)
     const pay = { number: order.number, method: 'debit' as const, deliver: true }
@@ -301,7 +249,7 @@ test.group('Store assistant at the counter', (group) => {
     assert,
     cleanup,
   }) => {
-    const { attendant, call, sell, make } = await setup(client)
+    const { attendant, call, sell, make } = await counterChat(client)
     const order = await sell()
     await make(order)
     const pay = { number: order.number, method: 'pix', deliver: true }
@@ -331,7 +279,7 @@ test.group('Store assistant at the counter', (group) => {
     client,
     assert,
   }) => {
-    const { manager, attendant, sell } = await setup(client)
+    const { manager, attendant, sell } = await counterChat(client)
     const order = await sell()
     const orders = await app.container.make(OrderService)
     // Read before the board's payment, as when both wait for the same order.
@@ -351,7 +299,7 @@ test.group('Store assistant at the counter', (group) => {
     client,
     assert,
   }) => {
-    const { store, carne, manager, attendant, call, sell, make } = await setup(client)
+    const { store, carne, manager, attendant, call, sell, make } = await counterChat(client)
     const order = await sell({
       payLater: true,
       customer: { name: 'Ana', phone: '75999990000' },
@@ -431,7 +379,7 @@ test.group('Store assistant at the counter', (group) => {
     client,
     assert,
   }) => {
-    const { manager, call, sell } = await setup(client)
+    const { manager, call, sell } = await counterChat(client)
     const yesterday = DateTime.now().setZone('America/Sao_Paulo').minus({ days: 1 }).toISODate()!
     const left = await sell()
     await Order.query().where('id', left.id).update({ business_date: yesterday, number: 2 })
@@ -455,7 +403,7 @@ test.group('Store assistant at the counter', (group) => {
     client,
     assert,
   }) => {
-    const { manager, attendant, call, sell, make } = await setup(client)
+    const { manager, attendant, call, sell, make } = await counterChat(client)
     const yesterday = DateTime.now().setZone('America/Sao_Paulo').minus({ days: 1 }).toISODate()!
     const ana = await sell()
     await make(ana)
@@ -495,7 +443,7 @@ test.group('Store assistant at the counter', (group) => {
     client,
     assert,
   }) => {
-    const { coca, attendant, call, sell } = await setup(client)
+    const { coca, attendant, call, sell } = await counterChat(client)
     const drinks = await sell({ lines: [{ itemId: coca.id, quantity: 1 }] })
     const pastry = await sell()
     await Order.query().whereIn('id', [drinks.id, pastry.id]).update({ status: 'pending_payment' })
@@ -517,7 +465,7 @@ test.group('Store assistant at the counter', (group) => {
   })
 
   test("another store's order is never found by its number", async ({ client, assert }) => {
-    const { manager, call } = await setup(client)
+    const { manager, call } = await counterChat(client)
     const other = await createMenuStore()
     const orders = await app.container.make(OrderService)
     const theirs = await orders.create(

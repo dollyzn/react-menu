@@ -20,6 +20,7 @@ import {
   isoDate,
   itemsLine,
   managers,
+  maskPhone,
   money,
   noInput,
   object,
@@ -136,23 +137,49 @@ export const findOrders: ToolDefinition = {
   },
 }
 
+const payLaterInput = vine.create(
+  vine.object({ search: vine.string().trim().maxLength(80).optional() })
+)
+
+/** Debtors listed at most, and orders of each. */
+const MAX_DEBTORS = 12
+const MAX_DEBTOR_ORDERS = 20
+
 export const payLaterOpen: ToolDefinition = {
   name: 'pay_later_open',
   description:
-    'Pedidos em "Pagar depois" (fiado) ainda não recebidos, de qualquer dia: quantidade, total e quem deve mais. Os telefones vêm só com os últimos dígitos.',
-  inputSchema: object({}),
-  validate: (input) => noInput.validate(input),
+    'Pedidos em "Pagar depois" (fiado) ainda não recebidos, de qualquer dia: quantidade, total, quem deve mais e os pedidos de cada um (número, dia e quanto falta). Com search, só o cliente procurado (nome, ou os últimos dígitos do telefone). Os telefones vêm só com os últimos dígitos.',
+  inputSchema: object({
+    search: {
+      type: 'string',
+      description: 'Opcional: nome do cliente ou os últimos dígitos do telefone.',
+    },
+  }),
+  validate: (input) => payLaterInput.validate(input),
   roles: managers,
-  async run(_input, ctx): Promise<AssistantPayLater> {
+  async run(input: Infer<typeof payLaterInput>, ctx): Promise<AssistantPayLater> {
     const orders = await app.container.make(OrderRepository)
-    const summary = await orders.payLaterSummaryInStore(ctx.store.id)
+    const { data, meta, found } = await orders.listPayLaterCustomersInStore(ctx.store.id, {
+      customer: input.search,
+      perPage: MAX_DEBTORS,
+    })
     return {
-      count: summary.count,
-      total: summary.total,
+      count: found.orders,
+      total: found.due,
+      // Models also send an empty one for "no search".
+      search: input.search || null,
+      customers: meta.total,
       // The model provider doesn't need the customers' numbers.
-      debtors: summary.debtors.map((debtor) => ({
-        ...debtor,
-        phone: debtor.phone ? `•• ${debtor.phone.slice(-4)}` : null,
+      debtors: data.map((debtor) => ({
+        name: debtor.name,
+        phone: maskPhone(debtor.phone),
+        orders: debtor.orders.length,
+        due: debtor.due,
+        list: debtor.orders.slice(0, MAX_DEBTOR_ORDERS).map((order) => ({
+          number: order.number,
+          date: order.businessDate.toISODate()!,
+          due: order.amountDue,
+        })),
       })),
     }
   },
@@ -160,12 +187,10 @@ export const payLaterOpen: ToolDefinition = {
 
 const orderDetailsInput = vine.create(vine.object(orderRef))
 
-const maskPhone = (phone: string | null) => (phone ? `•• ${phone.slice(-4)}` : null)
-
 export const orderDetails: ToolDefinition = {
   name: 'order_details',
   description:
-    'Detalhes de um pedido pelo número (de hoje, ou de outro dia com date): cliente, itens com adicionais e observações, status e quando mudou, canal, forma de pagamento, total, quanto já foi pago e quanto falta. Atendentes: só os pedidos que estão no quadro de hoje.',
+    'Detalhes de um pedido pelo número (de hoje, ou de outro dia com date): cliente, itens com adicionais e observações, status e quando mudou, canal, forma de pagamento, desconto e acréscimo, total, quanto já foi pago e quanto falta. Atendentes: só os pedidos que estão no quadro de hoje.',
   inputSchema: object(
     {
       number: { type: 'integer', description: 'O número do pedido (#12 → 12).' },
@@ -188,6 +213,10 @@ export const orderDetails: ToolDefinition = {
       paymentMethod: order.paymentMethod,
       paymentStatus: order.paymentStatus,
       payLater: Boolean(order.payLaterAt),
+      subtotal: order.subtotal,
+      couponDiscount: order.couponDiscount,
+      discount: order.manualDiscount,
+      surcharge: order.surcharge,
       total: order.total,
       amountPaid: order.amountPaid,
       amountDue: money(order.total - order.amountPaid),

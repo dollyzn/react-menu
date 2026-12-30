@@ -43,6 +43,23 @@ export function approvalTitle(preview: AssistantApprovalPreview) {
       return `Receber ${formatCurrencyBRL(preview.amount)} ${paidWith(preview.method)}${preview.deliver ? " e entregar" : ""}: pedido #${preview.number} (${preview.customerName})`;
     case "deliver_order":
       return `Entregar o pedido #${preview.number} (${preview.customerName})`;
+    case "adjust_order": {
+      const { before, after } = preview;
+      const parts = [
+        after.discount !== before.discount && (after.discount > 0 ? `Desconto de ${formatCurrencyBRL(after.discount)}` : "Tirar o desconto"),
+        after.surcharge !== before.surcharge &&
+          (after.surcharge > 0 ? `Acréscimo de ${formatCurrencyBRL(after.surcharge)}` : "Tirar o acréscimo"),
+      ].filter((part) => part !== false);
+      // Only a reason changed: the amounts stay.
+      const what = parts.length > 0 ? parts.join(" e ").replace(/ e ([AT])/, (_, first: string) => ` e ${first.toLowerCase()}`) : "Mudar o motivo";
+      return `${what} no pedido #${preview.number} (${preview.customerName})`;
+    }
+    case "pay_later":
+      return `Deixar o pedido #${preview.number} (${preview.customerName}) para pagar depois${preview.deliver ? " e entregar" : ""}`;
+    case "receive_pay_later":
+      return `Receber ${formatCurrencyBRL(preview.amount)} ${paidWith(preview.method)} de ${preview.customerName}: ${
+        preview.orders.length === 1 ? `pedido #${preview.orders[0].number}` : `${preview.orders.length} pedidos`
+      }`;
     case "settle_partner":
       return `Marcar ${formatCurrencyBRL(preview.total)} de comissão de ${preview.partnerName} como pago`;
     case "cancel_request":
@@ -128,6 +145,19 @@ export function approvalDescription(preview: AssistantApprovalPreview) {
       ]
         .filter(Boolean)
         .join(" ");
+    case "adjust_order":
+      return preview.after.total <= 0
+        ? "O pedido sai de graça e já conta como pago."
+        : "Vale para o pedido inteiro, antes de receber o pagamento.";
+    case "pay_later":
+      return [
+        `${formatCurrencyBRL(preview.owed)} ficam em aberto${preview.customerPhone ? ` (telefone ${preview.customerPhone})` : ""}, para os gerentes acompanharem.`,
+        preview.deliver && "Depois de entregue não dá para desfazer.",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    case "receive_pay_later":
+      return `Só registra o que o cliente${preview.customerPhone ? ` (telefone ${preview.customerPhone})` : ""} já pagou no balcão, em seu nome: não cobra na maquininha.`;
     case "deliver_order":
       if (preview.owed > 0) return `Vai sem pagar: ${formatCurrencyBRL(preview.owed)} continuam em Pagar depois. Não dá para desfazer.`;
       return preview.partnerName

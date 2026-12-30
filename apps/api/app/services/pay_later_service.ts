@@ -48,19 +48,22 @@ export default class PayLaterService {
    * Turns an unpaid order into "Pagar depois" (sent as "receber depois", the
    * customer will settle another day). Name and phone are who to charge: the
    * order's, or corrected now (also on an order already "pagar depois").
-   * Repeating it is a success.
+   * Repeating it is a success. `assertSeen` checks the locked order against
+   * what the person approved (Pipo's card), before anything changes.
    */
   async mark(
     storeId: string,
     orderId: string,
     input: { name?: string | null; phone?: string | null },
-    actor?: User
+    actor?: User,
+    assertSeen?: (order: Order) => void
   ) {
     const order = await this.orderRepo.findInStore(storeId, orderId)
     assertNotPartnerOrder(order)
     const given = customerPhone(input.phone)
     const changed = await db.transaction(async (trx) => {
       await this.orders.lock(order, trx)
+      assertSeen?.(order)
       assertCanPayLater(order)
       const name = input.name?.trim() || order.customerName
       const phone = given ?? order.customerPhone
@@ -107,12 +110,14 @@ export default class PayLaterService {
    * each gets a receipt for what it owes, the same way, under one transaction
    * (locked in id order, so two cashiers never deadlock). `amount` is the
    * total on screen. Orders already paid this same way are skipped, so a
-   * repeated request records nothing twice.
+   * repeated request records nothing twice. `assertSeen` checks each locked
+   * order against what the person approved (Pipo's card).
    */
   async receive(
     storeId: string,
     input: { orderIds: string[]; method: CounterPaymentMethod; amount: number },
-    actor: User
+    actor: User,
+    assertSeen?: (order: Order) => void
   ) {
     const orders = await this.ordersIn(storeId, input.orderIds)
     for (const order of orders) assertPayLater(order)
@@ -121,6 +126,7 @@ export default class PayLaterService {
     const received = await db.transaction(async (trx) => {
       for (const order of orders) {
         await this.orders.lock(order, trx)
+        assertSeen?.(order)
         await this.orders.assertReceivable(order, input.method, trx)
       }
       // Again on the locked rows: the customer may have been corrected meanwhile.
