@@ -28,9 +28,15 @@ export type TextContent = { type: 'text'; body: string; replyTo?: ReplyTo } & Ph
  * Changed on the store's phone (coexistence's echoes): when, in Meta's
  * Unix seconds (an older change arriving late is left out; Meta tells no
  * finer time, so two in the same second keep the one applied last), and
- * whether it was deleted (nothing changes it after that).
+ * whether it was deleted (nothing changes it after that) and what it said
+ * then (`was`), for the team.
  */
-export type PhoneChange = { changedAt?: number; deleted?: boolean; pauseBefore?: PauseState }
+export type PhoneChange = {
+  changedAt?: number
+  deleted?: boolean
+  was?: string
+  pauseBefore?: PauseState
+}
 
 /**
  * The bot's pause before a message from the store's phone changed it: put

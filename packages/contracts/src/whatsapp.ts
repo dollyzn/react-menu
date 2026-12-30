@@ -276,6 +276,13 @@ export type WhatsAppConversationMessage = {
   audio: boolean;
   /** The customer tapped one of our buttons. */
   tapped: boolean;
+  /** Edited on WhatsApp (`text` is what it says now). */
+  edited: boolean;
+  /**
+   * Deleted on WhatsApp: the team still sees what it said, marked (empty for
+   * the store's own deleted before it was kept).
+   */
+  deleted: boolean;
   /** Reply buttons under it. */
   buttons: string[];
   /** A link button under it. */

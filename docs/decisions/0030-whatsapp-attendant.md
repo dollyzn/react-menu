@@ -454,8 +454,12 @@ the bot answered "Por aqui eu entendo textos e áudios" to someone who only
 fixed a typo. Now:
 
 - The message changes in place: its words (or a photo's caption) and the
-  inbox's preview; deleted, it reads "Mensagem apagada" and its audio or
-  photo is deleted here too. Nothing becomes unread or waiting again.
+  inbox's preview, with "Editada" beside the time (`edited_at`). A deleted
+  one stays for the team, muted and marked "Mensagem apagada pelo cliente"
+  (`deleted_at`; its audio or photo too, until the 30 days); the inbox's
+  preview and Pipo's reading only say it was deleted. The store's own
+  changes from its phone show the same (`was` keeps a deleted one's words).
+  Nothing becomes unread or waiting again.
 - The AI's history isn't rewritten (its messages have no id, and two can say
   the same): the model is told with the customer's next words, in a line
   before them (`correctionNote`, kept in Redis until an answer is saved).

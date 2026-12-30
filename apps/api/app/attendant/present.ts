@@ -120,6 +120,8 @@ export function inboundMessage(
     text: row.text ?? (media ? '' : 'Mensagem que o atendimento não lê'),
     audio: row.type === 'audio',
     tapped: row.type === 'button',
+    edited: row.editedAt !== null,
+    deleted: row.deletedAt !== null,
     buttons: [],
     link: null,
     replyTo: null,
@@ -154,6 +156,13 @@ function sentFile(row: WhatsAppMessage, files: Set<string>, now: DateTime) {
   }
 }
 
+/** Edited or deleted on the store's phone: a deleted one shows what it said (older rows didn't keep it). */
+function changeOnPhone(content: MessageContent) {
+  const deleted = 'deleted' in content && content.deleted === true
+  const edited = !deleted && 'changedAt' in content && content.changedAt !== undefined
+  return deleted ? { edited, deleted, text: content.was ?? '' } : { edited, deleted }
+}
+
 /** Who wrote a message sent from the WhatsApp Business app (coexistence). */
 export const PHONE_AUTHOR = 'Celular da loja'
 
@@ -173,6 +182,7 @@ export function outboundMessage(
     author: phone ? PHONE_AUTHOR : staff ? (row.sentBy?.name ?? 'Equipe') : null,
     fromPhone: phone,
     ...replyParts(row.content),
+    ...changeOnPhone(row.content),
     audio: false,
     tapped: false,
     status: row.status,

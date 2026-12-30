@@ -38,6 +38,7 @@ import {
   contentPreview,
   DELETED_TEXT,
   changedInbound,
+  inboundPreview,
   echoAction,
   echoText,
   looksAutomatic,
@@ -358,6 +359,8 @@ test.group('WhatsApp copilot (pure)', () => {
       text: '',
       audio: false,
       tapped: false,
+      edited: false,
+      deleted: false,
       buttons: [],
       link: null,
       replyTo: null,
@@ -378,6 +381,11 @@ test.group('WhatsApp copilot (pure)', () => {
     assert.equal(
       transcript,
       'Cliente: (áudio transcrito) tem pastel de carne?\nAtendimento automático: Temos! [botões: Fazer um pedido]\nEquipe (Joana): Oi, aqui é a Joana'
+    )
+    // Taken back: Pipo only knows that something was.
+    assert.equal(
+      copilotTranscript([{ ...base, id: 'in-2', from: 'customer', text: 'engano', deleted: true }]),
+      'Cliente: [apagou esta mensagem]'
     )
     // The menu's pages (an album) read as one line, not one empty line each.
     const pages = [1, 2, 3].map((page) => ({
@@ -461,6 +469,8 @@ test.group('WhatsApp copilot (pure)', () => {
       text: '',
       audio: false,
       tapped: false,
+      edited: false,
+      deleted: false,
       buttons: [],
       link: null,
       replyTo: null,
@@ -758,24 +768,29 @@ test.group('WhatsApp Conversas: the messages as the panel shows them (pure)', ()
 })
 
 test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
-  test('a customer edit: texts and captions change, a deletion always does, the rest stays', ({
+  test('a customer edit: texts and captions change, a deletion only marks, the rest stays', ({
     assert,
   }) => {
+    const at = DateTime.fromSeconds(100)
     const edit = (message: object) => ({ action: 'edit', original: 'w', message }) as any
-    const photo = { type: 'image', text: 'Olha', mediaId: 'm1' } as const
-    assert.deepEqual(changedInbound(photo, edit({ type: 'image', image: { caption: 'Veja' } })), {
-      ...photo,
-      text: 'Veja',
-    })
-    const audio = { type: 'audio', text: 'oi', mediaId: 'm2' } as const
-    assert.isNull(changedInbound(audio, edit({ type: 'text', text: { body: 'x' } })))
-    assert.deepEqual(changedInbound(audio, { action: 'revoke', original: 'w' }), {
-      type: 'text',
-      text: '🚫 Mensagem apagada',
-      mediaId: null,
-    })
-    const typed = { type: 'text', text: 'oi', mediaId: null } as const
-    assert.isNull(changedInbound(typed, edit({ type: 'text', text: { body: 'oi' } })))
+    const same = { editedAt: null, deletedAt: null }
+    const photo = { type: 'image', text: 'Olha', ...same } as const
+    assert.deepEqual(
+      changedInbound(photo, edit({ type: 'image', image: { caption: 'Veja' } }), at),
+      { text: 'Veja', editedAt: at }
+    )
+    const audio = { type: 'audio', text: 'oi', ...same } as const
+    assert.isNull(changedInbound(audio, edit({ type: 'text', text: { body: 'x' } }), at))
+    const revoke = { action: 'revoke', original: 'w' } as const
+    assert.deepEqual(changedInbound(audio, revoke, at), { deletedAt: at })
+    assert.equal(inboundPreview(audio), '🎤 oi')
+    assert.equal(inboundPreview({ ...audio, deletedAt: at }), DELETED_TEXT)
+    // Nothing new, or deleted already.
+    const typed = { type: 'text', text: 'oi', ...same } as const
+    assert.isNull(changedInbound(typed, edit({ type: 'text', text: { body: 'oi' } }), at))
+    const gone = { ...typed, deletedAt: at }
+    assert.isNull(changedInbound(gone, revoke, at))
+    assert.isNull(changedInbound(gone, edit({ type: 'text', text: { body: 'volta' } }), at))
   })
 
   test('the AI is told what a message said and says now, in one line', ({ assert }) => {
@@ -853,7 +868,13 @@ test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
     // An older change delivered late is left out; a deleted one stays deleted.
     assert.isNull(changedContent(edited!, edit('velho'), 90))
     const deleted = changedContent(edited!, { action: 'revoke' }, 110)
-    assert.deepEqual(deleted, { type: 'text', body: DELETED_TEXT, deleted: true, changedAt: 110 })
+    assert.deepEqual(deleted, {
+      type: 'text',
+      body: DELETED_TEXT,
+      deleted: true,
+      was: 'b',
+      changedAt: 110,
+    })
     assert.isNull(changedContent(deleted!, edit('de volta'), 120))
     const photo = {
       type: 'media' as const,
@@ -888,7 +909,7 @@ test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
     const pauseBefore = { state: 'bot' as const, humanUntil: null, handoffReason: null }
     assert.deepEqual(
       changedContent({ type: 'text', body: 'Olá', pauseBefore }, { action: 'revoke' }, 5),
-      { type: 'text', body: DELETED_TEXT, deleted: true, changedAt: 5, pauseBefore }
+      { type: 'text', body: DELETED_TEXT, deleted: true, was: 'Olá', changedAt: 5, pauseBefore }
     )
     // Buttons and carousels deleted on the phone read as deleted too.
     assert.equal(

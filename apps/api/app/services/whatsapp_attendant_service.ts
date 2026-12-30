@@ -11,7 +11,7 @@ import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { windowOpen } from '#whatsapp/notices'
 import { phoneFromWaId, phoneVariants } from '#helpers/phone'
-import { changedInbound, DELETED_TEXT, looksAutomatic, type MessageChange } from '#attendant/echo'
+import { changedInbound, inboundPreview, looksAutomatic, type MessageChange } from '#attendant/echo'
 import Store from '#models/store'
 import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conversation'
@@ -21,7 +21,6 @@ import CustomerRepository from '#repositories/customer_repository'
 import OrderRepository from '#repositories/order_repository'
 import WhatsAppBotUsageRepository from '#repositories/whatsapp_bot_usage_repository'
 import WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
-import WhatsAppMediaRepository from '#repositories/whatsapp_media_repository'
 import NotificationService from '#services/notification_service'
 import OrderService from '#services/order_service'
 import PaymentService from '#services/payment_service'
@@ -53,18 +52,12 @@ import {
 import { attendantTools, type AttendantSession } from '#attendant/tools'
 import { HUMAN_HOURS, handOverUntil, takeOverUntil } from '#attendant/handoff'
 import Transcriber from '#attendant/transcriber'
-import {
-  customerName,
-  inboundOf,
-  isSilent,
-  previewOf,
-  replyPreview,
-  storeStatus,
-} from '#attendant/inbound'
+import { customerName, inboundOf, isSilent, replyPreview, storeStatus } from '#attendant/inbound'
 import { quietFor, turnWait } from '#attendant/turn_timing'
 import WhatsAppClient, { MediaTooLargeError } from '#whatsapp/client'
 import {
   applyCustomerChange,
+  changeTime,
   corrections,
   CUSTOMER_CHANGE_SECONDS,
   dropCorrections,
@@ -138,8 +131,7 @@ export default class WhatsAppAttendantService {
     private menuImages: WhatsAppMenuImageService,
     private media: WhatsAppMediaService,
     private conversations: WhatsAppConversationRepository,
-    private usage: WhatsAppBotUsageRepository,
-    private mediaRepo: WhatsAppMediaRepository
+    private usage: WhatsAppBotUsageRepository
   ) {}
 
   /** Corrections the AI read in this turn: dropped once its history is saved. */
@@ -183,7 +175,7 @@ export default class WhatsAppAttendantService {
     const conversationId = await db.transaction(async (trx) => {
       await this.conversations.lockWamidInStore(trx, storeId, wamid)
       await keep?.()
-      return await applyCustomerChange(trx, this.conversations, this.mediaRepo, storeId, wamid)
+      return await applyCustomerChange(trx, this.conversations, storeId, wamid)
     })
     if (conversationId) changedConversation({ storeId, id: conversationId })
   }
@@ -219,10 +211,14 @@ export default class WhatsAppAttendantService {
     // Edited or deleted before it got here, or delivered again after that:
     // the inbox never shows the words it had.
     const early = await pendingChange(storeId, message.id)
+    const shown = { ...inbound, editedAt: null, deletedAt: null }
     const conversation = await this.#upsertConversation(storeId, phone, message.from, {
       at,
       profileName: profileName?.trim().slice(0, 120) || null,
-      lastText: previewOf((early && changedInbound(inbound, early.change)) ?? inbound),
+      lastText: inboundPreview({
+        ...shown,
+        ...(early && changedInbound(shown, early.change, changeTime(early))),
+      }),
     })
 
     const id = await this.conversations.insertInboundInStore(storeId, {
@@ -514,7 +510,7 @@ export default class WhatsAppAttendantService {
       const current = await this.conversations.inboundNowInStore(trx, storeId, ids)
       const edited = pending.filter((row) => {
         const as = current.find((one) => one.id === row.id)
-        return as && (as.type !== row.type || (as.text ?? '') !== (row.text ?? ''))
+        return as && (as.deletedAt !== null || (as.text ?? '') !== (row.text ?? ''))
       })
       // Still pending: the next round answers what they say now.
       if (edited.length > 0 && redo) return false
@@ -522,9 +518,11 @@ export default class WhatsAppAttendantService {
       // Answered as they were: the AI hears of it with the customer's next words.
       if (conversation.aiMessages.length > 0) {
         for (const row of edited) {
-          const { type, text } = current.find((one) => one.id === row.id)!
-          const deleted = type === 'text' && text === DELETED_TEXT
-          await noteCorrection(conversation.id, row.text, { text, deleted })
+          const { text, deletedAt } = current.find((one) => one.id === row.id)!
+          await noteCorrection(conversation.id, row.text, {
+            text,
+            deleted: deletedAt !== null,
+          })
         }
       }
       // Read by the bot, even when a person took over and answers them.
@@ -632,7 +630,8 @@ export default class WhatsAppAttendantService {
     // Paid per audio: past the day's limits it is kept for the team, not heard.
     if (row.text === null && (await this.#audioLimitReached(store.id, conversation.id))) {
       await this.#keep(row)
-      if (await this.conversations.saveTranscriptInStore(store.id, row.id, '')) row.text = ''
+      row.text = ''
+      await row.save()
       return replies.audioLimit()
     }
     try {
@@ -671,10 +670,9 @@ export default class WhatsAppAttendantService {
       model: heard.model,
     })
     // '' records that nothing was understood: the panel stops waiting for it.
-    const said = heard.text.slice(0, 2000)
-    if (!(await this.conversations.saveTranscriptInStore(store.id, row.id, said))) return null
-    row.text = said
-    return said
+    row.text = heard.text.slice(0, 2000)
+    await row.save()
+    return row.text
   }
 
   /**
@@ -685,7 +683,8 @@ export default class WhatsAppAttendantService {
     const store = await Store.findOrFail(row.storeId)
     // Paid per audio: the same daily limits as the bot's turns.
     if (await this.#audioLimitReached(store.id, row.conversationId)) {
-      await this.conversations.saveTranscriptInStore(store.id, row.id, '')
+      row.text = ''
+      await row.save()
       return
     }
     const heard = await this.#hear(store, row.conversationId, row)

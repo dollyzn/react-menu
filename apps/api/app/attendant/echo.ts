@@ -2,7 +2,7 @@ import type { DateTime } from 'luxon'
 import type { MessageContent } from '#models/whatsapp_message'
 import type { InboundType } from '#models/whatsapp_inbound_message'
 import type { EchoContent, EchoMessage, InboundMessage } from '#whatsapp/webhook'
-import { isSilent } from '#attendant/inbound'
+import { isSilent, previewOf } from '#attendant/inbound'
 
 /**
  * Messages the store sends from the WhatsApp Business app on its phone
@@ -92,7 +92,8 @@ function captionOf(content: EchoContent) {
 /**
  * A message of the conversation once the phone edited or deleted it (the
  * app shows ours too, so any of them) at `at` (Meta's Unix seconds):
- * deleted, it reads "Mensagem apagada" for good; edited, a text takes the
+ * deleted, it reads "Mensagem apagada" for good (`was` keeps its words for
+ * the team); edited, a text takes the
  * new words and a file the new caption. Null when there's nothing to change:
  * deleted already, a change older than the last one (a late delivery), or an
  * edit of a message without words of its own (a carousel, buttons).
@@ -113,6 +114,7 @@ export function changedContent(
       type: 'text',
       body: DELETED_TEXT,
       deleted: true,
+      was: (content.type === 'text' ? content.body : contentPreview(content)).slice(0, MAX_TEXT),
       changedAt: at,
       ...(pauseBefore ? { pauseBefore } : {}),
     }
@@ -124,19 +126,26 @@ export function changedContent(
   return { ...content, caption: captionOf(message), changedAt: at }
 }
 
+/** What an edit or a deletion can change of a customer's message. */
+export type ChangeableInbound = {
+  type: InboundType
+  text: string | null
+  editedAt: DateTime | null
+  deletedAt: DateTime | null
+}
+
 /**
- * A customer's message once they edited or deleted it: a text takes the new
- * words, a photo the new caption; deleted, it reads "Mensagem apagada"
- * (its file is no longer shown). Null when nothing changes.
+ * What changes in a customer's message once they edited or deleted it at
+ * `at`: a text takes the new words, a photo the new caption; a deleted one
+ * is only marked (the team still reads it). Null when nothing changes.
  */
 export function changedInbound(
-  row: { type: InboundType; text: string | null; mediaId: string | null },
-  change: MessageChange
-): { type: InboundType; text: string | null; mediaId: string | null } | null {
-  if (change.action === 'revoke') {
-    if (row.type === 'text' && row.text === DELETED_TEXT) return null
-    return { type: 'text', text: DELETED_TEXT, mediaId: null }
-  }
+  row: ChangeableInbound,
+  change: MessageChange,
+  at: DateTime
+): Partial<ChangeableInbound> | null {
+  if (row.deletedAt) return null
+  if (change.action === 'revoke') return { deletedAt: at }
   if (row.type !== 'text' && row.type !== 'image') return null
   const message = editedMessage(change.message)
   if (!message) return null
@@ -144,7 +153,13 @@ export function changedInbound(
     row.type === 'text'
       ? (message.text?.body?.slice(0, MAX_TEXT) ?? row.text)
       : (captionOf(message)?.slice(0, 2000) ?? null)
-  return text === row.text ? null : { type: row.type, text, mediaId: row.mediaId }
+  return text === row.text ? null : { text, editedAt: at }
+}
+
+/** The inbox's preview of a customer's message as it is now: a heard audio shows its words. */
+export function inboundPreview(row: ChangeableInbound) {
+  if (row.deletedAt) return DELETED_TEXT
+  return row.type === 'audio' && row.text ? `🎤 ${row.text}`.slice(0, 300) : previewOf(row)
 }
 
 /** An edit's new message, its type told by what it carries when Meta leaves it out; null without words. */

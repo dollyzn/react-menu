@@ -1471,7 +1471,9 @@ test.group('WhatsApp attendant', (group) => {
     ])
     detail = await client.get(url).loginAs(cashier)
     last = detail.body().data.messages.at(-1)
-    assert.equal(last.text, '🚫 Mensagem apagada')
+    // The team still reads what it said.
+    assert.include(last, { text: '📷 Olha o pastel', deleted: true, edited: false })
+    assert.isTrue(phone[0].edited)
     summary = await inbox()
     assert.equal(summary.lastText, '🚫 Mensagem apagada')
 
@@ -1508,7 +1510,8 @@ test.group('WhatsApp attendant', (group) => {
     await phoneSends(client, account, [echo('wamid.LATER', 'Esqueci de avisar...')])
     detail = await client.get(url).loginAs(cashier)
     assert.deepInclude(detail.body().data.messages.at(-1), {
-      text: '🚫 Mensagem apagada',
+      text: 'Esqueci de avisar...',
+      deleted: true,
       fromPhone: true,
     })
 
@@ -1556,7 +1559,9 @@ test.group('WhatsApp attendant', (group) => {
       const url = `/api/v1/stores/${store.id}/conversations/${conversation.id}`
       const response = await client.get(url).loginAs(cashier)
       const { messages } = response.body().data
-      return messages.filter((row: any) => row.from === 'customer').map((row: any) => row.text)
+      return messages
+        .filter((row: any) => row.from === 'customer')
+        .map((row: any) => [row.text, row.deleted ? 'apagada' : row.edited ? 'editada' : ''])
     }
 
     const answer = await customerSays(client, account, says('vocês estão abertos'), { id: 'w.1' })
@@ -1565,10 +1570,10 @@ test.group('WhatsApp attendant', (group) => {
       await customerSays(client, account, edits('w.1', 'vocês estão abertos?'), { id: 'w.1e' }),
       0
     )
-    assert.deepEqual(await thread(), ['vocês estão abertos?'])
+    assert.deepEqual(await thread(), [['vocês estão abertos?', 'editada']])
     // An older edit delivered late changes nothing.
     await customerSays(client, account, edits('w.1', 'vocês estao', -60), { id: 'w.1old' })
-    assert.deepEqual(await thread(), ['vocês estão abertos?'])
+    assert.deepEqual(await thread(), [['vocês estão abertos?', 'editada']])
     // Numbers that get it only as "unsupported": left out too.
     const unsupported = { type: 'unsupported', unsupported: { type: 'edit' } }
     assert.lengthOf(await customerSays(client, account, unsupported), 0)
@@ -1585,9 +1590,9 @@ test.group('WhatsApp attendant', (group) => {
     assert.lengthOf(await customerSays(client, account, deletes('w.3')), 0)
     assert.lengthOf(await customerSays(client, account, deletes('w.1')), 0)
     assert.deepEqual(await thread(), [
-      '🚫 Mensagem apagada',
-      'vocês estão abertos?',
-      '🚫 Mensagem apagada',
+      ['vocês estão abertos?', 'apagada'],
+      ['vocês estão abertos?', 'editada'],
+      ['oi', 'apagada'],
     ])
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     assert.equal(conversation.lastText, '🚫 Mensagem apagada')
@@ -1596,7 +1601,7 @@ test.group('WhatsApp attendant', (group) => {
     await customerSays(client, account, deletes('w.4'))
     assert.lengthOf(await customerSays(client, account, says('oi'), { id: 'w.4' }), 0)
     const now = await thread()
-    assert.equal(now.at(-1), '🚫 Mensagem apagada')
+    assert.deepEqual(now.at(-1), ['oi', 'apagada'])
   })
 
   test('the AI hears of an edited message with the next words, once', async ({
@@ -1719,7 +1724,7 @@ test.group('WhatsApp attendant', (group) => {
     assert.notInclude(await history(), 'foi mal')
   })
 
-  test('deleted: an audio being heard keeps no words, and Meta delivering again brings none back', async ({
+  test('deleted: an audio being heard is not answered, and Meta delivering again changes nothing', async ({
     client,
     assert,
   }) => {
@@ -1742,12 +1747,10 @@ test.group('WhatsApp attendant', (group) => {
     }
     assert.lengthOf(await customerSays(client, account, voice, { id: 'w.1' }), 0)
     const row = await WhatsAppInboundMessage.findByOrFail('wamid', 'w.1')
-    assert.include(
-      { type: row.type, text: row.text },
-      { type: 'text', text: '🚫 Mensagem apagada' }
-    )
+    assert.isNotNull(row.deletedAt)
+    assert.equal(row.text, 'que horas vocês abrem?')
 
-    // Heard for the team, then deleted: the inbox doesn't keep its words.
+    // Heard for the team, then deleted: the inbox says so, the thread keeps it for them.
     hearing = async () => {}
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
     await conversation
@@ -1758,11 +1761,9 @@ test.group('WhatsApp attendant', (group) => {
     await runJob(SaveWhatsAppMedia, { storeId: store.id, inboundId: heard.id })
     await conversation.refresh()
     assert.equal(conversation.lastText, '🎤 que horas vocês abrem?')
-    assert.lengthOf(await db.from('whatsapp_media').where('inbound_message_id', heard.id), 1)
     await customerSays(client, account, deletes('w.2'))
     await conversation.refresh()
-    // Its audio goes too (and the one deleted while it was heard).
-    assert.lengthOf(await db.from('whatsapp_media'), 0)
+    assert.lengthOf(await db.from('whatsapp_media').where('inbound_message_id', heard.id), 1)
     assert.equal(conversation.lastText, '🚫 Mensagem apagada')
 
     await customerSays(client, account, voice, { id: 'w.2' })

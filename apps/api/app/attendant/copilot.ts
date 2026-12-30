@@ -109,6 +109,8 @@ export function copilotTranscript(messages: WhatsAppConversationMessage[], limit
         message.from === 'staff' && message.author
           ? `Equipe (${message.author})`
           : WHO[message.from]
+      // Taken back: the team sees it, but it isn't something to answer.
+      if (message.deleted) return `${who}: [apagou esta mensagem]`
       const what = [
         message.audio ? audioNote(message) : '',
         message.tapped ? '(tocou no botão)' : '',

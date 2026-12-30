@@ -356,7 +356,7 @@ export function ConversationThread({
                             first={first}
                             onOpenImage={setImage}
                             onReply={
-                              windowOpen && quotable(message)
+                              windowOpen && !message.deleted && quotable(message)
                                 ? () => setQuoting(quotePreview(message, conversation.name))
                                 : undefined
                             }

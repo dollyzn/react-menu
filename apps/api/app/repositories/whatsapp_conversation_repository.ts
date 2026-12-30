@@ -430,15 +430,7 @@ export default class WhatsAppConversationRepository {
     return await WhatsAppInboundMessage.query({ client: trx })
       .where({ storeId })
       .whereIn('id', ids)
-      .select('id', 'type', 'text')
-  }
-
-  /** An audio's transcript; false when the customer deleted it meanwhile (nothing is saved). */
-  async saveTranscriptInStore(storeId: string, id: number, text: string) {
-    const [updated] = await WhatsAppInboundMessage.query()
-      .where({ storeId, id, type: 'audio' })
-      .update({ text })
-    return Number(updated) > 0
+      .select('id', 'text', 'deletedAt')
   }
 
   /** What the conversation has waiting for the bot, oldest first. */

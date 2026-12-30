@@ -55,6 +55,13 @@ export default class WhatsAppInboundMessage extends BaseModel {
   @column.dateTime()
   declare sentAt: DateTime | null
 
+  /** When they last edited it (`text` is what it says now), or deleted it (its words stay for the team). */
+  @column.dateTime()
+  declare editedAt: DateTime | null
+
+  @column.dateTime()
+  declare deletedAt: DateTime | null
+
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
 }
