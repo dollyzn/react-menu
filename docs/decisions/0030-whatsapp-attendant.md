@@ -453,17 +453,20 @@ A coexistence number gets the customer's own `edit` and `revoke` in
 the bot answered "Por aqui eu entendo textos e áudios" to someone who only
 fixed a typo. Now:
 
-- The message changes in place: its words (or a photo's caption), the
-  inbox's preview and the AI's history; deleted, it reads "Mensagem
-  apagada". Nothing becomes unread or waiting again.
+- The message changes in place: its words (or a photo's caption) and the
+  inbox's preview; deleted, it reads "Mensagem apagada" and its audio or
+  photo is deleted here too. Nothing becomes unread or waiting again.
+- The AI's history isn't rewritten (its messages have no id, and two can say
+  the same): the model is told with the customer's next words, in a line
+  before them (`correctionNote`, kept in Redis until an answer is saved).
 - **A change is never answered.** One whose message still waits for its turn
   is answered once, as it reads now (not at all once deleted); changed while
   the bot writes, the answer starts over (twice at most, and never once an
   order was placed or a person called). An edit after the answer isn't answered again, even when it asks for something
   else: most are typos, and an order only goes through with the summary the
   customer confirms.
-- The latest change (Meta's time; a deletion wins) stays 24 hours in Redis
-  (`#whatsapp/phone_changes`, as for the store's phone), so one delivered
+- The latest change (Meta's time; a deletion wins) stays 8 days in Redis
+  (`#whatsapp/phone_changes`; Meta retries a delivery for 7), so one delivered
   again, late or before its message ends the same.
 - Numbers that get an edit only as `unsupported` (`unsupported.type`) leave
   it out. Any other type the attendant doesn't read is logged ("WhatsApp

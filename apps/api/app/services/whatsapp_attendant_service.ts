@@ -11,7 +11,7 @@ import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { windowOpen } from '#whatsapp/notices'
 import { phoneFromWaId, phoneVariants } from '#helpers/phone'
-import { changedInbound, looksAutomatic, type MessageChange } from '#attendant/echo'
+import { changedInbound, DELETED_TEXT, looksAutomatic, type MessageChange } from '#attendant/echo'
 import Store from '#models/store'
 import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conversation'
@@ -21,6 +21,7 @@ import CustomerRepository from '#repositories/customer_repository'
 import OrderRepository from '#repositories/order_repository'
 import WhatsAppBotUsageRepository from '#repositories/whatsapp_bot_usage_repository'
 import WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
+import WhatsAppMediaRepository from '#repositories/whatsapp_media_repository'
 import NotificationService from '#services/notification_service'
 import OrderService from '#services/order_service'
 import PaymentService from '#services/payment_service'
@@ -39,7 +40,7 @@ import AssistantModels, { FAKE_MODEL } from '#assistant/models'
 import { tokensOf } from '#assistant/messages'
 import { type CartLine, orderLines, unitsIn } from '#attendant/cart'
 import { fakeAttendantModel } from '#attendant/fake_model'
-import { correctHistory, trimHistory } from '#attendant/history'
+import { trimHistory } from '#attendant/history'
 import { parseButton, type PayChoice } from '#attendant/intents'
 import { ATTENDANT_PROMPT, turnContext } from '#attendant/prompt'
 import {
@@ -62,7 +63,15 @@ import {
 } from '#attendant/inbound'
 import { quietFor, turnWait } from '#attendant/turn_timing'
 import WhatsAppClient, { MediaTooLargeError } from '#whatsapp/client'
-import { applyCustomerChange, keepPendingChange, pendingChange } from '#whatsapp/phone_changes'
+import {
+  applyCustomerChange,
+  corrections,
+  CUSTOMER_CHANGE_SECONDS,
+  dropCorrections,
+  keepPendingChange,
+  noteCorrection,
+  pendingChange,
+} from '#whatsapp/phone_changes'
 import type { InboundMessage } from '#whatsapp/webhook'
 
 /** How long a turn may hold its conversation (a crashed one frees it after this). */
@@ -72,6 +81,8 @@ export { HUMAN_HOURS }
 /** A conversation quiet this long starts over (cart and AI history). */
 const FRESH_AFTER_HOURS = 12
 const DEFAULT_DAILY_LIMIT = 300
+/** Rounds of one turn: messages that came while it answered. */
+const MAX_ROUNDS = 5
 /** Answers started over because the customer edited or deleted a message meanwhile. */
 const MAX_REDOS = 2
 /** Model calls per turn. */
@@ -127,8 +138,12 @@ export default class WhatsAppAttendantService {
     private menuImages: WhatsAppMenuImageService,
     private media: WhatsAppMediaService,
     private conversations: WhatsAppConversationRepository,
-    private usage: WhatsAppBotUsageRepository
+    private usage: WhatsAppBotUsageRepository,
+    private mediaRepo: WhatsAppMediaRepository
   ) {}
+
+  /** Corrections the AI read in this turn: dropped once its history is saved. */
+  #corrected = new WeakMap<WhatsAppConversation, number>()
 
   // ─── Inbound ────────────────────────────────────────────────────────────
 
@@ -159,7 +174,7 @@ export default class WhatsAppAttendantService {
     if (!account.attendantEnabled || !account.isUsable) return
     const at = Number(timestamp) || Math.floor(Date.now() / 1000)
     await this.#applyChange(account.storeId, change.original, () =>
-      keepPendingChange(account.storeId, change, at)
+      keepPendingChange(account.storeId, change, at, CUSTOMER_CHANGE_SECONDS)
     )
   }
 
@@ -168,7 +183,7 @@ export default class WhatsAppAttendantService {
     const conversationId = await db.transaction(async (trx) => {
       await this.conversations.lockWamidInStore(trx, storeId, wamid)
       await keep?.()
-      return await applyCustomerChange(trx, this.conversations, storeId, wamid)
+      return await applyCustomerChange(trx, this.conversations, this.mediaRepo, storeId, wamid)
     })
     if (conversationId) changedConversation({ storeId, id: conversationId })
   }
@@ -357,7 +372,8 @@ export default class WhatsAppAttendantService {
     if (!lease) return 'busy'
     try {
       // Messages that arrive while a turn runs are answered by the next round.
-      for (let round = 0; round < 5; round++) {
+      let redone = 0
+      for (let round = 0; round < MAX_ROUNDS; round++) {
         const pending = await this.conversations.pendingInStore(storeId, conversationId)
         if (pending.length === 0 || lease.lost) break
         if (options.quiet) {
@@ -367,7 +383,9 @@ export default class WhatsAppAttendantService {
           )
           if (seconds > 0) return { wait: seconds }
         }
-        await this.#answer(storeId, conversationId, pending, lease, round < MAX_REDOS)
+        // The last round never starts over: nobody would answer it.
+        const mayRedo = redone < MAX_REDOS && round < MAX_ROUNDS - 1
+        if (await this.#answer(storeId, conversationId, pending, lease, mayRedo)) redone++
       }
     } finally {
       await this.conversations.releaseInStore(storeId, conversationId, lease.until)
@@ -375,6 +393,7 @@ export default class WhatsAppAttendantService {
     return 'done'
   }
 
+  /** One round; true when nothing went and it must start over (a message changed meanwhile). */
   async #answer(
     storeId: string,
     conversationId: string,
@@ -382,13 +401,12 @@ export default class WhatsAppAttendantService {
     lease: Lease,
     /** Whether a message edited or deleted meanwhile may start the answer over. */
     mayRedo: boolean
-  ) {
+  ): Promise<boolean> {
     const conversation = await this.conversations.findInStore(storeId, conversationId)
     const account = await WhatsAppAccount.findBy('storeId', storeId)
     const ids = pending.map((row) => row.id)
     const markAll = (status: InboundStatus, trx?: TransactionClientContract) =>
       this.conversations.markInboundInStore(storeId, ids, status, trx)
-    const history = conversation.aiMessages
 
     if (
       !account?.attendantEnabled ||
@@ -398,7 +416,7 @@ export default class WhatsAppAttendantService {
     ) {
       await markAll(InboundStatus.IGNORED)
       await this.#keepLater(pending)
-      return
+      return false
     }
     const store = await Store.findOrFail(storeId)
 
@@ -468,7 +486,7 @@ export default class WhatsAppAttendantService {
         { conversationId },
         'WhatsApp attendant: a turn lost its lease; its answer is dropped'
       )
-      return
+      return false
     }
     // A person took the conversation while the turn ran (answered from the
     // panel, or paused it): the bot keeps quiet.
@@ -491,8 +509,8 @@ export default class WhatsAppAttendantService {
     // replies' dedup keys also come from these messages).
     const saved = await db.transaction(async (trx) => {
       // The customer's edits and deletions take this lock too: before it
-      // they are seen here, after it they find the history saved.
-      const locked = await this.conversations.lockInStore(trx, storeId, conversationId)
+      // they are seen here, after it they find these answered.
+      await this.conversations.lockInStore(trx, storeId, conversationId)
       const current = await this.conversations.inboundNowInStore(trx, storeId, ids)
       const edited = pending.filter((row) => {
         const as = current.find((one) => one.id === row.id)
@@ -501,18 +519,13 @@ export default class WhatsAppAttendantService {
       // Still pending: the next round answers what they say now.
       if (edited.length > 0 && redo) return false
 
-      // Earlier messages corrected while the turn ran, then this turn's own.
-      if (conversation.aiMessages !== history) {
-        const corrected = new Map(history.map((old, index) => [old, locked.aiMessages[index]]))
-        let messages = conversation.aiMessages.map((one) => corrected.get(one) ?? one)
+      // Answered as they were: the AI hears of it with the customer's next words.
+      if (conversation.aiMessages.length > 0) {
         for (const row of edited) {
-          const after = current.find((one) => one.id === row.id)!.text
-          const same = pending.filter(
-            (other) => other.id > row.id && other.text?.trim() === row.text?.trim()
-          )
-          messages = correctHistory(messages, row.text, after, same.length)
+          const { type, text } = current.find((one) => one.id === row.id)!
+          const deleted = type === 'text' && text === DELETED_TEXT
+          if (row.text) await noteCorrection(conversation.id, row.text, { text, deleted })
         }
-        conversation.aiMessages = messages
       }
       await markAll(
         sending.length || !tookOver ? InboundStatus.HANDLED : InboundStatus.IGNORED,
@@ -522,7 +535,9 @@ export default class WhatsAppAttendantService {
       await conversation.useTransaction(trx).save()
       return true
     })
-    if (!saved) return
+    if (!saved) return true
+    const read = this.#corrected.get(conversation)
+    if (read) await dropCorrections(conversation.id, read)
     const key = pending.at(-1)!.wamid
     for (const [index, reply] of sending.entries()) {
       await this.messages.sendNow({
@@ -536,6 +551,7 @@ export default class WhatsAppAttendantService {
       })
     }
     changedConversation(conversation)
+    return false
   }
 
   /** The inbox's preview: the latest message out and who wrote it. */
@@ -1049,6 +1065,9 @@ export default class WhatsAppAttendantService {
     session: AttendantSession,
     facts: StoreFacts
   ) {
+    // Messages of theirs they edited or deleted since the last answer.
+    const read = this.#corrected.get(conversation) ?? 0
+    const notes = await corrections(conversation.id, read)
     const user: ModelMessage = {
       role: 'user',
       content: `${turnContext({
@@ -1056,7 +1075,7 @@ export default class WhatsAppAttendantService {
         customerName: conversation.profileName,
         storeStatus: storeStatus(facts),
         cartUnits: unitsIn(conversation.cart),
-      })}\n\n${words}`,
+      })}\n\n${[...notes, words].join('\n')}`,
     }
     const usage = await this.usage.startInStore(store.id, {
       conversationId: conversation.id,
@@ -1099,6 +1118,7 @@ export default class WhatsAppAttendantService {
       user,
       ...result.responseMessages,
     ])
+    this.#corrected.set(conversation, read + notes.length)
     return result.text.trim()
   }
 

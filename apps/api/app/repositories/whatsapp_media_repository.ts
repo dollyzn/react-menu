@@ -1,4 +1,5 @@
 import db from '@adonisjs/lucid/services/db'
+import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 
 export type KeptMedia = { bytes: Buffer; mimeType: string }
 
@@ -51,21 +52,32 @@ export default class WhatsAppMediaRepository {
     return new Set(rows.map((row) => Number(row.inbound_message_id)))
   }
 
-  /** Kept once per message: a second download of the same one is dropped. */
+  /**
+   * Kept once per message: a second download of the same one is dropped, and
+   * so is one the customer deleted meanwhile (its row is no longer an audio
+   * or a photo; `for share` waits for a deletion being saved).
+   */
   async insert(media: { storeId: string; inboundId: number; mimeType: string; bytes: Buffer }) {
-    await db
-      .insertQuery()
-      .table('whatsapp_media')
-      .insert({
-        store_id: media.storeId,
-        inbound_message_id: media.inboundId,
-        mime_type: media.mimeType,
-        size: media.bytes.length,
-        bytes: media.bytes,
-        created_at: new Date(),
-      })
-      .onConflict('inbound_message_id')
-      .ignore()
+    await db.rawQuery(
+      `insert into whatsapp_media (store_id, inbound_message_id, mime_type, size, bytes, created_at)
+       select store_id, id, ?, ?, ?, now() from whatsapp_inbound_messages
+       where store_id = ? and id = ? and type in ('audio', 'image')
+       for share
+       on conflict (inbound_message_id) do nothing`,
+      [media.mimeType, media.bytes.length, media.bytes, media.storeId, media.inboundId]
+    )
+  }
+
+  /** The customer deleted the message: its audio or photo goes too. */
+  async deleteForMessageInStore(
+    trx: TransactionClientContract,
+    storeId: string,
+    inboundId: number
+  ) {
+    await trx
+      .from('whatsapp_media')
+      .where({ store_id: storeId, inbound_message_id: inboundId })
+      .delete()
   }
 
   /** A file a person of the store sent (`whatsapp_attachments`), kept once per message. */

@@ -411,16 +411,18 @@ export default class WhatsAppConversationRepository {
       .firstOrFail()
   }
 
-  /** What the customer sent in the conversation after this message. */
-  async laterInboundInStore(
+  /** Whether the customer sent nothing in the conversation after this message. */
+  async isLatestInboundInStore(
     trx: TransactionClientContract,
     storeId: string,
     message: { id: number; conversationId: string }
   ) {
-    return await WhatsAppInboundMessage.query({ client: trx })
+    const later = await WhatsAppInboundMessage.query({ client: trx })
       .where({ storeId, conversationId: message.conversationId })
       .where('id', '>', message.id)
-      .select('id', 'text', 'status')
+      .select('id')
+      .first()
+    return !later
   }
 
   /** These messages as they are now (edited or deleted since they were read?). */

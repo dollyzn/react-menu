@@ -1599,18 +1599,28 @@ test.group('WhatsApp attendant', (group) => {
     assert.equal(now.at(-1), '🚫 Mensagem apagada')
   })
 
-  test('the AI remembers an edited message as it reads now', async ({ client, assert }) => {
+  test('the AI hears of an edited message with the next words, once', async ({
+    client,
+    assert,
+  }) => {
     const { store, account } = await setup({ attendantAi: true })
     const { turns } = testModel()
-    turns.push(say.text('Dois pastéis de quê?'))
+    turns.push(say.text('Dois pastéis de quê?'), say.text('Três de carne!'), say.text('Certo.'))
     const words = 'separa dois pastéis pra mim por favor'
     assert.lengthOf(await customerSays(client, account, says(words), { id: 'w.1' }), 1)
-    await customerSays(client, account, edits('w.1', words.replace('dois', 'três')))
+    assert.lengthOf(
+      await customerSays(client, account, edits('w.1', words.replace('dois', 'três'))),
+      0
+    )
+    await customerSays(client, account, says('todos de carne, sem cebola'))
+    await customerSays(client, account, says('e pode ser pra viagem mesmo'))
     const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
-    const history = JSON.stringify(conversation.aiMessages)
-    assert.include(history, 'separa três pastéis')
-    assert.notInclude(history, 'separa dois')
-    assert.lengthOf(turns, 0)
+    const told = conversation.aiMessages.filter((one) =>
+      JSON.stringify(one.content).includes('O cliente corrigiu a mensagem')
+    )
+    assert.lengthOf(told, 1)
+    const content = told[0].content as string
+    assert.include(content, 'para "separa três pastéis pra mim por favor".]\ntodos de carne')
   })
 
   test('edited or deleted while the bot answers: the answer starts over, or none goes', async ({
@@ -1650,9 +1660,11 @@ test.group('WhatsApp attendant', (group) => {
     }
     const remembered = await history()
     assert.notInclude(remembered, 'separa dois')
-    assert.notInclude(remembered, 'bem grande')
-    assert.include(remembered, 'pastel pequeno')
     assert.include(remembered, 'coca bem gelada')
+    // The earlier one, changed while another was answered: told with the next words.
+    turns.push(say.text('Só isso.'))
+    await customerSays(client, account, says('só isso mesmo, obrigada'))
+    assert.include(await history(), 'bem grande\\" para \\"queria um pastel pequeno')
 
     turns.push(say.text('Não era para sair.'))
     meanwhile(deletes('w.3'))
@@ -1702,8 +1714,11 @@ test.group('WhatsApp attendant', (group) => {
     await runJob(SaveWhatsAppMedia, { storeId: store.id, inboundId: heard.id })
     await conversation.refresh()
     assert.equal(conversation.lastText, '🎤 que horas vocês abrem?')
+    assert.lengthOf(await db.from('whatsapp_media').where('inbound_message_id', heard.id), 1)
     await customerSays(client, account, deletes('w.2'))
     await conversation.refresh()
+    // Its audio goes too (and the one deleted while it was heard).
+    assert.lengthOf(await db.from('whatsapp_media'), 0)
     assert.equal(conversation.lastText, '🚫 Mensagem apagada')
 
     await customerSays(client, account, voice, { id: 'w.2' })

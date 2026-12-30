@@ -1,10 +1,11 @@
 import redis from '@adonisjs/redis/services/main'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { changedContent, changedInbound, contentPreview, type MessageChange } from '#attendant/echo'
-import { correctHistory } from '#attendant/history'
+import { correctionNote } from '#attendant/history'
 import { previewOf } from '#attendant/inbound'
 import { InboundStatus, type InboundType } from '#models/whatsapp_inbound_message'
 import type WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
+import type WhatsAppMediaRepository from '#repositories/whatsapp_media_repository'
 
 /**
  * Edits and deletions the store makes on its phone (coexistence's echoes)
@@ -16,6 +17,8 @@ import type WhatsAppConversationRepository from '#repositories/whatsapp_conversa
 
 /** How long the phone's echoes, their statuses and changes wait for what they need. */
 export const PHONE_WAIT_SECONDS = 24 * 60 * 60
+/** The customer's: past the 7 days Meta retries a delivery, so a late one never undoes a newer. */
+export const CUSTOMER_CHANGE_SECONDS = 8 * 24 * 60 * 60
 
 export type PendingChange = {
   change: MessageChange
@@ -32,13 +35,14 @@ const changeKey = (storeId: string, wamid: string) => `whatsapp:phone-change:${s
 export async function keepPendingChange(
   storeId: string,
   change: PendingChange['change'],
-  at: number
+  at: number,
+  seconds = PHONE_WAIT_SECONDS
 ) {
   const key = changeKey(storeId, change.original)
   const raw = await redis.get(key)
   const kept = raw ? (JSON.parse(raw) as PendingChange) : null
   if (kept && (kept.change.action === 'revoke' || kept.at > at)) return
-  await redis.set(key, JSON.stringify({ change, at }), 'EX', PHONE_WAIT_SECONDS)
+  await redis.set(key, JSON.stringify({ change, at }), 'EX', seconds)
 }
 
 export async function pendingChange(storeId: string, wamid: string) {
@@ -83,18 +87,47 @@ export async function applyPhoneChange(
   return locked.id
 }
 
+const correctionsKey = (conversationId: string) => `whatsapp:corrections:${conversationId}`
+
+/** The AI is told of a changed message with the customer's next words (`corrections`). */
+export async function noteCorrection(
+  conversationId: string,
+  before: string,
+  now: { text: string | null; deleted: boolean }
+) {
+  const key = correctionsKey(conversationId)
+  await redis
+    .multi()
+    .rpush(key, correctionNote(before, now.text, now.deleted))
+    .expire(key, PHONE_WAIT_SECONDS)
+    .exec()
+}
+
+/** What changed since the AI's last answer, oldest first, after the `read` ones. */
+export async function corrections(conversationId: string, read = 0) {
+  return await redis.lrange(correctionsKey(conversationId), read, -1)
+}
+
+/** The first `read` are in the AI's saved history now. */
+export async function dropCorrections(conversationId: string, read: number) {
+  await redis.ltrim(correctionsKey(conversationId), read, -1)
+}
+
 /**
  * The change kept for a customer's message (`keepPendingChange`: the latest
  * one, a deletion wins) applied to it, under the wamid's lock: its words,
- * the inbox's preview when it still shows them, and what the AI remembers.
- * Never a message to answer: one still waiting for its turn is answered as
- * it reads now, or not at all once deleted. It stays in Redis, so a change
- * delivered again or out of order ends the same. Answers the conversation
- * changed, or null (nothing to change, or the message isn't here yet).
+ * the inbox's preview when it is the latest message there and, deleted, its
+ * file. Never a message to answer: one still waiting for its turn is
+ * answered as it reads now, or not at all once deleted; of one the AI may
+ * have read, it is told (`noteCorrection`). The change stays in Redis, so
+ * one delivered again or out of order ends the same. Answers the
+ * conversation changed, or null (nothing to change, or the message isn't
+ * here yet).
  */
 export async function applyCustomerChange(
   trx: TransactionClientContract,
   conversations: WhatsAppConversationRepository,
+  media: WhatsAppMediaRepository,
   storeId: string,
   wamid: string
 ): Promise<string | null> {
@@ -105,37 +138,32 @@ export async function applyCustomerChange(
   // The conversation first, then the message as it is now.
   const conversation = await conversations.lockInStore(trx, storeId, found.conversationId)
   const row = await conversations.lockInboundInStore(trx, storeId, found.id)
-  const later = await conversations.laterInboundInStore(trx, storeId, row)
   const changed = changedInbound(row, pending.change)
+  const deleted = pending.change.action === 'revoke'
 
   // Also when the message has the change already: Meta delivering the
-  // original again put its first words back in the preview.
-  if (conversation.lastFrom === 'customer' && later.length === 0) {
+  // original again may have put its first words back in the preview.
+  if (
+    conversation.lastFrom === 'customer' &&
+    (await conversations.isLatestInboundInStore(trx, storeId, row))
+  ) {
     conversation.lastText = shownInInbox(changed ?? row)
-  }
-  // One the bot didn't answer isn't in its history (the turn answering it now corrects its own).
-  if (changed && row.status === InboundStatus.HANDLED) {
-    const same = later.filter(
-      (other) => other.status === InboundStatus.HANDLED && other.text?.trim() === row.text?.trim()
-    )
-    conversation.aiMessages = correctHistory(
-      conversation.aiMessages,
-      row.text,
-      changed.text,
-      same.length
-    )
   }
   const touched = changed !== null || conversation.$isDirty
   await conversation.useTransaction(trx).save()
+  if (!changed) return touched ? conversation.id : null
 
-  if (changed) {
-    row.merge(changed)
-    if (pending.change.action === 'revoke' && row.status === InboundStatus.PENDING) {
-      row.status = InboundStatus.IGNORED
-    }
-    await row.useTransaction(trx).save()
+  // One still waiting is read as it is now (a turn answering it checks at its end).
+  if (row.status !== InboundStatus.PENDING && row.text && conversation.aiMessages.length > 0) {
+    await noteCorrection(conversation.id, row.text, { text: changed.text, deleted })
   }
-  return touched ? conversation.id : null
+  row.merge(changed)
+  if (deleted) {
+    if (row.status === InboundStatus.PENDING) row.status = InboundStatus.IGNORED
+    await media.deleteForMessageInStore(trx, storeId, row.id)
+  }
+  await row.useTransaction(trx).save()
+  return conversation.id
 }
 
 /** The inbox's preview of a message: a heard audio shows its words. */

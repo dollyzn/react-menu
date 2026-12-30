@@ -1,44 +1,5 @@
 import type { ModelMessage } from 'ai'
 
-/** What the history says where a message's words were taken back (a photo's caption). */
-const TAKEN_BACK = '[mensagem sem texto]'
-
-/**
- * The history with a message the customer edited or deleted as it reads now,
- * so the next turn doesn't go by words they took back: whole lines only, the
- * last one that said `before`, or an earlier one past the `later` messages
- * that said the same since. The same array when it isn't there. Pure.
- */
-export function correctHistory(
-  messages: ModelMessage[],
-  before: string | null,
-  after: string | null,
-  later = 0
-) {
-  const said = before?.trim()
-  if (!said) return messages
-  let skip = later
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const { role, content } = messages[index]
-    if (role !== 'user' || typeof content !== 'string') continue
-    // The customer's words come after the turn's context, a message per line.
-    const lines = `${content}\n`
-    let at = lines.lastIndexOf(`\n${said}\n`)
-    while (at >= 0 && skip > 0) {
-      skip--
-      at = at > 0 ? lines.lastIndexOf(`\n${said}\n`, at - 1) : -1
-    }
-    if (at < 0) continue
-    const start = at + 1
-    const now = after?.trim() || TAKEN_BACK
-    return messages.with(index, {
-      role,
-      content: content.slice(0, start) + now + content.slice(start + said.length),
-    })
-  }
-  return messages
-}
-
 /** The AI's history kept between turns (messages). */
 export const HISTORY_MESSAGES = 30
 
@@ -52,4 +13,20 @@ export function trimHistory(messages: ModelMessage[], max = HISTORY_MESSAGES) {
   let start = messages.length - max
   while (start < messages.length && messages[start].role !== 'user') start++
   return messages.slice(start)
+}
+
+/** Longest piece of a message quoted in a correction. */
+const QUOTED = 300
+
+/**
+ * What the AI is told, with the customer's next words, about a message they
+ * edited or deleted after it may have read it. Its history stays as it was:
+ * finding the old words there would mix up messages that say the same. Pure.
+ */
+export function correctionNote(before: string, after: string | null, deleted: boolean) {
+  const quote = (text: string) => `"${text.replace(/\s+/g, ' ').trim().slice(0, QUOTED)}"`
+  if (deleted) return `[O cliente apagou a mensagem ${quote(before)}: desconsidere.]`
+  return after?.trim()
+    ? `[O cliente corrigiu a mensagem ${quote(before)} para ${quote(after)}.]`
+    : `[O cliente tirou o texto ${quote(before)} de uma foto: desconsidere.]`
 }
