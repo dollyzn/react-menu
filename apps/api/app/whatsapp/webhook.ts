@@ -38,6 +38,14 @@ export type InboundMessage = {
   image?: { id: string; mime_type?: string; caption?: string }
   /** A reply to a message (ours or theirs): the quoted one's wamid. */
   context?: { id?: string; from?: string }
+  /**
+   * The customer deleted or edited a message of theirs (coexistence numbers):
+   * `id` is the change's own, the message is `original_message_id`.
+   */
+  revoke?: { original_message_id?: string }
+  edit?: { original_message_id?: string; message?: EchoContent }
+  /** What an `unsupported` message is, for Meta ("edit", "poll_creation"…). */
+  unsupported?: { type?: string }
 }
 
 export type StatusUpdate = {

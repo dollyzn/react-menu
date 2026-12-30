@@ -40,10 +40,17 @@ export function inboundOf(message: InboundMessage): {
   return { type: 'other', text: null, buttonId: null, mediaId: null }
 }
 
-/** Webhook message types the attendant neither answers nor shows. */
-const SILENT_TYPES = new Set(['reaction', 'system', 'ephemeral'])
+/**
+ * Webhook message types the attendant neither answers nor shows: they aren't
+ * the customer talking. An edit or a deletion changes the message it names
+ * (`changeOf` in `#attendant/echo`), it is never a message of its own.
+ */
+const SILENT_TYPES = new Set(['reaction', 'system', 'ephemeral', 'edit', 'revoke'])
+/** The same, when Meta tells them only as `unsupported`. */
+const SILENT_UNSUPPORTED = new Set(['edit', 'reaction', 'pin', 'keep_in_chat', 'poll_update'])
 
-export const isSilent = (type: string) => SILENT_TYPES.has(type)
+export const isSilent = (type: string, unsupported?: string) =>
+  SILENT_TYPES.has(type) || (type === 'unsupported' && SILENT_UNSUPPORTED.has(unsupported ?? ''))
 
 /** The inbox's preview of a customer's message. */
 export function previewOf(inbound: { type: InboundType; text: string | null }) {

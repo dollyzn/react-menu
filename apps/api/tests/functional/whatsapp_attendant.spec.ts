@@ -1471,7 +1471,9 @@ test.group('WhatsApp attendant', (group) => {
     ])
     detail = await client.get(url).loginAs(cashier)
     last = detail.body().data.messages.at(-1)
-    assert.equal(last.text, '🚫 Mensagem apagada')
+    // The team still reads what it said.
+    assert.include(last, { text: '📷 Olha o pastel', deleted: true, edited: false })
+    assert.isTrue(phone[0].edited)
     summary = await inbox()
     assert.equal(summary.lastText, '🚫 Mensagem apagada')
 
@@ -1508,7 +1510,8 @@ test.group('WhatsApp attendant', (group) => {
     await phoneSends(client, account, [echo('wamid.LATER', 'Esqueci de avisar...')])
     detail = await client.get(url).loginAs(cashier)
     assert.deepInclude(detail.body().data.messages.at(-1), {
-      text: '🚫 Mensagem apagada',
+      text: 'Esqueci de avisar...',
+      deleted: true,
       fromPhone: true,
     })
 
@@ -1531,6 +1534,313 @@ test.group('WhatsApp attendant', (group) => {
     notKept.assertStatus(200)
     const unknown = await metaTells(client, account, 'wamid.UNKNOWN', 'delivered')
     unknown.assertStatus(500)
+  })
+
+  /** What Meta sends when the customer edits or deletes a message of theirs. */
+  const edits = (original: string, body: string, at = 0) => ({
+    type: 'edit',
+    edit: { original_message_id: original, message: { type: 'text', text: { body } } },
+    timestamp: String(Math.floor(Date.now() / 1000) + at),
+  })
+  const deletes = (original: string) => ({
+    type: 'revoke',
+    revoke: { original_message_id: original },
+  })
+
+  test('a message the customer edits or deletes changes in place and is never answered again', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const cashier = await createStaff()
+    await linkUser(store, cashier, StoreRole.ATTENDANT)
+    const thread = async () => {
+      const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+      const url = `/api/v1/stores/${store.id}/conversations/${conversation.id}`
+      const response = await client.get(url).loginAs(cashier)
+      const { messages } = response.body().data
+      return messages
+        .filter((row: any) => row.from === 'customer')
+        .map((row: any) => [row.text, row.deleted ? 'apagada' : row.edited ? 'editada' : ''])
+    }
+
+    const answer = await customerSays(client, account, says('vocês estão abertos'), { id: 'w.1' })
+    assert.lengthOf(answer, 1)
+    assert.lengthOf(
+      await customerSays(client, account, edits('w.1', 'vocês estão abertos?'), { id: 'w.1e' }),
+      0
+    )
+    assert.deepEqual(await thread(), [['vocês estão abertos?', 'editada']])
+    // An older edit delivered late changes nothing.
+    await customerSays(client, account, edits('w.1', 'vocês estao', -60), { id: 'w.1old' })
+    assert.deepEqual(await thread(), [['vocês estão abertos?', 'editada']])
+    // Numbers that get it only as "unsupported": left out too.
+    const unsupported = { type: 'unsupported', unsupported: { type: 'edit' } }
+    assert.lengthOf(await customerSays(client, account, unsupported), 0)
+    assert.lengthOf(await thread(), 1)
+
+    // Still waiting for its turn: answered once, as it reads now.
+    await customerSays(client, account, says('oi'), { id: 'w.2', run: false })
+    const corrected = await customerSays(client, account, edits('w.2', 'vocês estão abertos?'))
+    assert.lengthOf(corrected, 1)
+    assert.include(corrected[0].text, 'Abertos agora')
+
+    // Deleted before the answer: nothing goes; deleted after, only the thread changes.
+    await customerSays(client, account, says('oi'), { id: 'w.3', run: false })
+    assert.lengthOf(await customerSays(client, account, deletes('w.3')), 0)
+    assert.lengthOf(await customerSays(client, account, deletes('w.1')), 0)
+    assert.deepEqual(await thread(), [
+      ['vocês estão abertos?', 'apagada'],
+      ['vocês estão abertos?', 'editada'],
+      ['oi', 'apagada'],
+    ])
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    assert.equal(conversation.lastText, '🚫 Mensagem apagada')
+
+    // The change came first: the message is already deleted when it gets here.
+    await customerSays(client, account, deletes('w.4'))
+    assert.lengthOf(await customerSays(client, account, says('oi'), { id: 'w.4' }), 0)
+    const now = await thread()
+    assert.deepEqual(now.at(-1), ['oi', 'apagada'])
+  })
+
+  test('the AI hears of an edited message with the next words, once', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    turns.push(say.text('Dois pastéis de quê?'), say.text('Três de carne!'), say.text('Certo.'))
+    const words = 'separa dois pastéis pra mim por favor'
+    assert.lengthOf(await customerSays(client, account, says(words), { id: 'w.1' }), 1)
+    assert.lengthOf(
+      await customerSays(client, account, edits('w.1', words.replace('dois', 'três'))),
+      0
+    )
+    await customerSays(client, account, says('todos de carne, sem cebola'))
+    await customerSays(client, account, says('e pode ser pra viagem mesmo'))
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    const told = conversation.aiMessages.filter((one) =>
+      JSON.stringify(one.content).includes('O cliente corrigiu a mensagem')
+    )
+    assert.lengthOf(told, 1)
+    const content = told[0].content as string
+    assert.include(content, 'para "separa três pastéis pra mim por favor".]\ntodos de carne')
+  })
+
+  test('corrections the AI is not told: written to a person, before a cancelled order, from another day', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    const conversation = () => WhatsAppConversation.findByOrFail('storeId', store.id)
+    const told = async () => {
+      const { aiMessages } = await conversation()
+      return JSON.stringify(aiMessages).includes('corrigiu a mensagem')
+    }
+    turns.push(
+      say.tool('adicionar_ao_pedido', { itemId: carne.id, quantity: 2, addonIds: [] }),
+      say.text('Dois de carne.')
+    )
+    await customerSays(client, account, says('separa dois de carne pra mim'), { id: 'w.1' })
+    await customerSays(client, account, edits('w.1', 'separa três de carne pra mim'))
+    const { cartVersion } = await conversation()
+    await customerSays(client, account, taps(`cancel:${cartVersion}`, 'Cancelar'))
+    // Changed only after the cancellation: nothing to ask for either.
+    await customerSays(client, account, edits('w.1', 'separa quatro de carne pra mim'))
+    turns.push(say.text('Temos sim!'))
+    await customerSays(client, account, says('vocês têm coca gelada hoje'), { id: 'w.2' })
+    assert.isFalse(await told())
+
+    // To a person: theirs to read.
+    const paused = await conversation()
+    await paused.merge({ state: 'human', humanUntil: DateTime.now().plus({ hours: 1 }) }).save()
+    await customerSays(client, account, says('quero duas coxinhas'), { id: 'w.3' })
+    await customerSays(client, account, edits('w.3', 'quero três coxinhas'))
+    await paused.merge({ state: 'bot', humanUntil: null }).save()
+    turns.push(say.text('Oi de novo!'))
+    await customerSays(client, account, says('voltei, tem alguma promoção'))
+    assert.isFalse(await told())
+
+    // Quiet for hours: it starts over, without yesterday's corrections.
+    await customerSays(client, account, edits('w.2', 'vocês têm suco gelado hoje'))
+    const quiet = await conversation()
+    await quiet.merge({ lastInboundAt: DateTime.now().minus({ hours: 13 }) }).save()
+    turns.push(say.text('Bom dia!'), say.text('Certo.'))
+    await customerSays(client, account, says('bom dia, queria ver uns sabores'))
+    await customerSays(client, account, says('qual o mais pedido da casa'))
+    assert.isFalse(await told())
+    assert.lengthOf(turns, 0)
+  })
+
+  test('edited or deleted while the bot answers: the answer starts over, or none goes', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    /** Meta tells the change once the turn has read the messages. */
+    const meanwhile = (change: Record<string, unknown>) => {
+      const markRead = meta.graph.markRead.bind(meta.graph)
+      meta.graph.markRead = async () => {
+        meta.graph.markRead = markRead
+        await customerSays(client, account, change, { run: false })
+      }
+    }
+    // An earlier message, changed while a later one is answered.
+    turns.push(say.text('Qual sabor você quer?'))
+    await customerSays(client, account, says('queria um pastel bem grande'), { id: 'w.0' })
+
+    turns.push(say.text('Dois de carne, certo?'), say.text('Três de carne, certo?'))
+    meanwhile(edits('w.1', 'separa três de carne'))
+    const redone = await customerSays(client, account, says('separa dois de carne'), { id: 'w.1' })
+    assert.deepEqual(
+      redone.map((sent) => sent.text),
+      ['Três de carne, certo?']
+    )
+    // The first answer was written and dropped.
+    assert.lengthOf(turns, 0)
+
+    turns.push(say.text('Anotado.'))
+    meanwhile(edits('w.0', 'queria um pastel pequeno'))
+    await customerSays(client, account, says('e uma coca bem gelada'), { id: 'w.2' })
+    const history = async () => {
+      const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+      return JSON.stringify(conversation.aiMessages)
+    }
+    const remembered = await history()
+    assert.notInclude(remembered, 'separa dois')
+    assert.include(remembered, 'coca bem gelada')
+    // The earlier one, changed while another was answered: told with the next words.
+    turns.push(say.text('Só isso.'))
+    await customerSays(client, account, says('só isso mesmo, obrigada'))
+    assert.include(await history(), 'bem grande\\" para \\"queria um pastel pequeno')
+
+    turns.push(say.text('Não era para sair.'))
+    meanwhile(deletes('w.3'))
+    assert.lengthOf(
+      await customerSays(client, account, says('mensagem errada, foi mal'), { id: 'w.3' }),
+      0
+    )
+    assert.notInclude(await history(), 'foi mal')
+  })
+
+  test('deleted: an audio being heard is not answered, and Meta delivering again changes nothing', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const voice = { type: 'audio', audio: { id: 'media-1', voice: true } }
+    let hearing = async () => {}
+    class HearingTranscriber extends Transcriber {
+      providerFor() {
+        return 'openai' as const
+      }
+      async transcribe() {
+        await hearing()
+        return { text: 'que horas vocês abrem?', model: 'openai:gpt-4o-mini-transcribe' }
+      }
+    }
+    app.container.swap(Transcriber, () => new HearingTranscriber())
+    meta.graph.media.set('media-1', Buffer.from('fake-ogg'))
+    hearing = async () => {
+      await customerSays(client, account, deletes('w.1'), { run: false })
+    }
+    assert.lengthOf(await customerSays(client, account, voice, { id: 'w.1' }), 0)
+    const row = await WhatsAppInboundMessage.findByOrFail('wamid', 'w.1')
+    assert.isNotNull(row.deletedAt)
+    assert.equal(row.text, 'que horas vocês abrem?')
+
+    // Heard for the team, then deleted: the inbox says so, the thread keeps it for them.
+    hearing = async () => {}
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    await conversation
+      .merge({ state: 'human', humanUntil: DateTime.now().plus({ hours: 1 }) })
+      .save()
+    await customerSays(client, account, voice, { id: 'w.2' })
+    const heard = await WhatsAppInboundMessage.findByOrFail('wamid', 'w.2')
+    await runJob(SaveWhatsAppMedia, { storeId: store.id, inboundId: heard.id })
+    await conversation.refresh()
+    assert.equal(conversation.lastText, '🎤 que horas vocês abrem?')
+    await customerSays(client, account, deletes('w.2'))
+    await conversation.refresh()
+    assert.lengthOf(await db.from('whatsapp_media').where('inbound_message_id', heard.id), 1)
+    assert.equal(conversation.lastText, '🚫 Mensagem apagada')
+
+    await customerSays(client, account, voice, { id: 'w.2' })
+    await conversation.refresh()
+    assert.equal(conversation.lastText, '🚫 Mensagem apagada')
+  })
+
+  test('deleted before the bot read it: the audio is kept for the team; past the limit, an answer started over says so again', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const voice = (id: string) => ({ type: 'audio', audio: { id, voice: true } })
+    class LimitTranscriber extends Transcriber {
+      providerFor() {
+        return 'openai' as const
+      }
+      async transcribe() {
+        return { text: 'oi', model: 'openai:gpt-4o-mini-transcribe' }
+      }
+    }
+    app.container.swap(Transcriber, () => new LimitTranscriber())
+    await customerSays(client, account, voice('media-1'), { id: 'w.1', run: false })
+    const row = await WhatsAppInboundMessage.findByOrFail('wamid', 'w.1')
+    const queue = fakeQueue()
+    await customerSays(client, account, deletes('w.1'), { run: false })
+    queue.assertPushed('SaveWhatsAppMedia', { payload: { storeId: store.id, inboundId: row.id } })
+
+    await WhatsAppBotUsage.createMany(
+      Array.from({ length: PHONE_DAILY_LIMIT }, () => ({
+        storeId: store.id,
+        conversationId: row.conversationId,
+        kind: 'transcription' as const,
+        model: 'openai:gpt-4o-mini-transcribe',
+      }))
+    )
+    meta.graph.media.set('media-2', Buffer.from('fake-ogg'))
+    await customerSays(client, account, says('oi'), { id: 'w.2', run: false })
+    const markRead = meta.graph.markRead.bind(meta.graph)
+    meta.graph.markRead = async () => {
+      meta.graph.markRead = markRead
+      await customerSays(client, account, edits('w.2', 'vocês estão abertos?'), { run: false })
+    }
+    const sent = await customerSays(client, account, voice('media-2'), { id: 'w.3' })
+    const texts = sent.map((one) => one.text)
+    assert.isTrue(texts.some((text) => text.includes('não consigo ouvir mais áudios')))
+    assert.isTrue(texts.some((text) => text.includes('Abertos agora')))
+  })
+
+  test("with a person: the customer's edit shows, without waiting or unread again; other stores untouched", async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    await customerSays(client, account, says('quero 2 pastel'), { id: 'w.1' })
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    await conversation
+      .merge({ state: 'human', humanUntil: DateTime.now().plus({ hours: 1 }), waitingSince: null })
+      .save()
+    const received = conversation.lastReceivedAt?.toMillis()
+    assert.lengthOf(await customerSays(client, account, edits('w.1', 'quero 3 pastéis')), 0)
+    await conversation.refresh()
+    assert.isNull(conversation.waitingSince)
+    assert.equal(conversation.lastReceivedAt?.toMillis(), received)
+    const row = await WhatsAppInboundMessage.findByOrFail('wamid', 'w.1')
+    assert.equal(row.text, 'quero 3 pastéis')
+
+    const other = await createMenuStore()
+    const theirs = await connectStore(other.store, {
+      attendantEnabled: true,
+      phoneNumberId: '555000999',
+    })
+    await customerSays(client, theirs, deletes('w.1'), { run: false })
+    await row.refresh()
+    assert.equal(row.text, 'quero 3 pastéis')
   })
 
   test("from the phone: the app's greeting doesn't take over, and a late one keeps the customer's news", async ({
@@ -2118,6 +2428,7 @@ test.group('WhatsApp attendant', (group) => {
     // Nothing new: the same reading, for free.
     const again = await client.post(url).json({}).loginAs(attendant)
     assert.isTrue(again.body().data.cached)
+    assert.equal(again.body().data.key, read.key)
     assert.equal(await count(AssistantUsage.query()), 1)
     // Asked anew, and the model answers nothing usable: a 424 (not retried by itself).
     const failed = await client.post(url).json({ refresh: true }).loginAs(attendant)
@@ -2139,6 +2450,15 @@ test.group('WhatsApp attendant', (group) => {
       .get(`/api/v1/stores/${store.id}/conversations/${conversation.id}`)
       .loginAs(attendant)
     assert.isTrue(detail.body().data.copilot)
+    assert.equal(detail.body().data.copilotKey, read.key)
+
+    // Edited after the reading: the panel offers to read it again.
+    const message = await WhatsAppInboundMessage.findByOrFail('storeId', store.id)
+    await customerSays(client, account, edits(message.wamid, 'oi, meu pedido 13 já saiu?'))
+    const changed = await client
+      .get(`/api/v1/stores/${store.id}/conversations/${conversation.id}`)
+      .loginAs(attendant)
+    assert.notEqual(changed.body().data.copilotKey, read.key)
   })
 
   test('settings: managers switch it on, choose a model of the store, and read its usage', async ({

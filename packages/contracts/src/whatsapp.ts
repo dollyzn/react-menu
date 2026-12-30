@@ -276,6 +276,13 @@ export type WhatsAppConversationMessage = {
   audio: boolean;
   /** The customer tapped one of our buttons. */
   tapped: boolean;
+  /** Edited on WhatsApp (`text` is what it says now). */
+  edited: boolean;
+  /**
+   * Deleted on WhatsApp: the team still sees what it said, marked (empty for
+   * the store's own deleted before it was kept).
+   */
+  deleted: boolean;
   /** Reply buttons under it. */
   buttons: string[];
   /** A link button under it. */
@@ -372,8 +379,8 @@ export type WhatsAppConversationCopilot = {
   /** The model's name. */
   model: string;
   generatedAt: string;
-  /** The last message it read. */
-  upTo: string | null;
+  /** What it read: another `copilotKey` in the detail means the conversation changed since. */
+  key: string;
   /** Read before and nothing new since: it cost nothing. */
   cached: boolean;
 };
@@ -399,6 +406,8 @@ export type WhatsAppConversationDetail = WhatsAppConversationSummary & {
   customer: WhatsAppConversationCustomer;
   /** Pipo can read the conversation (the store has an assistant model). */
   copilot: boolean;
+  /** Changes with what Pipo would read: a new message, an edited or deleted one, an audio heard. */
+  copilotKey: string;
 };
 
 /** POST /stores/:storeId/conversations/:id/messages: a person answers (text, or the menu's card). */

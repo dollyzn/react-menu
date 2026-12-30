@@ -24,7 +24,7 @@ const PROBLEMS: Record<string, string> = {
  * Pipo beside the conversation, for the person answering: what it is about,
  * what is left to do and up to three answers to start from ("Usar" puts one
  * in the reply box, to be edited before sending). Read once when it opens;
- * messages that arrive later offer to read it again (each reading is one of
+ * messages that arrive, change or are deleted later offer to read it again (each reading is one of
  * the store's Pipo messages of the day; the same conversation again costs
  * nothing: the API keeps the last reading).
  */
@@ -46,8 +46,7 @@ export function CopilotPanel({
   const [data, setData] = useState(fresh);
   if (fresh && fresh !== data) setData(fresh);
   const enabled = conversation.copilot;
-  const lastId = conversation.messages.at(-1)?.id ?? null;
-  const hasMessages = lastId !== null;
+  const hasMessages = conversation.messages.length > 0;
   const id = conversation.id;
 
   // Read when it opens (one panel per conversation: keyed by id).
@@ -83,7 +82,7 @@ export function CopilotPanel({
   }
 
   const code = errorCode(error);
-  const stale = Boolean(data && data.upTo !== lastId);
+  const stale = Boolean(data && data.key !== conversation.copilotKey);
   const mood: PipoMood = isLoading ? "thinking" : error ? "error" : stale ? "listening" : "idle";
   const read = (refresh: boolean) => void ask({ storeId, id, refresh });
 
@@ -126,7 +125,7 @@ export function CopilotPanel({
             className="flex items-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-left text-sm text-primary transition-colors hover:bg-primary/10 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
           >
             <Sparkles className="size-4 shrink-0" aria-hidden />
-            <span className="flex-1">Chegaram mensagens novas. Ler de novo?</span>
+            <span className="flex-1">A conversa mudou. Ler de novo?</span>
             <ArrowRight className="size-4 shrink-0" aria-hidden />
           </motion.button>
         )}
@@ -168,7 +167,7 @@ export function CopilotPanel({
               <ul className="flex flex-col gap-2">
                 {data.replies.map((reply, index) => (
                   <motion.li
-                    key={`${data.upTo}:${index}`}
+                    key={`${data.key}:${index}`}
                     initial={reduceMotion ? false : { opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: index * 0.08, type: "spring", stiffness: 380, damping: 30 }}

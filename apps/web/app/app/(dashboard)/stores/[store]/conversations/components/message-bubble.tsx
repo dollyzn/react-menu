@@ -1,4 +1,4 @@
-import { Check, CheckCheck, CircleAlert, Clock, Download, ExternalLink, FileText, ImageOff, List, Mic, Reply, MousePointerClick, RotateCw, Smartphone, TriangleAlert } from "lucide-react";
+import { Ban, Check, CheckCheck, CircleAlert, Clock, Download, ExternalLink, FileText, ImageOff, List, Mic, Reply, MousePointerClick, RotateCw, Smartphone, TriangleAlert } from "lucide-react";
 import type { WhatsAppConversationMessage } from "@react-menu/contracts";
 import { plainWhatsApp, WhatsAppText } from "@/components/app/whatsapp/whatsapp-text";
 import { Button } from "@/components/ui/button";
@@ -373,7 +373,7 @@ export function MessageBubble({
           <PhotoButton
             src={mediaUrl(media.path)}
             alt={ours ? "Foto enviada" : "Foto do cliente"}
-            className="max-h-80 object-cover"
+            className={cn("max-h-80 object-cover", message.deleted && "opacity-50")}
             onOpen={() =>
               onOpenImage({
                 src: mediaUrl(media.path!),
@@ -397,6 +397,13 @@ export function MessageBubble({
               {/* Written in the WhatsApp Business app on the store's phone (coexistence). */}
               {message.fromPhone && <Smartphone className="size-3" aria-hidden />}
               {message.from === "staff" ? (message.author ?? "Equipe") : "Atendimento automático"}
+            </span>
+          )}
+          {/* Still readable by the team, but told apart: the customer (or the store) took it back. */}
+          {message.deleted && (
+            <span className="flex items-center gap-1 text-xs font-medium text-black/60 dark:text-white/65">
+              <Ban className="size-3.5" aria-hidden />
+              {ours ? "Mensagem apagada pela loja" : "Mensagem apagada pelo cliente"}
             </span>
           )}
           {media?.kind === "audio" && media.path && <AudioPlayer key={media.path} src={mediaUrl(media.path)} />}
@@ -427,12 +434,13 @@ export function MessageBubble({
               <MousePointerClick className="size-3.5" aria-hidden /> Tocou no botão
             </span>
           )}
-          <p className={cn("break-words whitespace-pre-line", message.audio && "italic opacity-90")}>
+          <p className={cn("break-words whitespace-pre-line", message.audio && "italic opacity-90", message.deleted && "text-black/55 italic dark:text-white/55")}>
             <WhatsAppText text={message.text} />
             {/* Room for the time, like WhatsApp: the text never runs under it. */}
-            <span className="inline-block w-16" aria-hidden />
+            <span className={cn("inline-block", message.edited ? "w-28" : "w-16")} aria-hidden />
           </p>
           <span className="-mt-4 flex items-center justify-end gap-1 self-end text-[0.68rem] text-black/45 tabular-nums dark:text-white/55">
+            {message.edited && <span>Editada</span>}
             {hydrated ? timeOf(message.at) : null}
             {ours && <Ticks status={message.status} />}
           </span>

@@ -388,8 +388,12 @@ export default class WhatsAppConversationRepository {
   }
 
   /** One of the store's received messages by its wamid (`pending`: only one still waiting). */
-  async inboundByWamidInStore(storeId: string, wamid: string, options: { pending?: boolean } = {}) {
-    return await WhatsAppInboundMessage.query()
+  async inboundByWamidInStore(
+    storeId: string,
+    wamid: string,
+    options: { pending?: boolean; client?: TransactionClientContract } = {}
+  ) {
+    return await WhatsAppInboundMessage.query({ client: options.client })
       .where({ storeId, wamid })
       .if(options.pending, (query) => query.where('status', InboundStatus.PENDING))
       .first()
@@ -399,6 +403,36 @@ export default class WhatsAppConversationRepository {
     return await WhatsAppInboundMessage.query().where({ storeId, id }).first()
   }
 
+  /** A customer's message, locked for the transaction (they edited or deleted it). */
+  async lockInboundInStore(trx: TransactionClientContract, storeId: string, id: number) {
+    return await WhatsAppInboundMessage.query({ client: trx })
+      .where({ storeId, id })
+      .forUpdate()
+      .firstOrFail()
+  }
+
+  /** Whether the customer sent nothing in the conversation after this message. */
+  async isLatestInboundInStore(
+    trx: TransactionClientContract,
+    storeId: string,
+    message: { id: number; conversationId: string }
+  ) {
+    const later = await WhatsAppInboundMessage.query({ client: trx })
+      .where({ storeId, conversationId: message.conversationId })
+      .where('id', '>', message.id)
+      .select('id')
+      .first()
+    return !later
+  }
+
+  /** These messages as they are now (edited or deleted since they were read?). */
+  async inboundNowInStore(trx: TransactionClientContract, storeId: string, ids: number[]) {
+    return await WhatsAppInboundMessage.query({ client: trx })
+      .where({ storeId })
+      .whereIn('id', ids)
+      .select('id', 'text', 'deletedAt')
+  }
+
   /** What the conversation has waiting for the bot, oldest first. */
   async pendingInStore(storeId: string, conversationId: string) {
     return await WhatsAppInboundMessage.query()
@@ -406,8 +440,13 @@ export default class WhatsAppConversationRepository {
       .orderBy('id')
   }
 
-  async markInboundInStore(storeId: string, ids: number[], status: InboundStatus) {
-    await WhatsAppInboundMessage.query()
+  async markInboundInStore(
+    storeId: string,
+    ids: number[],
+    status: InboundStatus,
+    client?: TransactionClientContract
+  ) {
+    await WhatsAppInboundMessage.query({ client })
       .where('storeId', storeId)
       .whereIn('id', ids)
       .update({ status })

@@ -7,6 +7,7 @@ import WhatsAppMessageService from '#services/whatsapp_message_service'
 import WhatsAppNoticeService from '#services/whatsapp_notice_service'
 import WhatsAppAttendantService from '#services/whatsapp_attendant_service'
 import WhatsAppConversationService from '#services/whatsapp_conversation_service'
+import { changeOf } from '#attendant/echo'
 import type { InboundMessage, WebhookPayload } from '#whatsapp/webhook'
 
 /**
@@ -92,6 +93,12 @@ export default class WhatsAppWebhookService {
           const name =
             contacts.find((contact) => contact.wa_id === message.from)?.profile?.name ?? onlyContact
           await this.safely('inbound message', account, async () => {
+            // Edited or deleted: the message it names changes, nothing is answered.
+            const changed = changeOf(message)
+            if (changed) {
+              await this.attendant.changedByCustomer(account, changed, message.timestamp)
+              return
+            }
             // A history sign-in code is answered by the sign-in alone.
             const login = text && (await this.login.receiveMessage(account, message.from, text))
             if (login) return

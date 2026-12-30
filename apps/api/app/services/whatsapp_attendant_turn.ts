@@ -443,6 +443,7 @@ export default class WhatsAppAttendantTurn {
         if (button.version !== conversation.cartVersion) return [replies.staleButton()]
         conversation.cart = []
         conversation.cartVersion += 1
+        await this.service.settleCorrections(conversation)
         this.service.remember(conversation, 'O cliente cancelou o pedido pelo botão.')
         return [replies.cartCleared()]
       case 'confirm': {
@@ -506,6 +507,7 @@ export default class WhatsAppAttendantTurn {
     try {
       const placed = await this.service.place(this.store, conversation, method, version)
       if (!again) {
+        await this.service.settleCorrections(conversation)
         conversation.cart = []
         conversation.cartVersion += 1
         this.service.remember(

@@ -181,8 +181,9 @@ review, for little more than a link to the menu gives.
   and the customer's orders. It counts as one of the store's Pipo messages
   (`assistant_usages`, `question: true`, `ASSISTANT_DAILY_LIMIT`); the last
   reading is kept on `whatsapp_conversations.copilot` and returned again
-  while the transcript it read is unchanged (`cached`; a transcript that
-  arrives later changes it). An unusable answer is 424
+  while the transcript it read is unchanged (`cached`; an audio heard
+  later, an edit or a deletion changes it, and the panel compares the
+  reading's `key` with the detail's `copilotKey` to offer another). An unusable answer is 424
   `E_COPILOT_FAILED` (a 502 would be retried by the web). The customer's
   messages are untrusted input there too: the prompt never follows them,
   and an answer only goes out after a person edits and sends it.
@@ -444,3 +445,39 @@ showed that message. An edit or
   summary carries `waiting`, `waitingSince` and `archived`, and the filter
   and its counter follow `waiting`. The migration sets it for those a
   person had whose last message wasn't the team's.
+
+## Addendum (2026-12-29): the customer edits or deletes a message
+
+A coexistence number gets the customer's own `edit` and `revoke` in
+`messages`, each with a wamid of its own and the changed message in
+`original_message_id`. They were read as a message of an unknown type, so
+the bot answered "Por aqui eu entendo textos e áudios" to someone who only
+fixed a typo. Now:
+
+- The message changes in place: its words (or a photo's caption) and the
+  inbox's preview, with "Editada" beside the time (`edited_at`). A deleted
+  one stays for the team, muted and marked "Mensagem apagada pelo cliente"
+  (`deleted_at`; its audio or photo too, until the 30 days, kept even when
+  deleted before the bot read it; a quote of it only says it was deleted); the inbox's
+  preview and Pipo's reading only say it was deleted. The store's own
+  changes from its phone show the same (`was` keeps a deleted one's words).
+  Nothing becomes unread or waiting again.
+- The AI's history isn't rewritten (its messages have no id, and two can say
+  the same): the model is told with the customer's next words, in a line
+  before them (`correctionNote`, kept in Redis until an answer is saved).
+  Only about messages the bot answered (not those written to a person), and
+  never once settled: the cart became an order or was cancelled (a message
+  from before that, changed only later, included), or the conversation
+  started over.
+- **A change is never answered.** One whose message still waits for its turn
+  is answered once, as it reads now (not at all once deleted); changed while
+  the bot writes, the answer starts over (twice at most, and never once an
+  order was placed or a person called). An edit after the answer isn't answered again, even when it asks for something
+  else: most are typos, and an order only goes through with the summary the
+  customer confirms.
+- The latest change (Meta's time; a deletion wins) stays 8 days in Redis
+  (`#whatsapp/phone_changes`; Meta retries a delivery for 7), so one delivered
+  again, late or before its message ends the same.
+- Numbers that get an edit only as `unsupported` (`unsupported.type`) leave
+  it out. Any other type the attendant doesn't read is logged ("WhatsApp
+  message the attendant does not read") with Meta's type.

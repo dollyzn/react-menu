@@ -58,7 +58,7 @@ import {
   echoAction,
   looksAutomatic,
   PHONE_HANDOFF,
-  type EchoAction,
+  type MessageChange,
 } from '#attendant/echo'
 import { menuMessage, type Reply, type StoreFacts } from '#attendant/replies'
 import Transcriber from '#attendant/transcriber'
@@ -207,6 +207,7 @@ export default class WhatsAppConversationService {
       })),
       customer: await this.#customer(store, conversation),
       copilot: this.models.choices(store).defaultModel !== null,
+      copilotKey: copilotKey(copilotTranscript(messages)),
     }
   }
 
@@ -276,15 +277,14 @@ export default class WhatsAppConversationService {
   ): Promise<WhatsAppConversationCopilot> {
     const conversation = await this.conversations.findInStore(store.id, id)
     const detail = await this.detail(store, id)
-    const upTo = detail.messages.at(-1)?.id ?? null
-    if (!upTo) {
+    if (detail.messages.length === 0) {
       throw new AppException('Ainda não há mensagens para ler.', 422, 'E_COPILOT_EMPTY')
     }
     // The same messages read the same (a transcript that came later reads anew).
     const transcript = copilotTranscript(detail.messages)
-    const key = copilotKey(transcript)
+    const key = detail.copilotKey
     if (!input.refresh && conversation.copilot?.key === key) {
-      return { ...conversation.copilot.result, cached: true }
+      return { ...conversation.copilot.result, key, cached: true }
     }
     const resolved = this.models.resolve(store)
     if (!resolved) {
@@ -380,15 +380,13 @@ export default class WhatsAppConversationService {
       ...read,
       model: resolved.choice.name,
       generatedAt: DateTime.now().toISO()!,
-      upTo,
     }
     // Only this column: the turn may be saving the conversation meanwhile.
     await this.conversations.saveCopilotInStore(store.id, conversation.id, {
-      upTo,
       key,
       result: out,
     } satisfies CopilotCache)
-    return { ...out, cached: false }
+    return { ...out, key, cached: false }
   }
 
   menuImageUrl(store: Store) {
@@ -836,11 +834,7 @@ export default class WhatsAppConversationService {
    * app shows them). One not here yet (its echo is late or waits for the
    * customer) is changed when it comes; one we never keep is left alone.
    */
-  async #echoChange(
-    storeId: string,
-    change: Exclude<EchoAction, { action: 'new' } | { action: 'ignore' }>,
-    at: DateTime | null
-  ) {
+  async #echoChange(storeId: string, change: MessageChange, at: DateTime | null) {
     const pending = { change, at: Math.floor((at ?? DateTime.now()).toSeconds()) }
     const conversationId = await db.transaction(async (trx) => {
       const result = await applyPhoneChange(trx, this.conversations, storeId, pending)
