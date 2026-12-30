@@ -1,5 +1,23 @@
 import type { ModelMessage } from 'ai'
 
+/**
+ * The history with a message the customer edited or deleted as it reads now
+ * (the last one that said it, whole lines only), so the next turn doesn't go
+ * by words they took back. The same array when it isn't there. Pure.
+ */
+export function correctHistory(messages: ModelMessage[], before: string, after: string) {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const { role, content } = messages[index]
+    if (role !== 'user' || typeof content !== 'string') continue
+    // The customer's words come after the turn's context, a message per line.
+    const at = `${content}\n`.lastIndexOf(`\n${before}\n`)
+    if (at < 0) continue
+    const corrected = content.slice(0, at + 1) + after + content.slice(at + 1 + before.length)
+    return messages.with(index, { role, content: corrected })
+  }
+  return messages
+}
+
 /** The AI's history kept between turns (messages). */
 export const HISTORY_MESSAGES = 30
 

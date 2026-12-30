@@ -1,20 +1,24 @@
 import redis from '@adonisjs/redis/services/main'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
-import { changedContent, contentPreview, type EchoAction } from '#attendant/echo'
+import { changedContent, changedInbound, contentPreview, type MessageChange } from '#attendant/echo'
+import { correctHistory } from '#attendant/history'
+import { previewOf } from '#attendant/inbound'
+import { InboundStatus } from '#models/whatsapp_inbound_message'
 import type WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
 
 /**
  * Edits and deletions the store makes on its phone (coexistence's echoes)
  * of a message we don't have yet: the phone's own (late, or waiting for the
  * customer's message) or one of ours whose wamid isn't saved yet. They wait
- * in Redis for it.
+ * in Redis for it. The customer's edits and deletions of their own messages
+ * go through here too (`applyCustomerChange`).
  */
 
 /** How long the phone's echoes, their statuses and changes wait for what they need. */
 export const PHONE_WAIT_SECONDS = 24 * 60 * 60
 
 export type PendingChange = {
-  change: Exclude<EchoAction, { action: 'new' } | { action: 'ignore' }>
+  change: MessageChange
   /** Meta's time of the change, in Unix seconds. */
   at: number
 }
@@ -77,4 +81,46 @@ export async function applyPhoneChange(
   row.content = content
   await row.useTransaction(trx).save()
   return locked.id
+}
+
+/**
+ * The change kept for a customer's message (`keepPendingChange`: the latest
+ * one, a deletion wins) applied to it, under the wamid's lock: its words,
+ * the inbox's preview when it still shows them, and what the AI remembers.
+ * Never a message to answer: one still waiting for its turn is answered as
+ * it reads now, or not at all once deleted. It stays in Redis, so a change
+ * delivered again or out of order ends the same. Answers the conversation
+ * changed, or null (nothing to change, or the message isn't here yet).
+ */
+export async function applyCustomerChange(
+  trx: TransactionClientContract,
+  conversations: WhatsAppConversationRepository,
+  storeId: string,
+  wamid: string
+): Promise<string | null> {
+  const pending = await pendingChange(storeId, wamid)
+  if (!pending) return null
+  const found = await conversations.inboundByWamidInStore(storeId, wamid, { client: trx })
+  if (!found) return null
+  // The conversation first, then the message as it is now.
+  const conversation = await conversations.lockInStore(trx, storeId, found.conversationId)
+  const row = await conversations.lockInboundInStore(trx, storeId, found.id)
+  const changed = changedInbound(row, pending.change)
+  if (!changed) return null
+
+  const before = previewOf(row)
+  if (conversation.lastFrom === 'customer' && conversation.lastText === before) {
+    conversation.lastText = previewOf(changed)
+  }
+  if (row.text && changed.text) {
+    conversation.aiMessages = correctHistory(conversation.aiMessages, row.text.trim(), changed.text)
+  }
+  await conversation.useTransaction(trx).save()
+
+  row.merge(changed)
+  if (pending.change.action === 'revoke' && row.status === InboundStatus.PENDING) {
+    row.status = InboundStatus.IGNORED
+  }
+  await row.useTransaction(trx).save()
+  return conversation.id
 }

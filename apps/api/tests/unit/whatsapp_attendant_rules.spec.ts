@@ -21,7 +21,7 @@ import {
   welcome,
   withQuickReplies,
 } from '#attendant/replies'
-import { trimHistory } from '#attendant/history'
+import { correctHistory, trimHistory } from '#attendant/history'
 import { handOverUntil, takeOverUntil } from '#attendant/handoff'
 import { quietFor, turnWait } from '#attendant/turn_timing'
 import {
@@ -37,6 +37,7 @@ import {
   changedContent,
   contentPreview,
   DELETED_TEXT,
+  changedInbound,
   echoAction,
   echoText,
   looksAutomatic,
@@ -622,6 +623,10 @@ test.group('WhatsApp attendant: what came in (pure)', () => {
     assert.equal(inboundOf(message({ type: 'sticker' })).type, 'other')
     assert.isTrue(isSilent('reaction'))
     assert.isFalse(isSilent('text'))
+    assert.isTrue(isSilent('edit'))
+    assert.isTrue(isSilent('unsupported', 'edit'))
+    assert.isFalse(isSilent('unsupported', 'poll_creation'))
+    assert.isFalse(isSilent('unsupported'))
   })
 
   test('previews, the order’s name and the store’s state', ({ assert }) => {
@@ -753,6 +758,40 @@ test.group('WhatsApp Conversas: the messages as the panel shows them (pure)', ()
 })
 
 test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
+  test('a customer edit: texts and captions change, a deletion always does, the rest stays', ({
+    assert,
+  }) => {
+    const edit = (message: object) => ({ action: 'edit', original: 'w', message }) as any
+    const photo = { type: 'image', text: 'Olha', mediaId: 'm1' } as const
+    assert.deepEqual(changedInbound(photo, edit({ type: 'image', image: { caption: 'Veja' } })), {
+      ...photo,
+      text: 'Veja',
+    })
+    const audio = { type: 'audio', text: 'oi', mediaId: 'm2' } as const
+    assert.isNull(changedInbound(audio, edit({ type: 'text', text: { body: 'x' } })))
+    assert.deepEqual(changedInbound(audio, { action: 'revoke', original: 'w' }), {
+      type: 'text',
+      text: '🚫 Mensagem apagada',
+      mediaId: null,
+    })
+    const typed = { type: 'text', text: 'oi', mediaId: null } as const
+    assert.isNull(changedInbound(typed, edit({ type: 'text', text: { body: 'oi' } })))
+  })
+
+  test("the AI's history takes the edited words: the last whole line that said them", ({
+    assert,
+  }) => {
+    const user = (content: string) => ({ role: 'user' as const, content })
+    const history = [
+      user('Carrinho: 2\n\n2'),
+      { role: 'assistant' as const, content: 'Dois?' },
+      user('Carrinho: 2\n\n2\nde carne'),
+    ]
+    assert.deepEqual(correctHistory(history, '2', '3').at(-1), user('Carrinho: 2\n\n3\nde carne'))
+    assert.deepEqual(correctHistory(history, '2', '3')[0], history[0])
+    assert.strictEqual(correctHistory(history, 'carne', 'queijo'), history)
+  })
+
   test('an echo reads as text, a file by its caption or kind', ({ assert }) => {
     assert.equal(echoText({ type: 'text', text: { body: 'Oi!' } }), 'Oi!')
     assert.equal(echoText({ type: 'image', image: { caption: ' Olha ' } }), '📷 Olha')

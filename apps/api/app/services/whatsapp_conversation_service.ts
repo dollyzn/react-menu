@@ -58,7 +58,7 @@ import {
   echoAction,
   looksAutomatic,
   PHONE_HANDOFF,
-  type EchoAction,
+  type MessageChange,
 } from '#attendant/echo'
 import { menuMessage, type Reply, type StoreFacts } from '#attendant/replies'
 import Transcriber from '#attendant/transcriber'
@@ -836,11 +836,7 @@ export default class WhatsAppConversationService {
    * app shows them). One not here yet (its echo is late or waits for the
    * customer) is changed when it comes; one we never keep is left alone.
    */
-  async #echoChange(
-    storeId: string,
-    change: Exclude<EchoAction, { action: 'new' } | { action: 'ignore' }>,
-    at: DateTime | null
-  ) {
+  async #echoChange(storeId: string, change: MessageChange, at: DateTime | null) {
     const pending = { change, at: Math.floor((at ?? DateTime.now()).toSeconds()) }
     const conversationId = await db.transaction(async (trx) => {
       const result = await applyPhoneChange(trx, this.conversations, storeId, pending)

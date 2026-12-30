@@ -388,8 +388,12 @@ export default class WhatsAppConversationRepository {
   }
 
   /** One of the store's received messages by its wamid (`pending`: only one still waiting). */
-  async inboundByWamidInStore(storeId: string, wamid: string, options: { pending?: boolean } = {}) {
-    return await WhatsAppInboundMessage.query()
+  async inboundByWamidInStore(
+    storeId: string,
+    wamid: string,
+    options: { pending?: boolean; client?: TransactionClientContract } = {}
+  ) {
+    return await WhatsAppInboundMessage.query({ client: options.client })
       .where({ storeId, wamid })
       .if(options.pending, (query) => query.where('status', InboundStatus.PENDING))
       .first()
@@ -397,6 +401,14 @@ export default class WhatsAppConversationRepository {
 
   async inboundInStore(storeId: string, id: number) {
     return await WhatsAppInboundMessage.query().where({ storeId, id }).first()
+  }
+
+  /** A customer's message, locked for the transaction (they edited or deleted it). */
+  async lockInboundInStore(trx: TransactionClientContract, storeId: string, id: number) {
+    return await WhatsAppInboundMessage.query({ client: trx })
+      .where({ storeId, id })
+      .forUpdate()
+      .firstOrFail()
   }
 
   /** What the conversation has waiting for the bot, oldest first. */

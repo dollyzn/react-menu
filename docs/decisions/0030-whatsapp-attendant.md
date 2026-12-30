@@ -444,3 +444,26 @@ showed that message. An edit or
   summary carries `waiting`, `waitingSince` and `archived`, and the filter
   and its counter follow `waiting`. The migration sets it for those a
   person had whose last message wasn't the team's.
+
+## Addendum (2026-12-29): the customer edits or deletes a message
+
+A coexistence number gets the customer's own `edit` and `revoke` in
+`messages`, each with a wamid of its own and the changed message in
+`original_message_id`. They were read as a message of an unknown type, so
+the bot answered "Por aqui eu entendo textos e áudios" to someone who only
+fixed a typo. Now:
+
+- The message changes in place: its words (or a photo's caption), the
+  inbox's preview and the AI's history; deleted, it reads "Mensagem
+  apagada". Nothing becomes unread or waiting again.
+- **A change is never answered.** One whose message still waits for its turn
+  is answered once, as it reads now (not at all once deleted). An edit
+  after the answer isn't answered again, even when it asks for something
+  else: most are typos, and an order only goes through with the summary the
+  customer confirms.
+- The latest change (Meta's time; a deletion wins) stays 24 hours in Redis
+  (`#whatsapp/phone_changes`, as for the store's phone), so one delivered
+  again, late or before its message ends the same.
+- Numbers that get an edit only as `unsupported` (`unsupported.type`) leave
+  it out. Any other type the attendant doesn't read is logged ("WhatsApp
+  message the attendant does not read") with Meta's type.

@@ -10,7 +10,7 @@ import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { windowOpen } from '#whatsapp/notices'
 import { phoneFromWaId, phoneVariants } from '#helpers/phone'
-import { looksAutomatic } from '#attendant/echo'
+import { looksAutomatic, type MessageChange } from '#attendant/echo'
 import Store from '#models/store'
 import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conversation'
@@ -61,6 +61,7 @@ import {
 } from '#attendant/inbound'
 import { quietFor, turnWait } from '#attendant/turn_timing'
 import WhatsAppClient, { MediaTooLargeError } from '#whatsapp/client'
+import { applyCustomerChange, keepPendingChange, pendingChange } from '#whatsapp/phone_changes'
 import type { InboundMessage } from '#whatsapp/webhook'
 
 /** How long a turn may hold its conversation (a crashed one frees it after this). */
@@ -91,7 +92,7 @@ const orderKey = (conversation: WhatsAppConversation, version: number) =>
 const startOfToday = () => DateTime.now().setZone(BUSINESS_TIMEZONE).startOf('day')
 
 /** After the commit: the conversation's screens read it again (a hint, ADR 0030). */
-function changedConversation(conversation: WhatsAppConversation) {
+function changedConversation(conversation: Pick<WhatsAppConversation, 'id' | 'storeId'>) {
   broadcastStoreEvent({
     type: 'conversation.changed',
     storeId: conversation.storeId,
@@ -147,6 +148,29 @@ export default class WhatsAppAttendantService {
   }
 
   /**
+   * The customer edited or deleted a message of theirs on WhatsApp: it
+   * changes where it is (`applyCustomerChange`), never a new message nor an
+   * answer. One that isn't here yet is changed when it comes (`receive`).
+   */
+  async changedByCustomer(account: WhatsAppAccount, change: MessageChange, timestamp: string) {
+    if (!account.attendantEnabled || !account.isUsable) return
+    const at = Number(timestamp) || Math.floor(Date.now() / 1000)
+    await this.#applyChange(account.storeId, change.original, () =>
+      keepPendingChange(account.storeId, change, at)
+    )
+  }
+
+  /** Under the wamid's lock: a message and its change handled at once never miss each other. */
+  async #applyChange(storeId: string, wamid: string, keep?: () => Promise<void>) {
+    const conversationId = await db.transaction(async (trx) => {
+      await this.conversations.lockWamidInStore(trx, storeId, wamid)
+      await keep?.()
+      return await applyCustomerChange(trx, this.conversations, storeId, wamid)
+    })
+    if (conversationId) changedConversation({ storeId, id: conversationId })
+  }
+
+  /**
    * A customer's message from the webhook (after the history sign-in had
    * its look). Saved once per wamid; the turn runs a few seconds later.
    * Returns the conversation to run, or null (off, duplicate, a person has it).
@@ -160,10 +184,17 @@ export default class WhatsAppAttendantService {
   ) {
     if (!account.attendantEnabled || !account.isUsable || !message.from) return null
     // Reactions (and their removal) and system notices aren't the customer talking.
-    if (isSilent(message.type)) return null
+    if (isSilent(message.type, message.unsupported?.type)) return null
     const phone = phoneFromWaId(message.from)
     if (!phone) return null
     const inbound = inboundOf(message)
+    if (inbound.type === 'other') {
+      // The customer is told we don't read it: what it was, to follow in Grafana.
+      logger.info(
+        { storeId: account.storeId, type: message.type, unsupported: message.unsupported?.type },
+        'WhatsApp message the attendant does not read'
+      )
+    }
     const at = DateTime.fromSeconds(Number(message.timestamp) || Date.now() / 1000)
 
     const conversation = await this.#upsertConversation(account.storeId, phone, message.from, {
@@ -184,6 +215,8 @@ export default class WhatsAppAttendantService {
       status: answered || conversation.humanNow() ? InboundStatus.IGNORED : InboundStatus.PENDING,
       sentAt: at,
     })
+    // Edited or deleted before it got here (Meta retried its delivery).
+    if (await pendingChange(storeId, message.id)) await this.#applyChange(storeId, message.id)
     if (id) {
       // Writing to a person: waiting from their first message nobody answered
       // (not one answered elsewhere, nor one older than the team's answer).

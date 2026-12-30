@@ -1,6 +1,7 @@
 import type { DateTime } from 'luxon'
 import type { MessageContent } from '#models/whatsapp_message'
-import type { EchoContent, EchoMessage } from '#whatsapp/webhook'
+import type { InboundType } from '#models/whatsapp_inbound_message'
+import type { EchoContent, EchoMessage, InboundMessage } from '#whatsapp/webhook'
 import { isSilent } from '#attendant/inbound'
 
 /**
@@ -55,22 +56,30 @@ export type EchoAction =
   | { action: 'revoke'; original: string }
   | { action: 'ignore' }
 
+/** An edit or a deletion of a message sent before. */
+export type MessageChange = Extract<EchoAction, { action: 'edit' | 'revoke' }>
+
 export const DELETED_TEXT = '🚫 Mensagem apagada'
 
 export function echoAction(echo: EchoMessage): EchoAction {
-  if (echo.type === 'revoke') {
-    const original = echo.revoke?.original_message_id
-    return original ? { action: 'revoke', original } : { action: 'ignore' }
-  }
-  if (echo.type === 'edit') {
-    const original = echo.edit?.original_message_id
-    const message = echo.edit?.message
-    if (!original || !message) return { action: 'ignore' }
-    return { action: 'edit', original, message }
-  }
+  if (echo.type === 'revoke' || echo.type === 'edit') return changeOf(echo) ?? { action: 'ignore' }
   // Reactions and system notices aren't messages in the thread.
   if (isSilent(echo.type)) return { action: 'ignore' }
   return { action: 'new', text: echoText(echo) }
+}
+
+/** The edit or deletion a webhook message is, the store's or the customer's; null for any other. */
+export function changeOf(
+  message: Pick<EchoMessage | InboundMessage, 'type' | 'edit' | 'revoke'>
+): MessageChange | null {
+  if (message.type === 'revoke') {
+    const original = message.revoke?.original_message_id
+    return original ? { action: 'revoke', original } : null
+  }
+  if (message.type !== 'edit') return null
+  const original = message.edit?.original_message_id
+  const edited = message.edit?.message
+  return original && edited ? { action: 'edit', original, message: edited } : null
 }
 
 /** A file's caption in an edit (what WhatsApp lets one change in a photo or document). */
@@ -113,6 +122,29 @@ export function changedContent(
   if (!message) return null
   if (content.type === 'text') return { ...content, body: echoText(message), changedAt: at }
   return { ...content, caption: captionOf(message), changedAt: at }
+}
+
+/**
+ * A customer's message once they edited or deleted it: a text takes the new
+ * words, a photo the new caption; deleted, it reads "Mensagem apagada"
+ * (its file is no longer shown). Null when nothing changes.
+ */
+export function changedInbound(
+  row: { type: InboundType; text: string | null; mediaId: string | null },
+  change: MessageChange
+): { type: InboundType; text: string | null; mediaId: string | null } | null {
+  if (change.action === 'revoke') {
+    if (row.type === 'text' && row.text === DELETED_TEXT) return null
+    return { type: 'text', text: DELETED_TEXT, mediaId: null }
+  }
+  if (row.type !== 'text' && row.type !== 'image') return null
+  const message = editedMessage(change.message)
+  if (!message) return null
+  const text =
+    row.type === 'text'
+      ? (message.text?.body?.slice(0, MAX_TEXT) ?? row.text)
+      : (captionOf(message)?.slice(0, 2000) ?? null)
+  return text === row.text ? null : { type: row.type, text, mediaId: row.mediaId }
 }
 
 /** An edit's new message, its type told by what it carries when Meta leaves it out; null without words. */
