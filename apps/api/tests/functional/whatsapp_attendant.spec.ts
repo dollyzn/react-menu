@@ -1613,6 +1613,104 @@ test.group('WhatsApp attendant', (group) => {
     assert.lengthOf(turns, 0)
   })
 
+  test('edited or deleted while the bot answers: the answer starts over, or none goes', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    /** Meta tells the change once the turn has read the messages. */
+    const meanwhile = (change: Record<string, unknown>) => {
+      const markRead = meta.graph.markRead.bind(meta.graph)
+      meta.graph.markRead = async () => {
+        meta.graph.markRead = markRead
+        await customerSays(client, account, change, { run: false })
+      }
+    }
+    // An earlier message, changed while a later one is answered.
+    turns.push(say.text('Qual sabor você quer?'))
+    await customerSays(client, account, says('queria um pastel bem grande'), { id: 'w.0' })
+
+    turns.push(say.text('Dois de carne, certo?'), say.text('Três de carne, certo?'))
+    meanwhile(edits('w.1', 'separa três de carne'))
+    const redone = await customerSays(client, account, says('separa dois de carne'), { id: 'w.1' })
+    assert.deepEqual(
+      redone.map((sent) => sent.text),
+      ['Três de carne, certo?']
+    )
+    // The first answer was written and dropped.
+    assert.lengthOf(turns, 0)
+
+    turns.push(say.text('Anotado.'))
+    meanwhile(edits('w.0', 'queria um pastel pequeno'))
+    await customerSays(client, account, says('e uma coca bem gelada'), { id: 'w.2' })
+    const history = async () => {
+      const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+      return JSON.stringify(conversation.aiMessages)
+    }
+    const remembered = await history()
+    assert.notInclude(remembered, 'separa dois')
+    assert.notInclude(remembered, 'bem grande')
+    assert.include(remembered, 'pastel pequeno')
+    assert.include(remembered, 'coca bem gelada')
+
+    turns.push(say.text('Não era para sair.'))
+    meanwhile(deletes('w.3'))
+    assert.lengthOf(
+      await customerSays(client, account, says('mensagem errada, foi mal'), { id: 'w.3' }),
+      0
+    )
+    assert.notInclude(await history(), 'foi mal')
+  })
+
+  test('deleted: an audio being heard keeps no words, and Meta delivering again brings none back', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const voice = { type: 'audio', audio: { id: 'media-1', voice: true } }
+    let hearing = async () => {}
+    class HearingTranscriber extends Transcriber {
+      providerFor() {
+        return 'openai' as const
+      }
+      async transcribe() {
+        await hearing()
+        return { text: 'que horas vocês abrem?', model: 'openai:gpt-4o-mini-transcribe' }
+      }
+    }
+    app.container.swap(Transcriber, () => new HearingTranscriber())
+    meta.graph.media.set('media-1', Buffer.from('fake-ogg'))
+    hearing = async () => {
+      await customerSays(client, account, deletes('w.1'), { run: false })
+    }
+    assert.lengthOf(await customerSays(client, account, voice, { id: 'w.1' }), 0)
+    const row = await WhatsAppInboundMessage.findByOrFail('wamid', 'w.1')
+    assert.include(
+      { type: row.type, text: row.text },
+      { type: 'text', text: '🚫 Mensagem apagada' }
+    )
+
+    // Heard for the team, then deleted: the inbox doesn't keep its words.
+    hearing = async () => {}
+    const conversation = await WhatsAppConversation.findByOrFail('storeId', store.id)
+    await conversation
+      .merge({ state: 'human', humanUntil: DateTime.now().plus({ hours: 1 }) })
+      .save()
+    await customerSays(client, account, voice, { id: 'w.2' })
+    const heard = await WhatsAppInboundMessage.findByOrFail('wamid', 'w.2')
+    await runJob(SaveWhatsAppMedia, { storeId: store.id, inboundId: heard.id })
+    await conversation.refresh()
+    assert.equal(conversation.lastText, '🎤 que horas vocês abrem?')
+    await customerSays(client, account, deletes('w.2'))
+    await conversation.refresh()
+    assert.equal(conversation.lastText, '🚫 Mensagem apagada')
+
+    await customerSays(client, account, voice, { id: 'w.2' })
+    await conversation.refresh()
+    assert.equal(conversation.lastText, '🚫 Mensagem apagada')
+  })
+
   test("with a person: the customer's edit shows, without waiting or unread again; other stores untouched", async ({
     client,
     assert,

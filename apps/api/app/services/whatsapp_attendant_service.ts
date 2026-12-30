@@ -1,6 +1,7 @@
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
 import db from '@adonisjs/lucid/services/db'
+import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { generateText, type LanguageModel, type ModelMessage, stepCountIs } from 'ai'
 import { DateTime } from 'luxon'
 import OrderStatus from '#enums/order_status'
@@ -10,7 +11,7 @@ import StoreRole from '#enums/store_role'
 import { BUSINESS_TIMEZONE } from '#helpers/business_time'
 import { windowOpen } from '#whatsapp/notices'
 import { phoneFromWaId, phoneVariants } from '#helpers/phone'
-import { looksAutomatic, type MessageChange } from '#attendant/echo'
+import { changedInbound, looksAutomatic, type MessageChange } from '#attendant/echo'
 import Store from '#models/store'
 import WhatsAppAccount from '#models/whatsapp_account'
 import WhatsAppConversation, { ConversationState } from '#models/whatsapp_conversation'
@@ -38,7 +39,7 @@ import AssistantModels, { FAKE_MODEL } from '#assistant/models'
 import { tokensOf } from '#assistant/messages'
 import { type CartLine, orderLines, unitsIn } from '#attendant/cart'
 import { fakeAttendantModel } from '#attendant/fake_model'
-import { trimHistory } from '#attendant/history'
+import { correctHistory, trimHistory } from '#attendant/history'
 import { parseButton, type PayChoice } from '#attendant/intents'
 import { ATTENDANT_PROMPT, turnContext } from '#attendant/prompt'
 import {
@@ -71,6 +72,8 @@ export { HUMAN_HOURS }
 /** A conversation quiet this long starts over (cart and AI history). */
 const FRESH_AFTER_HOURS = 12
 const DEFAULT_DAILY_LIMIT = 300
+/** Answers started over because the customer edited or deleted a message meanwhile. */
+const MAX_REDOS = 2
 /** Model calls per turn. */
 const MAX_STEPS = 8
 
@@ -197,13 +200,16 @@ export default class WhatsAppAttendantService {
     }
     const at = DateTime.fromSeconds(Number(message.timestamp) || Date.now() / 1000)
 
-    const conversation = await this.#upsertConversation(account.storeId, phone, message.from, {
+    const storeId = account.storeId
+    // Edited or deleted before it got here, or delivered again after that:
+    // the inbox never shows the words it had.
+    const early = await pendingChange(storeId, message.id)
+    const conversation = await this.#upsertConversation(storeId, phone, message.from, {
       at,
       profileName: profileName?.trim().slice(0, 120) || null,
-      lastText: previewOf(inbound),
+      lastText: previewOf((early && changedInbound(inbound, early.change)) ?? inbound),
     })
 
-    const storeId = account.storeId
     const id = await this.conversations.insertInboundInStore(storeId, {
       conversationId: conversation.id,
       wamid: message.id,
@@ -215,8 +221,6 @@ export default class WhatsAppAttendantService {
       status: answered || conversation.humanNow() ? InboundStatus.IGNORED : InboundStatus.PENDING,
       sentAt: at,
     })
-    // Edited or deleted before it got here (Meta retried its delivery).
-    if (await pendingChange(storeId, message.id)) await this.#applyChange(storeId, message.id)
     if (id) {
       // Writing to a person: waiting from their first message nobody answered
       // (not one answered elsewhere, nor one older than the team's answer).
@@ -227,6 +231,8 @@ export default class WhatsAppAttendantService {
       await this.conversations.receivedInStore(storeId, conversation.id)
       changedConversation(conversation)
     }
+    // Read again: a change that came while this was being saved.
+    if (await pendingChange(storeId, message.id)) await this.#applyChange(storeId, message.id)
     if (answered) return null
     if (conversation.humanNow()) {
       // No turn will read it: its audio or photo is kept (and heard) for the team.
@@ -361,7 +367,7 @@ export default class WhatsAppAttendantService {
           )
           if (seconds > 0) return { wait: seconds }
         }
-        await this.#answer(storeId, conversationId, pending, lease)
+        await this.#answer(storeId, conversationId, pending, lease, round < MAX_REDOS)
       }
     } finally {
       await this.conversations.releaseInStore(storeId, conversationId, lease.until)
@@ -373,13 +379,16 @@ export default class WhatsAppAttendantService {
     storeId: string,
     conversationId: string,
     pending: WhatsAppInboundMessage[],
-    lease: Lease
+    lease: Lease,
+    /** Whether a message edited or deleted meanwhile may start the answer over. */
+    mayRedo: boolean
   ) {
     const conversation = await this.conversations.findInStore(storeId, conversationId)
     const account = await WhatsAppAccount.findBy('storeId', storeId)
     const ids = pending.map((row) => row.id)
-    const markAll = (status: InboundStatus) =>
-      this.conversations.markInboundInStore(storeId, ids, status)
+    const markAll = (status: InboundStatus, trx?: TransactionClientContract) =>
+      this.conversations.markInboundInStore(storeId, ids, status, trx)
+    const history = conversation.aiMessages
 
     if (
       !account?.attendantEnabled ||
@@ -476,11 +485,44 @@ export default class WhatsAppAttendantService {
       conversation.lastMessageAt = now.lastMessageAt
     }
 
+    // Only words so far: no order placed, nobody called.
+    const redo = mayRedo && turn.placed.length === 0 && !now.humanNow() && !conversation.humanNow()
     // Handled before sending: a turn run again never answers twice (the
     // replies' dedup keys also come from these messages).
-    await markAll(sending.length || !tookOver ? InboundStatus.HANDLED : InboundStatus.IGNORED)
-    if (sending.length) this.noteReply(conversation, sending.at(-1)!, 'bot')
-    await conversation.save()
+    const saved = await db.transaction(async (trx) => {
+      // The customer's edits and deletions take this lock too: before it
+      // they are seen here, after it they find the history saved.
+      const locked = await this.conversations.lockInStore(trx, storeId, conversationId)
+      const current = await this.conversations.inboundNowInStore(trx, storeId, ids)
+      const edited = pending.filter((row) => {
+        const as = current.find((one) => one.id === row.id)
+        return as && (as.type !== row.type || (as.text ?? '') !== (row.text ?? ''))
+      })
+      // Still pending: the next round answers what they say now.
+      if (edited.length > 0 && redo) return false
+
+      // Earlier messages corrected while the turn ran, then this turn's own.
+      if (conversation.aiMessages !== history) {
+        const corrected = new Map(history.map((old, index) => [old, locked.aiMessages[index]]))
+        let messages = conversation.aiMessages.map((one) => corrected.get(one) ?? one)
+        for (const row of edited) {
+          const after = current.find((one) => one.id === row.id)!.text
+          const same = pending.filter(
+            (other) => other.id > row.id && other.text?.trim() === row.text?.trim()
+          )
+          messages = correctHistory(messages, row.text, after, same.length)
+        }
+        conversation.aiMessages = messages
+      }
+      await markAll(
+        sending.length || !tookOver ? InboundStatus.HANDLED : InboundStatus.IGNORED,
+        trx
+      )
+      if (sending.length) this.noteReply(conversation, sending.at(-1)!, 'bot')
+      await conversation.useTransaction(trx).save()
+      return true
+    })
+    if (!saved) return
     const key = pending.at(-1)!.wamid
     for (const [index, reply] of sending.entries()) {
       await this.messages.sendNow({
@@ -576,8 +618,7 @@ export default class WhatsAppAttendantService {
     // Paid per audio: past the day's limits it is kept for the team, not heard.
     if (row.text === null && (await this.#audioLimitReached(store.id, conversation.id))) {
       await this.#keep(row)
-      row.text = ''
-      await row.save()
+      if (await this.conversations.saveTranscriptInStore(store.id, row.id, '')) row.text = ''
       return replies.audioLimit()
     }
     try {
@@ -616,9 +657,10 @@ export default class WhatsAppAttendantService {
       model: heard.model,
     })
     // '' records that nothing was understood: the panel stops waiting for it.
-    row.text = heard.text.slice(0, 2000)
-    await row.save()
-    return row.text
+    const said = heard.text.slice(0, 2000)
+    if (!(await this.conversations.saveTranscriptInStore(store.id, row.id, said))) return null
+    row.text = said
+    return said
   }
 
   /**
@@ -629,8 +671,7 @@ export default class WhatsAppAttendantService {
     const store = await Store.findOrFail(row.storeId)
     // Paid per audio: the same daily limits as the bot's turns.
     if (await this.#audioLimitReached(store.id, row.conversationId)) {
-      row.text = ''
-      await row.save()
+      await this.conversations.saveTranscriptInStore(store.id, row.id, '')
       return
     }
     const heard = await this.#hear(store, row.conversationId, row)

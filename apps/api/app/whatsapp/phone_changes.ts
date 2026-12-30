@@ -3,7 +3,7 @@ import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { changedContent, changedInbound, contentPreview, type MessageChange } from '#attendant/echo'
 import { correctHistory } from '#attendant/history'
 import { previewOf } from '#attendant/inbound'
-import { InboundStatus } from '#models/whatsapp_inbound_message'
+import { InboundStatus, type InboundType } from '#models/whatsapp_inbound_message'
 import type WhatsAppConversationRepository from '#repositories/whatsapp_conversation_repository'
 
 /**
@@ -105,22 +105,40 @@ export async function applyCustomerChange(
   // The conversation first, then the message as it is now.
   const conversation = await conversations.lockInStore(trx, storeId, found.conversationId)
   const row = await conversations.lockInboundInStore(trx, storeId, found.id)
+  const later = await conversations.laterInboundInStore(trx, storeId, row)
   const changed = changedInbound(row, pending.change)
-  if (!changed) return null
 
-  const before = previewOf(row)
-  if (conversation.lastFrom === 'customer' && conversation.lastText === before) {
-    conversation.lastText = previewOf(changed)
+  // Also when the message has the change already: Meta delivering the
+  // original again put its first words back in the preview.
+  if (conversation.lastFrom === 'customer' && later.length === 0) {
+    conversation.lastText = shownInInbox(changed ?? row)
   }
-  if (row.text && changed.text) {
-    conversation.aiMessages = correctHistory(conversation.aiMessages, row.text.trim(), changed.text)
+  // One the bot didn't answer isn't in its history (the turn answering it now corrects its own).
+  if (changed && row.status === InboundStatus.HANDLED) {
+    const same = later.filter(
+      (other) => other.status === InboundStatus.HANDLED && other.text?.trim() === row.text?.trim()
+    )
+    conversation.aiMessages = correctHistory(
+      conversation.aiMessages,
+      row.text,
+      changed.text,
+      same.length
+    )
   }
+  const touched = changed !== null || conversation.$isDirty
   await conversation.useTransaction(trx).save()
 
-  row.merge(changed)
-  if (pending.change.action === 'revoke' && row.status === InboundStatus.PENDING) {
-    row.status = InboundStatus.IGNORED
+  if (changed) {
+    row.merge(changed)
+    if (pending.change.action === 'revoke' && row.status === InboundStatus.PENDING) {
+      row.status = InboundStatus.IGNORED
+    }
+    await row.useTransaction(trx).save()
   }
-  await row.useTransaction(trx).save()
-  return conversation.id
+  return touched ? conversation.id : null
+}
+
+/** The inbox's preview of a message: a heard audio shows its words. */
+function shownInInbox(row: { type: InboundType; text: string | null }) {
+  return row.type === 'audio' && row.text ? `🎤 ${row.text}`.slice(0, 300) : previewOf(row)
 }

@@ -790,6 +790,15 @@ test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
     assert.deepEqual(correctHistory(history, '2', '3').at(-1), user('Carrinho: 2\n\n3\nde carne'))
     assert.deepEqual(correctHistory(history, '2', '3')[0], history[0])
     assert.strictEqual(correctHistory(history, 'carne', 'queijo'), history)
+    // The first "2": another message said the same since.
+    assert.deepEqual(correctHistory(history, '2', '3', 1), [
+      user('Carrinho: 2\n\n3'),
+      ...history.slice(1),
+    ])
+    assert.strictEqual(correctHistory(history, '2', '3', 2), history)
+    assert.deepEqual(correctHistory([user('x\n\n2\n2')], '2', null, 1), [
+      user('x\n\n[mensagem sem texto]\n2'),
+    ])
   })
 
   test('an echo reads as text, a file by its caption or kind', ({ assert }) => {

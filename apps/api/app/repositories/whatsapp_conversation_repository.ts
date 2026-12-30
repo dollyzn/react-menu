@@ -411,6 +411,34 @@ export default class WhatsAppConversationRepository {
       .firstOrFail()
   }
 
+  /** What the customer sent in the conversation after this message. */
+  async laterInboundInStore(
+    trx: TransactionClientContract,
+    storeId: string,
+    message: { id: number; conversationId: string }
+  ) {
+    return await WhatsAppInboundMessage.query({ client: trx })
+      .where({ storeId, conversationId: message.conversationId })
+      .where('id', '>', message.id)
+      .select('id', 'text', 'status')
+  }
+
+  /** These messages as they are now (edited or deleted since they were read?). */
+  async inboundNowInStore(trx: TransactionClientContract, storeId: string, ids: number[]) {
+    return await WhatsAppInboundMessage.query({ client: trx })
+      .where({ storeId })
+      .whereIn('id', ids)
+      .select('id', 'type', 'text')
+  }
+
+  /** An audio's transcript; false when the customer deleted it meanwhile (nothing is saved). */
+  async saveTranscriptInStore(storeId: string, id: number, text: string) {
+    const [updated] = await WhatsAppInboundMessage.query()
+      .where({ storeId, id, type: 'audio' })
+      .update({ text })
+    return Number(updated) > 0
+  }
+
   /** What the conversation has waiting for the bot, oldest first. */
   async pendingInStore(storeId: string, conversationId: string) {
     return await WhatsAppInboundMessage.query()
@@ -418,8 +446,13 @@ export default class WhatsAppConversationRepository {
       .orderBy('id')
   }
 
-  async markInboundInStore(storeId: string, ids: number[], status: InboundStatus) {
-    await WhatsAppInboundMessage.query()
+  async markInboundInStore(
+    storeId: string,
+    ids: number[],
+    status: InboundStatus,
+    client?: TransactionClientContract
+  ) {
+    await WhatsAppInboundMessage.query({ client })
       .where('storeId', storeId)
       .whereIn('id', ids)
       .update({ status })

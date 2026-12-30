@@ -457,8 +457,9 @@ fixed a typo. Now:
   inbox's preview and the AI's history; deleted, it reads "Mensagem
   apagada". Nothing becomes unread or waiting again.
 - **A change is never answered.** One whose message still waits for its turn
-  is answered once, as it reads now (not at all once deleted). An edit
-  after the answer isn't answered again, even when it asks for something
+  is answered once, as it reads now (not at all once deleted); changed while
+  the bot writes, the answer starts over (twice at most, and never once an
+  order was placed or a person called). An edit after the answer isn't answered again, even when it asks for something
   else: most are typos, and an order only goes through with the summary the
   customer confirms.
 - The latest change (Meta's time; a deletion wins) stays 24 hours in Redis
