@@ -668,6 +668,8 @@ test.group('WhatsApp Conversas: the messages as the panel shows them (pure)', ()
       text: 'oi',
       mediaProblem: null,
       replyToWamid: null,
+      editedAt: null,
+      deletedAt: null,
       createdAt: at,
       ...fields,
     }) as WhatsAppInboundMessage
@@ -763,6 +765,7 @@ test.group('WhatsApp Conversas: the messages as the panel shows them (pure)', ()
     assert.equal(byId.get('in-4')?.text, 'Mensagem anterior')
     assert.isNull(byId.get('in-1'))
     assert.deepEqual(quotePreview(shown[0], null).text, 'tem queijo?')
+    assert.equal(quotePreview({ ...shown[0], deleted: true }, null).text, DELETED_TEXT)
     assert.equal(noticeQuote('login_reply').text, '🔑 Acesso pelo WhatsApp')
   })
 })

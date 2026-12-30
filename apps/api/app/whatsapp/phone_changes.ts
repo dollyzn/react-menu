@@ -96,14 +96,27 @@ export async function applyPhoneChange(
 
 const correctionsKey = (conversationId: string) => `whatsapp:corrections:${conversationId}`
 
-/** The AI is told of a changed message with the customer's next words (`corrections`). */
+const settledKey = (conversationId: string) => `whatsapp:settled:${conversationId}`
+
+/** The cart was ordered or cancelled by this message: changes up to it say nothing new. */
+export async function settleUpTo(conversationId: string, inboundId: number) {
+  await redis.set(settledKey(conversationId), String(inboundId), 'EX', CUSTOMER_CHANGE_SECONDS)
+}
+
+/**
+ * The AI is told of a changed message with the customer's next words
+ * (`corrections`); not of one from before the last order or cancellation
+ * (`settleUpTo`), which would read as a new request.
+ */
 export async function noteCorrection(
   conversationId: string,
-  before: string | null,
+  message: { id: number; text: string | null },
   now: { text: string | null; deleted: boolean }
 ) {
-  const note = correctionNote(before, now.text, now.deleted)
+  const note = correctionNote(message.text, now.text, now.deleted)
   if (!note) return
+  const settled = await redis.get(settledKey(conversationId))
+  if (settled && message.id <= Number(settled)) return
   const key = correctionsKey(conversationId)
   await redis.multi().rpush(key, note).expire(key, PHONE_WAIT_SECONDS).exec()
 }
@@ -162,7 +175,7 @@ export async function applyCustomerChange(
   // Only what the bot answered: one written to a person isn't for the AI, and one
   // still waiting is read as it is now (a turn answering it checks at its end).
   if (row.status === InboundStatus.HANDLED && conversation.aiMessages.length > 0) {
-    await noteCorrection(conversation.id, before, { text: row.text, deleted })
+    await noteCorrection(conversation.id, { id: row.id, text: before }, { text: row.text, deleted })
   }
   if (deleted && row.status === InboundStatus.PENDING) row.status = InboundStatus.IGNORED
   await row.useTransaction(trx).save()

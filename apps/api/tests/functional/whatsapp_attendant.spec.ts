@@ -1647,6 +1647,8 @@ test.group('WhatsApp attendant', (group) => {
     await customerSays(client, account, edits('w.1', 'separa três de carne pra mim'))
     const { cartVersion } = await conversation()
     await customerSays(client, account, taps(`cancel:${cartVersion}`, 'Cancelar'))
+    // Changed only after the cancellation: nothing to ask for either.
+    await customerSays(client, account, edits('w.1', 'separa quatro de carne pra mim'))
     turns.push(say.text('Temos sim!'))
     await customerSays(client, account, says('vocês têm coca gelada hoje'), { id: 'w.2' })
     assert.isFalse(await told())
@@ -1769,6 +1771,48 @@ test.group('WhatsApp attendant', (group) => {
     await customerSays(client, account, voice, { id: 'w.2' })
     await conversation.refresh()
     assert.equal(conversation.lastText, '🚫 Mensagem apagada')
+  })
+
+  test('deleted before the bot read it: the audio is kept for the team; past the limit, an answer started over says so again', async ({
+    client,
+    assert,
+  }) => {
+    const { store, account } = await setup()
+    const voice = (id: string) => ({ type: 'audio', audio: { id, voice: true } })
+    class LimitTranscriber extends Transcriber {
+      providerFor() {
+        return 'openai' as const
+      }
+      async transcribe() {
+        return { text: 'oi', model: 'openai:gpt-4o-mini-transcribe' }
+      }
+    }
+    app.container.swap(Transcriber, () => new LimitTranscriber())
+    await customerSays(client, account, voice('media-1'), { id: 'w.1', run: false })
+    const row = await WhatsAppInboundMessage.findByOrFail('wamid', 'w.1')
+    const queue = fakeQueue()
+    await customerSays(client, account, deletes('w.1'), { run: false })
+    queue.assertPushed('SaveWhatsAppMedia', { payload: { storeId: store.id, inboundId: row.id } })
+
+    await WhatsAppBotUsage.createMany(
+      Array.from({ length: PHONE_DAILY_LIMIT }, () => ({
+        storeId: store.id,
+        conversationId: row.conversationId,
+        kind: 'transcription' as const,
+        model: 'openai:gpt-4o-mini-transcribe',
+      }))
+    )
+    meta.graph.media.set('media-2', Buffer.from('fake-ogg'))
+    await customerSays(client, account, says('oi'), { id: 'w.2', run: false })
+    const markRead = meta.graph.markRead.bind(meta.graph)
+    meta.graph.markRead = async () => {
+      meta.graph.markRead = markRead
+      await customerSays(client, account, edits('w.2', 'vocês estão abertos?'), { run: false })
+    }
+    const sent = await customerSays(client, account, voice('media-2'), { id: 'w.3' })
+    const texts = sent.map((one) => one.text)
+    assert.isTrue(texts.some((text) => text.includes('não consigo ouvir mais áudios')))
+    assert.isTrue(texts.some((text) => text.includes('Abertos agora')))
   })
 
   test("with a person: the customer's edit shows, without waiting or unread again; other stores untouched", async ({
@@ -2384,6 +2428,7 @@ test.group('WhatsApp attendant', (group) => {
     // Nothing new: the same reading, for free.
     const again = await client.post(url).json({}).loginAs(attendant)
     assert.isTrue(again.body().data.cached)
+    assert.equal(again.body().data.key, read.key)
     assert.equal(await count(AssistantUsage.query()), 1)
     // Asked anew, and the model answers nothing usable: a 424 (not retried by itself).
     const failed = await client.post(url).json({ refresh: true }).loginAs(attendant)
@@ -2405,6 +2450,15 @@ test.group('WhatsApp attendant', (group) => {
       .get(`/api/v1/stores/${store.id}/conversations/${conversation.id}`)
       .loginAs(attendant)
     assert.isTrue(detail.body().data.copilot)
+    assert.equal(detail.body().data.copilotKey, read.key)
+
+    // Edited after the reading: the panel offers to read it again.
+    const message = await WhatsAppInboundMessage.findByOrFail('storeId', store.id)
+    await customerSays(client, account, edits(message.wamid, 'oi, meu pedido 13 já saiu?'))
+    const changed = await client
+      .get(`/api/v1/stores/${store.id}/conversations/${conversation.id}`)
+      .loginAs(attendant)
+    assert.notEqual(changed.body().data.copilotKey, read.key)
   })
 
   test('settings: managers switch it on, choose a model of the store, and read its usage', async ({

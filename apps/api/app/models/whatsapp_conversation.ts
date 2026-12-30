@@ -86,7 +86,7 @@ export default class WhatsAppConversation extends BaseModel {
   @column()
   declare lastAuthorId: string | null
 
-  /** Pipo's last reading of the conversation (`#attendant/copilot`), up to `upTo`. */
+  /** Pipo's last reading of the conversation (`#attendant/copilot`) and what it read. */
   @column({ prepare: (value: unknown) => (value ? JSON.stringify(value) : null) })
   declare copilot: CopilotCache | null
 

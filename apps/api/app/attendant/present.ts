@@ -3,6 +3,7 @@ import { DateTime } from 'luxon'
 import type WhatsAppInboundMessage from '#models/whatsapp_inbound_message'
 import type WhatsAppMessage from '#models/whatsapp_message'
 import { MessageKind, MessageStatus, type MessageContent } from '#models/whatsapp_message'
+import { DELETED_TEXT } from '#attendant/echo'
 import { MEDIA_RETENTION_DAYS, mediaState } from '#attendant/media_state'
 import { sendFailure } from '#whatsapp/errors'
 
@@ -218,19 +219,20 @@ export function noticeQuote(kind: MessageKind) {
   return { id: null, from: 'bot' as const, author: null, text }
 }
 
-/** What a quoted message shows on top of its reply: who and a piece of it. */
+/** What a quoted message shows on top of its reply: who and a piece of it (never a deleted one's words). */
 export function quotePreview(message: WhatsAppConversationMessage, customer: string | null) {
-  const text =
-    message.text ||
-    (message.media?.kind === 'audio'
-      ? '🎤 Áudio'
-      : message.media?.kind === 'image'
-        ? '📷 Foto'
-        : message.media?.kind === 'document'
-          ? `📄 ${message.media.name ?? 'Documento'}`
-          : message.menuCards || message.menuPage
-            ? '📋 Cardápio'
-            : 'Mensagem')
+  const text = message.deleted
+    ? DELETED_TEXT
+    : message.text ||
+      (message.media?.kind === 'audio'
+        ? '🎤 Áudio'
+        : message.media?.kind === 'image'
+          ? '📷 Foto'
+          : message.media?.kind === 'document'
+            ? `📄 ${message.media.name ?? 'Documento'}`
+            : message.menuCards || message.menuPage
+              ? '📋 Cardápio'
+              : 'Mensagem')
   return {
     id: message.id,
     from: message.from,

@@ -64,6 +64,7 @@ import {
   keepPendingChange,
   noteCorrection,
   pendingChange,
+  settleUpTo,
 } from '#whatsapp/phone_changes'
 import type { InboundMessage } from '#whatsapp/webhook'
 
@@ -136,6 +137,8 @@ export default class WhatsAppAttendantService {
 
   /** Corrections the AI read in this turn: dropped once its history is saved. */
   #corrected = new WeakMap<WhatsAppConversation, number>()
+  /** The button the turn is answering: an order or a cancellation settles what came up to it. */
+  #tapped = new WeakMap<WhatsAppConversation, number>()
 
   // ─── Inbound ────────────────────────────────────────────────────────────
 
@@ -178,6 +181,10 @@ export default class WhatsAppAttendantService {
       return await applyCustomerChange(trx, this.conversations, storeId, wamid)
     })
     if (conversationId) changedConversation({ storeId, id: conversationId })
+    // Deleted before any turn read it: its audio or photo is kept for the team
+    // (also when Meta delivers the deletion again; deduplicated).
+    const row = await this.conversations.inboundByWamidInStore(storeId, wamid)
+    if (row?.deletedAt && row.status === InboundStatus.IGNORED) await this.#keepLater([row])
   }
 
   /**
@@ -447,6 +454,7 @@ export default class WhatsAppAttendantService {
         const button = parseButton(row.buttonId)
         if (button) {
           await flush()
+          this.#tapped.set(conversation, row.id)
           out.push(...(await turn.button(button)))
           continue
         }
@@ -519,10 +527,7 @@ export default class WhatsAppAttendantService {
       if (conversation.aiMessages.length > 0) {
         for (const row of edited) {
           const { text, deletedAt } = current.find((one) => one.id === row.id)!
-          await noteCorrection(conversation.id, row.text, {
-            text,
-            deleted: deletedAt !== null,
-          })
+          await noteCorrection(conversation.id, row, { text, deleted: deletedAt !== null })
         }
       }
       // Read by the bot, even when a person took over and answers them.
@@ -532,8 +537,6 @@ export default class WhatsAppAttendantService {
       return true
     })
     if (!saved) return true
-    const read = this.#corrected.get(conversation)
-    if (read) await dropCorrections(conversation.id, read)
     const key = pending.at(-1)!.wamid
     for (const [index, reply] of sending.entries()) {
       await this.messages.sendNow({
@@ -547,6 +550,15 @@ export default class WhatsAppAttendantService {
       })
     }
     changedConversation(conversation)
+    // After the replies: at worst the AI is told of a correction twice.
+    const read = this.#corrected.get(conversation)
+    if (read) {
+      try {
+        await dropCorrections(conversation.id, read)
+      } catch (error) {
+        logger.warn({ err: error, storeId }, 'WhatsApp attendant: corrections read not dropped')
+      }
+    }
     return false
   }
 
@@ -627,11 +639,14 @@ export default class WhatsAppAttendantService {
     }
     // Found too long before (a turn run again): the same answer.
     if (row.mediaProblem === 'too_large') return replies.audioTooLong()
-    // Paid per audio: past the day's limits it is kept for the team, not heard.
-    if (row.text === null && (await this.#audioLimitReached(store.id, conversation.id))) {
-      await this.#keep(row)
-      row.text = ''
-      await row.save()
+    // Paid per audio: past the day's limits it is kept for the team, not heard
+    // ('' already when the answer starts over: the same answer).
+    if (!row.text && (await this.#audioLimitReached(store.id, conversation.id))) {
+      if (row.text === null) {
+        await this.#keep(row)
+        row.text = ''
+        await row.save()
+      }
       return replies.audioLimit()
     }
     try {
@@ -1123,11 +1138,22 @@ export default class WhatsAppAttendantService {
 
   /**
    * The cart became an order or was cancelled: what the customer corrected
-   * before that is settled, and told later would read as a new request.
+   * before that is settled, and told later would read as a new request; so
+   * would a message from before it changed only now (`settleUpTo`). Best
+   * effort: the order is placed, its confirmation must go.
    */
   async settleCorrections(conversation: WhatsAppConversation) {
-    const waiting = await corrections(conversation.id)
-    this.#corrected.set(conversation, waiting.length)
+    try {
+      const tapped = this.#tapped.get(conversation)
+      if (tapped) await settleUpTo(conversation.id, tapped)
+      const waiting = await corrections(conversation.id)
+      this.#corrected.set(conversation, waiting.length)
+    } catch (error) {
+      logger.warn(
+        { err: error, storeId: conversation.storeId },
+        'WhatsApp attendant: corrections not settled'
+      )
+    }
   }
 
   /** Notes in the AI's history what happened outside it (a button, an order). */

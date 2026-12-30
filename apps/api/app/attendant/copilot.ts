@@ -15,16 +15,15 @@ import type {
 export const COPILOT_MARKER = '[copiloto do WhatsApp]'
 
 /**
- * Kept on the conversation: the reading, the last message it saw and the
- * key of the transcript it read (`copilotKey`; older rows have none).
+ * Kept on the conversation: the reading and the key of the transcript it
+ * read (`copilotKey`; older rows have none).
  */
 export type CopilotCache = {
-  upTo: string
   key?: string
-  result: Omit<WhatsAppConversationCopilot, 'cached'>
+  result: Omit<WhatsAppConversationCopilot, 'cached' | 'key'>
 }
 
-/** The same transcript, the same reading: a transcript that came later changes it. */
+/** The same transcript, the same reading: an audio heard later, an edit or a deletion changes it. */
 export const copilotKey = (transcript: string) =>
   createHash('sha256').update(transcript).digest('base64url').slice(0, 22)
 
