@@ -92,15 +92,13 @@ const correctionsKey = (conversationId: string) => `whatsapp:corrections:${conve
 /** The AI is told of a changed message with the customer's next words (`corrections`). */
 export async function noteCorrection(
   conversationId: string,
-  before: string,
+  before: string | null,
   now: { text: string | null; deleted: boolean }
 ) {
+  const note = correctionNote(before, now.text, now.deleted)
+  if (!note) return
   const key = correctionsKey(conversationId)
-  await redis
-    .multi()
-    .rpush(key, correctionNote(before, now.text, now.deleted))
-    .expire(key, PHONE_WAIT_SECONDS)
-    .exec()
+  await redis.multi().rpush(key, note).expire(key, PHONE_WAIT_SECONDS).exec()
 }
 
 /** What changed since the AI's last answer, oldest first, after the `read` ones. */
@@ -118,8 +116,8 @@ export async function dropCorrections(conversationId: string, read: number) {
  * one, a deletion wins) applied to it, under the wamid's lock: its words,
  * the inbox's preview when it is the latest message there and, deleted, its
  * file. Never a message to answer: one still waiting for its turn is
- * answered as it reads now, or not at all once deleted; of one the AI may
- * have read, it is told (`noteCorrection`). The change stays in Redis, so
+ * answered as it reads now, or not at all once deleted; of one the bot
+ * answered, the AI is told (`noteCorrection`). The change stays in Redis, so
  * one delivered again or out of order ends the same. Answers the
  * conversation changed, or null (nothing to change, or the message isn't
  * here yet).
@@ -153,8 +151,9 @@ export async function applyCustomerChange(
   await conversation.useTransaction(trx).save()
   if (!changed) return touched ? conversation.id : null
 
-  // One still waiting is read as it is now (a turn answering it checks at its end).
-  if (row.status !== InboundStatus.PENDING && row.text && conversation.aiMessages.length > 0) {
+  // Only what the bot answered: one written to a person isn't for the AI, and one
+  // still waiting is read as it is now (a turn answering it checks at its end).
+  if (row.status === InboundStatus.HANDLED && conversation.aiMessages.length > 0) {
     await noteCorrection(conversation.id, row.text, { text: changed.text, deleted })
   }
   row.merge(changed)

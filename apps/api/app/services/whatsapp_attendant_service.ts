@@ -524,13 +524,11 @@ export default class WhatsAppAttendantService {
         for (const row of edited) {
           const { type, text } = current.find((one) => one.id === row.id)!
           const deleted = type === 'text' && text === DELETED_TEXT
-          if (row.text) await noteCorrection(conversation.id, row.text, { text, deleted })
+          await noteCorrection(conversation.id, row.text, { text, deleted })
         }
       }
-      await markAll(
-        sending.length || !tookOver ? InboundStatus.HANDLED : InboundStatus.IGNORED,
-        trx
-      )
+      // Read by the bot, even when a person took over and answers them.
+      await markAll(InboundStatus.HANDLED, trx)
       if (sending.length) this.noteReply(conversation, sending.at(-1)!, 'bot')
       await conversation.useTransaction(trx).save()
       return true
@@ -1067,7 +1065,9 @@ export default class WhatsAppAttendantService {
   ) {
     // Messages of theirs they edited or deleted since the last answer.
     const read = this.#corrected.get(conversation) ?? 0
-    const notes = await corrections(conversation.id, read)
+    const waiting = await corrections(conversation.id, read)
+    // A conversation that started over: its messages are gone, their corrections too.
+    const notes = conversation.aiMessages.length > 0 ? waiting : []
     const user: ModelMessage = {
       role: 'user',
       content: `${turnContext({
@@ -1118,8 +1118,17 @@ export default class WhatsAppAttendantService {
       user,
       ...result.responseMessages,
     ])
-    this.#corrected.set(conversation, read + notes.length)
+    this.#corrected.set(conversation, read + waiting.length)
     return result.text.trim()
+  }
+
+  /**
+   * The cart became an order or was cancelled: what the customer corrected
+   * before that is settled, and told later would read as a new request.
+   */
+  async settleCorrections(conversation: WhatsAppConversation) {
+    const waiting = await corrections(conversation.id)
+    this.#corrected.set(conversation, waiting.length)
   }
 
   /** Notes in the AI's history what happened outside it (a button, an order). */

@@ -785,7 +785,11 @@ test.group("WhatsApp attendant: messages from the store's phone (pure)", () => {
     )
     assert.include(correctionNote('oi', '🚫 Mensagem apagada', true), 'apagou a mensagem "oi"')
     assert.include(correctionNote('olha', null, false), 'tirou o texto "olha"')
-    assert.isBelow(correctionNote('a'.repeat(4000), null, true).length, 400)
+    assert.include(correctionNote(null, 'quero 2 desse', false), 'foto que já tinha enviado')
+    assert.isNull(correctionNote(null, '🚫 Mensagem apagada', true))
+    // Changed near the end of a long one: the new words go whole.
+    const long = 'a'.repeat(400)
+    assert.include(correctionNote(`${long} 2`, `${long} 5`, false), `${long} 5`)
   })
 
   test('an echo reads as text, a file by its caption or kind', ({ assert }) => {

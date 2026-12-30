@@ -459,6 +459,9 @@ fixed a typo. Now:
 - The AI's history isn't rewritten (its messages have no id, and two can say
   the same): the model is told with the customer's next words, in a line
   before them (`correctionNote`, kept in Redis until an answer is saved).
+  Only about messages the bot answered (not those written to a person), and
+  never once settled: the cart became an order or was cancelled, or the
+  conversation started over.
 - **A change is never answered.** One whose message still waits for its turn
   is answered once, as it reads now (not at all once deleted); changed while
   the bot writes, the answer starts over (twice at most, and never once an

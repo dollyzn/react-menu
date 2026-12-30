@@ -1623,6 +1623,50 @@ test.group('WhatsApp attendant', (group) => {
     assert.include(content, 'para "separa três pastéis pra mim por favor".]\ntodos de carne')
   })
 
+  test('corrections the AI is not told: written to a person, before a cancelled order, from another day', async ({
+    client,
+    assert,
+  }) => {
+    const { store, carne, account } = await setup({ attendantAi: true })
+    const { turns } = testModel()
+    const conversation = () => WhatsAppConversation.findByOrFail('storeId', store.id)
+    const told = async () => {
+      const { aiMessages } = await conversation()
+      return JSON.stringify(aiMessages).includes('corrigiu a mensagem')
+    }
+    turns.push(
+      say.tool('adicionar_ao_pedido', { itemId: carne.id, quantity: 2, addonIds: [] }),
+      say.text('Dois de carne.')
+    )
+    await customerSays(client, account, says('separa dois de carne pra mim'), { id: 'w.1' })
+    await customerSays(client, account, edits('w.1', 'separa três de carne pra mim'))
+    const { cartVersion } = await conversation()
+    await customerSays(client, account, taps(`cancel:${cartVersion}`, 'Cancelar'))
+    turns.push(say.text('Temos sim!'))
+    await customerSays(client, account, says('vocês têm coca gelada hoje'), { id: 'w.2' })
+    assert.isFalse(await told())
+
+    // To a person: theirs to read.
+    const paused = await conversation()
+    await paused.merge({ state: 'human', humanUntil: DateTime.now().plus({ hours: 1 }) }).save()
+    await customerSays(client, account, says('quero duas coxinhas'), { id: 'w.3' })
+    await customerSays(client, account, edits('w.3', 'quero três coxinhas'))
+    await paused.merge({ state: 'bot', humanUntil: null }).save()
+    turns.push(say.text('Oi de novo!'))
+    await customerSays(client, account, says('voltei, tem alguma promoção'))
+    assert.isFalse(await told())
+
+    // Quiet for hours: it starts over, without yesterday's corrections.
+    await customerSays(client, account, edits('w.2', 'vocês têm suco gelado hoje'))
+    const quiet = await conversation()
+    await quiet.merge({ lastInboundAt: DateTime.now().minus({ hours: 13 }) }).save()
+    turns.push(say.text('Bom dia!'), say.text('Certo.'))
+    await customerSays(client, account, says('bom dia, queria ver uns sabores'))
+    await customerSays(client, account, says('qual o mais pedido da casa'))
+    assert.isFalse(await told())
+    assert.lengthOf(turns, 0)
+  })
+
   test('edited or deleted while the bot answers: the answer starts over, or none goes', async ({
     client,
     assert,
